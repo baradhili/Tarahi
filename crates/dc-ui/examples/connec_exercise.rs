@@ -239,7 +239,7 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
         });
         b.sheet.children.push(SheetChild::Section(sec));
     }
-    cmds.push(Box::new(RerouteConnectors::new_including(0, vec![conn_id])));
+    cmds.push(Box::new(RerouteConnectors::new_including(&ed.doc, 0, vec![conn_id])));
     ed.apply(dc_core::Macro::new("glue", cmds))
         .map_err(|e| vec![Fail { phase: "glue", why: format!("apply: {e}") }])?;
     check_glue(&ed, conn_id, &mut f);
@@ -251,7 +251,7 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
         "move B",
         vec![
             Box::new(MoveShape::new(0, 2, (10.0, 6.5))),
-            Box::new(RerouteConnectors::new(0, vec![2])),
+            Box::new(RerouteConnectors::new(&ed.doc, 0, vec![2])),
         ],
     ))
     .map_err(|e| vec![Fail { phase: "move", why: format!("apply: {e}") }])?;

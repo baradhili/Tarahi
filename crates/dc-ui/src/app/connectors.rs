@@ -160,9 +160,13 @@ impl App {
             let g = |n: &str| ed.doc.resolve_cell(sh, &chain, n).and_then(|c| c.numeric());
             Some(((g("BeginX")?, g("BeginY")?), (g("EndX")?, g("EndY")?)))
         });
-        let mut reroute = crate::cmd::RerouteConnectors::new_including(page_id, vec![sid]);
+        // #226: constructed pre-move, so the trigger captures see the
+        // pre-pose.
+        let pre_doc = &self.ed.as_ref().expect("glue owns an editor").doc;
+        let mut reroute = crate::cmd::RerouteConnectors::new_including(pre_doc, page_id, vec![sid]);
         if let Some(pre) = pre_pose {
             reroute = crate::cmd::RerouteConnectors::new_including_with_pre(
+                pre_doc,
                 page_id,
                 vec![sid],
                 [(sid, pre)].into_iter().collect(),
@@ -824,7 +828,7 @@ impl App {
             .iter()
             .any(|c| moved.contains(&c.to_sheet));
         touches.then(|| {
-            Box::new(crate::cmd::RerouteConnectors::new(page_id, moved.to_vec()))
+            Box::new(crate::cmd::RerouteConnectors::new(&ed.doc, page_id, moved.to_vec()))
                 as Box<dyn dc_core::Command>
         })
     }
@@ -949,6 +953,15 @@ impl App {
             let page2 = ep.doc.pages.iter().find(|p| p.id == page_id)?;
             let conn = vsdx::model::find_shape_by_id(&page2.shapes, sid)?;
             let chain2 = shape_chain(&ep.doc, page_id, sid).ok()?;
+            // #226: a ConFixedCode 2 connector's live drag preview keeps
+            // the path (frozen) exactly as the commit will — the
+            // OnCrossover (3) delta is decided at commit time, so the
+            // preview shows the reroute it would take.
+            let con_fixed = ep
+                .doc
+                .resolve_cell(conn, &chain2, "ConFixedCode")
+                .and_then(|c| c.numeric())
+                .map(|v| v.round() as i64);
             crate::cmd::plan_connector_frame(
                 &ep.doc,
                 conn,
@@ -957,6 +970,7 @@ impl App {
                 endp,
                 (ep.pre_beg, ep.pre_end),
                 dc::geom::jump_radii_in(&ep.doc, page2),
+                con_fixed == Some(2),
             )
         };
         // Apply the plan's writes to the snapshot (plain cache writes

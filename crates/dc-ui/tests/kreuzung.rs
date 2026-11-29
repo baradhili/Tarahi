@@ -67,7 +67,7 @@ fn kreuzung_move_grows_the_z_and_keeps_the_hop_current() {
     // The move + reroute, one undo step (the GUI's Macro tail).
     let cmds: Vec<Box<dyn Command>> = vec![
         Box::new(dc_ui::cmd::MoveShape::new(page_id, 3, (3.0, 0.789))),
-        Box::new(dc_ui::cmd::RerouteConnectors::new(page_id, vec![3])),
+        Box::new(dc_ui::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![3])),
     ];
     ed.apply(dc_core::Macro::new("move C", cmds)).unwrap();
 
@@ -102,7 +102,7 @@ fn kreuzung_move_grows_the_z_and_keeps_the_hop_current() {
     // parity rows — Visio opening it draws the same Z and hop.
     let cmds: Vec<Box<dyn Command>> = vec![
         Box::new(dc_ui::cmd::MoveShape::new(page_id, 3, (3.0, 0.789))),
-        Box::new(dc_ui::cmd::RerouteConnectors::new(page_id, vec![3])),
+        Box::new(dc_ui::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![3])),
     ];
     ed.apply(dc_core::Macro::new("move C", cmds)).unwrap();
     // A unique tempdir per run — concurrent runs share /tmp, and a

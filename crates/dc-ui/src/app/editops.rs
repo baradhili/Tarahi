@@ -755,6 +755,7 @@ impl App {
         // caches; the planner refreshes through guards and only
         // rewrites rows the connector already has).
         cmds.push(Box::new(crate::cmd::RerouteConnectors::new_including(
+            &ed.doc,
             page_id,
             vec![shape_id],
         )));
@@ -1052,6 +1053,7 @@ impl App {
         // step (FixedRoute skips), and anything glued TO them
         // re-attaches — the same tail every release path carries.
         cmds.push(Box::new(crate::cmd::RerouteConnectors::new_including(
+            &ed.doc,
             page_id,
             released.clone(),
         )));
