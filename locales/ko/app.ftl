@@ -1065,6 +1065,7 @@ task-panes-tip = 작업 창 표시 또는 숨기기(이동 및 확대/축소, �
 tell-me = 수행할 작업 검색
 tell-me-tip = 수행할 작업 검색 (Alt+Q)
 tell-me-what-you-want-to-do = 수행할 작업을 입력하세요
+template-download-deferred = { $name } 다운로드 완료 — 준비되면 갤러리에서 다시 선택하세요.
 template-download-failed-e = 템플릿 다운로드 실패: { $e }
 template-download-in-progress = 템플릿 다운로드가 이미 진행 중입니다.
 template-download-tip = 아직 다운로드되지 않음 — 클릭하면 Microsoft의 공개 템플릿 갤러리에서 가져옵니다.

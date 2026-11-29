@@ -116,6 +116,39 @@ impl App {
                 // teardown, this editor, a status note naming the
                 // source template.
                 if let Some(name) = as_new {
+                    // Review round 2 (major): the flight's scrim blocks
+                    // the POINTER, not the keyboard — shortcuts and
+                    // pastes still ran while the parse was in flight
+                    // (`handle_shortcuts` precedes the scrim), so the
+                    // active document may be dirty HERE even though
+                    // the click/`begin_tpl_load` saw it clean. The
+                    // open path preserves such a document by stashing
+                    // it; the New landing must not discard it either.
+                    if self.dirty && self.ed.is_some() {
+                        if self.text_edit.is_some() {
+                            self.end_text_edit(true);
+                        }
+                        // The same document-scoped session clears the
+                        // open path runs before its swap — IDs collide
+                        // across documents (#267/#121/#115).
+                        self.fields_open = None;
+                        self.fields_caret = None;
+                        self.fields_draft = None;
+                        self.last_edit_caret = None;
+                        self.spell.session = None;
+                        self.find.session.matches.clear();
+                        self.find.session.key = None;
+                        self.find.session.nav_sel = None;
+                        self.find.session.cursor = 0;
+                        self.find.session.current = None;
+                        self.repl.session.matches.clear();
+                        self.repl.session.key = None;
+                        self.repl.session.nav_sel = None;
+                        self.repl.session.cursor = 0;
+                        self.repl.session.current = None;
+                        self.find.status = crate::find_dlg::FindStatus::Idle;
+                        self.stash_active_doc();
+                    }
                     self.land_new_document(
                         Editor::new(ed),
                         crate::i18n::strs().msg_new_drawing_from_name(name),

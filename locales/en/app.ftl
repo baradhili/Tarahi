@@ -1216,6 +1216,8 @@ task-panes-tip = Show or hide task panes (Pan & Zoom, Size & Position)
 tell-me = Tell Me
 tell-me-tip = Tell Me (Alt+Q)
 tell-me-what-you-want-to-do = Tell me what you want to do
+# $name (String) - template display name
+template-download-deferred = { $name } finished downloading — choose it again from the gallery when you’re ready.
 # $e (String) - failure reason
 template-download-failed-e = Template download failed: { $e }
 template-download-in-progress = A template download is already in progress.

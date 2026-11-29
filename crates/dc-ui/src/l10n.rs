@@ -6890,6 +6890,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "template-download-deferred",
+        attribute: None,
+        vars: &["name"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "template-download-failed-e",
         attribute: None,
         vars: &["e"],
@@ -7891,13 +7898,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..55021,
-            Self::En => 55021..108243,
-            Self::Es => 108243..166389,
-            Self::Fa => 166389..235795,
-            Self::Ja => 235795..295030,
-            Self::Ko => 295030..349358,
-            Self::ZhHans => 349358..396879,
+            Self::De => 0..55136,
+            Self::En => 55136..108517,
+            Self::Es => 108517..166768,
+            Self::Fa => 166768..236320,
+            Self::Ja => 236320..295714,
+            Self::Ko => 295714..350158,
+            Self::ZhHans => 350158..397772,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -11645,6 +11652,14 @@ impl L10nLanguage {
     }
     pub fn msg_tell_me_what_you_want_to_do(&self) -> String {
         self.0.msg("tell-me-what-you-want-to-do", None).unwrap()
+    }
+    /// $name (String) - template display name
+    pub fn msg_template_download_deferred<F0: AsRef<str>>(&self, name: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        self.0
+            .msg("template-download-deferred", Some(_args))
+            .unwrap()
     }
     /// $e (String) - failure reason
     pub fn msg_template_download_failed_e<F0: AsRef<str>>(&self, e: F0) -> String {

@@ -325,3 +325,75 @@ fn user_templates_list_and_open() {
         h.state().debug_status()
     );
 }
+
+/// Review round 2 (major): the load scrim blocks the pointer, not the
+/// keyboard — a document edited DURING the template parse flight is
+/// dirty at the landing. The landing must preserve it (the open path
+/// stashes; the New landing must not discard), so the edited drawing
+/// survives as an inactive session while the template copy activates.
+#[test]
+fn edits_during_the_template_flight_are_stashed_not_lost() {
+    let tmp = tempfile::tempdir().unwrap();
+    plant_template(tmp.path(), "tf11712902.vstx");
+
+    let mut app = backstage_new();
+    app.set_templates_dir_for_test(Some(tmp.path().to_path_buf()));
+    let mut h = new_page_harness(app);
+
+    click_label(&mut h, "Basic flowchart");
+    h.run();
+    assert!(
+        h.state().debug_tpl_loading_for_test(),
+        "the parse flight is up"
+    );
+    // The keyboard path still ran under the scrim — dirty the
+    // document mid-flight (the exact window the finding describes).
+    h.state_mut().mark_dirty_for_test();
+    pump_until_landed(&mut h, "the template open");
+    assert_eq!(
+        h.state().debug_open_doc_count(),
+        2,
+        "the edited drawing survives as an inactive session"
+    );
+    assert_eq!(
+        h.state().debug_doc_path(),
+        "",
+        "the template copy is the active, untitled document"
+    );
+    assert!(
+        h.state().debug_status().contains("Basic flowchart"),
+        "the landing note still names the template"
+    );
+}
+
+/// Review round 2: consuming the unsaved-changes decision clears the
+/// prompt even when the picked target can go no further (no storage
+/// location — no download ever starts). No re-prompt, no surprise
+/// blank New; the dirty document is untouched.
+#[test]
+fn discard_consumes_the_prompt_even_when_the_target_stalls() {
+    let mut h = new_page_harness(backstage_new()); // no templates dir
+    h.state_mut().mark_dirty_for_test();
+    click_label(&mut h, "Basic flowchart");
+    h.run();
+    assert!(
+        count_labels(&h, "unsaved changes") > 0,
+        "the dirty gate prompted"
+    );
+    click_label(&mut h, "Discard & New");
+    h.run();
+    assert_eq!(
+        count_labels(&h, "unsaved changes"),
+        0,
+        "the decision was consumed — the prompt closed with it"
+    );
+    assert!(
+        h.state().debug_status().contains("No template storage location"),
+        "the stall surfaced as a status note: {}",
+        h.state().debug_status()
+    );
+    assert!(
+        h.state().debug_doc_open() && h.state().debug_dirty(),
+        "the dirty document is untouched"
+    );
+}

@@ -190,7 +190,17 @@ impl App {
     /// through here so a template click and a blank click behave
     /// identically past the prompt.
     pub(super) fn consume_new_target(&mut self) {
-        match self.new_target.take() {
+        let target = self.new_target.take();
+        // The decision is consumed HERE, even when the target's work
+        // goes async (an uncached template downloads first): a prompt
+        // left armed would re-ask after Discard, and its second
+        // Discard would run the now-empty target as a blank New
+        // (review round 2). The same one-shot rule clears a "Save &
+        // New" continuation — a download that outlives it must not
+        // hijack a later, unrelated Save As into a surprise blank.
+        self.confirm_new = false;
+        self.new_after_save = false;
+        match target {
             Some(t) => self.run_tpl(t),
             None => self.start_new(),
         }
@@ -213,17 +223,31 @@ impl App {
                         p.svg = None;
                         p.failed = false;
                     }
-                    // The click's dirty gate ran BEFORE the download;
-                    // the flight took seconds, and the shell was live
-                    // the whole time (the backstage closed on click) —
-                    // edits made meanwhile must not be silently
-                    // discarded by the landing (review round). Route
-                    // through the same decision: dirty re-prompts (the
-                    // target waits in `new_target`), clean opens.
-                    self.use_template(TplTarget::File {
-                        path: d.path,
-                        name: d.name,
-                    });
+                    // Review round 2: a NEWER New decision pending (a
+                    // prompt is up over a dirty document, or another
+                    // target waits behind it) outranks this completion
+                    // — dispatching would overwrite `new_target` and
+                    // Discard would open THIS template instead of the
+                    // one the user picked last. The file stays cached;
+                    // a note says where to find it.
+                    let superseded = self.confirm_new || self.new_target.is_some();
+                    if superseded {
+                        self.status =
+                            crate::i18n::strs().msg_template_download_deferred(&d.name);
+                    } else {
+                        // The click's dirty gate ran BEFORE the
+                        // download; the flight took seconds, and the
+                        // shell was live the whole time (the backstage
+                        // closed on click) — edits made meanwhile must
+                        // not be silently discarded by the landing
+                        // (review round). Route through the same
+                        // decision: dirty re-prompts (the target waits
+                        // in `new_target`), clean opens.
+                        self.use_template(TplTarget::File {
+                            path: d.path,
+                            name: d.name,
+                        });
+                    }
                 }
                 Ok(Err(e)) => {
                     self.status = crate::i18n::strs().msg_template_download_failed_e(e)

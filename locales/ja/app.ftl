@@ -1064,6 +1064,7 @@ task-panes-tip = 作業ウィンドウの表示/非表示を切り替えます�
 tell-me = 操作の検索
 tell-me-tip = 操作の検索 (Alt+Q)
 tell-me-what-you-want-to-do = 実行する操作を入力してください
+template-download-deferred = { $name } をダウンロードしました — 準備ができたらギャラリーからもう一度選択してください。
 template-download-failed-e = テンプレートのダウンロードに失敗しました: { $e }
 template-download-in-progress = テンプレートのダウンロードが既に進行中です。
 template-download-tip = 未ダウンロード — クリックすると Microsoft の公開テンプレート ギャラリーから取得します。
