@@ -678,18 +678,28 @@ pub fn line_jumps_with(
             // answered differently. Collapsed here, every window IS a
             // maximal straight run and both branches classify the
             // same geometry the same way. A vertex stays only where
-            // the route actually turns (a reversal included); the
-            // endpoints always stay.
+            // the route actually turns: same direction within
+            // SHARED_RUN_SIN (a reversal included in "turns") AND ON
+            // the chord — the bend's sagitta within SHARED_RUN_OFF_IN.
+            // Angular agreement alone would also erase a shallow
+            // REAL bend (an apex 4e-10 off the chord), making the
+            // route parallel to a line it genuinely crosses twice
+            // (CodeRabbit round 5). The endpoints always stay.
             let mut w: Vec<(f64, f64)> = Vec::with_capacity(v.len());
             for p in v {
                 while w.len() >= 2 {
                     let (a, b) = (w[w.len() - 2], w[w.len() - 1]);
                     let (d1, d2) = ((b.0 - a.0, b.1 - a.1), (p.0 - b.0, p.1 - b.1));
                     let (l1, l2) = (d1.0.hypot(d1.1), d2.0.hypot(d2.1));
+                    let chord = (p.0 - a.0, p.1 - a.1);
+                    let lc = chord.0.hypot(chord.1);
                     if l1 > 1e-12
                         && l2 > 1e-12
+                        && lc > 1e-12
                         && ((d1.0 * d2.1 - d1.1 * d2.0) / (l1 * l2)).abs() < SHARED_RUN_SIN
                         && d1.0 * d2.0 + d1.1 * d2.1 > 0.0
+                        && ((chord.0 * (b.1 - a.1) - chord.1 * (b.0 - a.0)).abs() / lc)
+                            < SHARED_RUN_OFF_IN
                     {
                         w.pop();
                     } else {

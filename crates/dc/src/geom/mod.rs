@@ -679,6 +679,27 @@ mod tests {
             0,
             "a subdivided straight run keeps rejecting the exact merge"
         );
+        // …and the collapse keeps a shallow-but-REAL bend whose apex
+        // is outside the shared-run offset (CodeRabbit round 5): the
+        // tent peaking 4e-10 above its chord crosses the 2e-10 line
+        // twice; flattening it on angular agreement alone would make
+        // the route parallel and lose both hops.
+        assert_eq!(
+            line_jumps_with(
+                &[
+                    jline(1, 0, &[(-1.0, 0.0), (0.0, 4e-10), (1.0, 0.0)]),
+                    jline(2, 1, &[(-2.0, 2e-10), (2.0, 2e-10)]),
+                ],
+                r,
+                &JumpRules {
+                    page_code: 3,
+                    ..JumpRules::default()
+                },
+            )
+            .len(),
+            2,
+            "a shallow bend outside the offset keeps its crossings"
+        );
         // Controls: a line genuinely leaving keeps its verdicts —
         // upward is a touch, downward a crossing.
         assert_eq!(
