@@ -242,7 +242,20 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
 fn has_eocd(bytes: &[u8]) -> bool {
     const TAIL: usize = 65_536 + 22; // max comment + the fixed record
     let tail = &bytes[bytes.len().saturating_sub(TAIL)..];
-    tail.windows(4).any(|w| w == b"PK\x05\x06")
+    // The LAST signature is the record (a ZIP ends with the EOCD and
+    // its comment); the signature alone is not enough — the fixed
+    // 22-byte record must be present whole, and the comment length
+    // it declares must fit inside what was received (review round 3:
+    // a body truncated right past the signature used to pass).
+    let Some(pos) = tail.windows(4).rposition(|w| w == b"PK\x05\x06") else {
+        return false;
+    };
+    let rec = &tail[pos..];
+    if rec.len() < 22 {
+        return false; // truncated mid-record
+    }
+    let comment = u16::from_be_bytes([rec[20], rec[21]]) as usize;
+    rec.len() >= 22 + comment
 }
 
 /// The user's own templates in the templates dir (save-as-`.vstx`
@@ -378,16 +391,43 @@ mod tests {
     /// never reaches the cache rename (review round).
     #[test]
     fn zip_completeness_requires_the_eocd_record() {
-        let eocd_tail = [0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        let whole: Vec<u8> = [0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]
-            .iter()
-            .chain(eocd_tail.iter())
-            .copied()
-            .collect();
-        assert!(has_eocd(&whole), "a package with its EOCD is complete");
+        // A whole EOCD: the 22-byte fixed record (comment len 0).
+        let eocd = [
+            0x50, 0x4b, 0x05, 0x06, // signature
+            0, 0, 0, 0, // disks
+            0, 0, 0, 0, // entry counts
+            0, 0, 0, 0, 0, 0, 0, 0, // cd size + offset
+            0, 0, // comment length: 0
+        ];
+        assert_eq!(eocd.len(), 22);
+        let mut whole: Vec<u8> = vec![0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4];
+        whole.extend_from_slice(&eocd);
+        assert!(has_eocd(&whole), "a package with its whole EOCD is complete");
+        // The declared comment rides along and fits.
+        let mut commented = whole.clone();
+        let n = commented.len();
+        commented[n - 2] = 0;
+        commented[n - 1] = 3;
+        commented.extend_from_slice(b"abc");
+        assert!(has_eocd(&commented), "a declared comment that fits is complete");
         assert!(
             !has_eocd(&[0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]),
             "a truncated body (local header only) is incomplete"
+        );
+        // A body ending right after the SIGNATURE: the record is
+        // truncated, not complete (round 3 — this used to pass).
+        assert!(
+            !has_eocd(&[0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4, 0x50, 0x4b, 0x05, 0x06]),
+            "the signature without the record is incomplete"
+        );
+        // A whole record whose declared comment overruns the body.
+        let mut short_comment = whole.clone();
+        let n = short_comment.len();
+        short_comment[n - 2] = 0;
+        short_comment[n - 1] = 5; // declares 5 comment bytes, none sent
+        assert!(
+            !has_eocd(&short_comment),
+            "a declared comment that overruns the body is incomplete"
         );
         assert!(!has_eocd(b"\xef\xbf\xbb<?xml BlobNotFound"), "the stub has no EOCD");
     }
