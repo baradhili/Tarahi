@@ -689,6 +689,12 @@ impl App {
     pub fn debug_shape_screen_rect(&self, shape_id: i64) -> Option<egui::Rect> {
         self.shape_screen_rect(shape_id)
     }
+    /// The AutoConnect arrow the pointer hovered last frame, if any
+    /// (#186: the Quick Shapes popup's trigger).
+    #[doc(hidden)]
+    pub fn debug_arrow_hover(&self) -> Option<((f64, f64), egui::Pos2)> {
+        self.arrow_hover_at
+    }
     /// Context-menu rect from the last frame; None while closed
     /// (placement tests, issue #49).
     #[doc(hidden)]

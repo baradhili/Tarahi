@@ -2054,31 +2054,50 @@ pub fn place_master_from_stencil(
 
 /// #131 Change Shape: swap a shape's master, preserving text, shape
 /// data, local formatting and position, and remapping every glued
-/// connection by connection-point NAME (fallback: ordinal). The
-/// new master must already live in the document (import first —
-/// `find_imported`/`ImportMaster` — for stencil masters).
+/// connection by connection-point NAME (fallback: same row IX, else
+/// ordinal). The new master must already live in the document (import
+/// first — `find_imported`/`ImportMaster` — for stencil masters).
 ///
-/// What carries over: the Text sheet cells, every `Property` section
-/// (shape data), the local formatting cells the corpus authors on
-/// instances (Char/Fill/Line blocks), and the placement frame
-/// (PinX/PinY/Width/Height/LocPin/Angle/Flip). What resets: the
+/// What carries over: the sheet's text fields (`text`/`text_raw` —
+/// the label is not a section in this model), every `Property`
+/// section (shape data), the `Character`/`Paragraph`/`Tabs` sections,
+/// the local formatting cells the corpus authors on instances
+/// (Fill/Line/Txt blocks), and the placement frame
+/// (PinX/PinY/Width/Height/LocPin/Angle/Flip) — frame cells that were
+/// only INHERITED from the old master are frozen at their resolved
+/// values so the instance keeps the size it showed. What resets: the
 /// Geometry section (the new master owns the art), the master
-/// reference itself, and any Connection rows (the new master's
-/// points win; glue formulas remap onto them).
+/// reference itself (`MasterShape` clears — the replacement's root
+/// owns the art — and inline `sub_shapes` go with the old art), and
+/// any Connection rows (the new master's points win).
 ///
-/// The glue remap: every `<Connect to_part = 100 + row>` names the
-/// OLD shape's connection row; the replacement row is the NEW
-/// master's row with the same NAME (`Connections.Xn` rows carry the
-/// point name as the row's `N` attribute — D-CA-2's name-keyed
-/// model), else the same ordinal. Static-glue formulas on the
-/// connectors (`PAR(PNT(Sheet.N!Connections.X<n>, ...))`) rewrite to
-/// the new row number so the ink keeps pointing at the point.
+/// The glue remap: every `<Connect to_part = 100 + IX>` names the
+/// OLD shape's connection row — the same IX identity the glue
+/// producer writes (`Connections.X{IX}` formulas) — resolved against
+/// the instance's own rows first, else the old master's (the glue
+/// workflow's precedence). The replacement row is the NEW master's
+/// row with the same NAME (`Connections.Xn` rows carry the point
+/// name as the row's `N` attribute — D-CA-2's name-keyed model),
+/// else the same IX, else the same ordinal. Static-glue formulas on
+/// the connectors (`PAR(PNT(Sheet.N!Connections.X<n>, ...))`) are
+/// rewritten to the new row number — or, when the record drops,
+/// released to their resolved literal point — in the SAME undoable
+/// operation; a non-glue (user-authored) endpoint formula survives
+/// untouched, matching the unglue rule.
 pub struct ChangeShape {
     pub page: i64,
     pub shape: i64,
     pub new_master: i64,
     previous: Option<vsdx::model::Shape>,
-    previous_connects: Option<Vec<Connect>>,
+    /// The pre-edit `<Connects>` raw element and its position in
+    /// `contents_raw`: undo restores attrs, bytes AND place (a
+    /// remap that drops the last record deletes the element; a
+    /// typed-list-only restore would lose the wrapper attributes and
+    /// re-append at the end).
+    previous_connects_raw: Option<(usize, vsdx::model::RawEl)>,
+    /// Connector endpoint cells this command rewrote (formula remap
+    /// or glue release), with their previous local cells for undo.
+    previous_endpoints: Vec<EndpointEdit>,
 }
 
 impl ChangeShape {
@@ -2088,23 +2107,33 @@ impl ChangeShape {
             shape,
             new_master,
             previous: None,
-            previous_connects: None,
+            previous_connects_raw: None,
+            previous_endpoints: Vec::new(),
         }
     }
 }
 
-/// The carried-over cells: the instance-owned vocabulary.
+/// The carried-over cells: the instance-owned vocabulary. (Character
+/// formatting is NOT here — it lives in `Character` section rows and
+/// travels via `carried_sections`; a top-level `Char.*` cell name
+/// never exists in the schema.)
 const CARRY_CELLS: &[&str] = &[
     // Frame / placement.
     "PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY", "Angle", "FlipX", "FlipY",
     // Local formatting (corpus instance-authored blocks).
-    "Char.Font", "Char.Size", "Char.Style", "Char.Color",
     "FillForegnd", "FillBkgnd", "FillPattern", "FillForegndTrans",
     "LineWeight", "LineColor", "LinePattern", "LineCap", "BeginArrow", "EndArrow",
     // Text block.
     "TxtWidth", "TxtHeight", "TxtPinX", "TxtPinY", "TxtLocPinX", "TxtLocPinY", "HorizontalAlign",
     // Identity-ish cells the instance owns.
     "ObjType", "Name",
+];
+
+/// The placement frame: cells with no local value still resolve
+/// through the OLD master, and the instance keeps that shown value
+/// instead of silently adopting the replacement master's frame.
+const FRAME_CELLS: &[&str] = &[
+    "PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY", "Angle", "FlipX", "FlipY",
 ];
 
 /// A connection row's NAME: the row's `N` attribute, else its row
@@ -2115,17 +2144,77 @@ fn connection_row_name(row: &vsdx::model::Row) -> Option<String> {
         .or_else(|| row.attrs.iter().find(|(k, _)| k == "N").map(|(_, v)| v.clone()))
 }
 
-impl crate::Command for ChangeShape {
-    fn touched(&self, _doc: &Document) -> crate::TouchList {
-        crate::TouchList {
-            pages: Vec::new(),
-            shapes: vec![crate::Touched {
-                page: self.page,
-                shape: self.shape,
-                touch: crate::Touch::Ink,
-                sub: None,
-            }],
+/// A sheet's live Connection rows as (row IX, NAME) pairs — the glue
+/// identity: `to_part = 100 + IX` and `Connections.X{IX}` formulas
+/// both key on the row's IX attribute, never its vector position.
+fn connection_rows(sheet: &vsdx::model::Sheet) -> Vec<(i64, Option<String>)> {
+    sheet
+        .sections_named("Connection")
+        .iter()
+        .flat_map(|s| s.rows.iter())
+        .filter(|r| !r.is_deleted())
+        .map(|r| (r.ix, connection_row_name(r)))
+        .collect()
+}
+
+/// The static-glue endpoint formula (the corpus form dc-ui's
+/// `static_glue_formula` writes on both endpoint cells).
+fn static_glue_formula(target: i64, row_ix: i64) -> String {
+    format!("PAR(PNT(Sheet.{target}!Connections.X{row_ix},Sheet.{target}!Connections.Y{row_ix}))")
+}
+
+/// One connector-end repair, planned read-only and applied with the
+/// shape swap. Static-glue ends only: dynamic `_WALKGLUE` records
+/// carry `to_part < 100` and never enter the remap, and user-authored
+/// endpoint formulas survive untouched (the unglue rule).
+struct EndpointEdit {
+    connector: i64,
+    x_name: String,
+    y_name: String,
+    prev_x: Option<vsdx::model::Cell>,
+    prev_y: Option<vsdx::model::Cell>,
+    write: EndpointWrite,
+}
+
+enum EndpointWrite {
+    /// The record moved to a replacement row: both endpoint cells
+    /// rewrite to the new static-glue formula.
+    Remap(String),
+    /// The record dropped: both endpoint cells freeze at the end's
+    /// resolved point (the connector does not move).
+    Release(f64, f64),
+}
+
+/// Restore a cell's pre-edit local state: the previous cell, or the
+/// absence of one.
+fn restore_local_cell(sheet: &mut vsdx::model::Sheet, name: &str, prev: Option<vsdx::model::Cell>) {
+    match prev {
+        Some(c) => {
+            sheet.set_cell(name, c);
         }
+        None => sheet.children.retain(|ch| {
+            !matches!(ch, vsdx::model::SheetChild::Cell(n, _) if n == name)
+        }),
+    }
+}
+
+impl crate::Command for ChangeShape {
+    fn touched(&self, doc: &Document) -> crate::TouchList {
+        // Sub-shape targets roll up to their top-level ancestor —
+        // the canvas layer owns the subtree's ink, so a nested swap
+        // must invalidate the ancestor, not just the member.
+        if let Some(root) = crate::scope::top_level_ancestor(doc, self.page, self.shape) {
+            return crate::TouchList {
+                pages: Vec::new(),
+                shapes: vec![crate::Touched {
+                    page: self.page,
+                    shape: root,
+                    touch: crate::Touch::Ink,
+                    sub: (root != self.shape).then_some(self.shape),
+                }],
+            };
+        }
+        crate::TouchList::page(self.page)
     }
 
     fn label(&self) -> String {
@@ -2134,7 +2223,8 @@ impl crate::Command for ChangeShape {
 
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
         use vsdx::model::SheetChild;
-        // Read-only pass: snapshot + the row maps.
+        // Read-only pass: snapshot, the row tables, the carry sets,
+        // and the glue-repair plan.
         let page_ref = doc
             .pages
             .iter()
@@ -2143,52 +2233,135 @@ impl crate::Command for ChangeShape {
         let sh = vsdx::model::find_shape_by_id(&page_ref.shapes, self.shape)
             .ok_or_else(|| anyhow::anyhow!("shape {} not found", self.shape))?;
         self.previous = Some(sh.clone());
-        {
-            use crate::connects::ConnectsHost;
-            self.previous_connects = Some(page_ref.connects().list);
-        }
-        let old_master_rows: Vec<Option<String>> = sh
-            .master
-            .and_then(|mid| doc.master(mid))
-            .and_then(|m| m.shapes.first())
-            .map(|root| {
-                root.sheet
-                    .sections_named("Connection")
-                    .iter()
-                    .flat_map(|s| s.rows.iter())
-                    .filter(|r| !r.is_deleted())
-                    .map(connection_row_name)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let new_master_rows: Vec<Option<String>> = doc
+        self.previous_connects_raw = page_ref
+            .contents_raw
+            .iter()
+            .position(|r| r.name == "Connects")
+            .map(|pos| (pos, page_ref.contents_raw[pos].clone()));
+        // The OLD-side rows: the instance's own Connection rows
+        // first (the glue workflow's precedence — glue_candidates
+        // resolves local rows before master rows), else the old
+        // master's.
+        let old_rows: Vec<(i64, Option<String>)> = {
+            let local = connection_rows(&sh.sheet);
+            if !local.is_empty() {
+                local
+            } else {
+                sh.master
+                    .and_then(|mid| doc.master(mid))
+                    .and_then(|m| m.shapes.first())
+                    .map(|root| connection_rows(&root.sheet))
+                    .unwrap_or_default()
+            }
+        };
+        let new_rows: Vec<(i64, Option<String>)> = doc
             .master(self.new_master)
             .and_then(|m| m.shapes.first())
-            .map(|root| {
-                root.sheet
-                    .sections_named("Connection")
-                    .iter()
-                    .flat_map(|s| s.rows.iter())
-                    .filter(|r| !r.is_deleted())
-                    .map(connection_row_name)
-                    .collect()
-            })
+            .map(|root| connection_rows(&root.sheet))
             .unwrap_or_default();
-        let carried_cells: Vec<(String, vsdx::Cell)> = CARRY_CELLS
+        let carried_cells: Vec<(String, vsdx::model::Cell)> = CARRY_CELLS
             .iter()
             .filter_map(|name| {
                 sh.sheet.cell(name).map(|c| (name.to_string(), c.clone()))
             })
             .collect();
-        let carried_sections: Vec<vsdx::model::Section> = ["Property", "Char", "Paragraph", "Tabs", "Text"]
-            .iter()
-            .filter_map(|name| {
-                sh.sheet.sections_named(name).into_iter().next().cloned()
-            })
-            .collect();
+        // The inherited frame freeze: local-absent frame cells keep
+        // their RESOLVED values on the new instance.
+        let frozen_frame: Vec<(&str, f64)> = {
+            let chain = crate::scope::shape_chain(doc, self.page, self.shape).unwrap_or_default();
+            FRAME_CELLS
+                .iter()
+                .filter_map(|name| {
+                    if sh.sheet.cell(name).is_some() {
+                        return None;
+                    }
+                    doc.resolve_cell(sh, &chain, name)
+                        .and_then(|c| c.numeric())
+                        .map(|v| (*name, v))
+                })
+                .collect()
+        };
+        let carried_sections: Vec<vsdx::model::Section> =
+            ["Property", "Character", "Paragraph", "Tabs"]
+                .iter()
+                .filter_map(|name| {
+                    sh.sheet.sections_named(name).into_iter().next().cloned()
+                })
+                .collect();
+        let text = sh.sheet.text.clone();
+        let text_raw = sh.sheet.text_raw.clone();
+        // The per-record outcomes and the endpoint repairs.
+        let connects = page_ref.connects();
+        let mut outcomes: Vec<Option<i64>> = Vec::new();
+        let mut edits: Vec<EndpointEdit> = Vec::new();
+        for c in connects.list.iter() {
+            if c.to_sheet != self.shape || c.to_part < 100 {
+                continue;
+            }
+            // `to_part = 100 + IX`: the row's IX (0 for IX-less rows),
+            // resolved by IX — never by subtracting positions (a
+            // `to_part` of exactly 100 must not underflow).
+            let want_ix = c.to_part - 100;
+            let outcome = match old_rows.iter().position(|(ix, _)| *ix == want_ix) {
+                None => None, // stale record: no such row — drop
+                Some(p) => old_rows[p]
+                    .1
+                    .as_ref()
+                    .and_then(|name| {
+                        new_rows
+                            .iter()
+                            .find(|(_, n)| n.as_deref() == Some(name.as_str()))
+                    })
+                    .or_else(|| new_rows.iter().find(|(ix, _)| *ix == want_ix))
+                    .or_else(|| new_rows.get(p))
+                    .map(|(ix, _)| *ix),
+            };
+            // The endpoint repair, when the connector end carries OUR
+            // static-glue signature for THIS row.
+            if let (Some(conn_sh), Some(y_name)) = (
+                vsdx::model::find_shape_by_id(&page_ref.shapes, c.from_sheet),
+                c.from_cell.strip_suffix('X').map(|b| format!("{b}Y")),
+            ) {
+                let conn_chain =
+                    crate::scope::shape_chain(doc, self.page, c.from_sheet).unwrap_or_default();
+                let is_static = effective_formula(doc, conn_sh, &conn_chain, &c.from_cell)
+                    .is_some_and(|f| {
+                        f.contains("PAR(PNT(")
+                            // Comma-terminated so X1 does not match X10.
+                            && f.contains(&format!("Connections.X{want_ix},"))
+                    });
+                if is_static {
+                    let v = |n: &str| {
+                        doc.resolve_cell(conn_sh, &conn_chain, n)
+                            .and_then(|cell| cell.numeric())
+                    };
+                    let write = match outcome {
+                        Some(nix) => EndpointWrite::Remap(static_glue_formula(self.shape, nix)),
+                        None => match (v(&c.from_cell), v(&y_name)) {
+                            (Some(x), Some(y)) => EndpointWrite::Release(x, y),
+                            // Unresolvable end: leave the formula
+                            // alone rather than freeze a wrong point.
+                            _ => {
+                                outcomes.push(outcome);
+                                continue;
+                            }
+                        },
+                    };
+                    edits.push(EndpointEdit {
+                        connector: c.from_sheet,
+                        prev_x: conn_sh.sheet.cell(&c.from_cell).cloned(),
+                        prev_y: conn_sh.sheet.cell(&y_name).cloned(),
+                        x_name: c.from_cell.clone(),
+                        y_name,
+                        write,
+                    });
+                }
+            }
+            outcomes.push(outcome);
+        }
         let shape_id = self.shape;
 
-        // Mutating pass: rebuild the sheet, swap the master, remap.
+        // Mutating pass: rebuild the sheet, swap the master, repair glue.
         let page = doc
             .pages
             .iter_mut()
@@ -2200,55 +2373,77 @@ impl crate::Command for ChangeShape {
         for (n, c) in carried_cells {
             new_sheet.set_cell(&n, c);
         }
+        for (n, v) in frozen_frame {
+            new_sheet.set_cell(n, vsdx::model::Cell::value(format!("{v:.6}")));
+        }
         for sec in carried_sections {
             new_sheet.children.push(SheetChild::Section(sec));
         }
+        // The label is sheet state, not a section.
+        new_sheet.text = text;
+        new_sheet.text_raw = text_raw;
         sh.sheet = new_sheet;
         sh.master = Some(self.new_master);
-        // Remap the glued connections by NAME (fallback: ordinal).
+        // The replacement's art: its ROOT (a stale MasterShape id can
+        // point past the new master's tree) and its own subtree
+        // (inline children belong to the old master's art).
+        sh.master_shape = None;
+        sh.sub_shapes.clear();
+        // Remap the glued connections by the planned outcomes.
         use crate::connects::ConnectsHost;
         let mut connects = page.connects();
+        let mut planned = outcomes.into_iter();
         for c in connects.list.iter_mut() {
             if c.to_sheet != self.shape || c.to_part < 100 {
                 continue;
             }
-            // `to_part = 100 + IX`: the row's one-based IX. The name
-            // tables are collection order, so the OLD row's table
-            // index is IX − 1.
-            let old_ix = (c.to_part - 100) as usize;
-            let old_name = old_master_rows.get(old_ix.wrapping_sub(1)).cloned().flatten();
-            let new_row = match &old_name {
-                Some(name) => new_master_rows
-                    .iter()
-                    .position(|n| n.as_deref() == Some(name.as_str())),
-                None => None,
-            }
-            .or(if old_ix <= new_master_rows.len() {
-                Some(old_ix - 1)
-            } else {
-                None
-            });
-            match new_row {
-                Some(ix) => {
-                    c.to_cell = format!("Connections.X{}", ix + 1);
-                    c.to_part = 100 + (ix + 1) as i64;
+            match planned.next() {
+                Some(Some(nix)) => {
+                    c.to_cell = format!("Connections.X{nix}");
+                    c.to_part = 100 + nix;
                 }
 
-                None => {
+                _ => {
                     // The point has no counterpart: drop the record
-                    // (the connector keeps its position formula as a
-                    // literal — unglued, never dangling).
+                    // (the endpoint formula above releases or stays).
                     c.to_part = -1; // marked; filtered below
                 }
             }
         }
         connects.list.retain(|c| c.to_part != -1);
         page.set_connects(&connects);
-
-        // NOTE: the static-glue PAR(PNT(...)) formulas on the
-        // CONNECTORS still reference the old row numbers. They are
-        // rewritten by the dc-ui wrapper (which owns the reroute
-        // tail); this command owns the shape + Connect records.
+        // The endpoint repairs.
+        for e in &edits {
+            let Some(conn) = vsdx::model::find_shape_by_id_mut(&mut page.shapes, e.connector)
+            else {
+                continue;
+            };
+            match &e.write {
+                EndpointWrite::Remap(f) => {
+                    conn.sheet.set_cell(
+                        &e.x_name,
+                        vsdx::model::Cell {
+                            f: Some(f.clone()),
+                            ..vsdx::model::Cell::default()
+                        },
+                    );
+                    conn.sheet.set_cell(
+                        &e.y_name,
+                        vsdx::model::Cell {
+                            f: Some(f.clone()),
+                            ..vsdx::model::Cell::default()
+                        },
+                    );
+                }
+                EndpointWrite::Release(x, y) => {
+                    conn.sheet
+                        .set_cell(&e.x_name, vsdx::model::Cell::value(format!("{x:.6}")));
+                    conn.sheet
+                        .set_cell(&e.y_name, vsdx::model::Cell::value(format!("{y:.6}")));
+                }
+            }
+        }
+        self.previous_endpoints = edits;
         Ok(())
     }
 
@@ -2256,21 +2451,28 @@ impl crate::Command for ChangeShape {
         let Some(prev) = self.previous.take() else {
             return Ok(());
         };
-        let Some(conns) = self.previous_connects.take() else {
-            return Ok(());
-        };
         let page = doc
             .pages
             .iter_mut()
             .find(|p| p.id == self.page)
             .ok_or_else(|| anyhow::anyhow!("page {} not found", self.page))?;
+        // The endpoint cells first — they live on connectors, not the
+        // swapped shape.
+        while let Some(e) = self.previous_endpoints.pop() {
+            if let Some(conn) = vsdx::model::find_shape_by_id_mut(&mut page.shapes, e.connector) {
+                restore_local_cell(&mut conn.sheet, &e.x_name, e.prev_x);
+                restore_local_cell(&mut conn.sheet, &e.y_name, e.prev_y);
+            }
+        }
         if let Some(sh) = vsdx::model::find_shape_by_id_mut(&mut page.shapes, self.shape) {
             *sh = prev;
         }
-        use crate::connects::ConnectsHost;
-        let mut c = page.connects();
-        c.list = conns;
-        page.set_connects(&c);
+        // The exact `<Connects>` element — attrs, bytes, position.
+        page.contents_raw.retain(|r| r.name != "Connects");
+        if let Some((pos, el)) = self.previous_connects_raw.take() {
+            let pos = pos.min(page.contents_raw.len());
+            page.contents_raw.insert(pos, el);
+        }
         Ok(())
     }
 }

@@ -196,13 +196,16 @@ impl SnapStrengths {
     }
 
     /// Load from the persisted JSON text; any malformed field keeps
-    /// its default.
+    /// its default. The object delimiters come off first — the first
+    /// and last fields otherwise carry `{`/`}` into their keys and
+    /// values.
     pub fn from_json(text: &str) -> SnapStrengths {
         let mut s = SnapStrengths::default();
-        for kv in text.split(',').filter_map(|p| p.split_once(':')) {
+        let body = text.trim().trim_start_matches('{').trim_end_matches('}');
+        for kv in body.split(',').filter_map(|p| p.split_once(':')) {
             let (k, v) = (
                 kv.0.trim().trim_matches('"'),
-                kv.1.trim().trim_end_matches('}').parse::<f32>().unwrap_or(8.0),
+                kv.1.trim().parse::<f32>().unwrap_or(8.0),
             );
             match k {
                 "ruler" => s.ruler_subdivisions = v,
@@ -1563,6 +1566,9 @@ mod guide_tests {
     #[test]
     fn strengths_round_trip_through_the_store_form() {
         let st = SnapStrengths {
+            // Non-default FIRST field too: the leading `{` of the
+            // persisted object once ate the `ruler` key on load.
+            ruler_subdivisions: 18.0,
             grid: 12.0,
             guides: 3.0,
             connection_points: 25.0,

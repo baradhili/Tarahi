@@ -6696,6 +6696,31 @@ fn autoadd_places_the_picked_quick_shape() {
     );
 }
 
+/// #186 review: the canvas RETURNS the computed arrow hover — the
+/// pointer over an AutoConnect tag reaches the app (the Quick Shapes
+/// popup's trigger; the pick's placement path is covered above).
+#[test]
+fn autoadd_arrow_hover_reaches_the_app() {
+    let mut h = harness_with_blank();
+    h.run();
+    let (_page, a) = place_master(&mut h, 2);
+    let rect = h.state().debug_shape_screen_rect(a).expect("shape on screen");
+    // The right-edge tag: 9px beyond the selection's right edge
+    // (canvas.rs's arrow geometry), 18px hit box.
+    let tag = egui::pos2(rect.right() + 9.0, rect.center().y);
+    h.hover_at(tag);
+    h.run();
+    assert_eq!(
+        h.state().debug_arrow_hover().map(|(d, _)| d),
+        Some((1.0, 0.0)),
+        "the right-edge tag's hover reaches the app"
+    );
+    // Away from every tag: nothing.
+    h.hover_at(egui::pos2(640.0, 60.0));
+    h.run();
+    assert_eq!(h.state().debug_arrow_hover(), None, "no tag, no hover");
+}
+
 /// #108 line jumps: a glued horizontal connector and a free-ended
 /// vertical one cross — the horizontal line hops (arc over the
 /// crossing); a lone connector paints no hop.

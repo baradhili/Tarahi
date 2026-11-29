@@ -1044,7 +1044,7 @@ pub fn show(
                 (dir, center)
             })
         });
-    let _ = arrow_hover;
+    out.arrow_hover = arrow_hover;
     let hover_in_sel = resp
         .hover_pos()
         .is_some_and(|p| sel_screen.is_some_and(|sr| sr.contains(p)) || arrow_at(p).is_some());
