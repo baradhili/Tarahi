@@ -622,6 +622,59 @@ impl App {
             .collapsible(false)
             .default_width(400.0)
             .show(ctx, |ui| {
+                // #183: Visio's Snap & Glue dialog carries an Advanced
+                // tab with per-target snap-strength sliders; the
+                // General page is the #109 surface unchanged.
+                let mut strength_tab = self.snap_adv_tab;
+                egui::ComboBox::from_label(crate::i18n::strs().msg_snap_glue_page())
+                    .selected_text(if strength_tab {
+                        crate::i18n::strs().msg_advanced()
+                    } else {
+                        crate::i18n::strs().msg_options_general()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut strength_tab, false, crate::i18n::strs().msg_options_general());
+                        ui.selectable_value(&mut strength_tab, true, crate::i18n::strs().msg_advanced());
+                    });
+                if strength_tab != self.snap_adv_tab {
+                    self.snap_adv_tab = strength_tab;
+                }
+                ui.add_space(4.0);
+                if self.snap_adv_tab {
+                    // The Advanced page: one slider per snap family
+                    // (Visio names them in px). Every drag writes
+                    // through to the persisted store immediately —
+                    // strengths are app state, not document state.
+                    ui.strong(crate::i18n::strs().msg_snap_strength());
+                    let mut st = self.snap_strength_store.get();
+                    let mut wrote = false;
+                    let slider =
+                        |v: &mut f32, label: String, ui: &mut egui::Ui, wrote: &mut bool| {
+                            if ui
+                                .add(
+                                    egui::Slider::new(v, 1.0..=30.0)
+                                        .text(label)
+                                        .fixed_decimals(0),
+                                )
+                                .changed()
+                            {
+                                *wrote = true;
+                            }
+                        };
+                    slider(&mut st.ruler_subdivisions, crate::i18n::strs().msg_ruler_subdivisions(), ui, &mut wrote);
+                    slider(&mut st.grid, crate::i18n::strs().msg_grid(), ui, &mut wrote);
+                    slider(&mut st.guides, crate::i18n::strs().msg_guides(), ui, &mut wrote);
+                    slider(&mut st.alignment_boxes, crate::i18n::strs().msg_alignment_boxes(), ui, &mut wrote);
+                    slider(&mut st.shape_extensions, crate::i18n::strs().msg_shape_extensions(), ui, &mut wrote);
+                    slider(&mut st.shape_intersections, crate::i18n::strs().msg_shape_intersections(), ui, &mut wrote);
+                    slider(&mut st.connection_points, crate::i18n::strs().msg_snap_conn_points(), ui, &mut wrote);
+                    if wrote {
+                        self.snap_strength_store.set(st);
+                    }
+                    ui.add_space(3.0);
+                    ui.weak(crate::i18n::strs().msg_snap_strength_note());
+                    return;
+                }
                 // #257 item 3: the dialog pass mirrors the window; the
                 // two columns swap (Glue column reads first under RTL).
                 ui.with_layout(dialog_dir(), |ui| {

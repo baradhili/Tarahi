@@ -332,6 +332,8 @@ pub struct App {
     snap: crate::snap::SnapSettings,
     /// The Snap & Glue dialog is open (View ▸ Visual Aids, #109).
     snap_dlg_open: bool,
+    /// #183: the Snap & Glue dialog's active page (General / Advanced).
+    pub(super) snap_adv_tab: bool,
     /// The Zoom dialog is open (#209 step 3 — the status-bar % button
     /// and the View ▸ Zoom… button).
     zoom_dlg_open: bool,
@@ -560,6 +562,9 @@ pub struct App {
     /// Per-user Quick Shapes membership (#143) — app-side, persisted
     /// beside the MRU; ephemeral in every headless constructor.
     quick_shapes: crate::quickshapes::QuickShapes,
+    /// #183: the per-family snap strengths (the Advanced tab's
+    /// sliders), persisted app-side like the Quick Shapes set.
+    pub(super) snap_strength_store: crate::snap::SnapStrengthStore,
     /// "Use relative paths for hyperlinks" per document (#71),
     /// app-side keyed by path (Visio keeps the toggle app-level).
     relative_paths: crate::hyperlink::RelativePaths,

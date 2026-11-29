@@ -135,6 +135,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "advanced",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "align-against-the-page-instead-o",
         attribute: None,
         vars: &[],
@@ -6253,6 +6260,27 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "snap-glue-page",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "snap-strength",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "snap-strength-note",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "snap-to",
         attribute: None,
         vars: &[],
@@ -7898,13 +7926,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..55136,
-            Self::En => 55136..108517,
-            Self::Es => 108517..166768,
-            Self::Fa => 166768..236320,
-            Self::Ja => 236320..295714,
-            Self::Ko => 295714..350158,
-            Self::ZhHans => 350158..397772,
+            Self::De => 0..55345,
+            Self::En => 55345..108926,
+            Self::Es => 108926..167434,
+            Self::Fa => 167434..237287,
+            Self::Ja => 237287..296939,
+            Self::Ko => 296939..351601,
+            Self::ZhHans => 351601..399437,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8039,6 +8067,9 @@ impl L10nLanguage {
     }
     pub fn msg_added_to_quick_shapes(&self) -> String {
         self.0.msg("added-to-quick-shapes", None).unwrap()
+    }
+    pub fn msg_advanced(&self) -> String {
+        self.0.msg("advanced", None).unwrap()
     }
     pub fn msg_align_against_the_page_instead_o(&self) -> String {
         self.0
@@ -11335,6 +11366,15 @@ impl L10nLanguage {
     }
     pub fn msg_snap_glue(&self) -> String {
         self.0.msg("snap-glue", None).unwrap()
+    }
+    pub fn msg_snap_glue_page(&self) -> String {
+        self.0.msg("snap-glue-page", None).unwrap()
+    }
+    pub fn msg_snap_strength(&self) -> String {
+        self.0.msg("snap-strength", None).unwrap()
+    }
+    pub fn msg_snap_strength_note(&self) -> String {
+        self.0.msg("snap-strength-note", None).unwrap()
     }
     pub fn msg_snap_to(&self) -> String {
         self.0.msg("snap-to", None).unwrap()

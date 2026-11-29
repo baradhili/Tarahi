@@ -145,6 +145,155 @@ pub enum Guide {
     Point { id: i64, x: f64, y: f64 },
 }
 
+/// Per-target snap strengths (#183, the Snap & Glue Advanced tab):
+/// Visio gives every snap family its OWN strength in screen pixels —
+/// one global threshold shared by every family is the #109
+/// simplification this replaces. App-level state (like the Quick
+/// Shapes set): Visio's own per-document strengths need corpus
+/// evidence first, so these persist beside the app config, not in
+/// the document.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnapStrengths {
+    pub ruler_subdivisions: f32,
+    pub grid: f32,
+    pub guides: f32,
+    pub alignment_boxes: f32,
+    pub shape_extensions: f32,
+    pub shape_intersections: f32,
+    pub connection_points: f32,
+}
+
+impl Default for SnapStrengths {
+    fn default() -> Self {
+        // The #109 global (8 px) becomes every family's default — the
+        // shipped behavior is the all-equal point.
+        SnapStrengths {
+            ruler_subdivisions: 8.0,
+            grid: 8.0,
+            guides: 8.0,
+            alignment_boxes: 8.0,
+            shape_extensions: 8.0,
+            shape_intersections: 8.0,
+            connection_points: 8.0,
+        }
+    }
+}
+
+impl SnapStrengths {
+    /// The strength for one snap family, by the engine's hit tag.
+    pub fn for_hit(&self, hit: &SnapHit) -> f32 {
+        match hit {
+            SnapHit::Grid => self.grid,
+            SnapHit::Ruler => self.ruler_subdivisions,
+            SnapHit::Guide(_) => self.guides,
+            SnapHit::AlignmentBox(_) => self.alignment_boxes,
+            SnapHit::ShapeExtension(_) => self.shape_extensions,
+            SnapHit::ShapeIntersection => self.shape_intersections,
+            SnapHit::ConnectionPoint(_) => self.connection_points,
+            // Glue-side tags ride the glue thresholds, not these.
+            SnapHit::ShapeHandle(_) | SnapHit::ShapeVertex(_) => 8.0,
+        }
+    }
+
+    /// Load from the persisted JSON text; any malformed field keeps
+    /// its default.
+    pub fn from_json(text: &str) -> SnapStrengths {
+        let mut s = SnapStrengths::default();
+        for kv in text.split(',').filter_map(|p| p.split_once(':')) {
+            let (k, v) = (
+                kv.0.trim().trim_matches('"'),
+                kv.1.trim().trim_end_matches('}').parse::<f32>().unwrap_or(8.0),
+            );
+            match k {
+                "ruler" => s.ruler_subdivisions = v,
+                "grid" => s.grid = v,
+                "guides" => s.guides = v,
+                "alignment" => s.alignment_boxes = v,
+                "extensions" => s.shape_extensions = v,
+                "intersections" => s.shape_intersections = v,
+                "connection" => s.connection_points = v,
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// The persisted JSON form.
+    pub fn to_json(&self) -> String {
+        format!(
+            concat!(
+                "{{\"ruler\":{ruler},\"grid\":{grid},\"guides\":{guides},",
+                "\"alignment\":{al},\"extensions\":{ex},",
+                "\"intersections\":{ix},\"connection\":{cp}}}"
+            ),
+            ruler = self.ruler_subdivisions,
+            grid = self.grid,
+            guides = self.guides,
+            al = self.alignment_boxes,
+            ex = self.shape_extensions,
+            ix = self.shape_intersections,
+            cp = self.connection_points,
+        )
+    }
+}
+
+/// The persisted holder (#183, the QuickShapes pattern): the
+/// strengths load from the user-config path and every slider write
+/// persists immediately; headless constructors get an ephemeral
+/// default (the flat 8-px behavior, byte-identical to #109).
+#[derive(Debug, Clone)]
+pub struct SnapStrengthStore {
+    value: SnapStrengths,
+    store: Option<std::path::PathBuf>,
+}
+
+impl SnapStrengthStore {
+    pub fn ephemeral() -> SnapStrengthStore {
+        SnapStrengthStore {
+            value: SnapStrengths::default(),
+            store: None,
+        }
+    }
+
+    pub fn open() -> SnapStrengthStore {
+        match crate::recent::config_base() {
+            Some(base) => {
+                SnapStrengthStore::at(base.join("diagramcraft").join("snap-strengths.json"))
+            }
+            None => SnapStrengthStore::ephemeral(),
+        }
+    }
+
+    pub fn at(path: std::path::PathBuf) -> SnapStrengthStore {
+        let value = std::fs::read_to_string(&path)
+            .ok()
+            .map(|t| SnapStrengths::from_json(&t))
+            .unwrap_or_default();
+        SnapStrengthStore {
+            value,
+            store: Some(path),
+        }
+    }
+
+    pub fn get(&self) -> SnapStrengths {
+        self.value
+    }
+
+    pub fn set(&mut self, value: SnapStrengths) {
+        self.value = value;
+        self.persist();
+    }
+
+    fn persist(&self) {
+        if let Some(path) = &self.store {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(path, self.value.to_json());
+        }
+    }
+}
+
 /// Everything a snap decision needs, in page inches (y-up).
 #[derive(Debug, Clone, Copy)]
 pub struct SnapCtx<'a> {
@@ -164,8 +313,61 @@ pub struct SnapCtx<'a> {
     pub ruler_mirror_x_in: Option<f64>,
     /// Snap distance: a candidate farther than this (inches) never
     /// wins. The app converts the screen threshold (Visio snap
-    /// strength, in px) through the current zoom.
+    /// strength, in px) through the current zoom. With per-family
+    /// strengths (#183) this is the FALLBACK for tags without a
+    /// family entry — the glue-side tags — and the scale the family
+    /// thresholds were converted with.
     pub threshold_in: f64,
+    /// Per-family snap distances (inches, #183): the Advanced tab's
+    /// strengths converted through the same zoom as `threshold_in`.
+    /// `None` keeps the flat threshold for every family (the #109
+    /// behavior; glue-side call sites).
+    pub family_thresholds_in: Option<FamilyThresholds>,
+}
+
+/// The per-family threshold lookup (#183): each snap family's strength
+/// as an inch radius, derived from [`SnapStrengths`] through the
+/// caller's px→inch scale.
+#[derive(Debug, Clone, Copy)]
+pub struct FamilyThresholds {
+    pub ruler_subdivisions: f64,
+    pub grid: f64,
+    pub guides: f64,
+    pub alignment_boxes: f64,
+    pub shape_extensions: f64,
+    pub shape_intersections: f64,
+    pub connection_points: f64,
+}
+
+impl FamilyThresholds {
+    /// Convert the px strengths through `px_per_in`.
+    pub fn from_strengths(s: &SnapStrengths, px_per_in: f64) -> FamilyThresholds {
+        let f = |px: f32| px as f64 / px_per_in.max(1e-6);
+        FamilyThresholds {
+            ruler_subdivisions: f(s.ruler_subdivisions),
+            grid: f(s.grid),
+            guides: f(s.guides),
+            alignment_boxes: f(s.alignment_boxes),
+            shape_extensions: f(s.shape_extensions),
+            shape_intersections: f(s.shape_intersections),
+            connection_points: f(s.connection_points),
+        }
+    }
+
+    /// The threshold for one hit tag (the flat fallback for the
+    /// glue-side tags).
+    pub fn for_hit(&self, hit: &SnapHit, fallback: f64) -> f64 {
+        match hit {
+            SnapHit::Grid => self.grid,
+            SnapHit::Ruler => self.ruler_subdivisions,
+            SnapHit::Guide(_) => self.guides,
+            SnapHit::AlignmentBox(_) => self.alignment_boxes,
+            SnapHit::ShapeExtension(_) => self.shape_extensions,
+            SnapHit::ShapeIntersection => self.shape_intersections,
+            SnapHit::ConnectionPoint(_) => self.connection_points,
+            SnapHit::ShapeHandle(_) | SnapHit::ShapeVertex(_) => fallback,
+        }
+    }
 }
 
 /// Which target class produced a snap — provenance for the
@@ -253,10 +455,13 @@ pub fn snap_translation(rect: (f64, f64, f64, f64), ctx: &SnapCtx, s: &SnapSetti
                 continue;
             }
         }
+        let thr = ctx.family_thresholds_in.as_ref().map_or(ctx.threshold_in, |f| {
+            f.for_hit(&line.hit, ctx.threshold_in)
+        });
         if line.vertical {
-            consider_axis(line.at, line.hit, &sources_x, ctx.threshold_in, &mut best_x);
+            consider_axis(line.at, line.hit, &sources_x, thr, &mut best_x);
         } else {
-            consider_axis(line.at, line.hit, &sources_y, ctx.threshold_in, &mut best_y);
+            consider_axis(line.at, line.hit, &sources_y, thr, &mut best_y);
         }
     }
     for (enabled, step, hit) in [
@@ -266,12 +471,15 @@ pub fn snap_translation(rect: (f64, f64, f64, f64), ctx: &SnapCtx, s: &SnapSetti
         if !enabled || !step.is_finite() || step <= 1e-6 {
             continue;
         }
+        let thr = ctx.family_thresholds_in.as_ref().map_or(ctx.threshold_in, |f| {
+            f.for_hit(&hit, ctx.threshold_in)
+        });
         for src in sources_x {
             consider_axis(
                 round_to_axis(src, step, (hit == SnapHit::Ruler).then_some(ctx.ruler_mirror_x_in).flatten()),
                 hit,
                 &sources_x,
-                ctx.threshold_in,
+                thr,
                 &mut best_x,
             );
         }
@@ -280,34 +488,29 @@ pub fn snap_translation(rect: (f64, f64, f64, f64), ctx: &SnapCtx, s: &SnapSetti
                 round_to(src, step),
                 hit,
                 &sources_y,
-                ctx.threshold_in,
+                thr,
                 &mut best_y,
             );
         }
     }
     if s.snap_shape_intersections || s.snap_connection_points {
         for (p, hit) in point_targets(ctx, s.snap_shape_intersections, s.snap_connection_points) {
-            consider_axis(p.0, hit, &sources_x, ctx.threshold_in, &mut best_x);
-            consider_axis(p.1, hit, &sources_y, ctx.threshold_in, &mut best_y);
+            let thr = ctx.family_thresholds_in.as_ref().map_or(ctx.threshold_in, |f| {
+                f.for_hit(&hit, ctx.threshold_in)
+            });
+            consider_axis(p.0, hit, &sources_x, thr, &mut best_x);
+            consider_axis(p.1, hit, &sources_y, thr, &mut best_y);
         }
     }
     if s.snap_guides {
         for g in ctx.guides {
             if let Guide::Point { id, x, y } = *g {
-                consider_axis(
-                    x,
-                    SnapHit::Guide(id),
-                    &sources_x,
-                    ctx.threshold_in,
-                    &mut best_x,
-                );
-                consider_axis(
-                    y,
-                    SnapHit::Guide(id),
-                    &sources_y,
-                    ctx.threshold_in,
-                    &mut best_y,
-                );
+                let thr = ctx
+                    .family_thresholds_in
+                    .as_ref()
+                    .map_or(ctx.threshold_in, |f| f.guides);
+                consider_axis(x, SnapHit::Guide(id), &sources_x, thr, &mut best_x);
+                consider_axis(y, SnapHit::Guide(id), &sources_y, thr, &mut best_y);
             }
         }
     }
@@ -718,6 +921,7 @@ mod tests {
             ruler_step_in: 1.0 / 25.4, // 1 mm subdivision
             ruler_mirror_x_in: None,
             threshold_in: THRESH,
+            family_thresholds_in: None,
         }
     }
 
@@ -1217,6 +1421,7 @@ mod guide_tests {
             ruler_step_in: 1.0 / 25.4,
             ruler_mirror_x_in: None,
             threshold_in: THRESH,
+            family_thresholds_in: None,
         };
         // Left edge 0.04 in off the guide's x.
         let r = snap_translation((2.54, 0.0, 1.0, 1.0), &ctx, &s);
@@ -1252,6 +1457,7 @@ mod guide_tests {
             ruler_step_in: 1.0 / 25.4,
             ruler_mirror_x_in: None,
             threshold_in: THRESH,
+            family_thresholds_in: None,
         };
         let r = snap_translation((2.96, 3.94, 1.0, 1.0), &ctx, &s);
         assert_eq!(r.x_hit.as_ref().map(|(_, h)| *h), Some(SnapHit::Guide(8)));
@@ -1280,6 +1486,7 @@ mod guide_tests {
             ruler_step_in: 1.0 / 25.4,
             ruler_mirror_x_in: None,
             threshold_in: THRESH,
+            family_thresholds_in: None,
         };
         // Near the line: x snaps, y stays free.
         let (p, hit) = point_snap((2.55, 6.0), &ctx, &s, true).unwrap();
@@ -1293,5 +1500,84 @@ mod guide_tests {
         let mut off = s;
         off.glue_guides = false;
         assert!(point_snap((2.55, 6.0), &ctx, &off, true).is_none());
+    }
+
+    /// #183: per-family strengths steer the snap — a family with a
+    /// tiny strength loses a candidate the flat threshold accepted,
+    /// and one with a large strength accepts what the flat refused.
+    #[test]
+    fn per_family_thresholds_steer_the_snap() {
+        let settings = SnapSettings {
+            snap_active: true,
+            snap_grid: true,
+            snap_alignment_boxes: true,
+            ..SnapSettings::default()
+        };
+        let targets = [SnapTarget {
+            id: 1,
+            rect: (0.0, 0.0, 2.0, 2.0),
+            vertices: Vec::new(),
+            connection_points: Vec::new(),
+        }];
+        // A dragged box whose center sits 0.2 in from the target's
+        // center-x at 1.0.
+        let dragged = (1.3, 0.0, 0.4, 2.0);
+        let base = SnapCtx {
+            targets: &targets,
+            guides: &[],
+            grid_step_in: 1.0,
+            ruler_step_in: f64::INFINITY,
+            ruler_mirror_x_in: None,
+            threshold_in: 0.5,
+            family_thresholds_in: None,
+        };
+        let flat = snap_translation(dragged, &base, &settings);
+        assert!(flat.x_hit.is_some(), "the flat threshold accepts 0.2");
+        // Alignment boxes at strength 0: nothing snaps on that axis.
+        let mut fam = FamilyThresholds::from_strengths(&SnapStrengths::default(), 1.0);
+        fam.alignment_boxes = 0.05;
+        fam.grid = 0.5;
+        let ctx = SnapCtx {
+            family_thresholds_in: Some(fam),
+            ..base
+        };
+        let res = snap_translation(dragged, &ctx, &settings);
+        if let Some((_, SnapHit::AlignmentBox(_))) = res.x_hit {
+            panic!("tiny strength must refuse: {res:?}")
+        }
+        // A generous alignment strength accepts again.
+        fam.alignment_boxes = 0.5;
+        let ctx = SnapCtx {
+            family_thresholds_in: Some(fam),
+            ..base
+        };
+        let res = snap_translation(dragged, &ctx, &settings);
+        assert!(
+            matches!(res.x_hit, Some((_, SnapHit::AlignmentBox(_)))),
+            "a generous strength accepts: {res:?}"
+        );
+    }
+
+    /// #183: the strengths persist through their JSON form (the
+    /// app-config store), and malformed text keeps defaults.
+    #[test]
+    fn strengths_round_trip_through_the_store_form() {
+        let st = SnapStrengths {
+            grid: 12.0,
+            guides: 3.0,
+            connection_points: 25.0,
+            ..SnapStrengths::default()
+        };
+        let text = st.to_json();
+        assert_eq!(SnapStrengths::from_json(&text), st);
+        assert_eq!(
+            SnapStrengths::from_json("not json at all"),
+            SnapStrengths::default()
+        );
+        assert_eq!(
+            SnapStrengths::from_json("\"grid\":abc"),
+            SnapStrengths::default(),
+            "a malformed value keeps the default"
+        );
     }
 }

@@ -576,6 +576,13 @@ impl App {
             // SnapCtx::ruler_mirror_x_in).
             crate::i18n::rtl().then(|| self.page_geom().w_in),
         );
+        // #183: the per-family strengths through the same zoom (the
+        // Advanced tab's sliders; `None` = the ephemeral headless
+        // constructors with no persisted set).
+        let family_thr = Some(crate::snap::FamilyThresholds::from_strengths(
+            &self.snap_strength_store.get(),
+            self.view.px_per_in() as f64,
+        ));
         let (t_sel, g_sel, t_all, g_all) = {
             let pid = self.page_id().unwrap_or(-1);
             let sel_id = conn_sel.map(|(_, s)| s).unwrap_or(-1);
@@ -602,6 +609,7 @@ impl App {
                 ruler_step_in: snap_ruler,
                 ruler_mirror_x_in: snap_mirror,
                 threshold_in: snap_thr,
+            family_thresholds_in: family_thr,
             };
             let mut settings = snap_settings;
             if endpoint_drag && sel_is_conn {
@@ -622,6 +630,7 @@ impl App {
                 ruler_step_in: snap_ruler,
                 ruler_mirror_x_in: snap_mirror,
                 threshold_in: snap_thr,
+            family_thresholds_in: family_thr,
             };
             crate::snap::corner_snap(p, &ctx, &snap_settings)
         };

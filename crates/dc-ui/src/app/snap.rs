@@ -101,6 +101,11 @@ impl App {
             ruler_step_in: canvas::ruler_interval_in(&self.view),
             ruler_mirror_x_in: crate::i18n::rtl().then(|| self.page_geom().w_in),
             threshold_in: SNAP_STRENGTH_PX as f64 / self.view.px_per_in() as f64,
+            // #183: the per-family strengths through this zoom.
+            family_thresholds_in: Some(crate::snap::FamilyThresholds::from_strengths(
+                &self.snap_strength_store.get(),
+                self.view.px_per_in() as f64,
+            )),
         }
     }
 
