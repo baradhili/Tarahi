@@ -542,6 +542,7 @@ landscape = 横向
 language = 语言
 language-name = 简体中文
 language-settings-planned = 语言设置 — 计划中
+launch-renderer-failed = 图形渲染器初始化失败，应用无法启动。详细信息：{ $details }
 lasso-select = 套索选择
 lasso-select-drag-a-freehand-tra = 套索选择：在形状周围拖出徒手轨迹（按 Esc 结束）
 lasso-select-off = 套索选择已关闭

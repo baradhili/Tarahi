@@ -542,6 +542,7 @@ landscape = 横向き
 language = 言語
 language-name = 日本語
 language-settings-planned = 言語設定 — 予定
+launch-renderer-failed = グラフィックス レンダラーを初期化できなかったため、アプリを起動できません。詳細: { $details }
 lasso-select = なげなわ選択
 lasso-select-drag-a-freehand-tra = なげなわ選択: 図形の周囲を自由な軌跡でドラッグします（Esc で終了）
 lasso-select-off = なげなわ選択をオフにしました

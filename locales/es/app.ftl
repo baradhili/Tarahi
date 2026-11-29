@@ -601,6 +601,7 @@ landscape = Horizontal
 language = Idioma
 language-name = Español
 language-settings-planned = Configuración de idioma — planeado
+launch-renderer-failed = El renderizador de gráficos no se pudo inicializar, por lo que la aplicación no puede iniciarse. Detalles: { $details }
 lasso-select = Selección con lazo
 lasso-select-drag-a-freehand-tra = Selección con lazo: arrastre un trazo a mano alzada alrededor de las formas (Esc para terminar)
 lasso-select-off = selección con lazo desactivada

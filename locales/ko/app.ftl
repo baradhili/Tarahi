@@ -543,6 +543,7 @@ landscape = 가로
 language = 언어
 language-name = 한국어
 language-settings-planned = 언어 설정 — 예정
+launch-renderer-failed = 그래픽 렌더러를 초기화하지 못해 앱을 시작할 수 없습니다. 세부 정보: { $details }
 lasso-select = 올가미 선택
 lasso-select-drag-a-freehand-tra = 올가미 선택: 셰이프 주위를 자유 궤적으로 끕니다(Esc로 끝내기)
 lasso-select-off = 올가미 선택을 해제했습니다

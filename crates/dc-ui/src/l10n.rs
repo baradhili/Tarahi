@@ -3390,6 +3390,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "launch-renderer-failed",
+        attribute: None,
+        vars: &["details"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "lasso-select",
         attribute: None,
         vars: &[],
@@ -7702,13 +7709,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..53570,
-            Self::En => 53570..105247,
-            Self::Es => 105247..162023,
-            Self::Fa => 162023..229650,
-            Self::Ja => 229650..287049,
-            Self::Ko => 287049..339919,
-            Self::ZhHans => 339919..386211,
+            Self::De => 0..53715,
+            Self::En => 53715..105587,
+            Self::Es => 105587..162510,
+            Self::Fa => 162510..230311,
+            Self::Ja => 230311..287868,
+            Self::Ko => 287868..340872,
+            Self::ZhHans => 340872..387271,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9559,6 +9566,12 @@ impl L10nLanguage {
     }
     pub fn msg_language_settings_planned(&self) -> String {
         self.0.msg("language-settings-planned", None).unwrap()
+    }
+    /// $details (String) - raw renderer error text (untranslated diagnostic output)
+    pub fn msg_launch_renderer_failed<F0: AsRef<str>>(&self, details: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("details", details.as_ref());
+        self.0.msg("launch-renderer-failed", Some(_args)).unwrap()
     }
     pub fn msg_lasso_select(&self) -> String {
         self.0.msg("lasso-select", None).unwrap()

@@ -569,6 +569,7 @@ landscape = Querformat
 language = Sprache
 language-name = Deutsch
 language-settings-planned = Spracheinstellungen — geplant
+launch-renderer-failed = Der Grafik-Renderer konnte nicht initialisiert werden, deshalb lässt sich die App nicht starten. Details: { $details }
 lasso-select = Lasso-Auswahl
 lasso-select-drag-a-freehand-tra = Lasso: eine freihändige Linie um Formen ziehen (Esc beendet)
 lasso-select-off = Lasso aus
