@@ -107,7 +107,7 @@ pub fn bake_trigger(shape: &mut Shape, end: End, target: i64) {
 /// Rewrite the three LineTo rows (IX 2..=4) of a connector's geometry
 /// to a route (`SetRowCell` writes after creation; this is the
 /// pre-creation variant).
-pub fn rewrite_route_rows(shape: &mut Shape, rows: &[(f64, f64); 3]) {
+pub fn rewrite_route_rows(shape: &mut Shape, rows: &[(f64, f64)]) {
     for sec in shape.sheet.children.iter_mut() {
         if let SheetChild::Section(geo) = sec {
             if geo.name != "Geometry" {
@@ -625,17 +625,19 @@ pub fn curved_row_extras(dx: f64, dy: f64) -> [(&'static str, String, f64); 4] {
     ]
 }
 
-/// Geometry rows 2..=4 (local = page − begin) for a route polyline.
-/// Straight/degenerate points simply repeat — 4 rows always.
-pub fn route_rows(begin: (f64, f64), points: &[(f64, f64)]) -> [(f64, f64); 3] {
+/// The route's geometry rows (local = page − begin), one per interior
+/// point: the classic Z carries three, a stubbed obstacle route
+/// (#225) five or more. Straight/degenerate points simply repeat.
+pub fn route_rows(begin: (f64, f64), points: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let local = |p: (f64, f64)| (p.0 - begin.0, p.1 - begin.1);
-    let last = points[points.len() - 1];
-    let e1 = points.get(1).copied().unwrap_or(last);
-    let e2 = points
-        .get(2)
-        .copied()
-        .unwrap_or(points.get(1).copied().unwrap_or(last));
-    [local(e1), local(e2), local(last)]
+    let mut out: Vec<(f64, f64)> = points.iter().skip(1).map(|p| local(*p)).collect();
+    // The classic 3-row contract: a short route (the straight chord)
+    // repeats its end so rows 2..=4 all collapse onto it.
+    while out.len() < 3 {
+        let last = out.last().copied().unwrap_or((0.0, 0.0));
+        out.push(last);
+    }
+    out
 }
 
 /// The localized endpoint word (#257 value-side vocabulary): the
@@ -646,6 +648,363 @@ pub fn endpoint_word(end: End) -> String {
         End::Begin => crate::i18n::strs().msg_endpoint_begin(),
         End::End => crate::i18n::strs().msg_endpoint_end(),
     }
+}
+
+/// One routing obstacle (#225): a PLACEABLE shape's page-space bounds
+/// (x0, y0, x1, y1) and whether it is permeable (both
+/// `ShapePermeableX/Y` true — a permeable shape never blocks).
+#[derive(Debug, Clone, Copy)]
+pub struct RouteObstacle {
+    pub rect: (f64, f64, f64, f64),
+    pub permeable: bool,
+}
+
+/// The obstacle router's page inputs (#225): the placeable obstacles
+/// and the routing constants — `clearance` is Visio's obstacle
+/// clearance **1.5 × LineToLineX** (defaults 0.125 → 0.1875 in), and
+/// `snap` is the engine's clearance cell (doc 09 §9.5: 0.1 default —
+/// lane offsets snap to its multiples,
+/// `offset = ((|gap| + clearance) / clearance) × ±1 × clearance`).
+#[derive(Debug, Clone)]
+pub struct RouteCtx {
+    pub obstacles: Vec<RouteObstacle>,
+    pub clearance: f64,
+    pub snap: f64,
+}
+
+impl RouteCtx {
+    pub fn new(obstacles: Vec<RouteObstacle>, clearance: f64) -> RouteCtx {
+        RouteCtx {
+            obstacles,
+            clearance: clearance.max(1e-3),
+            // The engine's clearance cell default (doc 09 §9.5) — the
+            // lane-offset quantum.
+            snap: 0.1,
+        }
+    }
+
+    /// The shapes whose bounds contain `p` — the endpoint-inside rule
+    /// (#225: a connector end starting inside a placeable shape
+    /// excludes that shape for that end; ordinary drops over a glue
+    /// point must not fail routing).
+    fn containing(&self, p: (f64, f64)) -> Vec<usize> {
+        self.obstacles
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| {
+                !o.permeable
+                    && p.0 >= o.rect.0
+                    && p.0 <= o.rect.2
+                    && p.1 >= o.rect.1
+                    && p.1 <= o.rect.3
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+}
+
+/// Does the closed segment a→b meet the rect r (Liang–Barsky)?
+fn seg_hits_rect(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
+    let (x0, y0, x1, y1) = r;
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [(-dx, a.0 - x0), (dx, x1 - a.0), (-dy, a.1 - y0), (dy, y1 - a.1)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                if t > t1 {
+                    return false;
+                }
+                if t > t0 {
+                    t0 = t;
+                }
+            } else {
+                if t < t0 {
+                    return false;
+                }
+                if t < t1 {
+                    t1 = t;
+                }
+            }
+        }
+    }
+    true
+}
+
+
+/// The page's routing context (#225): every top-level PLACEABLE
+/// (ObjType 1) shape as an obstacle — permeable when both
+/// `ShapePermeableX/Y` resolve true — with the page's obstacle
+/// clearance **1.5 × LineToLineX** (measured; defaults 0.125 →
+/// 0.1875 in).
+pub fn route_ctx(doc: &vsdx::Document, page: &vsdx::model::Page) -> RouteCtx {
+    let mut obstacles = Vec::new();
+    for s in &page.shapes {
+        let Ok(chain) = dc_core::scope::shape_chain(doc, page.id, s.id) else {
+            continue;
+        };
+        let g = |n: &str| doc.resolve_cell(s, &chain, n).and_then(|c| c.numeric());
+        if g("ObjType") != Some(1.0) {
+            continue;
+        }
+        let Some((px, py)) = g("PinX").zip(g("PinY")) else {
+            continue;
+        };
+        let (w, h) = (g("Width").unwrap_or(1.0), g("Height").unwrap_or(1.0));
+        let (lx, ly) = (
+            g("LocPinX").unwrap_or(w / 2.0),
+            g("LocPinY").unwrap_or(h / 2.0),
+        );
+        let (x, y) = (px - lx, py - ly);
+        let permeable = g("ShapePermeableX").is_some_and(|v| v != 0.0)
+            && g("ShapePermeableY").is_some_and(|v| v != 0.0);
+        obstacles.push(RouteObstacle {
+            rect: (x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)),
+            permeable,
+        });
+    }
+    RouteCtx::new(obstacles, 1.5 * doc.page_line_to_line_x(page))
+}
+
+/// The measured entry stub (#225): Visio's right-angle routes end
+/// with a 0.1875 in perpendicular run into the glue point — a
+/// CONSTANT, not derived from LineToLine/LineToNode (changing those
+/// cells 0.125 → 0.4 leaves it alone, measured).
+pub const ENTRY_STUB_IN: f64 = 0.1875;
+
+/// The entry stub at `p`, when `p` sits on (or within the stub's
+/// reach of) a non-permeable obstacle: a 0.1875 in perpendicular run
+/// outward through the nearest face (`horizontal` names the run's
+/// class — the stub takes the other axis).
+fn stub_exit(
+    p: (f64, f64),
+    obs: &[RouteObstacle],
+    horizontal: bool,
+) -> Option<(f64, f64)> {
+    let o = obs
+        .iter()
+        .find(|o| {
+            !o.permeable
+                && p.0 >= o.rect.0
+                && p.0 <= o.rect.2
+                && p.1 >= o.rect.1
+                && p.1 <= o.rect.3
+        })
+        .or_else(|| {
+            // A glued end ON the border counts too (within the stub's
+            // own reach).
+            obs.iter().find(|o| {
+                !o.permeable
+                    && p.0 >= o.rect.0 - ENTRY_STUB_IN
+                    && p.0 <= o.rect.2 + ENTRY_STUB_IN
+                    && p.1 >= o.rect.1 - ENTRY_STUB_IN
+                    && p.1 <= o.rect.3 + ENTRY_STUB_IN
+            })
+        })?;
+    let (rx0, ry0, rx1, ry1) = o.rect;
+    // The stub crosses the face at a RIGHT ANGLE (the measured entry
+    // rule): a point on a HORIZONTAL face (top/bottom) takes a
+    // VERTICAL stub, one on a VERTICAL face a horizontal stub — a
+    // vertical run gluing a top face enters along its own direction
+    // and the stub collapses into the run (the kreuzung witness's
+    // four-row Z). Ties (a corner) prefer the RUN-ALIGNED axis: the
+    // stub merges into the route instead of bending it.
+    let d_top = (p.1 - ry1).abs();
+    let d_bottom = (p.1 - ry0).abs();
+    let d_left = (p.0 - rx0).abs();
+    let d_right = (p.0 - rx1).abs();
+    let dv = d_top.min(d_bottom);
+    let dh = d_left.min(d_right);
+    let vertical = if (dv - dh).abs() < 1e-9 { !horizontal } else { dv < dh };
+    if vertical {
+        if d_top <= d_bottom {
+            Some((p.0, ry1 + ENTRY_STUB_IN))
+        } else {
+            Some((p.0, ry0 - ENTRY_STUB_IN))
+        }
+    } else if d_left <= d_right {
+        Some((rx0 - ENTRY_STUB_IN, p.1))
+    } else {
+        Some((rx1 + ENTRY_STUB_IN, p.1))
+    }
+}
+
+/// The obstacle-aware right-angle route (#225): the midpoint Z of
+/// [`route`], with its jog line placed by the engine's
+/// clearance-multiple arithmetic (doc 09 §9.5) so the run clears every
+/// non-permeable placeable by `clearance`, and with 0.1875 in
+/// perpendicular entry stubs at ends that sit on or inside an
+/// obstacle (glued targets — the stub exits the shape perpendicular
+/// to the nearest face, keeping two connectors arriving at the same
+/// edge from overlapping). An end inside a containing shape that
+/// blocks all lanes excludes that shape (the endpoint-inside rule).
+pub fn route_obstacle(
+    style: &str,
+    begin: (f64, f64),
+    end: (f64, f64),
+    ctx: Option<&RouteCtx>,
+) -> Vec<(f64, f64)> {
+    if style == ROUTE_STRAIGHT || style == ROUTE_CURVED {
+        return vec![begin, end];
+    }
+    let Some(ctx) = ctx else {
+        return route(style, begin, end);
+    };
+    let (dx, dy) = (end.0 - begin.0, end.1 - begin.1);
+    let horizontal = dx.abs() >= dy.abs();
+    // A collinear pair is the chord — UNLESS an end sits on a
+    // placeable: the measured entry stub bends even a straight route
+    // out through the shape's face (two connectors arriving at the
+    // same edge never overlap).
+    if (dx.abs() < 1e-6 || dy.abs() < 1e-6)
+        && stub_exit(begin, &ctx.obstacles, horizontal).is_none()
+        && stub_exit(end, &ctx.obstacles, horizontal).is_none()
+    {
+        return vec![begin, end];
+    }
+
+    // The obstacles that block, inflated by the clearance.
+    let blocked = |skip: &[usize]| -> Vec<(f64, f64, f64, f64)> {
+        ctx.obstacles
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| !o.permeable && !skip.contains(i))
+            .map(|(_, o)| {
+                // The measured lanes sit AT the clearance distance —
+                // grazing the inflated boundary clears (shrink a hair
+                // so the closed rect test agrees).
+                (
+                    o.rect.0 - ctx.clearance + 1e-9,
+                    o.rect.1 - ctx.clearance + 1e-9,
+                    o.rect.2 + ctx.clearance - 1e-9,
+                    o.rect.3 + ctx.clearance - 1e-9,
+                )
+            })
+            .collect()
+    };
+
+    // The jog's coordinate (x for a horizontal-class run, y else) and
+    // the route polyline at a given jog value, with entry stubs.
+    let build = |jog: f64| -> Vec<(f64, f64)> {
+        let mut pts = Vec::with_capacity(8);
+        let b2 = stub_exit(begin, &ctx.obstacles, horizontal).unwrap_or(begin);
+        let e2 = stub_exit(end, &ctx.obstacles, horizontal).unwrap_or(end);
+        pts.push(begin);
+        if b2 != begin {
+            pts.push(b2);
+        }
+        if horizontal {
+            pts.push((jog, b2.1));
+            pts.push((jog, e2.1));
+        } else {
+            pts.push((b2.0, jog));
+            pts.push((e2.0, jog));
+        }
+        if e2 != end {
+            pts.push(e2);
+        }
+        pts.push(end);
+        // Degenerate duplicates AND collinear middles collapse: a
+        // stub whose exit already runs along the route's own entry
+        // direction (the glue face's normal aligned with the run —
+        // the kreuzung witness) IS the entry, not an extra bend.
+        let mut collapsed: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
+        for p in pts {
+            if let (Some(a), Some(&b)) = (collapsed.len().checked_sub(2).map(|i| collapsed[i]), collapsed.last()) {
+                let (d1, d2) = ((b.0 - a.0, b.1 - a.1), (p.0 - b.0, p.1 - b.1));
+                let (l1, l2) = (d1.0.hypot(d1.1), d2.0.hypot(d2.1));
+                let collinear = l1 <= 1e-9
+                    || (l2 > 1e-9
+                        && (d1.0 * d2.1 - d1.1 * d2.0).abs() <= 1e-9 * l1 * l2
+                        && d1.0 * d2.0 + d1.1 * d2.1 > 0.0);
+                if collinear {
+                    collapsed.pop();
+                }
+            }
+            if collapsed
+                .last()
+                .is_none_or(|q| (q.0 - p.0).abs() > 1e-9 || (q.1 - p.1).abs() > 1e-9)
+            {
+                collapsed.push(p);
+            }
+        }
+        collapsed
+    };
+
+    // Does the polyline at `jog` clear every inflated obstacle? The
+    // endpoint cells themselves (the stub roots) are exempt — an end
+    // inside its target is the endpoint-inside case.
+    let clears = |jog: f64, rects: &[(f64, f64, f64, f64)]| -> bool {
+        let pts = build(jog);
+        pts.windows(2)
+            .enumerate()
+            .all(|(i, w)| {
+                // The endpoint-adjacent segments (the stubs into
+                // their own targets) are exempt; the RUN must clear.
+                i == 0 || i + 2 == pts.len() || rects.iter().all(|r| !seg_hits_rect(w[0], w[1], *r))
+            })
+    };
+
+    // The jog candidates: the natural mid-line first, then
+    // clearance-snapped offsets per the engine's arithmetic — for
+    // every obstacle the natural line crosses, the needed offset is
+    // `((|gap| + clearance) / snap) rounded up` in snap multiples;
+    // take the max over obstacles and try both signs, then walk
+    // outward one snap step at a time (bounded).
+    let mid = if horizontal {
+        begin.0 + dx / 2.0
+    } else {
+        begin.1 + dy / 2.0
+    };
+    let mut candidates: Vec<f64> = vec![mid];
+    let snap_offset = |need: f64| -> f64 {
+        if need <= 0.0 {
+            0.0
+        } else {
+            ((need / ctx.snap).ceil()) * ctx.snap
+        }
+    };
+    let natural_rects = blocked(&[]);
+    let mut max_need = 0.0f64;
+    for r in &natural_rects {
+        // The gap from the mid-line to the obstacle's far side, in the
+        // jog axis.
+        let (near, far) = if horizontal {
+            (r.0, r.2)
+        } else {
+            (r.1, r.3)
+        };
+        if mid > near && mid < far {
+            // The line crosses: the offset must clear the FAR side.
+            max_need = max_need.max((far - mid).abs().max((near - mid).abs()));
+        }
+    }
+    let base = snap_offset(max_need);
+    candidates.push(mid + base);
+    candidates.push(mid - base);
+    for k in 1..=64i32 {
+        let s = k as f64 * ctx.snap;
+        candidates.push(mid + base + s);
+        candidates.push(mid - base - s);
+    }
+
+    // Try the candidates; on exhaustion, retry excluding the shapes
+    // containing an endpoint (the endpoint-inside rule).
+    for skip in [vec![], ctx.containing(begin), ctx.containing(end)] {
+        let rects = blocked(&skip);
+        for &jog in &candidates {
+            if clears(jog, &rects) {
+                return build(jog);
+            }
+        }
+    }
+    // Nothing clears within the search bound: the natural Z — the
+    // corpus behavior for impassable pages.
+    route(style, begin, end)
 }
 
 #[cfg(test)]
@@ -1214,13 +1573,17 @@ mod tests {
         assert_eq!(r, vec![b, (0.0, 1.0), (1.0, 1.0), (1.0, 2.0)]);
         // Already orthogonal → chord.
         assert_eq!(route(ROUTE_RIGHT_ANGLE, b, (2.0, 0.0)), vec![b, (2.0, 0.0)]);
-        // Rows are begin-relative; short routes repeat the end.
+        // Rows are begin-relative; short routes repeat the end (the
+        // classic 3-row contract).
         assert_eq!(
             route_rows(b, &[b, (2.0, 1.0)]),
-            [(2.0, 1.0), (2.0, 1.0), (2.0, 1.0)]
+            vec![(2.0, 1.0), (2.0, 1.0), (2.0, 1.0)]
         );
         let pts = route(ROUTE_RIGHT_ANGLE, b, (2.0, 1.0));
-        assert_eq!(route_rows(b, &pts), [(1.0, 0.0), (1.0, 1.0), (2.0, 1.0)]);
+        assert_eq!(
+            route_rows(b, &pts),
+            vec![(1.0, 0.0), (1.0, 1.0), (2.0, 1.0)]
+        );
     }
 
     /// #108 curved routing: the polyline is the chord (the curve rides
@@ -1397,5 +1760,120 @@ mod tests {
             "static site on the connection point"
         );
         assert!(near(sites[1], (1.0, 1.0)), "dynamic site on the endpoint");
+    }
+
+
+    /// #225: the obstacle router clears a placeable by the MEASURED
+    /// clearance (1.5 × LineToLineX = 0.1875 in at the defaults),
+    /// placing the jog by the engine's clearance-multiple arithmetic
+    /// (doc 09 §9.5 — offsets snapped to the 0.1 clearance cell).
+    #[test]
+    fn obstacle_router_clears_and_snaps_the_jog() {
+        // A vertical-dodged horizontal-class route: the obstacle sits
+        // between endpoints at different y.
+        let ctx = RouteCtx::new(
+            vec![RouteObstacle {
+                rect: (2.5, 0.4, 3.5, 1.6),
+                permeable: false,
+            }],
+            0.1875,
+        );
+        let pts = route_obstacle(ROUTE_RIGHT_ANGLE, (0.0, 0.0), (6.0, 2.0), Some(&ctx));
+        // The natural mid jog (x 3) crosses the inflated obstacle
+        // (2.3125..3.6875): the snapped candidate 3 + 0.7 (ceil of
+        // 0.6875 to a 0.1 multiple) clears.
+        let jog = pts
+            .iter()
+            .find(|p| (p.0 - 3.7).abs() < 1e-9)
+            .expect("the jog sits on the snapped 0.1-multiple offset");
+        assert!((jog.1 - 0.0).abs() < 1e-9);
+        // Every RUN segment clears the obstacle by the clearance
+        // (grazing AT the clearance is the measured lane distance —
+        // the first trunk sits exactly 0.1875 from the edge).
+        for w in pts.windows(2) {
+            let (x0, y0, x1, y1) = (2.5 - 0.1875, 0.4 - 0.1875, 3.5 + 0.1875, 1.6 + 0.1875);
+            let hits = w[0].0.max(x0) <= w[1].0.min(x1)
+                && w[0].1.max(y0) <= w[1].1.min(y1);
+            // Slab overlap check for axis-aligned segments:
+            let overlap = if (w[0].1 - w[1].1).abs() < 1e-9 {
+                w[0].1 > y0 && w[0].1 < y1 && w[0].0.min(w[1].0) < x1 && w[0].0.max(w[1].0) > x0
+            } else {
+                w[0].0 > x0 && w[0].0 < x1 && w[0].1.min(w[1].1) < y1 && w[0].1.max(w[1].1) > y0
+            };
+            assert!(!overlap || !hits || w[0] == (0.0, 0.0), "run clears: {pts:?}");
+        }
+    }
+
+    /// #225: a PERMEABLE shape (both ShapePermeableX/Y true) never
+    /// blocks — the natural midpoint Z stands.
+    #[test]
+    fn permeable_obstacles_never_block() {
+        let ctx = RouteCtx::new(
+            vec![RouteObstacle {
+                rect: (2.5, 0.4, 3.5, 1.6),
+                permeable: true,
+            }],
+            0.1875,
+        );
+        let pts = route_obstacle(ROUTE_RIGHT_ANGLE, (0.0, 0.0), (6.0, 2.0), Some(&ctx));
+        let plain = route(ROUTE_RIGHT_ANGLE, (0.0, 0.0), (6.0, 2.0));
+        assert_eq!(pts, plain, "the permeable shape is invisible: {pts:?}");
+    }
+
+    /// #225's measured entry stub: 0.1875 in, PERPENDICULAR to the
+    /// nearest face, at an end sitting on a placeable — a constant
+    /// (not derived from LineToLine/LineToNode).
+    #[test]
+    fn entry_stub_exits_the_target_perpendicular() {
+        // The begin sits on the target's top edge; the end is free.
+        let ctx = RouteCtx::new(
+            vec![RouteObstacle {
+                rect: (0.5, 2.5, 2.5, 4.5),
+                permeable: false,
+            }],
+            0.1875,
+        );
+        let pts = route_obstacle(ROUTE_RIGHT_ANGLE, (1.5, 4.5), (6.0, 5.5), Some(&ctx));
+        assert!(pts.len() >= 2, "{pts:?}");
+        assert!(
+            near(pts[1], (1.5, 4.5 + ENTRY_STUB_IN)),
+            "the stub exits the top face upward: {pts:?}"
+        );
+        // The free end carries no stub — the route's last point is
+        // the endpoint itself.
+        assert!(near(*pts.last().unwrap(), (6.0, 5.5)));
+        // The run rides the stub's exit line.
+        assert!((pts[2].1 - (4.5 + ENTRY_STUB_IN)).abs() < 1e-9, "{pts:?}");
+    }
+
+    /// #225's endpoint-inside rule: an end starting INSIDE a placeable
+    /// still routes — the stub exits the nearest face and the
+    /// containing shape cannot strand the connector (their #44).
+    #[test]
+    fn an_endpoint_inside_its_target_still_routes() {
+        let ctx = RouteCtx::new(
+            vec![RouteObstacle {
+                rect: (0.5, 2.5, 2.5, 4.5),
+                permeable: false,
+            }],
+            0.1875,
+        );
+        let pts = route_obstacle(ROUTE_RIGHT_ANGLE, (1.5, 4.0), (6.0, 5.5), Some(&ctx));
+        assert!(pts.len() >= 4, "a full orthogonal route: {pts:?}");
+        assert!(
+            near(pts[1], (1.5, 4.5 + ENTRY_STUB_IN)),
+            "the stub exits the nearest (top) face: {pts:?}"
+        );
+        assert!(near(*pts.last().unwrap(), (6.0, 5.5)));
+    }
+
+    /// No obstacles: the obstacle router degenerates to the classic
+    /// midpoint Z (the ctx-free contract every existing caller
+    /// relied on).
+    #[test]
+    fn obstacle_free_pages_keep_the_classic_z() {
+        let ctx = RouteCtx::new(vec![], 0.1875);
+        let pts = route_obstacle(ROUTE_RIGHT_ANGLE, (0.0, 0.0), (6.0, 2.0), Some(&ctx));
+        assert_eq!(pts, route(ROUTE_RIGHT_ANGLE, (0.0, 0.0), (6.0, 2.0)));
     }
 }

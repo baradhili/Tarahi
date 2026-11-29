@@ -1107,6 +1107,7 @@ pub fn plan_connector_frame(
     pre: ((f64, f64), (f64, f64)),
     jump_radii: (f64, f64),
     frozen: bool,
+    route_ctx: Option<&crate::connectors::RouteCtx>,
 ) -> FramePlan {
     let (pre_beg, pre_end) = pre;
     let get = |n: &str| doc.resolve_cell(conn, chain, n).and_then(|v| v.numeric());
@@ -1121,10 +1122,10 @@ pub fn plan_connector_frame(
     let pts = if frozen {
         Vec::new()
     } else {
-        crate::connectors::route(&style, beg, endp)
+        crate::connectors::route_obstacle(&style, beg, endp, route_ctx)
     };
     let rows = if frozen {
-        [(0.0, 0.0); 3]
+        Vec::new()
     } else {
         crate::connectors::route_rows(beg, &pts)
     };
@@ -1476,7 +1477,10 @@ pub fn plan_connector_frame(
                 .unwrap_or(false)
         };
         let frame_spans = dim_landed("Width", w_new) && dim_landed("Height", h_new);
-        let route4 = crate::connectors::route(&style, beg, endp).len() == 4;
+        // #225: stubbed obstacle routes carry five or six points —
+        // any multi-row route grows a route-owned connector.
+        let route4 =
+            crate::connectors::route_obstacle(&style, beg, endp, route_ctx).len() >= 4;
         let overgrown = existing.iter().any(|ix| *ix > 4);
         // line_frame's route_owned_rows call already decided this
         // (a master-based line connector is route-owned by
@@ -1878,6 +1882,9 @@ impl Command for RerouteConnectors {
             // resolved hop radii, the same values the renderer strips
             // with.
             let jump_radii = dc::geom::jump_radii_in(doc, page_ref);
+            // #225: the page's obstacle context — the route the
+            // planner draws clears the placeable shapes.
+            let rctx = crate::connectors::route_ctx(doc, page_ref);
             // #226: the crossing trigger's ids — a discovered
             // connector with no glue records is still planned (the
             // skip below used to drop it).
@@ -1994,6 +2001,7 @@ impl Command for RerouteConnectors {
                     (pre_beg, pre_end),
                     jump_radii,
                     frozen,
+                    Some(&rctx),
                 );
                 let mut cells = end_cells;
                 cells.extend(plan.cells);
@@ -3709,6 +3717,55 @@ mod reroute_master_tests {
             conn.sheet.cell("BeginX").and_then(|c| c.f.as_deref()),
             Some("Inh"),
             "never an inherited cache over an endpoint"
+        );
+    }
+
+
+    /// #225 end to end: a glued connector whose target is PLACEABLE
+    /// reroutes with the measured 0.1875 in entry stub — the new row
+    /// set carries the perpendicular exit even on an otherwise
+    /// straight route, and the long run rides the stub's exit line
+    /// off the shape border.
+    #[test]
+    fn a_glued_reroute_carries_the_entry_stub() {
+        let (mut ed, page_id) = doc_with_master_connector(100, false);
+        // The target becomes a routing obstacle (placeable).
+        for sh in ed.doc.pages[0].shapes.iter_mut() {
+            if sh.id == 10 {
+                sh.sheet.set_cell("ObjType", VCell::value("1"));
+            }
+        }
+        let pre_doc = ed.doc.clone();
+        // Move the target right by 1in — the connector's glued end
+        // lands on (3, 6), the moved connection point.
+        for sh in ed.doc.pages[0].shapes.iter_mut() {
+            if sh.id == 10 {
+                sh.sheet.set_cell("PinX", VCell::value("4.0"));
+            }
+        }
+        RerouteConnectors::new(&pre_doc, page_id, vec![10])
+            .apply(&mut ed.doc)
+            .unwrap();
+        let rows = rrows(&ed, 11);
+        // The begin is free (1, 6); the glued end (3, 5.5) sits ON the
+        // moved target's LEFT face — the entry crosses it at a RIGHT
+        // ANGLE: the final approach is HORIZONTAL, and its run stays
+        // outside the target's clearance band (x ≤ 3 − 0.1875). Local
+        // frame = page − begin (1, 6): the end is (2, −0.5); the
+        // approach row shares its y and starts clear of the band.
+        let last = rows.len() - 1;
+        assert!(
+            (rcell(&rows[last], "X") - 2.0).abs() < 1e-6
+                && (rcell(&rows[last], "Y") - (-0.5)).abs() < 1e-6,
+            "the last row is the end: {rows:?}"
+        );
+        assert!(
+            (rcell(&rows[last - 1], "Y") - rcell(&rows[last], "Y")).abs() < 1e-9,
+            "the approach enters perpendicular to the left face: {rows:?}"
+        );
+        assert!(
+            rcell(&rows[last - 1], "X") <= 2.0 - 0.1875 + 1e-6,
+            "the approach run stays outside the clearance band: {rows:?}"
         );
     }
 

@@ -971,6 +971,7 @@ impl App {
                 (ep.pre_beg, ep.pre_end),
                 dc::geom::jump_radii_in(&ep.doc, page2),
                 con_fixed == Some(2),
+                Some(&crate::connectors::route_ctx(&ep.doc, page2)),
             )
         };
         // Apply the plan's writes to the snapshot (plain cache writes

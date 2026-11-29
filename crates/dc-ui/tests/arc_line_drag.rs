@@ -285,6 +285,7 @@ fn preview_planner_matches_the_commit_reroute() {
             (pre_beg, pre_end),
             dc::geom::jump_radii_in(&ed.doc, page),
             false,
+            None,
         )
     };
     {
