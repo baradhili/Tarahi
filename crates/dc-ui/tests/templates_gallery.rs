@@ -154,6 +154,25 @@ fn gallery_lists_categories_and_filters() {
         0,
         "nothing matched, no catalog cards"
     );
+
+    // Under an active CATEGORY filter, a query that only matches
+    // OTHER categories still counts as a miss (review round: the note
+    // used to be suppressed by the out-of-filter match).
+    h.state_mut().set_backstage_search_for_test(String::new());
+    h.run();
+    click_label(&mut h, "Flowcharts");
+    h.run();
+    h.state_mut().set_backstage_search_for_test("property".into());
+    h.run();
+    assert_eq!(
+        count_labels(&h, "Property buying flow"),
+        0,
+        "the General entry is filtered out by the Flowcharts chip"
+    );
+    assert!(
+        count_labels(&h, "No templates match") > 0,
+        "the miss note shows under the active filter"
+    );
 }
 
 /// Clicking an UNCACHED entry with no configured storage (the headless

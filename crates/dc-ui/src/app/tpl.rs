@@ -213,7 +213,17 @@ impl App {
                         p.svg = None;
                         p.failed = false;
                     }
-                    self.begin_tpl_load(d.path, d.name);
+                    // The click's dirty gate ran BEFORE the download;
+                    // the flight took seconds, and the shell was live
+                    // the whole time (the backstage closed on click) —
+                    // edits made meanwhile must not be silently
+                    // discarded by the landing (review round). Route
+                    // through the same decision: dirty re-prompts (the
+                    // target waits in `new_target`), clean opens.
+                    self.use_template(TplTarget::File {
+                        path: d.path,
+                        name: d.name,
+                    });
                 }
                 Ok(Err(e)) => {
                     self.status = crate::i18n::strs().msg_template_download_failed_e(e)
@@ -259,26 +269,31 @@ impl App {
     /// seam (kittest) the parse runs inline so goldens are
     /// deterministic.
     fn tpl_preview(&mut self, ctx: &Context, path: &Path) -> Option<(String, f64, f64, u64)> {
-        if self
+        // Counted before the entry borrow (read before the map's
+        // mutable borrow starts); only consulted on the spawn path.
+        let inflight = self
             .tpl
             .previews
             .values()
             .filter(|p| p.rx.is_some())
-            .count()
-            >= PREVIEW_INFLIGHT_CAP
-        {
-            ctx.request_repaint_after(Duration::from_millis(100));
-            return None;
-        }
+            .count();
         let key = path.display().to_string();
         let entry = self.tpl.previews.entry(key).or_default();
         if entry.failed {
             return None;
         }
+        // A landed preview serves regardless of other workers in
+        // flight — the cap gates only STARTING a new parse (review
+        // round: the early return hid completed previews behind the
+        // fallback icon while unrelated parses ran).
         if let Some((svg, w, h)) = &entry.svg {
             return Some((svg.clone(), *w, *h, entry.gen));
         }
         if entry.rx.is_none() {
+            if inflight >= PREVIEW_INFLIGHT_CAP {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return None;
+            }
             if crate::svgimg::sync_forced() {
                 match build_preview(path) {
                     Ok(svg) => {
@@ -337,6 +352,11 @@ impl App {
         let dir = self.tpl_dir();
         let user_files = crate::templates::scan_user_templates(dir.as_deref());
         let mut new_blank = false;
+        // Cards actually shown under the ACTIVE filter and query — the
+        // search-miss note keys off this, not off a second predicate
+        // that could disagree with what painted (review round: matches
+        // in unselected categories used to suppress the note).
+        let mut shown_cards = 0usize;
         // The gallery scrolls (42 catalog entries plus the user's own
         // templates far exceed one screen); the header, chips, and
         // note stay pinned above the scroll.
@@ -379,6 +399,7 @@ impl App {
                         ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {
                             for (name, path) in shown {
+                                shown_cards += 1;
                                 if self.tpl_card(ui, name, Some(path.as_path()), true) {
                                     let t = TplTarget::File {
                                         path: path.clone(),
@@ -421,6 +442,7 @@ impl App {
                     }
                     ui.horizontal_wrapped(|ui| {
                         for e in entries {
+                            shown_cards += 1;
                             let cached = self
                                 .tpl_cache_path(
                                     &crate::templates::slug(e),
@@ -436,19 +458,11 @@ impl App {
                         }
                     });
                 }
-                // The search-miss note: nothing matched anywhere.
-                let any_match = user_files
-                    .iter()
-                    .any(|(n, _)| n.to_lowercase().contains(&q))
-                    || crate::templates::categories().into_iter().any(|c| {
-                        let label = c.label();
-                        q.is_empty()
-                            || label.to_lowercase().contains(&q)
-                            || crate::templates::CATALOG.iter().any(|e| {
-                                e.category == c && e.name.to_lowercase().contains(&q)
-                            })
-                    });
-                if !q.is_empty() && !"blank drawing".contains(&q) && !any_match {
+                // The search-miss note: nothing is shown under the
+                // active filter and query (`shown_cards` counts exactly
+                // what painted, so a match in another category no
+                // longer suppresses it).
+                if !q.is_empty() && !"blank drawing".contains(&q) && shown_cards == 0 {
                     ui.add_space(8.0);
                     ui.weak(crate::i18n::strs().msg_no_templates_match(search_text.trim()));
                 }

@@ -225,7 +225,24 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
         // A 200 that is not a package — the BlobNotFound stub shape.
         return Err("the server returned no template package".into());
     }
+    // Completeness: a valid ZIP ends with an end-of-central-directory
+    // record. `is_zip` alone accepts a truncated body that begins
+    // with a local-file header (a clean-EOF short read), which would
+    // be renamed into the cache and fail every later parse (review
+    // round) — the EOCD must be in the tail before the file commits.
+    if !has_eocd(&bytes) {
+        return Err("the template package is incomplete".into());
+    }
     Ok(bytes)
+}
+
+/// Whether the ZIP end-of-central-directory signature appears in the
+/// body — every valid OPC package carries one (possibly followed by
+/// only the archive comment, bounded well under the download ceiling).
+fn has_eocd(bytes: &[u8]) -> bool {
+    const TAIL: usize = 65_536 + 22; // max comment + the fixed record
+    let tail = &bytes[bytes.len().saturating_sub(TAIL)..];
+    tail.windows(4).any(|w| w == b"PK\x05\x06")
 }
 
 /// The user's own templates in the templates dir (save-as-`.vstx`
@@ -253,12 +270,21 @@ pub fn scan_user_templates(dir: Option<&Path>) -> Vec<(String, PathBuf)> {
                     .is_some_and(|x| x.eq_ignore_ascii_case("vstx") || x.eq_ignore_ascii_case("vsdx"))
         })
         .filter(|p| {
-            // The catalog's cached files show under their categories.
+            // The catalog's CACHED files show under their categories:
+            // exclude exactly the file a catalog entry opens (slug +
+            // its own extension). A user file that merely shares a
+            // slug stem with the other format (e.g. a `tf….vsdx`
+            // beside a `.vstx` entry) stays reachable here — the
+            // catalog card never opens it (review round).
             let stem = p
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            by_slug(&stem).is_none()
+            let ext = p
+                .extension()
+                .map(|x| x.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            !by_slug(&stem).is_some_and(|e| format(e) == ext)
         })
         .map(|p| {
             let name = p
@@ -346,6 +372,26 @@ mod tests {
         assert!(!is_zip(b"<html>redirect</html>"));
     }
 
+    /// Completeness: the EOCD record must be present before a body
+    /// counts as a package — a lone local-header magic (a truncated
+    /// transfer that still read cleanly to EOF) is rejected so it
+    /// never reaches the cache rename (review round).
+    #[test]
+    fn zip_completeness_requires_the_eocd_record() {
+        let eocd_tail = [0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let whole: Vec<u8> = [0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]
+            .iter()
+            .chain(eocd_tail.iter())
+            .copied()
+            .collect();
+        assert!(has_eocd(&whole), "a package with its EOCD is complete");
+        assert!(
+            !has_eocd(&[0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]),
+            "a truncated body (local header only) is incomplete"
+        );
+        assert!(!has_eocd(b"\xef\xbf\xbb<?xml BlobNotFound"), "the stub has no EOCD");
+    }
+
     /// The scan lists user `.vstx`/`.vsdx` files name-sorted, skips
     /// the catalog's cached slug files and non-template entries, and
     /// degrades to empty without a dir.
@@ -360,6 +406,8 @@ mod tests {
             "note.txt",
             ".hidden.vstx",
             "tf11712902.vstx", // the catalog's cached Basic flowchart
+            "tf11712902.vsdx", // shares the slug, other format: LISTED
+            "tf16403437.vsdx", // a .vsdx entry's own cache name: excluded
         ] {
             std::fs::write(dir.join(name), b"PK\x03\x04synthetic").unwrap();
         }
@@ -367,7 +415,7 @@ mod tests {
             .into_iter()
             .map(|(n, _)| n)
             .collect();
-        assert_eq!(names, vec!["Alpha", "sample", "zeta"]);
+        assert_eq!(names, vec!["Alpha", "sample", "tf11712902", "zeta"]);
         assert!(scan_user_templates(None).is_empty());
         let missing = tmp.path().join("never-created");
         assert!(scan_user_templates(Some(&missing)).is_empty());
