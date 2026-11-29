@@ -190,6 +190,7 @@ impl App {
             snap: crate::snap::SnapSettings::default(),
             snap_dlg_open: false,
             snap_adv_tab: false,
+            arrow_hover_at: None,
             zoom_dlg_open: false,
             zoom_pick: dialogs::ZoomPick::Preset(100),
             chrome_hidden: false,

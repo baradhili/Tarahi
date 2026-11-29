@@ -66,6 +66,7 @@ assign-a-background-page-behind = 在此页面后面指定一个背景页
 auto-layout-planned = 自动布局 — 计划中
 auto-page-size-planned = 自动页面大小 — 计划中
 auto-size = 自动调整大小
+autoadd-pick = 添加形状（快速形状）
 autoconnect = 自动连接
 autoconnect-needs-a-2d-shape = 自动连接需要一个二维形状
 autoconnect-tip = 打开或关闭自动连接。打开时，单击自动连接箭头将创建并连接一个副本。

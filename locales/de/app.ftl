@@ -69,6 +69,7 @@ assign-a-background-page-behind = Eine Hintergrundseite hinter diese legen
 auto-layout-planned = Automatisches Layout — geplant
 auto-page-size-planned = Automatische Seitengröße — geplant
 auto-size = Automatische Größe
+autoadd-pick = Shape hinzufügen (Quick Shapes)
 autoconnect = AutoConnect
 autoconnect-needs-a-2d-shape = AutoConnect benötigt eine 2D-Form
 autoconnect-tip = AutoConnect ein- oder ausschalten. Ein Klick auf einen AutoConnect-Pfeil erstellt und verbindet dann eine Kopie.

@@ -389,6 +389,10 @@ pub struct CanvasOut {
     /// An AutoConnect arrow was clicked (#108): the unit direction
     /// (page-space, y-up) the new shape goes — right/left/up/down.
     pub autoclick: Option<(f64, f64)>,
+    /// The arrow under the pointer, if any (#186): (unit direction,
+    /// screen position of the tag's center) — the app opens the Quick
+    /// Shapes popup beside it (AutoAdd) after a dwell.
+    pub arrow_hover: Option<((f64, f64), egui::Pos2)>,
     /// A selection-handle drag finished: (handle, press position,
     /// release position), both in page inches y-up. The app applies the
     /// resize / endpoint move / line move.
@@ -846,6 +850,7 @@ pub fn show(
         right_click_page_pos: None,
         drop_pos: None,
         autoclick: None,
+        arrow_hover: None,
         handle_drag_done: None,
         press_page_pos: None,
         marquee_done: None,
@@ -1026,6 +1031,20 @@ pub fn show(
             .find(|(r, _)| r.contains(pos))
             .map(|(_, d)| *d)
     };
+    let arrow_hover = ui
+        .input(|i| i.pointer.hover_pos())
+        .and_then(|p| {
+            arrow_at(p).map(|dir| {
+                let center = autoc_arrows
+                    .as_ref()
+                    .and_then(|tags| {
+                        tags.iter().find(|(r, _)| r.contains(p)).map(|(r, _)| r.center())
+                    })
+                    .unwrap_or(p);
+                (dir, center)
+            })
+        });
+    let _ = arrow_hover;
     let hover_in_sel = resp
         .hover_pos()
         .is_some_and(|p| sel_screen.is_some_and(|sr| sr.contains(p)) || arrow_at(p).is_some());

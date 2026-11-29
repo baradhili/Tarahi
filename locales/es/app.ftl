@@ -74,6 +74,7 @@ assign-a-background-page-behind = Asignar una página de fondo detrás de esta
 auto-layout-planned = Diseño automático — planeado
 auto-page-size-planned = Tamaño de página automático — planeado
 auto-size = Tamaño automático
+autoadd-pick = Agregar una forma (formas rápidas)
 autoconnect = Autoconexión
 autoconnect-needs-a-2d-shape = La autoconexión necesita una forma 2D
 autoconnect-tip = Active o desactive la autoconexión. Cuando está activada, hacer clic en una flecha de autoconexión crea y conecta una copia.

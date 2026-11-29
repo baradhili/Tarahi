@@ -69,6 +69,7 @@ assign-a-background-page-behind = انتساب یک صفحهٔ پس‌زمینه
 auto-layout-planned = چیدمان خودکار — برنامه‌ریزی شده
 auto-page-size-planned = اندازهٔ خودکار صفحه — برنامه‌ریزی شده
 auto-size = اندازهٔ خودکار
+autoadd-pick = افزودن شکل (اشکال سریع)
 autoconnect = اتصال خودکار
 autoconnect-needs-a-2d-shape = اتصال خودکار به یک شکل دوبعدی نیاز دارد
 autoconnect-tip = اتصال خودکار را روشن یا خاموش کنید. با روشن بودن، کلیک روی پیکان اتصال خودکار یک نسخه می‌سازد و متصل می‌کند.

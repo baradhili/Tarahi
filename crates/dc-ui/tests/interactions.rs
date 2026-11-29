@@ -6598,6 +6598,53 @@ fn autoconnect_arrow_duplicates_and_connects() {
     assert_eq!(h.state().debug_shape_count(), n0, "one undo, both gone");
 }
 
+
+/// #186 AutoAdd: the Quick Shapes popup's pick places the CHOSEN
+/// master (imported on first use) instead of duplicating the
+/// selection, connected with the same dynamic-glue Macro — one undo
+/// step. Driven through the app-level entry the popup's click runs
+/// (the harness cannot hover-and-pick in one gesture).
+#[test]
+fn autoadd_places_the_picked_quick_shape() {
+    use dc_ui::stencil::StencilId;
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    let src = synth_stencil_opts(tmp.path(), "alpha", &[("Square", 1)], &[]);
+    h.state_mut().open_stencil_for_test(&src);
+    h.run();
+    let (_page, _a) = place_master(&mut h, 2);
+    let n0 = h.state().debug_shape_count();
+    let m0 = h.state().debug_doc_masters().len();
+
+    h.state_mut()
+        .debug_autoadd_for_test((1.0, 0.0), (StencilId::Open(0), 1));
+    h.run();
+
+    assert_eq!(
+        h.state().debug_shape_count(),
+        n0 + 2,
+        "the placed square AND the connector landed"
+    );
+    assert_eq!(
+        h.state().debug_doc_masters().len(),
+        m0 + 1,
+        "the stencil master imported on first use"
+    );
+    // The connector: dynamic glue both ends.
+    let connects = h.state().debug_connects();
+    assert_eq!(connects.len(), 2, "both ends carry <Connect>: {connects:?}");
+    // One undo removes instance, connector AND the import.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(h.state().debug_shape_count(), n0, "one undo, both gone");
+    assert_eq!(
+        h.state().debug_doc_masters().len(),
+        m0,
+        "the import rolled back with the step"
+    );
+}
+
 /// #108 line jumps: a glued horizontal connector and a free-ended
 /// vertical one cross — the horizontal line hops (arc over the
 /// crossing); a lone connector paints no hop.

@@ -185,6 +185,20 @@ impl App {
     /// click-the-blue-arrow flow. #209 step 2: gated by the document's
     /// AutoConnect toggle (status-bar Connect chip / View ribbon).
     pub(super) fn autoconnect(&mut self, dir: (f64, f64)) {
+        self.autoconnect_with(dir, None);
+    }
+
+    /// #186 AutoAdd: the Quick Shapes popup's pick — the chosen master
+    /// places (importing on first use) instead of the duplicate.
+    pub(super) fn autoadd(&mut self, dir: (f64, f64), key: crate::stencil::MasterKey) {
+        self.autoconnect_with(dir, Some(key));
+    }
+
+    fn autoconnect_with(
+        &mut self,
+        dir: (f64, f64),
+        pick: Option<crate::stencil::MasterKey>,
+    ) {
         if !self.snap.autoconnect {
             return;
         }
@@ -245,8 +259,40 @@ impl App {
         bake_trigger(&mut conn, End::Begin, sid);
         bake_end(&mut conn, End::End, end_attach, &walkglue_formula(End::End));
         bake_trigger(&mut conn, End::End, dup_id);
+        // #186: a picked Quick Shape places the master (imported on
+        // first use) at the duplicate's pin; None keeps Visio's
+        // duplicate-the-selection flow.
+        let place: Box<dyn dc_core::Command> = match pick {
+            None => Box::new(dc_core::commands::DuplicateShape::new(page_id, sid, offset)),
+            Some(key) => {
+                let pin = (dup_rect.0 + rect.2 / 2.0, dup_rect.1 + rect.3 / 2.0);
+                match key.0 {
+                    crate::stencil::StencilId::Document => Box::new(
+                        dc_core::commands::AddMasterInstance::new(page_id, key.1, pin),
+                    ),
+                    crate::stencil::StencilId::Open(_) => {
+                        // The stencil master imports on first use —
+                        // resolved through the app's placement path so
+                        // the import + instance land as ONE step.
+                        let crate::stencil::StencilId::Open(ix) = key.0 else {
+                            return;
+                        };
+                        let Some(ed) = self.ed() else { return };
+                        let Some(src) = self
+                            .stencils
+                            .get(ix)
+                            .and_then(|st| st.doc.master(key.1))
+                            .cloned()
+                        else {
+                            return;
+                        };
+                        Box::new(dc_core::place_master_from_stencil(&ed.doc, page_id, &src, pin))
+                    }
+                }
+            }
+        };
         let cmds: Vec<Box<dyn dc_core::Command>> = vec![
-            Box::new(dc_core::commands::DuplicateShape::new(page_id, sid, offset)),
+            place,
             Box::new(dc_core::AddShape {
                 page: page_id,
                 parent: None,

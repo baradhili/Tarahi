@@ -9,6 +9,65 @@ impl App {
     /// Shapes (a quick cell's key IS its source key). One item whose
     /// label follows live membership; Visio persists membership
     /// app-side and so does this (never the .vsdx, #88's rule).
+    /// #186 AutoAdd: the Quick Shapes popup beside a hovered
+    /// AutoConnect arrow — up to four Quick Shapes in pane order
+    /// (Visio's cap); a pick runs the same autoconnect Macro with the
+    /// chosen master placed (imported on first use) instead of the
+    /// duplicate. Clicking outside or leaving the arrow closes it.
+    pub(super) fn quick_shapes_arrow_popup(&mut self, ctx: &egui::Context) {
+        use crate::stencil::{quick_pick_keys, MasterKey, StencilId};
+        let Some(((dir_x, dir_y), anchor)) = self.arrow_hover_at else {
+            return;
+        };
+        let Some(ed) = self.ed() else { return };
+        let keys: Vec<MasterKey> = quick_pick_keys(ed, &self.stencils, &self.quick_shapes, 4);
+        if keys.is_empty() {
+            return;
+        }
+        // Resolve each key's display name through its source.
+        let name_of = |key: &MasterKey| -> String {
+            match key.0 {
+                StencilId::Document => ed
+                    .doc
+                    .master(key.1)
+                    .and_then(|m| m.name_u.clone())
+                    .unwrap_or_default(),
+                StencilId::Open(ix) => self
+                    .stencils
+                    .get(ix)
+                    .and_then(|st| st.doc.master(key.1))
+                    .and_then(|m| m.name_u.clone())
+                    .unwrap_or_default(),
+            }
+        };
+        let mut picked: Option<MasterKey> = None;
+        let popup = egui::Popup::new(
+            egui::Id::unique("dc-autoadd-popup"),
+            ctx.clone(),
+            anchor,
+            egui::LayerId::background(),
+        )
+        .kind(egui::PopupKind::Menu)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        popup.show(|ui| {
+            ui.set_min_width(180.0);
+            ui.strong(crate::i18n::strs().msg_autoadd_pick());
+            for key in &keys {
+                let name = name_of(key);
+                if name.is_empty() {
+                    continue;
+                }
+                if ui.button(name).clicked() {
+                    picked = Some(*key);
+                }
+            }
+        });
+        if let Some(key) = picked {
+            self.arrow_hover_at = None;
+            self.autoadd((dir_x, dir_y), key);
+        }
+    }
+
     pub(super) fn quick_shapes_menu(&mut self, ctx: &egui::Context) {
         let Some(((src_id, master_id), anchor)) = self.quick_menu else {
             return;

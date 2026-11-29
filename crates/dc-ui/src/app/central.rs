@@ -763,6 +763,10 @@ impl App {
         // canvas's own quad_to_screen mapping), for the #96 contract.
         self.last_drag_ghost_rect = out.drag_ghost_rects.first().copied();
         self.conn_fx_last = conn_fx_seen.into_inner();
+        // #186 AutoAdd: the hovered arrow drives the Quick Shapes
+        // popup (Visio shows the picker on arrow hover); moving off
+        // the arrow closes it.
+        self.arrow_hover_at = out.arrow_hover;
         if self.text_edit.is_some() {
             // Click anywhere on the canvas = click outside the text:
             // end the edit (commit; the editor decided Esc the same
@@ -1131,6 +1135,7 @@ impl App {
         self.shape_context_menu(ui.ctx());
         self.page_context_menu(ui.ctx());
         self.quick_shapes_menu(ui.ctx());
+        self.quick_shapes_arrow_popup(ui.ctx());
         self.tab_context_menu(ui.ctx());
     }
 }

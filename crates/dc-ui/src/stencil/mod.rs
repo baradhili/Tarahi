@@ -866,6 +866,23 @@ pub fn quick_source_id(id: StencilId, set: &StencilSet) -> Option<String> {
 /// masters plus per-user additions (minus removals) in pane order,
 /// each cell addressed by its own source key so placement imports
 /// exactly like dropping from the source entry (#88, #143).
+/// #186: the Quick Shapes PICK list for the AutoConnect arrow popup —
+/// the first `limit` Quick Shapes keys in pane order (document source
+/// first, then open stencils), the same membership `quick_cells`
+/// walks. Visio caps the popup at four.
+pub fn quick_pick_keys(
+    ed: &Editor,
+    set: &StencilSet,
+    membership: &crate::quickshapes::QuickShapes,
+    limit: usize,
+) -> Vec<MasterKey> {
+    quick_cells(ed, set, membership)
+        .into_iter()
+        .take(limit)
+        .map(|c| c.key)
+        .collect()
+}
+
 fn quick_cells<'a>(
     ed: &'a Editor,
     set: &'a StencilSet,

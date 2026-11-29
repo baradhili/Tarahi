@@ -10,6 +10,14 @@ impl App {
     /// editor's own commit path (one undo step, cache refreshes), so
     /// the dialog walk sees exactly what a user edit produces.
     #[doc(hidden)]
+    /// #186: run the AutoAdd pick (the Quick Shapes popup's choice)
+    /// directly — the kittest harness cannot hover an arrow and read
+    /// the popup in one gesture, so the test drives the same
+    /// app-level entry the popup's click runs.
+    pub fn debug_autoadd_for_test(&mut self, dir: (f64, f64), key: crate::stencil::MasterKey) {
+        self.autoadd(dir, key);
+    }
+
     pub fn debug_set_shape_text_for_test(&mut self, shape: i64, text: &str) {
         let Some(page) = self.page_id() else {
             return;

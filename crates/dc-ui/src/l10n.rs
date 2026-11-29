@@ -436,6 +436,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "autoadd-pick",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "autoconnect",
         attribute: None,
         vars: &[],
@@ -7926,13 +7933,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..55345,
-            Self::En => 55345..108926,
-            Self::Es => 108926..167434,
-            Self::Fa => 167434..237287,
-            Self::Ja => 237287..296939,
-            Self::Ko => 296939..351601,
-            Self::ZhHans => 351601..399437,
+            Self::De => 0..55393,
+            Self::En => 55393..109016,
+            Self::Es => 109016..167575,
+            Self::Fa => 167575..237485,
+            Self::Ja => 237485..297192,
+            Self::Ko => 297192..351898,
+            Self::ZhHans => 351898..399780,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8205,6 +8212,9 @@ impl L10nLanguage {
     }
     pub fn msg_auto_size(&self) -> String {
         self.0.msg("auto-size", None).unwrap()
+    }
+    pub fn msg_autoadd_pick(&self) -> String {
+        self.0.msg("autoadd-pick", None).unwrap()
     }
     pub fn msg_autoconnect(&self) -> String {
         self.0.msg("autoconnect", None).unwrap()
