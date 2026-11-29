@@ -2176,6 +2176,10 @@ struct EndpointEdit {
     y_name: String,
     prev_x: Option<vsdx::model::Cell>,
     prev_y: Option<vsdx::model::Cell>,
+    /// The end's trigger cell (BegTrigger/EndTrigger), for the
+    /// dynamic-glue release.
+    trigger_name: Option<String>,
+    prev_trigger: Option<vsdx::model::Cell>,
     write: EndpointWrite,
 }
 
@@ -2188,13 +2192,12 @@ enum EndpointWrite {
     Release(f64, f64),
 }
 
-/// Restore a cell's pre-edit local state: the previous cell, or the
-/// absence of one.
+/// Restore a cell's pre-edit local state: the previous cell EXACTLY
+/// (restore_cell keeps its attribute list and order — set_cell would
+/// rebuild them), or the absence of one.
 fn restore_local_cell(sheet: &mut vsdx::model::Sheet, name: &str, prev: Option<vsdx::model::Cell>) {
     match prev {
-        Some(c) => {
-            sheet.set_cell(name, c);
-        }
+        Some(c) => restore_cell(sheet, name, c),
         None => sheet.children.retain(|ch| {
             !matches!(ch, vsdx::model::SheetChild::Cell(n, _) if n == name)
         }),
@@ -2250,6 +2253,24 @@ impl crate::Command for ChangeShape {
                             shape: conn_root,
                             touch: crate::Touch::Ink,
                             sub: sub_shape(conn_root, c.from_sheet),
+                        });
+                    }
+                }
+            }
+            // POST-apply the records are gone (released with the
+            // swap) — the endpoints this command REWROTE still need
+            // their layers invalidated; previous_endpoints is the
+            // surviving record of them.
+            for e in &self.previous_endpoints {
+                if let Some(conn_root) =
+                    crate::scope::top_level_ancestor(doc, self.page, e.connector)
+                {
+                    if !shapes.iter().any(|t| t.shape == conn_root) {
+                        shapes.push(crate::Touched {
+                            page: self.page,
+                            shape: conn_root,
+                            touch: crate::Touch::Ink,
+                            sub: sub_shape(conn_root, e.connector),
                         });
                     }
                 }
@@ -2344,6 +2365,41 @@ impl crate::Command for ChangeShape {
                 .iter()
                 .flat_map(|name| sh.sheet.sections_named(name).into_iter().cloned())
                 .collect();
+        // Inherited shape data materializes on the instance: rows the
+        // instance showed through the OLD master stay visible after
+        // the swap even when the replacement does not define them
+        // (local overrides win by row name/IX).
+        let inherited_prop_rows: Vec<vsdx::model::Row> = {
+            let carried_ids = |name: &str| {
+                sh.sheet
+                    .sections_named(name)
+                    .iter()
+                    .flat_map(|s| s.rows.iter())
+                    .filter(|r| !r.is_deleted())
+                    .map(|r| (r.n.clone(), r.ix))
+                    .collect::<Vec<_>>()
+            };
+            let mut taken = carried_ids("Property");
+            taken.extend(carried_ids("Prop"));
+            let chain =
+                crate::scope::shape_chain(doc, self.page, self.shape).unwrap_or_default();
+            doc.instance_source(sh, &chain)
+                .map(|src| {
+                    ["Property", "Prop"]
+                        .iter()
+                        .flat_map(|name| src.sheet.sections_named(name))
+                        .flat_map(|s| s.rows.iter())
+                        .filter(|r| {
+                            !r.is_deleted()
+                                && !taken
+                                    .iter()
+                                    .any(|(n, ix)| n.is_some() && *n == r.n || r.n.is_none() && *ix == r.ix)
+                        })
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let text = sh.sheet.text.clone();
         let text_raw = sh.sheet.text_raw.clone();
         // The inline children the swap deletes: their glued connectors
@@ -2425,7 +2481,26 @@ impl crate::Command for ChangeShape {
                         == Some(generated.as_str())
                 };
                 let is_static = is_mine(&c.from_cell) && is_mine(&y_name);
-                if is_static {
+                // Dynamic glue (_WALKGLUE) at a REMOVED descendant: the
+                // walk formula and its _XFTRIGGER reference the deleted
+                // child — freeze the end at its coordinates and clear
+                // the obsolete trigger. Dynamic glue at surviving
+                // targets is untouched.
+                let trigger_name = match c.from_cell.as_str() {
+                    "BeginX" => Some("BegTrigger".to_string()),
+                    "EndX" => Some("EndTrigger".to_string()),
+                    _ => None,
+                };
+                let is_dynamic_removed = !is_static
+                    && targets_removed
+                    && trigger_name.is_some()
+                    && effective_formula(doc, conn_sh, &conn_chain, &c.from_cell)
+                        .is_some_and(|f| f.contains("_WALKGLUE("))
+                    && effective_formula(doc, conn_sh, &conn_chain, trigger_name.as_deref().unwrap())
+                        .is_some_and(|f| {
+                            f.contains(&format!("_XFTRIGGER(Sheet.{}!", c.to_sheet))
+                        });
+                if is_static || is_dynamic_removed {
                     let v = |n: &str| {
                         doc.resolve_cell(conn_sh, &conn_chain, n)
                             .and_then(|cell| cell.numeric())
@@ -2448,6 +2523,10 @@ impl crate::Command for ChangeShape {
                         prev_y: conn_sh.sheet.cell(&y_name).cloned(),
                         x_name: c.from_cell.clone(),
                         y_name,
+                        trigger_name: trigger_name.clone(),
+                        prev_trigger: trigger_name
+                            .as_deref()
+                            .and_then(|n| conn_sh.sheet.cell(n).cloned()),
                         write,
                     });
                 }
@@ -2473,6 +2552,29 @@ impl crate::Command for ChangeShape {
         }
         for sec in carried_sections {
             new_sheet.children.push(SheetChild::Section(sec));
+        }
+        if !inherited_prop_rows.is_empty() {
+            // Materialize under ONE Property section: the first
+            // carried one if the instance had local shape data, else a
+            // fresh section after the carried ones.
+            let mut merged = false;
+            for child in new_sheet.children.iter_mut() {
+                if let SheetChild::Section(sec) = child {
+                    if sec.name == "Property" {
+                        sec.rows.extend(inherited_prop_rows.iter().cloned());
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+            if !merged {
+                new_sheet.children.push(SheetChild::Section(vsdx::model::Section {
+                    name: "Property".into(),
+                    ix: 0,
+                    rows: inherited_prop_rows.clone(),
+                    ..Default::default()
+                }));
+            }
         }
         // The label is sheet state, not a section.
         new_sheet.text = text;
@@ -2518,26 +2620,41 @@ impl crate::Command for ChangeShape {
             };
             match &e.write {
                 EndpointWrite::Remap(f) => {
-                    conn.sheet.set_cell(
-                        &e.x_name,
-                        vsdx::model::Cell {
-                            f: Some(f.clone()),
-                            ..vsdx::model::Cell::default()
-                        },
-                    );
-                    conn.sheet.set_cell(
-                        &e.y_name,
-                        vsdx::model::Cell {
-                            f: Some(f.clone()),
-                            ..vsdx::model::Cell::default()
-                        },
-                    );
+                    // The formula changes but the NUMERIC CACHE stays:
+                    // resolve_cell does not evaluate formulas, and the
+                    // reroute candidate filter rejects endpoints with
+                    // no numeric value — reroute refreshes the caches
+                    // and geometry together.
+                    let cell = |prev: &Option<vsdx::model::Cell>| vsdx::model::Cell {
+                        v: prev.as_ref().and_then(|c| c.v.clone()),
+                        f: Some(f.clone()),
+                        ..vsdx::model::Cell::default()
+                    };
+                    conn.sheet.set_cell(&e.x_name, cell(&e.prev_x));
+                    conn.sheet.set_cell(&e.y_name, cell(&e.prev_y));
                 }
                 EndpointWrite::Release(x, y) => {
                     conn.sheet
                         .set_cell(&e.x_name, vsdx::model::Cell::value(format!("{x:.6}")));
                     conn.sheet
                         .set_cell(&e.y_name, vsdx::model::Cell::value(format!("{y:.6}")));
+                    // A released DYNAMIC end drops its obsolete
+                    // trigger reference (the trigger's own value is a
+                    // cache — keep it, drop the formula).
+                    if let Some(t) = &e.trigger_name {
+                        let prev_v = e
+                            .prev_trigger
+                            .as_ref()
+                            .and_then(|c| c.v.clone())
+                            .unwrap_or_else(|| "2".to_string());
+                        conn.sheet.set_cell(
+                            t,
+                            vsdx::model::Cell {
+                                v: Some(prev_v),
+                                ..vsdx::model::Cell::default()
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -2560,6 +2677,9 @@ impl crate::Command for ChangeShape {
             if let Some(conn) = vsdx::model::find_shape_by_id_mut(&mut page.shapes, e.connector) {
                 restore_local_cell(&mut conn.sheet, &e.x_name, e.prev_x);
                 restore_local_cell(&mut conn.sheet, &e.y_name, e.prev_y);
+                if let Some(t) = &e.trigger_name {
+                    restore_local_cell(&mut conn.sheet, t, e.prev_trigger.clone());
+                }
             }
         }
         if let Some(sh) = vsdx::model::find_shape_by_id_mut(&mut page.shapes, self.shape) {

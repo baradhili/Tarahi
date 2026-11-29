@@ -878,6 +878,19 @@ pub fn quick_pick_keys(
 ) -> Vec<MasterKey> {
     quick_cells(ed, set, membership)
         .into_iter()
+        // Pickable Quick Shapes only: a master must have a NAME (an
+        // unnamed slot would eat one of the four buttons) and be 2-D
+        // (AddMasterInstance places 1-D masters as a fixed one-inch
+        // line, which the AutoAdd attachment math does not model) —
+        // both BEFORE the four-entry limit.
+        .filter(|c| {
+            c.master.name_u.as_deref().is_some_and(|n| !n.is_empty())
+                && !c
+                    .master
+                    .shapes
+                    .first()
+                    .is_some_and(|r| r.sheet.cell("BeginX").is_some() && r.sheet.cell("EndX").is_some())
+        })
         .take(limit)
         .map(|c| c.key)
         .collect()

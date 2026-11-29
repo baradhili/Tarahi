@@ -3890,6 +3890,12 @@ fn change_shape_rewrites_endpoint_formulas() {
         "the endpoint formula follows the remapped row"
     );
     assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.v.clone()),
+        Some("1.0".into()),
+        "the numeric cache survives the rewrite (resolve_cell does not \
+evaluate formulas — the reroute filter needs a number)"
+    );
+    assert_eq!(
         conn.sheet.cell("BeginY").and_then(|c| c.f.clone()),
         Some("PAR(PNT(Sheet.1!Connections.X2,Sheet.1!Connections.Y2))".into()),
         "the Y cell follows too"
@@ -4529,5 +4535,210 @@ fn change_shape_resolves_inherited_connection_rows() {
     assert_eq!(
         connects.list[0].to_cell, "Connections.X2",
         "resolved through the enclosing master's sub-shape onto the named row"
+    );
+}
+
+/// #131 review round 5: inherited SHAPE DATA materializes on the
+/// instance — a row the dialog showed through the old master stays
+/// after the swap even when the replacement does not define it, and a
+/// local override wins.
+#[test]
+fn change_shape_materializes_inherited_shape_data() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let mut old = master_with_connections(10, "Old", &[]);
+    // The old master's shape-data row.
+    let mut prop = vsdx::model::Section {
+        name: "Property".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    prop.rows.push(vsdx::model::Row {
+        ix: 1,
+        n: Some("Cost".into()),
+        cells: vec![("Value".to_string(), vsdx::Cell::value("42"))],
+        ..Default::default()
+    });
+    old.shapes[0]
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(prop));
+    ed.doc.masters.push(old);
+    // The replacement defines NO shape data.
+    ed.doc.masters.push(master_with_connections(11, "New", &[]));
+    // The instance has a LOCAL row overriding one inherited name.
+    let mut sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    };
+    let mut local = vsdx::model::Section {
+        name: "Property".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    local.rows.push(vsdx::model::Row {
+        ix: 1,
+        n: Some("Cost".into()),
+        cells: vec![("Value".to_string(), vsdx::Cell::value("7"))],
+        ..Default::default()
+    });
+    sh.sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(local));
+    ed.doc.pages[0].shapes.push(sh);
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    let rows = &sh.sheet.sections_named("Property")[0].rows;
+    assert_eq!(rows.len(), 1, "the local override wins, no duplicate");
+    assert_eq!(rows[0].cell("Value").and_then(|c| c.v.clone()), Some("7".into()));
+
+    // And WITHOUT a local override the inherited row materializes
+    // (a fresh instance of the old master, no local rows).
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 3,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    let mut cmd = ChangeShape::new(page, 3, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 3).unwrap();
+    let rows = &sh.sheet.sections_named("Property")[0].rows;
+    assert_eq!(rows.len(), 1, "the inherited row materialized");
+    assert_eq!(rows[0].cell("Value").and_then(|c| c.v.clone()), Some("42".into()));
+}
+
+/// #131 review round 5: dynamic glue (_WALKGLUE) at a REMOVED child
+/// releases — the endpoint freezes at its coordinates and the
+/// obsolete _XFTRIGGER clears; undo restores both.
+#[test]
+fn change_shape_releases_dynamic_glue_to_removed_children() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &[]));
+    ed.doc.masters.push(master_with_connections(11, "New", &[]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 7,
+        type_: Some("Group".into()),
+        master: Some(10),
+        sub_shapes: vec![vsdx::model::Shape {
+            id: 9,
+            type_: Some("Shape".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let walk = "GUARD(_WALKGLUE(BegTrigger,EndTrigger,WalkPreference))";
+    let trigger_f = "GUARD(_XFTRIGGER(Sheet.9!EventXFMod))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    for n in ["BeginX", "BeginY"] {
+        conn.sheet.set_cell(
+            n,
+            vsdx::Cell {
+                v: Some("1.25".into()),
+                f: Some(walk.into()),
+                ..Default::default()
+            },
+        );
+    }
+    conn.sheet.set_cell(
+        "BegTrigger",
+        vsdx::Cell {
+            v: Some("2".into()),
+            f: Some(trigger_f.into()),
+            ..Default::default()
+        },
+    );
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        // Dynamic glue at the child: ToPart=3 (PART_WALKGLUE), PinX.
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 9, "PinX", 3));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 7, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    assert!(ed.doc.pages[0].connects().list.is_empty(), "the record dropped");
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    let x = conn.sheet.cell("BeginX").unwrap();
+    assert_eq!(x.f, None, "the walk formula released");
+    assert_eq!(x.v.as_deref(), Some("1.250000"), "frozen at its coordinates");
+    assert_eq!(
+        conn.sheet.cell("BegTrigger").and_then(|c| c.f.clone()),
+        None,
+        "the obsolete trigger reference cleared"
+    );
+
+    cmd.undo(&mut ed.doc).unwrap();
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.f.clone()),
+        Some(walk.into()),
+        "undo restores the walk formula"
+    );
+    assert_eq!(
+        conn.sheet.cell("BegTrigger").and_then(|c| c.f.clone()),
+        Some(trigger_f.into()),
+        "undo restores the trigger"
+    );
+}
+
+/// #131 review round 5: the POST-apply touch list still names a
+/// connector whose record the swap dropped (Editor::apply reads
+/// touched() after apply, when the record is already gone).
+#[test]
+fn change_shape_post_apply_touch_keeps_released_connectors() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    // No matching point on the replacement → the record drops.
+    ed.doc.masters.push(master_with_connections(11, "New", &[]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    let formula = "PAR(PNT(Sheet.1!Connections.X1,Sheet.1!Connections.Y1))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    for n in ["BeginX", "BeginY"] {
+        conn.sheet.set_cell(
+            n,
+            vsdx::Cell {
+                v: Some("1.0".into()),
+                f: Some(formula.into()),
+                ..Default::default()
+            },
+        );
+    }
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 1, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let (_, touched) = ed
+        .apply(Box::new(ChangeShape::new(page, 1, 11)))
+        .expect("the swap applies");
+    assert!(
+        touched.shapes.iter().any(|t| t.shape == 2),
+        "the released connector's layer is still invalidated post-apply: {:?}",
+        touched.shapes
     );
 }

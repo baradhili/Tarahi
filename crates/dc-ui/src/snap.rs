@@ -205,14 +205,16 @@ impl SnapStrengths {
         for kv in body.split(',').filter_map(|p| p.split_once(':')) {
             let (k, v) = (
                 kv.0.trim().trim_matches('"'),
-                // `NaN`/`inf` PARSE as f32 — reject them with the
-                // malformed-value default (a NaN threshold would
-                // silently disable the family).
+                // `NaN`/`inf` PARSE as f32, and so does a negative
+                // value — reject anything outside the 1–30 slider
+                // range with the malformed-value default (a NaN or
+                // negative threshold would silently disable the
+                // family).
                 kv.1
                     .trim()
                     .parse::<f32>()
                     .ok()
-                    .filter(|v| v.is_finite())
+                    .filter(|v| (1.0..=30.0).contains(v))
                     .unwrap_or(8.0),
             );
             match k {
@@ -1642,5 +1644,23 @@ mod guide_tests {
         let loaded = SnapStrengths::from_json(&poisoned);
         assert_eq!(loaded.ruler_subdivisions, 8.0, "NaN rejects to the default");
         assert_eq!(loaded.grid, 8.0, "the rest of the object still loads");
+        // Negative (and beyond-range) values parse as f32 too — the
+        // 1-30 slider range is the accepted domain.
+        let negative = SnapStrengths {
+            guides: 20.0,
+            ..SnapStrengths::default()
+        }
+        .to_json()
+        .replace("\"guides\":20", "\"guides\":-1");
+        let loaded = SnapStrengths::from_json(&negative);
+        assert_eq!(loaded.guides, 8.0, "a negative strength rejects to the default");
+        assert_eq!(loaded.ruler_subdivisions, 8.0);
+        let huge = SnapStrengths {
+            grid: 20.0,
+            ..SnapStrengths::default()
+        }
+        .to_json()
+        .replace("\"grid\":20", "\"grid\":99");
+        assert_eq!(SnapStrengths::from_json(&huge).grid, 8.0, "99 is out of range");
     }
 }

@@ -532,7 +532,10 @@ impl App {
         // before the destructuring borrows below (the closure runs
         // inside `canvas::show`, while `view` is borrowed).
         let conn_cands = self.glue_candidates(&[]);
-        let conn_threshold = SNAP_STRENGTH_PX as f64 / self.view.px_per_in() as f64;
+        // The configured connection-point strength (#183's Advanced
+        // tab), not the flat default, sizes the feedback halo.
+        let conn_threshold =
+            self.snap_strength_store.get().connection_points as f64 / self.view.px_per_in() as f64;
         let conn_snap = self.snap;
         let conn_sel = self.sel;
         // #108: the Connection Point tool's state, precomputed (the

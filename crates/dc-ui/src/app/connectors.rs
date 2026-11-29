@@ -229,7 +229,10 @@ impl App {
         // #131 review: reroute after the swap — the remapped endpoint
         // formulas leave the frame and route stale until the glued
         // connectors replan (the endpoint-drag path does the same).
-        let reroute = crate::cmd::RerouteConnectors::new_including(&ed.doc, page_id, vec![sid]);
+        // `new` takes MOVED SHAPES (the replacement shape is one);
+        // `new_including` would treat sid as an explicit connector id
+        // and discover nothing.
+        let reroute = crate::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![sid]);
         let mut cmds: Vec<Box<dyn dc_core::Command>> = Vec::new();
         if let Some(import) = import {
             cmds.push(import);
@@ -244,7 +247,7 @@ impl App {
                 .pages
                 .iter()
                 .find(|p| p.id == page_id)
-                .map(|p| p.connects().list.iter().filter(|c| c.to_sheet == sid).count())
+                .map(|p| p.connects().list.len())
                 .unwrap_or(0)
         };
         let applied = self.apply(Macro::new(crate::i18n::strs().msg_change_shape(), cmds));
@@ -255,7 +258,7 @@ impl App {
             use dc_core::connects::ConnectsHost;
             self.ed()
                 .and_then(|ed| ed.doc.pages.iter().find(|p| p.id == page_id))
-                .map(|p| p.connects().list.iter().filter(|c| c.to_sheet == sid).count())
+                .map(|p| p.connects().list.len())
                 .unwrap_or(0)
         };
         let dropped = glued_before.saturating_sub(glued_after);
@@ -424,13 +427,15 @@ impl App {
                 connect: glue_connect(conn_id, End::End, &end_t),
             }),
         ];
-        self.apply(Macro::new(
+        if self.apply(Macro::new(
             crate::i18n::strs().msg_undo_autoconnect(sid),
             cmds,
-        ));
-        self.set_selection(Some((page_id, dup_id)));
-        self.sel_set = vec![(page_id, dup_id)];
-        self.status = crate::i18n::strs().msg_shape_dup_id_connected_to_sid_au(dup_id, sid);
+        )) {
+            self.set_selection(Some((page_id, dup_id)));
+            self.sel_set = vec![(page_id, dup_id)];
+            self.status = crate::i18n::strs().msg_shape_dup_id_connected_to_sid_au(dup_id, sid);
+        }
+        // A failed macro keeps its error status (nothing placed).
     }
 }
 
