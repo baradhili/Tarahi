@@ -34,10 +34,11 @@ fn release_version() -> String {
 }
 
 /// Embeds a VERSIONINFO resource in `tarahi.exe` whose ProductVersion and
-/// FileVersion are the release version. Windows reads them for the file's
-/// properties, and the ArtCraft Launcher compares ProductVersion with the
-/// release it installed (it rolls back a portable install whose exe has
-/// none). Other targets build without it.
+/// FileVersion are the release version, and the application icon
+/// (#424). Windows reads them for the file's properties, and the ArtCraft
+/// Launcher compares ProductVersion with the release it installed (it
+/// rolls back a portable install whose exe has none). Other targets
+/// build without them.
 #[cfg(windows)]
 fn windows_version_resource() -> Result<(), String> {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
@@ -52,7 +53,11 @@ fn windows_version_resource() -> Result<(), String> {
         packed |= parts.next().unwrap_or(0) << shift;
     }
     let mut res = winresource::WindowsResource::new();
-    res.set("ProductName", "Tarahi")
+    // #424: the app icon rides the same resource block — Explorer and
+    // the installer's shortcuts read it straight off tarahi.exe.
+    println!("cargo:rerun-if-changed=../../packaging/tarahi.ico");
+    res.set_icon("../../packaging/tarahi.ico")
+        .set("ProductName", "Tarahi")
         .set("FileDescription", "Tarahi")
         .set("ProductVersion", &version)
         .set("FileVersion", &version)

@@ -17,9 +17,18 @@
 ; paths relative to this script, not the invocation directory).
 Name "${APPNAME}"
 OutFile "Tarahi_${VERSION}_windows_x64_setup.exe"
-InstallDir "$PROGRAMFILES64\${APPNAME}"
-InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
-RequestExecutionLevel admin
+; #424: installer and uninstaller chrome carry the app icon (beside
+; this script in packaging/); the shortcuts inherit the icon embedded
+; in tarahi.exe by dc-ui's build.rs.
+Icon "tarahi.ico"
+UninstallIcon "tarahi.ico"
+; Per-user install (#423): the installer runs unelevated and never
+; touches HKLM or Program Files, so a standard account can install
+; and uninstall without a UAC prompt. The convention modern Windows
+; desktop apps ship (VS Code, Chrome): %LOCALAPPDATA%\Programs.
+InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"
+InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
+RequestExecutionLevel user
 Unicode true
 SetCompressor /SOLID lzma
 
@@ -30,6 +39,18 @@ UninstPage instfiles
 
 Section "${APPNAME} (required)"
   SectionIn RO
+  ; Legacy machine-wide installs (the pre-#423 admin installer) keep
+  ; their HKLM record; this per-user install deliberately leaves that
+  ; copy alone. Warn so the second copy is a choice, not a surprise —
+  ; and so the user knows removing the OLD copy later also removes the
+  ; shortcuts this install writes (both uninstallers delete the same
+  ; current-user .lnk paths). Migrating silently instead would need
+  ; elevation, which is exactly what #423 removes.
+  ClearErrors
+  ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "UninstallString"
+  StrCmp $0 "" legacy_done 0
+  MessageBox MB_ICONINFORMATION|MB_OK "An older all-users Tarahi installation was found. This per-user install does not modify it. Uninstall the old copy separately (its uninstaller asks for administrator rights) if you do not want two copies; note that doing so also removes the shortcuts this install creates." /SD IDOK
+  legacy_done:
   SetOutPath "$INSTDIR"
   File "${BINDIR}\tarahi.exe"
   CreateDirectory "$INSTDIR\licenses"
@@ -56,12 +77,12 @@ Section "${APPNAME} (required)"
   File /oname=README-dict-de-DE-frami "${LICENSEDIR}\licenses-third-party\README-dict-de-DE-frami"
   File /oname=LICENSE-dict-fa-IR "${LICENSEDIR}\licenses-third-party\LICENSE-dict-fa-IR"
   SetOutPath "$INSTDIR"
-  WriteRegStr HKLM "Software\${APPNAME}" "InstallDir" "$INSTDIR"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" \
+  WriteRegStr HKCU "Software\${APPNAME}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" \
     "DisplayName" "${APPNAME}"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" \
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" \
     "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" \
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" \
     "DisplayVersion" "${VERSION}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 SectionEnd
@@ -89,6 +110,6 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APPNAME}\Uninstall ${APPNAME}.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"
   RMDir "$INSTDIR"
-  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
-  DeleteRegKey HKLM "Software\${APPNAME}"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
+  DeleteRegKey HKCU "Software\${APPNAME}"
 SectionEnd
