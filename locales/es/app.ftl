@@ -82,6 +82,7 @@ automatically-link = Vincular automáticamente
 background = Fondo
 background-cleared = fondo quitado
 background-page-name = página de fondo: { $name }
+background-pages = Páginas en segundo plano
 backgrounds = Fondos
 behavior = Comportamiento
 blank-drawing = Dibujo en blanco
@@ -280,7 +281,9 @@ double-tick-dot = Marca doble + punto
 double-tick-ring = Marca doble + anillo
 drawing-aids = Ayudas de dibujo
 drawing-explorer = Explorador de dibujo
-drawing-explorer-planned = Explorador de dibujo — planeado
+drawing-explorer-close-tip = Cerrar el Explorador de dibujo
+drawing-explorer-pin-tip = Anclar el Explorador de dibujo — planeado
+drawing-explorer-tip = Mostrar u ocultar el Explorador de dibujo
 # $n - número del documento sin título
 drawing-n = Dibujo{ $n }
 drawing-scale-planned = Escala de dibujo — planeado
@@ -348,6 +351,8 @@ field-preview = Vista previa:
 field-subject = Asunto
 field-title = Título
 field-width = Ancho
+fill-patterns = Tramas de relleno
+foreground-pages = Páginas en primer plano
 get-help-on = Obtener ayuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planeado (desplegable)
 horizontal-size = Tamaño horizontal:
@@ -355,10 +360,12 @@ horizontal-size = Tamaño horizontal:
 insert-a-text-field = Insertar un campo de texto
 insert-field = Insertar campo
 insert-tip = Insertar un control en la página — decisión de alcance de ActiveX
+line-ends = Extremos de línea
 line-jump-style = Estilo de salto de línea:
 
 line-jump-style-set = estilo de salto de línea establecido en { $style }
 
+line-patterns = Tramas de línea
 lj-code-horizontal = Líneas horizontales
 
 lj-code-last-displayed = Última línea mostrada
@@ -389,6 +396,7 @@ lj-style-square = Cuadrado
 
 master-explorer = Explorador de patrones
 master-explorer-tip = Explorador de patrones — planeado
+masters = Patrones
 new-stencil-metric = Nueva galería (métrica)
 new-stencil-metric-tip = Crear una nueva galería métrica — planeado
 new-stencil-us-units = Nueva galería (unidades de EE. UU.)

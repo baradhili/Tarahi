@@ -349,6 +349,7 @@ mod tests {
             shapesheet_open: false,
             page_sheet_open: false,
             doc_sheet_open: false,
+            explorer_open: false,
             sel_group: false,
             sel_container: false,
             container_highlight: false,

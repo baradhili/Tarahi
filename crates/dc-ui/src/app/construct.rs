@@ -139,6 +139,8 @@ impl App {
             show_comments: true,
             shape_data_open: None,
             size_pos_open: false,
+            drawing_explorer_open: false,
+            explorer_expanded: Default::default(),
             size_pos_bufs: (None, Default::default()),
             panzoom_open: false,
             panzoom_grab: None,
@@ -564,5 +566,11 @@ impl App {
     #[doc(hidden)]
     pub fn set_chrome_hidden_for_test(&mut self, on: bool) {
         self.chrome_hidden = on;
+    }
+    /// Test hook: the Drawing Explorer panel (#212) — the state the
+    /// Show/Hide checkbox toggles.
+    #[doc(hidden)]
+    pub fn set_drawing_explorer_for_test(&mut self, on: bool) {
+        self.drawing_explorer_open = on;
     }
 }

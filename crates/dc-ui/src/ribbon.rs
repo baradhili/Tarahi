@@ -54,6 +54,8 @@ pub struct TabCtx {
     pub page_sheet_open: bool,
     /// #272: the DocumentSheet window is open.
     pub doc_sheet_open: bool,
+    /// #212 (FS-044): the Drawing Explorer panel is open.
+    pub explorer_open: bool,
     /// The selection includes at least one group (Ungroup arms).
     pub sel_group: bool,
     /// The selection is a container (Container Tools arms Disband).
@@ -281,6 +283,9 @@ pub enum Action {
     FindDialog,
     /// #115 phase 3: open the Replace dialog (spec 3).
     ReplaceDialog,
+    /// #212 (FS-044): the Show/Hide Drawing Explorer checkbox — the
+    /// left-docked document tree panel.
+    ToggleDrawingExplorer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -459,6 +464,10 @@ pub enum Icon {
     CursorClick,
     /// #212: Shape Name (MDI rename-box).
     RenameBox,
+    /// #212 (DS-019): the Drawing Explorer footer's pin.
+    Pin,
+    /// #212 (DS-019): the Drawing Explorer footer's close (X).
+    WindowClose,
 }
 
 impl Icon {
@@ -575,6 +584,8 @@ impl Icon {
             Icon::TableCog => "table-cog",
             Icon::CursorClick => "cursor-default-click-outline",
             Icon::RenameBox => "rename-box",
+            Icon::Pin => "pin",
+            Icon::WindowClose => "window-close",
         };
         Some(a)
     }
@@ -1720,7 +1731,9 @@ impl Icon {
             | Icon::PencilRuler
             | Icon::TableCog
             | Icon::CursorClick
-            | Icon::RenameBox => {
+            | Icon::RenameBox
+            | Icon::Pin
+            | Icon::WindowClose => {
                 p.rect_filled(r.shrink(6.0), 2.0, gray);
             }
         }

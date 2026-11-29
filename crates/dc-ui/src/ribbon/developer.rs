@@ -1,14 +1,13 @@
-//! Developer tab content (#212 fidelity pass to the Developer-ribbon
-//! spec pair — DS-015 Code/Add-ins, DS-016 Controls/Shape Design,
-//! DS-017 Stencil/Show/Hide). Visio group order: **Code · Add-ins ·
-//! Controls · Shape Design · Stencil · Show/Hide**. This pass is
-//! LAYOUT: every command whose backend has not landed ships disabled
-//! (VBA macros M7, add-in hosting M8, ActiveX controls, boolean
-//! operations, stencil authoring #241, the drawing tools); the Show
-//! ShapeSheet dropdown (FS-048) routes the three EXISTING sheet
-//! actions, its "Shape" entry context-gated on a selection. The
-//! Drawing Explorer checkbox stays disabled until the FS-044/DS-019
-//! panel lands.
+//! Developer tab content (#212 fidelity to the Developer-ribbon spec
+//! pair — DS-015 Code/Add-ins, DS-016 Controls/Shape Design, DS-017
+//! Stencil/Show/Hide). Visio group order: **Code · Add-ins · Controls
+//! · Shape Design · Stencil · Show/Hide**. Commands whose backend has
+//! not landed ship disabled (VBA macros M7, add-in hosting M8, ActiveX
+//! controls, boolean operations, stencil authoring #241, the drawing
+//! tools); the Show ShapeSheet dropdown (FS-048) routes the three
+//! EXISTING sheet actions, its "Shape" entry context-gated on a
+//! selection. The Drawing Explorer checkbox opens the FS-044/DS-019
+//! panel (app/explorer.rs).
 
 use super::{Action, Group, Icon, MenuEntry, RibbonButton, TabCtx, big, stack};
 
@@ -19,7 +18,7 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
         Group::new(s.msg_controls(), controls_cols(s)),
         Group::new(s.msg_shape_design(), shape_design_cols(s, ctx)),
         Group::new(s.msg_stencil(), stencil_cols(s)),
-        Group::new(s.msg_show_hide(), show_hide_cols(s)).tail_divider(),
+        Group::new(s.msg_show_hide(), show_hide_cols(s, ctx)).tail_divider(),
     ]
 }
 
@@ -163,20 +162,25 @@ fn stencil_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
     ]
 }
 
-/// DS-017: the three checkboxes — Document Stencil, Drawing Explorer
-/// (the FS-044/DS-019 panel — this issue's next pass), and Master
-/// Explorer (DS-004 ships it disabled). None has a panel yet, so all
-/// three render disabled and unchecked.
-fn show_hide_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
+/// DS-017: the three checkboxes — Document Stencil (no pane yet),
+/// Drawing Explorer (the FS-044/DS-019 panel — the one wired toggle,
+/// checked while the panel is open), and Master Explorer (DS-004
+/// ships it disabled).
+fn show_hide_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
     vec![stack(vec![
         RibbonButton::new(Icon::Shapes, s.msg_document_stencil(), Action::Macros)
             .check()
             .enabled(false)
             .tip(s.msg_document_stencil_planned()),
-        RibbonButton::new(Icon::Shapes, s.msg_drawing_explorer(), Action::Macros)
-            .check()
-            .enabled(false)
-            .tip(s.msg_drawing_explorer_planned()),
+        RibbonButton::new(
+            Icon::Shapes,
+            s.msg_drawing_explorer(),
+            Action::ToggleDrawingExplorer,
+        )
+        .check()
+        .enabled(ctx.has_doc)
+        .selected(ctx.explorer_open)
+        .tip(s.msg_drawing_explorer_tip()),
         RibbonButton::new(Icon::Shapes, s.msg_master_explorer(), Action::Macros)
             .check()
             .enabled(false)

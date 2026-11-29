@@ -328,6 +328,26 @@ impl App {
                 )
                 .show(ui, |ui| self.page_tabs(ui));
         }
+        // #212 (FS-044/DS-019): the Drawing Explorer — left-docked
+        // tree panel (right under RTL), declared BEFORE the Shapes
+        // pane so it hugs the window's opening side. Like the ribbon
+        // checkbox that opens it, it needs a document.
+        if chrome && self.drawing_explorer_open && self.ed.is_some() {
+            let explorer_panel = if crate::i18n::rtl() {
+                egui::Panel::right("drawing_explorer")
+            } else {
+                egui::Panel::left("drawing_explorer")
+            };
+            explorer_panel
+                .frame(
+                    egui::Frame::new()
+                        .fill(t.stencil_bg)
+                        .inner_margin(egui::Margin::same(4)),
+                )
+                .default_size(200.0)
+                .resizable(true)
+                .show(ui, |ui| self.drawing_explorer_panel(ui));
+        }
         // The pane lists the document's masters plus every open
         // stencil (#63): it stays up once a stencil is open, even for
         // a master-less document — but it needs a document to render

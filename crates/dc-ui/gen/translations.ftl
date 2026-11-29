@@ -80,6 +80,7 @@ automatically-link = Automatisch verknüpfen
 background = Hintergrund
 background-cleared = Hintergrund entfernt
 background-page-name = Hintergrundseite: { $name }
+background-pages = Hintergrundseiten
 backgrounds = Hintergründe
 behavior = Verhalten
 blank-drawing = Leere Zeichnung
@@ -263,7 +264,9 @@ double-tick-dot = Doppelter Tick + Punkt
 double-tick-ring = Doppelter Tick + Ring
 drawing-aids = Zeichenhilfen
 drawing-explorer = Zeichnungs-Explorer
-drawing-explorer-planned = Zeichnungs-Explorer — geplant
+drawing-explorer-close-tip = Den Zeichnungs-Explorer schließen
+drawing-explorer-pin-tip = Zeichnungs-Explorer anheften — geplant
+drawing-explorer-tip = Zeichnungs-Explorer ein- oder ausblenden
 # $n - Nummer des unbenannten Dokuments
 drawing-n = Zeichnung{ $n }
 drawing-scale-planned = Zeichnungsmaßstab — geplant
@@ -328,6 +331,8 @@ field-preview = Vorschau:
 field-subject = Thema
 field-title = Titel
 field-width = Breite
+fill-patterns = Füllmuster
+foreground-pages = Vordergrundseiten
 get-help-on = Hilfe zu "{ $query }" abrufen
 group-dropdown-planned = Gruppieren — geplant (Dropdown)
 horizontal-size = Horizontale Größe:
@@ -335,10 +340,12 @@ horizontal-size = Horizontale Größe:
 insert-a-text-field = Ein Textfeld einfügen
 insert-field = Feld einfügen
 insert-tip = Steuerelement auf die Seite einfügen — ActiveX-Rahmenentscheidung ausstehend
+line-ends = Linienenden
 line-jump-style = Liniensprungstil:
 
 line-jump-style-set = Liniensprungstil auf { $style } festgelegt
 
+line-patterns = Linienmuster
 lj-code-horizontal = Horizontale Linien
 
 lj-code-last-displayed = Zuletzt angezeigte Linie
@@ -369,6 +376,7 @@ lj-style-square = Quadrat
 
 master-explorer = Master-Explorer
 master-explorer-tip = Master-Explorer — geplant
+masters = Master
 new-stencil-metric = Neue Schablone (metrisch)
 new-stencil-metric-tip = Neue metrische Schablone anlegen — geplant
 new-stencil-us-units = Neue Schablone (US-Einheiten)
@@ -1385,6 +1393,7 @@ automatically-link = Automatically Link
 background = Background
 background-cleared = background cleared
 background-page-name = background page: { $name }
+background-pages = Background Pages
 backgrounds = Backgrounds
 behavior = Behavior
 blank-drawing = Blank drawing
@@ -1583,7 +1592,9 @@ double-tick-dot = Double Tick + Dot
 double-tick-ring = Double Tick + Ring
 drawing-aids = Drawing aids
 drawing-explorer = Drawing Explorer
-drawing-explorer-planned = Drawing explorer — planned
+drawing-explorer-close-tip = Close the Drawing Explorer
+drawing-explorer-pin-tip = Pin the Drawing Explorer — planned
+drawing-explorer-tip = Show or hide the Drawing Explorer
 # $n (Number) - untitled document number
 drawing-n = Drawing{ $n }
 drawing-scale-planned = Drawing scale — planned
@@ -1651,6 +1662,8 @@ field-preview = Preview:
 field-subject = Subject
 field-title = Title
 field-width = Width
+fill-patterns = Fill Patterns
+foreground-pages = Foreground Pages
 # $query (String) - the live Tell Me query
 get-help-on = Get help on "{ $query }"
 group-dropdown-planned = Group — planned (dropdown)
@@ -1659,11 +1672,13 @@ horizontal-size = Horizontal size:
 insert-a-text-field = Insert a text field
 insert-field = Insert Field
 insert-tip = Insert a control onto the page — ActiveX scope call
+line-ends = Line Ends
 line-jump-style = Line jump style:
 
 # $style (String) - the chosen jump style's display name
 line-jump-style-set = line jump style set to { $style }
 
+line-patterns = Line Patterns
 lj-code-horizontal = Horizontal Lines
 
 lj-code-last-displayed = Last Displayed Line
@@ -1694,6 +1709,7 @@ lj-style-square = Square
 
 master-explorer = Master Explorer
 master-explorer-tip = Master Explorer — planned
+masters = Masters
 new-stencil-metric = New Stencil (Metric)
 new-stencil-metric-tip = Create a new metric stencil — planned
 new-stencil-us-units = New Stencil (US Units)
@@ -2765,6 +2781,7 @@ automatically-link = Vincular automáticamente
 background = Fondo
 background-cleared = fondo quitado
 background-page-name = página de fondo: { $name }
+background-pages = Páginas en segundo plano
 backgrounds = Fondos
 behavior = Comportamiento
 blank-drawing = Dibujo en blanco
@@ -2963,7 +2980,9 @@ double-tick-dot = Marca doble + punto
 double-tick-ring = Marca doble + anillo
 drawing-aids = Ayudas de dibujo
 drawing-explorer = Explorador de dibujo
-drawing-explorer-planned = Explorador de dibujo — planeado
+drawing-explorer-close-tip = Cerrar el Explorador de dibujo
+drawing-explorer-pin-tip = Anclar el Explorador de dibujo — planeado
+drawing-explorer-tip = Mostrar u ocultar el Explorador de dibujo
 # $n - número del documento sin título
 drawing-n = Dibujo{ $n }
 drawing-scale-planned = Escala de dibujo — planeado
@@ -3031,6 +3050,8 @@ field-preview = Vista previa:
 field-subject = Asunto
 field-title = Título
 field-width = Ancho
+fill-patterns = Tramas de relleno
+foreground-pages = Páginas en primer plano
 get-help-on = Obtener ayuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planeado (desplegable)
 horizontal-size = Tamaño horizontal:
@@ -3038,10 +3059,12 @@ horizontal-size = Tamaño horizontal:
 insert-a-text-field = Insertar un campo de texto
 insert-field = Insertar campo
 insert-tip = Insertar un control en la página — decisión de alcance de ActiveX
+line-ends = Extremos de línea
 line-jump-style = Estilo de salto de línea:
 
 line-jump-style-set = estilo de salto de línea establecido en { $style }
 
+line-patterns = Tramas de línea
 lj-code-horizontal = Líneas horizontales
 
 lj-code-last-displayed = Última línea mostrada
@@ -3072,6 +3095,7 @@ lj-style-square = Cuadrado
 
 master-explorer = Explorador de patrones
 master-explorer-tip = Explorador de patrones — planeado
+masters = Patrones
 new-stencil-metric = Nueva galería (métrica)
 new-stencil-metric-tip = Crear una nueva galería métrica — planeado
 new-stencil-us-units = Nueva galería (unidades de EE. UU.)
@@ -4129,6 +4153,7 @@ automatically-link = پیوند خودکار
 background = پس‌زمینه
 background-cleared = پس‌زمینه پاک شد
 background-page-name = صفحهٔ پس‌زمینه: { $name }
+background-pages = صفحات پس‌زمینه
 backgrounds = پس‌زمینه‌ها
 behavior = رفتار
 blank-drawing = نقاشی خالی
@@ -4312,7 +4337,9 @@ double-tick-dot = تیک دوتایی + نقطه
 double-tick-ring = تیک دوتایی + حلقه
 drawing-aids = ابزارهای ترسیم
 drawing-explorer = کاوشگر نقاشی
-drawing-explorer-planned = کاوشگر نقاشی — برنامه‌ریزی شده
+drawing-explorer-close-tip = بستن کاوشگر نقاشی
+drawing-explorer-pin-tip = سنجاق‌کردن کاوشگر نقاشی — برنامه‌ریزی شده
+drawing-explorer-tip = نمایش یا پنهان‌کردن کاوشگر نقاشی
 # $n - شمارهٔ سند بی‌نام
 drawing-n = نقشه{ $n }
 drawing-scale-planned = مقیاس نقاشی — برنامه‌ریزی شده
@@ -4377,6 +4404,8 @@ field-preview = پیش‌نمایش:
 field-subject = موضوع
 field-title = عنوان
 field-width = عرض
+fill-patterns = الگوهای پرکردن
+foreground-pages = صفحات پیش‌زمینه
 get-help-on = دریافت راهنما دربارهٔ "{ $query }"
 group-dropdown-planned = گروه‌کردن — برنامه‌ریزی شده (فهرست کشویی)
 horizontal-size = اندازه افقی:
@@ -4384,10 +4413,12 @@ horizontal-size = اندازه افقی:
 insert-a-text-field = درج یک فیلد متنی
 insert-field = درج فیلد
 insert-tip = درج کنترل روی صفحه — تصمیم دامنهٔ ActiveX
+line-ends = انتهای خط
 line-jump-style = سبک پرش خط:
 
 line-jump-style-set = سبک پرش خط روی { $style } قرار گرفت
 
+line-patterns = الگوهای خط
 lj-code-horizontal = خطوط افقی
 
 lj-code-last-displayed = آخرین خط نمایش‌داده‌شده
@@ -4418,6 +4449,7 @@ lj-style-square = مربع
 
 master-explorer = کاوشگر ماستر
 master-explorer-tip = کاوشگر ماستر — برنامه‌ریزی شده
+masters = ماسترها
 new-stencil-metric = شابلون جدید (متریک)
 new-stencil-metric-tip = ساخت شابلون متریک جدید — برنامه‌ریزی شده
 new-stencil-us-units = شابلون جدید (واحدهای آمریکایی)
@@ -5426,6 +5458,7 @@ automatically-link = 自動リンク
 background = 背景
 background-cleared = 背景を解除しました
 background-page-name = 背景ページ: { $name }
+background-pages = 背景ページ
 backgrounds = 背景
 behavior = 動作
 blank-drawing = 空の図面
@@ -5596,7 +5629,9 @@ double-tick-dot = 二重チック + ドット
 double-tick-ring = 二重チック + リング
 drawing-aids = 作図支援
 drawing-explorer = 図面エクスプローラー
-drawing-explorer-planned = 図面エクスプローラー — 予定
+drawing-explorer-close-tip = 図面エクスプローラーを閉じる
+drawing-explorer-pin-tip = 図面エクスプローラーを固定 — 予定
+drawing-explorer-tip = 図面エクスプローラーの表示/非表示を切り替える
 drawing-n = 図面{ $n }
 drawing-scale-planned = 図面の縮尺 — 予定
 drawings-you-open-will-appear-he = 開いた図面がここに表示されます。
@@ -5659,6 +5694,8 @@ field-preview = プレビュー:
 field-subject = 件名
 field-title = タイトル
 field-width = 幅
+fill-patterns = 塗りつぶしのパターン
+foreground-pages = フォアグラウンド ページ
 get-help-on = 「{ $query }」のヘルプを表示
 group-dropdown-planned = グループ化 — 予定（ドロップダウン）
 horizontal-size = 横のサイズ：
@@ -5666,10 +5703,12 @@ horizontal-size = 横のサイズ：
 insert-a-text-field = 文字フィールドを挿入します
 insert-field = フィールドの挿入
 insert-tip = ページにコントロールを挿入 — ActiveX のスコープ判断
+line-ends = 線の終点
 line-jump-style = 線のジャンプのスタイル：
 
 line-jump-style-set = 線のジャンプのスタイルを { $style } に設定しました
 
+line-patterns = 線のパターン
 lj-code-horizontal = 水平線
 
 lj-code-last-displayed = 最後に表示された線
@@ -5700,6 +5739,7 @@ lj-style-square = 四角
 
 master-explorer = マスター エクスプローラー
 master-explorer-tip = マスター エクスプローラー — 予定
+masters = マスター
 new-stencil-metric = 新しいステンシル (メートル法)
 new-stencil-metric-tip = 新しいメートル法ステンシルを作成 — 予定
 new-stencil-us-units = 新しいステンシル (ヤード・ポンド法)
@@ -6624,6 +6664,7 @@ automatically-link = 자동 연결(링크)
 background = 배경
 background-cleared = 배경을 해제했습니다
 background-page-name = 배경 페이지: { $name }
+background-pages = 배경 페이지
 backgrounds = 배경
 behavior = 동작
 blank-drawing = 빈 드로잉
@@ -6794,7 +6835,9 @@ double-tick-dot = 이중 눈금 + 점
 double-tick-ring = 이중 눈금 + 링
 drawing-aids = 드로잉 보조
 drawing-explorer = 드로잉 탐색기
-drawing-explorer-planned = 드로잉 탐색기 — 예정
+drawing-explorer-close-tip = 드로잉 탐색기 닫기
+drawing-explorer-pin-tip = 드로잉 탐색기 고정 — 예정
+drawing-explorer-tip = 드로잉 탐색기 표시 또는 숨기기
 drawing-n = 드로잉{ $n }
 drawing-scale-planned = 드로잉 배율 — 예정
 drawings-you-open-will-appear-he = 연 드로잉이 여기에 표시됩니다.
@@ -6857,6 +6900,8 @@ field-preview = 미리 보기:
 field-subject = 제목(주제)
 field-title = 제목
 field-width = 너비
+fill-patterns = 채우기 패턴
+foreground-pages = 포그라운드 페이지
 get-help-on = "{ $query }"에 대한 도움말 보기
 group-dropdown-planned = 그룹 — 예정(드롭다운)
 horizontal-size = 가로 크기:
@@ -6864,10 +6909,12 @@ horizontal-size = 가로 크기:
 insert-a-text-field = 텍스트 필드를 삽입합니다
 insert-field = 필드 삽입
 insert-tip = 페이지에 컨트롤 삽입 — ActiveX 범위 판단
+line-ends = 선 끝
 line-jump-style = 선 점프 스타일:
 
 line-jump-style-set = 선 점프 스타일이 { $style }(으)로 설정되었습니다
 
+line-patterns = 선 패턴
 lj-code-horizontal = 가로선
 
 lj-code-last-displayed = 마지막으로 표시된 선
@@ -6898,6 +6945,7 @@ lj-style-square = 사각형
 
 master-explorer = 마스터 탐색기
 master-explorer-tip = 마스터 탐색기 — 예정
+masters = 마스터
 new-stencil-metric = 새 스텐실(미터법)
 new-stencil-metric-tip = 새 미터법 스텐실 만들기 — 예정
 new-stencil-us-units = 새 스텐실(US 단위)
@@ -7820,6 +7868,7 @@ automatically-link = 自动链接
 background = 背景
 background-cleared = 已清除背景
 background-page-name = 背景页：{ $name }
+background-pages = 背景页
 backgrounds = 背景
 behavior = 行为
 blank-drawing = 空白绘图
@@ -7990,7 +8039,9 @@ double-tick-dot = 双刻度 + 点
 double-tick-ring = 双刻度 + 圆环
 drawing-aids = 绘图辅助
 drawing-explorer = 绘图资源管理器
-drawing-explorer-planned = 绘图资源管理器 — 计划中
+drawing-explorer-close-tip = 关闭绘图资源管理器
+drawing-explorer-pin-tip = 固定绘图资源管理器——计划中
+drawing-explorer-tip = 显示或隐藏绘图资源管理器
 drawing-n = 绘图{ $n }
 drawing-scale-planned = 绘图比例 — 计划中
 drawings-you-open-will-appear-he = 在此处显示打开的绘图。
@@ -8053,6 +8104,8 @@ field-preview = 预览：
 field-subject = 主题
 field-title = 标题
 field-width = 宽度
+fill-patterns = 填充图案
+foreground-pages = 前景页
 get-help-on = 获取关于"{ $query }"的帮助
 group-dropdown-planned = 组合——计划中（下拉）
 horizontal-size = 水平大小：
@@ -8060,10 +8113,12 @@ horizontal-size = 水平大小：
 insert-a-text-field = 插入文本域
 insert-field = 插入域
 insert-tip = 在页面上插入控件——ActiveX 范围裁定
+line-ends = 线端点
 line-jump-style = 线条跳跃样式：
 
 line-jump-style-set = 线条跳跃样式已设为 { $style }
 
+line-patterns = 线条图案
 lj-code-horizontal = 水平线
 
 lj-code-last-displayed = 最后显示的线条
@@ -8094,6 +8149,7 @@ lj-style-square = 方形
 
 master-explorer = 母版资源管理器
 master-explorer-tip = 母版资源管理器——计划中
+masters = 母版
 new-stencil-metric = 新建模具（公制）
 new-stencil-metric-tip = 创建新的公制模具——计划中
 new-stencil-us-units = 新建模具（美制单位）

@@ -240,6 +240,9 @@ impl App {
             Action::Macros => {
                 self.status = crate::i18n::strs().msg_macros_arrive_with_m7_vba_vsdm_m()
             }
+            // #212 (FS-044): the Show/Hide Drawing Explorer checkbox —
+            // the panel itself paints from draw.rs like the stencil pane.
+            Action::ToggleDrawingExplorer => self.drawing_explorer_open = !self.drawing_explorer_open,
             Action::FillMenu | Action::LineMenu | Action::TextColorMenu => {
                 self.color_pick = Some(match a {
                     Action::FillMenu => ColorTarget::Fill,
@@ -1186,6 +1189,7 @@ impl App {
             doc_sheet_open: self
                 .shapesheets
                 .contains(&crate::shapesheet::SheetTarget::Document),
+            explorer_open: self.drawing_explorer_open,
             sel_group: self.selection_has_group(),
             sel_container: self.sel_is_container(),
             container_highlight: self.container_highlight_on(),

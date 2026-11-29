@@ -77,6 +77,7 @@ automatically-link = پیوند خودکار
 background = پس‌زمینه
 background-cleared = پس‌زمینه پاک شد
 background-page-name = صفحهٔ پس‌زمینه: { $name }
+background-pages = صفحات پس‌زمینه
 backgrounds = پس‌زمینه‌ها
 behavior = رفتار
 blank-drawing = نقاشی خالی
@@ -260,7 +261,9 @@ double-tick-dot = تیک دوتایی + نقطه
 double-tick-ring = تیک دوتایی + حلقه
 drawing-aids = ابزارهای ترسیم
 drawing-explorer = کاوشگر نقاشی
-drawing-explorer-planned = کاوشگر نقاشی — برنامه‌ریزی شده
+drawing-explorer-close-tip = بستن کاوشگر نقاشی
+drawing-explorer-pin-tip = سنجاق‌کردن کاوشگر نقاشی — برنامه‌ریزی شده
+drawing-explorer-tip = نمایش یا پنهان‌کردن کاوشگر نقاشی
 # $n - شمارهٔ سند بی‌نام
 drawing-n = نقشه{ $n }
 drawing-scale-planned = مقیاس نقاشی — برنامه‌ریزی شده
@@ -325,6 +328,8 @@ field-preview = پیش‌نمایش:
 field-subject = موضوع
 field-title = عنوان
 field-width = عرض
+fill-patterns = الگوهای پرکردن
+foreground-pages = صفحات پیش‌زمینه
 get-help-on = دریافت راهنما دربارهٔ "{ $query }"
 group-dropdown-planned = گروه‌کردن — برنامه‌ریزی شده (فهرست کشویی)
 horizontal-size = اندازه افقی:
@@ -332,10 +337,12 @@ horizontal-size = اندازه افقی:
 insert-a-text-field = درج یک فیلد متنی
 insert-field = درج فیلد
 insert-tip = درج کنترل روی صفحه — تصمیم دامنهٔ ActiveX
+line-ends = انتهای خط
 line-jump-style = سبک پرش خط:
 
 line-jump-style-set = سبک پرش خط روی { $style } قرار گرفت
 
+line-patterns = الگوهای خط
 lj-code-horizontal = خطوط افقی
 
 lj-code-last-displayed = آخرین خط نمایش‌داده‌شده
@@ -366,6 +373,7 @@ lj-style-square = مربع
 
 master-explorer = کاوشگر ماستر
 master-explorer-tip = کاوشگر ماستر — برنامه‌ریزی شده
+masters = ماسترها
 new-stencil-metric = شابلون جدید (متریک)
 new-stencil-metric-tip = ساخت شابلون متریک جدید — برنامه‌ریزی شده
 new-stencil-us-units = شابلون جدید (واحدهای آمریکایی)

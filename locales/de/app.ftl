@@ -77,6 +77,7 @@ automatically-link = Automatisch verknüpfen
 background = Hintergrund
 background-cleared = Hintergrund entfernt
 background-page-name = Hintergrundseite: { $name }
+background-pages = Hintergrundseiten
 backgrounds = Hintergründe
 behavior = Verhalten
 blank-drawing = Leere Zeichnung
@@ -260,7 +261,9 @@ double-tick-dot = Doppelter Tick + Punkt
 double-tick-ring = Doppelter Tick + Ring
 drawing-aids = Zeichenhilfen
 drawing-explorer = Zeichnungs-Explorer
-drawing-explorer-planned = Zeichnungs-Explorer — geplant
+drawing-explorer-close-tip = Den Zeichnungs-Explorer schließen
+drawing-explorer-pin-tip = Zeichnungs-Explorer anheften — geplant
+drawing-explorer-tip = Zeichnungs-Explorer ein- oder ausblenden
 # $n - Nummer des unbenannten Dokuments
 drawing-n = Zeichnung{ $n }
 drawing-scale-planned = Zeichnungsmaßstab — geplant
@@ -325,6 +328,8 @@ field-preview = Vorschau:
 field-subject = Thema
 field-title = Titel
 field-width = Breite
+fill-patterns = Füllmuster
+foreground-pages = Vordergrundseiten
 get-help-on = Hilfe zu "{ $query }" abrufen
 group-dropdown-planned = Gruppieren — geplant (Dropdown)
 horizontal-size = Horizontale Größe:
@@ -332,10 +337,12 @@ horizontal-size = Horizontale Größe:
 insert-a-text-field = Ein Textfeld einfügen
 insert-field = Feld einfügen
 insert-tip = Steuerelement auf die Seite einfügen — ActiveX-Rahmenentscheidung ausstehend
+line-ends = Linienenden
 line-jump-style = Liniensprungstil:
 
 line-jump-style-set = Liniensprungstil auf { $style } festgelegt
 
+line-patterns = Linienmuster
 lj-code-horizontal = Horizontale Linien
 
 lj-code-last-displayed = Zuletzt angezeigte Linie
@@ -366,6 +373,7 @@ lj-style-square = Quadrat
 
 master-explorer = Master-Explorer
 master-explorer-tip = Master-Explorer — geplant
+masters = Master
 new-stencil-metric = Neue Schablone (metrisch)
 new-stencil-metric-tip = Neue metrische Schablone anlegen — geplant
 new-stencil-us-units = Neue Schablone (US-Einheiten)

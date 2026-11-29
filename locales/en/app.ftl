@@ -83,6 +83,7 @@ automatically-link = Automatically Link
 background = Background
 background-cleared = background cleared
 background-page-name = background page: { $name }
+background-pages = Background Pages
 backgrounds = Backgrounds
 behavior = Behavior
 blank-drawing = Blank drawing
@@ -281,7 +282,9 @@ double-tick-dot = Double Tick + Dot
 double-tick-ring = Double Tick + Ring
 drawing-aids = Drawing aids
 drawing-explorer = Drawing Explorer
-drawing-explorer-planned = Drawing explorer — planned
+drawing-explorer-close-tip = Close the Drawing Explorer
+drawing-explorer-pin-tip = Pin the Drawing Explorer — planned
+drawing-explorer-tip = Show or hide the Drawing Explorer
 # $n (Number) - untitled document number
 drawing-n = Drawing{ $n }
 drawing-scale-planned = Drawing scale — planned
@@ -349,6 +352,8 @@ field-preview = Preview:
 field-subject = Subject
 field-title = Title
 field-width = Width
+fill-patterns = Fill Patterns
+foreground-pages = Foreground Pages
 # $query (String) - the live Tell Me query
 get-help-on = Get help on "{ $query }"
 group-dropdown-planned = Group — planned (dropdown)
@@ -357,11 +362,13 @@ horizontal-size = Horizontal size:
 insert-a-text-field = Insert a text field
 insert-field = Insert Field
 insert-tip = Insert a control onto the page — ActiveX scope call
+line-ends = Line Ends
 line-jump-style = Line jump style:
 
 # $style (String) - the chosen jump style's display name
 line-jump-style-set = line jump style set to { $style }
 
+line-patterns = Line Patterns
 lj-code-horizontal = Horizontal Lines
 
 lj-code-last-displayed = Last Displayed Line
@@ -392,6 +399,7 @@ lj-style-square = Square
 
 master-explorer = Master Explorer
 master-explorer-tip = Master Explorer — planned
+masters = Masters
 new-stencil-metric = New Stencil (Metric)
 new-stencil-metric-tip = Create a new metric stencil — planned
 new-stencil-us-units = New Stencil (US Units)

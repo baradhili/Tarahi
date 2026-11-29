@@ -492,6 +492,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "background-pages",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "backgrounds",
         attribute: None,
         vars: &[],
@@ -1661,7 +1668,21 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "drawing-explorer-planned",
+        message: "drawing-explorer-close-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "drawing-explorer-pin-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "drawing-explorer-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -2102,6 +2123,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "fill-patterns",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "foreground-pages",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "get-help-on",
         attribute: None,
         vars: &["query"],
@@ -2144,6 +2179,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "line-ends",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "line-jump-style",
         attribute: None,
         vars: &[],
@@ -2154,6 +2196,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "line-jump-style-set",
         attribute: None,
         vars: &["style"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "line-patterns",
+        attribute: None,
+        vars: &[],
         bool_vars: &[],
         elements: &[],
     },
@@ -2264,6 +2313,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "master-explorer-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "masters",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -7730,13 +7786,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..53820,
-            Self::En => 53820..105802,
-            Self::Es => 105802..162778,
-            Self::Fa => 162778..230673,
-            Self::Ja => 230673..288407,
-            Self::Ko => 288407..341486,
-            Self::ZhHans => 341486..387996,
+            Self::De => 0..54129,
+            Self::En => 54129..106404,
+            Self::Es => 106404..163721,
+            Self::Fa => 163721..232018,
+            Self::Ja => 232018..290143,
+            Self::Ko => 290143..343533,
+            Self::ZhHans => 343533..390322,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8035,6 +8091,9 @@ impl L10nLanguage {
         let mut _args = FluentArgs::new();
         _args.set("name", name);
         self.0.msg("background-page-name", Some(_args)).unwrap()
+    }
+    pub fn msg_background_pages(&self) -> String {
+        self.0.msg("background-pages", None).unwrap()
     }
     pub fn msg_backgrounds(&self) -> String {
         self.0.msg("backgrounds", None).unwrap()
@@ -8706,8 +8765,14 @@ impl L10nLanguage {
     pub fn msg_drawing_explorer(&self) -> String {
         self.0.msg("drawing-explorer", None).unwrap()
     }
-    pub fn msg_drawing_explorer_planned(&self) -> String {
-        self.0.msg("drawing-explorer-planned", None).unwrap()
+    pub fn msg_drawing_explorer_close_tip(&self) -> String {
+        self.0.msg("drawing-explorer-close-tip", None).unwrap()
+    }
+    pub fn msg_drawing_explorer_pin_tip(&self) -> String {
+        self.0.msg("drawing-explorer-pin-tip", None).unwrap()
+    }
+    pub fn msg_drawing_explorer_tip(&self) -> String {
+        self.0.msg("drawing-explorer-tip", None).unwrap()
     }
     /// $n (Number) - untitled document number
     pub fn msg_drawing_n<F0: Into<FluentNumber>>(&self, n: F0) -> String {
@@ -8923,6 +8988,12 @@ impl L10nLanguage {
     pub fn msg_field_width(&self) -> String {
         self.0.msg("field-width", None).unwrap()
     }
+    pub fn msg_fill_patterns(&self) -> String {
+        self.0.msg("fill-patterns", None).unwrap()
+    }
+    pub fn msg_foreground_pages(&self) -> String {
+        self.0.msg("foreground-pages", None).unwrap()
+    }
     /// $query (String) - the live Tell Me query
     pub fn msg_get_help_on<F0: AsRef<str>>(&self, query: F0) -> String {
         let mut _args = FluentArgs::new();
@@ -8944,6 +9015,9 @@ impl L10nLanguage {
     pub fn msg_insert_tip(&self) -> String {
         self.0.msg("insert-tip", None).unwrap()
     }
+    pub fn msg_line_ends(&self) -> String {
+        self.0.msg("line-ends", None).unwrap()
+    }
     pub fn msg_line_jump_style(&self) -> String {
         self.0.msg("line-jump-style", None).unwrap()
     }
@@ -8952,6 +9026,9 @@ impl L10nLanguage {
         let mut _args = FluentArgs::new();
         _args.set("style", style.as_ref());
         self.0.msg("line-jump-style-set", Some(_args)).unwrap()
+    }
+    pub fn msg_line_patterns(&self) -> String {
+        self.0.msg("line-patterns", None).unwrap()
     }
     pub fn msg_lj_code_horizontal(&self) -> String {
         self.0.msg("lj-code-horizontal", None).unwrap()
@@ -9000,6 +9077,9 @@ impl L10nLanguage {
     }
     pub fn msg_master_explorer_tip(&self) -> String {
         self.0.msg("master-explorer-tip", None).unwrap()
+    }
+    pub fn msg_masters(&self) -> String {
+        self.0.msg("masters", None).unwrap()
     }
     pub fn msg_new_stencil_metric(&self) -> String {
         self.0.msg("new-stencil-metric", None).unwrap()
