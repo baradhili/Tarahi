@@ -830,17 +830,24 @@ impl App {
         // A moved PLACEABLE shape schedules the reroute even with no
         // incoming glue — the crossing scan inside decides (#226;
         // CodeRabbit on the WS-D round: a resize across an unglued
-        // ConFixedCode 0 connector used to leave the stale path).
+        // ConFixedCode 0 connector used to leave the stale path). The
+        // lookup resolves through GROUP MEMBERS: a moved group's
+        // placeable children trigger even when the group frame itself
+        // is not placeable, and the scan measures the group's composed
+        // frame (the members live inside it).
         let placeable = page.shapes.iter().any(|s| {
-            moved.contains(&s.id)
-                && dc_core::scope::shape_chain(&ed.doc, page_id, s.id)
-                    .ok()
-                    .and_then(|chain| {
-                        ed.doc
-                            .resolve_cell(s, &chain, "ObjType")
-                            .and_then(|c| c.numeric())
-                    })
-                    .is_some_and(|v| v == 1.0)
+            if !moved.contains(&s.id) {
+                return false;
+            }
+            let Ok(chain) = dc_core::scope::shape_chain(&ed.doc, page_id, s.id) else {
+                return false;
+            };
+            let code = |sh: &vsdx::model::Shape| {
+                ed.doc
+                    .resolve_cell(sh, &chain, "ObjType")
+                    .and_then(|c| c.numeric())
+            };
+            code(s) == Some(1.0) || s.sub_shapes.iter().any(|m| code(m) == Some(1.0))
         });
         (touches || placeable).then(|| {
             Box::new(crate::cmd::RerouteConnectors::new(&ed.doc, page_id, moved.to_vec()))
@@ -999,7 +1006,7 @@ impl App {
                         &mut wd,
                         page_id,
                         &rctx,
-                        &[(sid, beg, endp, style)],
+                        &[(sid, beg, endp, style, false)],
                     );
                     let after = wd
                         .pages

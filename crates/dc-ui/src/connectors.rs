@@ -669,38 +669,34 @@ pub struct RouteObstacle {
 pub struct RouteCtx {
     pub obstacles: Vec<RouteObstacle>,
     pub clearance: f64,
+    /// The Y-axis clearance (#225: obstacle clearance is 1.5 ×
+    /// LineToLineX **and Y** — the vertical spacing uses the Y cells;
+    /// CodeRabbit PR round).
+    pub clearance_y: f64,
     pub snap: f64,
 }
 
 impl RouteCtx {
     pub fn new(obstacles: Vec<RouteObstacle>, clearance: f64) -> RouteCtx {
+        RouteCtx::with_clearances(obstacles, clearance, clearance)
+    }
+
+    /// The two-axis constructor (#225).
+    pub fn with_clearances(
+        obstacles: Vec<RouteObstacle>,
+        clearance_x: f64,
+        clearance_y: f64,
+    ) -> RouteCtx {
         RouteCtx {
             obstacles,
-            clearance: clearance.max(1e-3),
+            clearance: clearance_x.max(1e-3),
+            clearance_y: clearance_y.max(1e-3),
             // The engine's clearance cell default (doc 09 §9.5) — the
             // lane-offset quantum.
             snap: 0.1,
         }
     }
 
-    /// The shapes whose bounds contain `p` — the endpoint-inside rule
-    /// (#225: a connector end starting inside a placeable shape
-    /// excludes that shape for that end; ordinary drops over a glue
-    /// point must not fail routing).
-    fn containing(&self, p: (f64, f64)) -> Vec<usize> {
-        self.obstacles
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| {
-                !o.permeable
-                    && p.0 >= o.rect.0
-                    && p.0 <= o.rect.2
-                    && p.1 >= o.rect.1
-                    && p.1 <= o.rect.3
-            })
-            .map(|(i, _)| i)
-            .collect()
-    }
 }
 
 /// Does the closed rect contain the point (inclusive)?
@@ -782,7 +778,11 @@ pub fn route_ctx(doc: &vsdx::Document, page: &vsdx::model::Page) -> RouteCtx {
             permeable,
         });
     }
-    RouteCtx::new(obstacles, 1.5 * doc.page_line_to_line_x(page))
+    RouteCtx::with_clearances(
+        obstacles,
+        1.5 * doc.page_line_to_line_x(page),
+        1.5 * doc.page_line_to_line_y(page),
+    )
 }
 
 /// The measured entry stub (#225): Visio's right-angle routes end
@@ -886,18 +886,29 @@ pub fn route_obstacle(
             .map(|o| {
                 (
                     o.rect.0 - ctx.clearance + 1e-9,
-                    o.rect.1 - ctx.clearance + 1e-9,
+                    o.rect.1 - ctx.clearance_y + 1e-9,
                     o.rect.2 + ctx.clearance - 1e-9,
-                    o.rect.3 + ctx.clearance - 1e-9,
+                    o.rect.3 + ctx.clearance_y - 1e-9,
                 )
             })
             .collect();
-        // A blocker between the ends (not one containing an end —
-        // that is the endpoint-inside case).
-        let blocking = |r: &(f64, f64, f64, f64)| {
-            seg_hits_rect(begin, end, *r) && !(contains(*r, begin) || contains(*r, end))
+        // A blocker between the ends. The endpoint exemption is for
+        // GENUINE attachments — an end inside the obstacle's ORIGINAL
+        // rect — not merely inside the clearance band: a free endpoint
+        // sitting in the band must still route out (CodeRabbit PR
+        // round). The ORIGINAL rect rides alongside: build pairs.
+        let orig: Vec<(f64, f64, f64, f64)> = ctx
+            .obstacles
+            .iter()
+            .filter(|o| !o.permeable)
+            .map(|o| o.rect)
+            .collect();
+        type Rect = (f64, f64, f64, f64);
+        let blocking = |(r, o): (&Rect, &Rect)| {
+            seg_hits_rect(begin, end, *r) && !(contains(*o, begin) || contains(*o, end))
         };
-        if !stubbed && !rects.iter().any(blocking) {
+        let pairs: Vec<(&Rect, &Rect)> = rects.iter().zip(orig.iter()).collect();
+        if !stubbed && !pairs.iter().any(|p| blocking((p.0, p.1))) {
             return vec![begin, end];
         }
         if !stubbed {
@@ -906,29 +917,41 @@ pub fn route_obstacle(
             // side (a blocker crossing the line needs the run beyond
             // its whole band, not one clearance off the line).
             let line = if dx.abs() < 1e-6 { begin.0 } else { begin.1 };
-            let mut need = ctx.clearance;
-            for r in rects.iter().filter(|r| blocking(r)) {
+            let mut need = if dx.abs() < 1e-6 {
+                ctx.clearance
+            } else {
+                ctx.clearance_y
+            };
+            for p in pairs.iter().filter(|p| blocking((p.0, p.1))) {
+                let r = p.0;
                 // The PERPENDICULAR extent: x for a vertical line,
                 // y for a horizontal one.
                 let (lo, hi) = if dx.abs() < 1e-6 { (r.0, r.2) } else { (r.1, r.3) };
                 need = need.max((hi - line).abs()).max((line - lo).abs());
             }
-            let off = ((need - 1e-9) / ctx.snap).ceil().max(1.0) * ctx.snap;
-            for sign in [1.0, -1.0] {
-                let (o1, o2) = if dx.abs() < 1e-6 {
-                    ((begin.0 + sign * off, begin.1), (end.0 + sign * off, end.1))
-                } else {
-                    ((begin.0, begin.1 + sign * off), (end.0, end.1 + sign * off))
-                };
-                let dogleg = vec![begin, o1, o2, end];
-                let hits = rects.iter().any(|r| {
-                    dogleg.windows(2).any(|w| {
-                        seg_hits_rect(w[0], w[1], *r)
-                            && !(contains(*r, begin) || contains(*r, end))
-                    })
-                });
-                if !hits {
-                    return dogleg;
+            // The offset LADDER: the snapped far-side need first,
+            // then further snapped steps (bounded — 64 cells), both
+            // signs (CodeRabbit PR round: two single offsets gave up
+            // on dense blockers).
+            let base = ((need - 1e-9) / ctx.snap).ceil().max(1.0) * ctx.snap;
+            for k in 0..=64i32 {
+                let off = base + k as f64 * ctx.snap;
+                for sign in [1.0, -1.0] {
+                    let (o1, o2) = if dx.abs() < 1e-6 {
+                        ((begin.0 + sign * off, begin.1), (end.0 + sign * off, end.1))
+                    } else {
+                        ((begin.0, begin.1 + sign * off), (end.0, end.1 + sign * off))
+                    };
+                    let dogleg = vec![begin, o1, o2, end];
+                    let hits = pairs.iter().any(|(r, o)| {
+                        dogleg.windows(2).any(|w| {
+                            seg_hits_rect(w[0], w[1], **r)
+                                && !(contains(**o, begin) || contains(**o, end))
+                        })
+                    });
+                    if !hits {
+                        return dogleg;
+                    }
                 }
             }
             return vec![begin, end];
@@ -943,12 +966,13 @@ pub fn route_obstacle(
             .map(|(_, o)| {
                 // The measured lanes sit AT the clearance distance —
                 // grazing the inflated boundary clears (shrink a hair
-                // so the closed rect test agrees).
+                // so the closed rect test agrees). X inflates by the X
+                // clearance, Y by the Y clearance (#225).
                 (
                     o.rect.0 - ctx.clearance + 1e-9,
-                    o.rect.1 - ctx.clearance + 1e-9,
+                    o.rect.1 - ctx.clearance_y + 1e-9,
                     o.rect.2 + ctx.clearance - 1e-9,
-                    o.rect.3 + ctx.clearance - 1e-9,
+                    o.rect.3 + ctx.clearance_y - 1e-9,
                 )
             })
             .collect()
@@ -1075,10 +1099,14 @@ pub fn route_obstacle(
         candidates.push(mid - base - s);
     }
 
-    // Try the candidates; on exhaustion, retry excluding the shapes
-    // containing an endpoint (the endpoint-inside rule).
-    for skip in [vec![], ctx.containing(begin), ctx.containing(end)] {
-        let rects = blocked(&skip);
+    // Try the candidates. There is NO endpoint-containing skip
+    // anymore (CodeRabbit PR round): the per-target exemption in
+    // `clears` already lets each STUB pierce only its own endpoint's
+    // solid, so the RUN between the stub exits must clear every
+    // obstacle — including the endpoint's own target — which the
+    // candidate ladder dodges rather than accepting a crossing.
+    {
+        let rects = blocked(&[]);
         for &jog in &candidates {
             if clears(jog, &rects) {
                 return build(jog);
