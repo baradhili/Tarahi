@@ -112,6 +112,15 @@ fn developer_wave_icons_rasterize() {
         Icon::WindowClose,
     ];
     for icon in icons {
+        // The texture must actually resolve: the fallback chip also
+        // paints >300 ink px, so the pixel count alone cannot tell a
+        // glyph from a placeholder (CodeRabbit PR round 1).
+        let name = icon.asset().expect("developer icon has an asset");
+        let ctx = egui::Context::default();
+        assert!(
+            dc_ui::icontex::texture(&ctx, name, egui::Color32::WHITE).is_some(),
+            "{icon:?}: texture lookup/rasterization failed"
+        );
         let mut h = Harness::builder()
             .with_size(egui::vec2(120.0, 120.0))
             .build_ui(move |ui| {

@@ -211,7 +211,7 @@ impl App {
                             } else {
                                 root
                             };
-                            let row_w = row_width(ui, &root, 20.0);
+                            let row_w = row_width(ui, &root, 20.0, true);
                             let (rr, rresp) = ui.allocate_exact_size(
                                 egui::vec2(row_w, 20.0),
                                 egui::Sense::hover(),
@@ -239,7 +239,9 @@ impl App {
                                     let open =
                                         self.explorer_expanded.contains(&f);
                                     let label = f.label(strs);
-                                    let row_w = row_width(ui, &label, 36.0);
+                                    // Measured for the STRONG face the row can paint (hovered/open) —
+                                    // the width is allocation-time state, before hover exists.
+                                    let row_w = row_width(ui, &label, 36.0, true);
                                     let (fr, fresp) = ui.allocate_exact_size(
                                         egui::vec2(row_w, 20.0),
                                         egui::Sense::click(),
@@ -273,7 +275,7 @@ impl App {
                                         for child in
                                             folder_children(&ed.doc, f)
                                         {
-                                            let row_w = row_width(ui, &child, 38.0);
+                                            let row_w = row_width(ui, &child, 38.0, false);
                                             let (cr, cresp) = ui.allocate_exact_size(
                                                 egui::vec2(row_w, 18.0),
                                                 egui::Sense::hover(),
@@ -470,14 +472,28 @@ fn explorer_toggle(ui: &mut Ui, at: egui::Pos2, open: bool) {
     }
 }
 
+/// The font a tree row paints with: semibold for the strong rows
+/// (the root; a hovered/open folder), Regular otherwise. Measurement
+/// and painting must share this — semibold advance widths run wider,
+/// so a Regular-measured strong row under-allocates and clips its
+/// tail at maximum scroll (CodeRabbit PR round 1).
+fn explorer_font(strong: bool) -> egui::FontId {
+    if strong {
+        egui::FontId::new(10.5, egui::FontFamily::Name("dc-semibold".into()))
+    } else {
+        egui::FontId::proportional(10.5)
+    }
+}
+
 /// A tree row's allocation width (DS-019's horizontal scrollbar): the
 /// label's measured width plus its indentation, floored at the
 /// viewport — a long file path must widen the scroll content, not
-/// paint past the clip (CodeRabbit local review).
-fn row_width(ui: &Ui, text: &str, indent: f32) -> f32 {
+/// paint past the clip. Measured with the SAME font that paints the
+/// row (`strong`).
+fn row_width(ui: &Ui, text: &str, indent: f32, strong: bool) -> f32 {
     let gal = ui.painter().layout(
         text.to_string(),
-        egui::FontId::proportional(10.5),
+        explorer_font(strong),
         egui::Color32::WHITE,
         f32::INFINITY,
     );
@@ -500,16 +516,9 @@ fn glyph_at(row: egui::Rect, indent: f32, w: f32, y: f32) -> egui::Pos2 {
 /// One tree row's text — painted galley, named for screen readers by
 /// the callers (#56).
 fn explorer_text(ui: &mut Ui, row: egui::Rect, text: &str, x_off: f32, color: egui::Color32, strong: bool) {
-    let gal = ui.painter().layout(
-        text.to_string(),
-        if strong {
-            egui::FontId::new(10.5, egui::FontFamily::Name("dc-semibold".into()))
-        } else {
-            egui::FontId::proportional(10.5)
-        },
-        color,
-        f32::INFINITY,
-    );
+    let gal = ui
+        .painter()
+        .layout(text.to_string(), explorer_font(strong), color, f32::INFINITY);
     let rtl = crate::i18n::rtl();
     let x = if rtl {
         row.right() - x_off - gal.size().x
