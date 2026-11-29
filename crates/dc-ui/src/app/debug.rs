@@ -811,6 +811,57 @@ impl App {
             self.backstage_page = p;
         }
     }
+    /// kittest (#111): point the template gallery at `dir` — the
+    /// templates-dir override that keeps gallery tests off the user's
+    /// real My Shapes (the `stencil_disk` rule). `None` restores the
+    /// production resolution.
+    #[doc(hidden)]
+    pub fn set_templates_dir_for_test(&mut self, dir: Option<PathBuf>) {
+        self.tpl.dir_for_test = dir;
+    }
+    /// kittest (#111): the gallery's active category filter (`None` =
+    /// all categories).
+    #[doc(hidden)]
+    pub fn debug_tpl_filter(&self) -> Option<&'static str> {
+        self.tpl.filter.map(|c| match c {
+            crate::templates::Category::General => "general",
+            crate::templates::Category::Flowcharts => "flowcharts",
+            crate::templates::Category::Networks => "networks",
+            crate::templates::Category::FloorPlans => "floor-plans",
+            crate::templates::Category::SoftwareDatabase => "software-database",
+            crate::templates::Category::Azure => "azure",
+            crate::templates::Category::Aws => "aws",
+            crate::templates::Category::Schedules => "schedules",
+            crate::templates::Category::Business => "business",
+            crate::templates::Category::Engineering => "engineering",
+        })
+    }
+    /// kittest (#111): whether a download is in flight.
+    #[doc(hidden)]
+    pub fn debug_tpl_downloading(&self) -> bool {
+        self.tpl.download.is_some()
+    }
+    /// kittest (#111): whether the gallery has a landed preview for
+    /// the file at `path` (the sync seam makes the parse land inline).
+    #[doc(hidden)]
+    pub fn debug_tpl_preview_ready(&self, path: &std::path::Path) -> bool {
+        self.tpl
+            .previews
+            .get(&path.display().to_string())
+            .is_some_and(|p| p.svg.is_some())
+    }
+    /// kittest (#111): whether a document load (open or New-from-
+    /// template) is in flight — the pump-until-landed deadline loop.
+    #[doc(hidden)]
+    pub fn debug_tpl_loading_for_test(&self) -> bool {
+        self.loading.is_some() || self.rendering.is_some()
+    }
+    /// kittest (#111): set the backstage New page's search query (the
+    /// TextEdit has no queryable label to type into).
+    #[doc(hidden)]
+    pub fn set_backstage_search_for_test(&mut self, q: String) {
+        self.backstage_search = q;
+    }
     /// kittest: open the Options dialog exactly like the rail's
     /// Options entry does (#268).
     #[doc(hidden)]

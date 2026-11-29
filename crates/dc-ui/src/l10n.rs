@@ -324,6 +324,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "all-categories",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "all-changes-saved",
         attribute: None,
         vars: &[],
@@ -661,6 +668,76 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "cancel",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-aws",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-azure",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-business",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-engineering",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-floor-plans",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-flowcharts",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-general",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-networks",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-schedules",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "category-software-database",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -1220,13 +1297,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "cross-functional",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "crow-s-foot",
         attribute: None,
         vars: &[],
@@ -1447,6 +1517,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "developer",
         attribute: None,
         vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "downloading-template-name",
+        attribute: None,
+        vars: &["name"],
         bool_vars: &[],
         elements: &[],
     },
@@ -2872,20 +2949,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "floor-plan",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "flowchart",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "font",
         attribute: None,
         vars: &[],
@@ -3936,6 +3999,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "my-templates",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "my-templates-tip",
+        attribute: None,
+        vars: &["path"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "name",
         attribute: None,
         vars: &[],
@@ -3953,13 +4030,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "name-u-master-id",
         attribute: None,
         vars: &["name_u", "id"],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "network-diagram",
-        attribute: None,
-        vars: &[],
         bool_vars: &[],
         elements: &[],
     },
@@ -3992,7 +4062,21 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "new-drawing-from-name",
+        attribute: None,
+        vars: &["name"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "new-page",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "new-page-note",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -4644,13 +4728,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "options-user-name",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "org-chart",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -6722,13 +6799,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "suggested-flowchart-network-floo",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "svg-copied-n-bytes-vector-paste",
         attribute: None,
         vars: &["n"],
@@ -6820,7 +6890,42 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "template-gallery-arrives-with-th",
+        message: "template-download-deferred",
+        attribute: None,
+        vars: &["name"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "template-download-failed-e",
+        attribute: None,
+        vars: &["e"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "template-download-in-progress",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "template-download-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "template-open-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "template-storage-missing",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -7513,6 +7618,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "visio-template",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "visio-vsdx-family",
         attribute: None,
         vars: &[],
@@ -7786,13 +7898,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..54129,
-            Self::En => 54129..106404,
-            Self::Es => 106404..163721,
-            Self::Fa => 163721..232018,
-            Self::Ja => 232018..290143,
-            Self::Ko => 290143..343533,
-            Self::ZhHans => 343533..390322,
+            Self::De => 0..55136,
+            Self::En => 55136..108517,
+            Self::Es => 108517..166768,
+            Self::Fa => 166768..236320,
+            Self::Ja => 236320..295714,
+            Self::Ko => 295714..350158,
+            Self::ZhHans => 350158..397772,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8015,6 +8127,9 @@ impl L10nLanguage {
     pub fn msg_alignment_boxes(&self) -> String {
         self.0.msg("alignment-boxes", None).unwrap()
     }
+    pub fn msg_all_categories(&self) -> String {
+        self.0.msg("all-categories", None).unwrap()
+    }
     pub fn msg_all_changes_saved(&self) -> String {
         self.0.msg("all-changes-saved", None).unwrap()
     }
@@ -8189,6 +8304,36 @@ impl L10nLanguage {
     }
     pub fn msg_cancel(&self) -> String {
         self.0.msg("cancel", None).unwrap()
+    }
+    pub fn msg_category_aws(&self) -> String {
+        self.0.msg("category-aws", None).unwrap()
+    }
+    pub fn msg_category_azure(&self) -> String {
+        self.0.msg("category-azure", None).unwrap()
+    }
+    pub fn msg_category_business(&self) -> String {
+        self.0.msg("category-business", None).unwrap()
+    }
+    pub fn msg_category_engineering(&self) -> String {
+        self.0.msg("category-engineering", None).unwrap()
+    }
+    pub fn msg_category_floor_plans(&self) -> String {
+        self.0.msg("category-floor-plans", None).unwrap()
+    }
+    pub fn msg_category_flowcharts(&self) -> String {
+        self.0.msg("category-flowcharts", None).unwrap()
+    }
+    pub fn msg_category_general(&self) -> String {
+        self.0.msg("category-general", None).unwrap()
+    }
+    pub fn msg_category_networks(&self) -> String {
+        self.0.msg("category-networks", None).unwrap()
+    }
+    pub fn msg_category_schedules(&self) -> String {
+        self.0.msg("category-schedules", None).unwrap()
+    }
+    pub fn msg_category_software_database(&self) -> String {
+        self.0.msg("category-software-database", None).unwrap()
     }
     /// $name (String) - cell name
     /// $f (String) - the guarding formula
@@ -8548,9 +8693,6 @@ impl L10nLanguage {
     pub fn msg_create_new_data_graphic(&self) -> String {
         self.0.msg("create-new-data-graphic", None).unwrap()
     }
-    pub fn msg_cross_functional(&self) -> String {
-        self.0.msg("cross-functional", None).unwrap()
-    }
     pub fn msg_crow_s_foot(&self) -> String {
         self.0.msg("crow-s-foot", None).unwrap()
     }
@@ -8665,6 +8807,14 @@ impl L10nLanguage {
     }
     pub fn msg_developer(&self) -> String {
         self.0.msg("developer", None).unwrap()
+    }
+    /// $name (String) - template display name
+    pub fn msg_downloading_template_name<F0: AsRef<str>>(&self, name: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        self.0
+            .msg("downloading-template-name", Some(_args))
+            .unwrap()
     }
     pub fn msg_diagram_design(&self) -> String {
         self.0.msg("diagram-design", None).unwrap()
@@ -9346,12 +9496,6 @@ impl L10nLanguage {
     pub fn msg_flip_vertical(&self) -> String {
         self.0.msg("flip-vertical", None).unwrap()
     }
-    pub fn msg_floor_plan(&self) -> String {
-        self.0.msg("floor-plan", None).unwrap()
-    }
-    pub fn msg_flowchart(&self) -> String {
-        self.0.msg("flowchart", None).unwrap()
-    }
     pub fn msg_font(&self) -> String {
         self.0.msg("font", None).unwrap()
     }
@@ -9932,6 +10076,15 @@ impl L10nLanguage {
     pub fn msg_my_shapes_tip(&self) -> String {
         self.0.msg("my-shapes-tip", None).unwrap()
     }
+    pub fn msg_my_templates(&self) -> String {
+        self.0.msg("my-templates", None).unwrap()
+    }
+    /// $path (String) - the user's template folder
+    pub fn msg_my_templates_tip<F0: AsRef<str>>(&self, path: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("path", path.as_ref());
+        self.0.msg("my-templates-tip", Some(_args)).unwrap()
+    }
     pub fn msg_name(&self) -> String {
         self.0.msg("name", None).unwrap()
     }
@@ -9955,9 +10108,6 @@ impl L10nLanguage {
         _args.set("id", id);
         self.0.msg("name-u-master-id", Some(_args)).unwrap()
     }
-    pub fn msg_network_diagram(&self) -> String {
-        self.0.msg("network-diagram", None).unwrap()
-    }
     pub fn msg_new_background_page(&self) -> String {
         self.0.msg("new-background-page", None).unwrap()
     }
@@ -9970,8 +10120,17 @@ impl L10nLanguage {
     pub fn msg_new_choice(&self) -> String {
         self.0.msg("new-choice", None).unwrap()
     }
+    /// $name (String) - template display name
+    pub fn msg_new_drawing_from_name<F0: AsRef<str>>(&self, name: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        self.0.msg("new-drawing-from-name", Some(_args)).unwrap()
+    }
     pub fn msg_new_page(&self) -> String {
         self.0.msg("new-page", None).unwrap()
+    }
+    pub fn msg_new_page_note(&self) -> String {
+        self.0.msg("new-page-note", None).unwrap()
     }
     pub fn msg_new_window(&self) -> String {
         self.0.msg("new-window", None).unwrap()
@@ -10308,9 +10467,6 @@ impl L10nLanguage {
     }
     pub fn msg_options_user_name(&self) -> String {
         self.0.msg("options-user-name", None).unwrap()
-    }
-    pub fn msg_org_chart(&self) -> String {
-        self.0.msg("org-chart", None).unwrap()
     }
     pub fn msg_orientation(&self) -> String {
         self.0.msg("orientation", None).unwrap()
@@ -11441,11 +11597,6 @@ impl L10nLanguage {
     pub fn msg_sub_address_page(&self) -> String {
         self.0.msg("sub-address-page", None).unwrap()
     }
-    pub fn msg_suggested_flowchart_network_floo(&self) -> String {
-        self.0
-            .msg("suggested-flowchart-network-floo", None)
-            .unwrap()
-    }
     /// $n (Number) - argument
     pub fn msg_svg_copied_n_bytes_vector_paste<F0: Into<FluentNumber>>(&self, n: F0) -> String {
         let mut _args = FluentArgs::new();
@@ -11502,10 +11653,33 @@ impl L10nLanguage {
     pub fn msg_tell_me_what_you_want_to_do(&self) -> String {
         self.0.msg("tell-me-what-you-want-to-do", None).unwrap()
     }
-    pub fn msg_template_gallery_arrives_with_th(&self) -> String {
+    /// $name (String) - template display name
+    pub fn msg_template_download_deferred<F0: AsRef<str>>(&self, name: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
         self.0
-            .msg("template-gallery-arrives-with-th", None)
+            .msg("template-download-deferred", Some(_args))
             .unwrap()
+    }
+    /// $e (String) - failure reason
+    pub fn msg_template_download_failed_e<F0: AsRef<str>>(&self, e: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("e", e.as_ref());
+        self.0
+            .msg("template-download-failed-e", Some(_args))
+            .unwrap()
+    }
+    pub fn msg_template_download_in_progress(&self) -> String {
+        self.0.msg("template-download-in-progress", None).unwrap()
+    }
+    pub fn msg_template_download_tip(&self) -> String {
+        self.0.msg("template-download-tip", None).unwrap()
+    }
+    pub fn msg_template_open_tip(&self) -> String {
+        self.0.msg("template-open-tip", None).unwrap()
+    }
+    pub fn msg_template_storage_missing(&self) -> String {
+        self.0.msg("template-storage-missing", None).unwrap()
     }
     pub fn msg_text(&self) -> String {
         self.0.msg("text", None).unwrap()
@@ -11909,6 +12083,9 @@ impl L10nLanguage {
     }
     pub fn msg_visio_stencil(&self) -> String {
         self.0.msg("visio-stencil", None).unwrap()
+    }
+    pub fn msg_visio_template(&self) -> String {
+        self.0.msg("visio-template", None).unwrap()
     }
     pub fn msg_visio_vsdx_family(&self) -> String {
         self.0.msg("visio-vsdx-family", None).unwrap()

@@ -224,6 +224,7 @@ impl App {
     /// File → New: replace the current document with a blank drawing,
     /// prompting first if it has unsaved changes.
     pub(super) fn do_new(&mut self) {
+        self.new_target = None; // a fresh blank-New supersedes any pending template target
         if self.dirty && self.ed.is_some() {
             self.confirm_new = true;
         } else {
@@ -232,6 +233,18 @@ impl App {
     }
 
     pub(super) fn start_new(&mut self) {
+        self.land_new_document(
+            Editor::new_blank(),
+            crate::i18n::strs().msg_new_blank_drawing_unsaved(),
+        );
+    }
+
+    /// The New-document landing (#111, split out of `start_new` so the
+    /// New-from-template flight shares it exactly): the outgoing
+    /// document is abandoned (clean, or explicitly discarded by the
+    /// prompt), and `ed` becomes the new document — blank, or a
+    /// template's parsed content — as an UNTITLED drawing.
+    pub(super) fn land_new_document(&mut self, ed: Editor, status: String) {
         self.confirm_new = false;
         self.new_after_save = false;
         self.close_after_save = None;
@@ -241,7 +254,7 @@ impl App {
         if !old.as_os_str().is_empty() {
             self.clear_recovery_copy_for(&old);
         }
-        self.ed = Some(Editor::new_blank());
+        self.ed = Some(ed);
         self.reload_snap_settings();
         self.path = PathBuf::new();
         self.dirty = false;
@@ -265,7 +278,7 @@ impl App {
         self.reorder_open = false;
         self.comment_target = None;
         self.comment_edit = None;
-        self.status = crate::i18n::strs().msg_new_blank_drawing_unsaved();
+        self.status = status;
     }
 
     pub(super) fn begin_dialog(&mut self, kind: PendingKind) {
@@ -285,6 +298,19 @@ impl App {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "drawing.svg".to_string());
+        // #111: re-saving a template opens the save dialog on the
+        // user's template folder (a .vstx saved there lists under the
+        // gallery's My Templates); decided BEFORE the spawn — the
+        // dialog worker must not borrow the app.
+        let tpl_start_dir = if self
+            .path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("vstx"))
+        {
+            Self::my_shapes_dir().map(|d| d.join("Templates"))
+        } else {
+            None
+        };
         let (tx, rx) = mpsc::channel();
         // The native dialog is untestable headless (rfd opens GTK);
         // an armed preset answers in its place (tests only).
@@ -308,13 +334,21 @@ impl App {
                         }
                         dlg.pick_file()
                     }
-                    PendingKind::SaveAs => rfd::FileDialog::new()
-                        .add_filter(
-                            crate::i18n::strs().msg_visio_drawing(),
-                            &["vsdx", "vstx", "vssx"],
-                        )
-                        .set_file_name(&default_name)
-                        .save_file(),
+                    PendingKind::SaveAs => {
+                        // #111: Visio's named save types — Drawing,
+                        // Template, Stencil — so custom template
+                        // creation is the type picker it is in Visio
+                        // (a .vstx saved into the templates dir then
+                        // lists under the gallery's My Templates).
+                        let mut dlg = rfd::FileDialog::new()
+                            .add_filter(crate::i18n::strs().msg_visio_drawing(), &["vsdx"])
+                            .add_filter(crate::i18n::strs().msg_visio_template(), &["vstx"])
+                            .add_filter(crate::i18n::strs().msg_visio_stencil(), &["vssx"]);
+                        if let Some(dir) = tpl_start_dir {
+                            dlg = dlg.set_directory(dir);
+                        }
+                        dlg.set_file_name(&default_name).save_file()
+                    }
                     PendingKind::OpenPicture => rfd::FileDialog::new()
                         .add_filter(crate::i18n::strs().msg_pictures(), &["png", "jpg", "jpeg"])
                         .pick_file(),
@@ -405,6 +439,9 @@ impl App {
             // cancelled: drop any chained follow-up
             self.new_after_save = false;
             self.close_after_save = None;
+            // #111: the cancelled save dropped the "Save & New" chain —
+            // its pending template target goes with it.
+            self.new_target = None;
             return;
         };
         match dialog {
@@ -439,8 +476,9 @@ impl App {
                     if self.dirty {
                         // save failed — keep the document open, drop the chain
                         self.new_after_save = false;
+                        self.new_target = None;
                     } else {
-                        self.start_new();
+                        self.consume_new_target();
                     }
                 } else if let Some(target) = self.close_after_save.take() {
                     if !self.dirty {

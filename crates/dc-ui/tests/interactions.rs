@@ -2501,19 +2501,19 @@ fn backstage_search_filters_templates() {
     app.set_backstage_page_for_test("new");
     let mut h = backstage_harness(app);
     assert!(
-        h.query_all_by_label_contains("Network Diagram").count() > 0,
-        "gallery shows the placeholder templates unfiltered"
+        h.query_all_by_label_contains("Basic home network").count() > 0,
+        "gallery shows the catalog templates unfiltered"
     );
 
     let edit = h.get_by_role(egui::Role::TextInput);
     edit.set_text_value_accesskit("flow");
     h.run();
     assert!(
-        h.query_all_by_label_contains("Flowchart").count() > 0,
+        h.query_all_by_label_contains("Basic flowchart").count() > 0,
         "flowchart survives the “flow” query"
     );
     assert_eq!(
-        h.query_all_by_label_contains("Network Diagram").count(),
+        h.query_all_by_label_contains("Basic home network").count(),
         0,
         "network is filtered out by “flow”"
     );
@@ -2522,12 +2522,12 @@ fn backstage_search_filters_templates() {
         .set_text_value_accesskit("net");
     h.run();
     assert_eq!(
-        h.query_all_by_label_contains("Flowchart").count(),
+        h.query_all_by_label_contains("Basic flowchart").count(),
         0,
         "flowchart is filtered out by “net”"
     );
     assert!(
-        h.query_all_by_label_contains("Network Diagram").count() > 0,
+        h.query_all_by_label_contains("Basic home network").count() > 0,
         "network survives the “net” query"
     );
 }

@@ -575,6 +575,14 @@ pub struct App {
     /// startup feedback (owner report 2026-10-30: the 43 MB write
     /// must neither block the first frame nor run silently).
     stencil_extract: Option<crate::stencil::disk::ExtractionHandle>,
+    /// #111: the New-from-template gallery's state — the category
+    /// filter, the one user-initiated download in flight, and the
+    /// per-file preview parses (the domain lives in `app/tpl.rs`).
+    tpl: tpl::Gallery,
+    /// #111: a confirmed New decision waiting for the unsaved-changes
+    /// prompt — a template target the click armed instead of the
+    /// blank drawing (`None` = blank, the `do_new` default).
+    new_target: Option<tpl::TplTarget>,
     /// OS light/dark watcher (GitHub #52). Production only — the
     /// headless constructors leave it off so goldens are deterministic.
     os_theme: Option<crate::os_theme::OsThemeWatcher>,
@@ -621,16 +629,18 @@ enum ColorTarget {
 
 /// #224: one in-flight document open — the picked path, the moment
 /// the load began (the loading animation's clock), and the worker's
-/// parse-result channel.
+/// parse-result channel. `new_name` (#111) reroutes the landing: the
+/// parse lands as a NEW untitled drawing (New-from-template) instead
+/// of an open, carrying the template's display name for the status
+/// note.
 struct InflightLoad {
     path: PathBuf,
     started: std::time::Instant,
     rx: mpsc::Receiver<Result<vsdx::Document, String>>,
-    /// The worker's result, drained from `rx` (#242): a result pulled
-    /// while the minimum display still runs LIVES HERE — the channel
-    /// has no push-back, so an early `try_recv` into a local dropped
-    /// it and the next poll saw a dead channel.
     result: Option<Result<vsdx::Document, String>>,
+    /// #111: the template display name when this flight is a
+    /// New-from-template (None = a plain open).
+    new_name: Option<String>,
 }
 
 enum PendingDialog {
@@ -834,26 +844,22 @@ fn fit_initials_to_avatar(ctx: &egui::Context, initials: &str) -> (String, f32) 
     (fitted, 8.0)
 }
 
-/// Placeholder template names on the backstage New page (generic
-/// diagram-type names, ours — template bodies arrive with the M5 flow).
-/// Template names translate at paint (#246): resolved per call, so
-/// the backstage New page re-renders on a language switch.
-fn new_template_entries() -> Vec<(String, Icon)> {
-    vec![
-        (crate::i18n::strs().msg_flowchart(), Icon::Swimlane),
-        (crate::i18n::strs().msg_cross_functional(), Icon::Container),
-        (crate::i18n::strs().msg_network_diagram(), Icon::Link),
-        (crate::i18n::strs().msg_org_chart(), Icon::Group),
-        (crate::i18n::strs().msg_floor_plan(), Icon::Grid),
-    ]
-}
-
 /// One New-page gallery card: icon over the caption, 2010 tile metrics.
 /// The caption is a real Label so the card stays in the accessibility
 /// tree (kittest queries it); all colors ride theme tokens (#55).
 fn backstage_card(ui: &mut Ui, icon: Icon, name: &str, enabled: bool) -> bool {
     let t = theme::shell_tokens(ui.visuals());
-    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+    // Sized allocation, not a bare with_layout scope: a layout child
+    // of a horizontal_wrapped parent otherwise reserves the parent's
+    // whole remaining width (the cross-space rule, see `dialog_dir`),
+    // so each card consumed a full row and wrapped one-per-line.
+    // The fixed desired size keeps the wrap wrapping (#111 review
+    // of the gallery golden; the old placeholder cards had the same
+    // defect, visible in the pre-gallery golden).
+    ui.allocate_ui_with_layout(
+        Vec2::new(120.0, 128.0),
+        egui::Layout::top_down(egui::Align::Center),
+        |ui| {
         let (tile, _) = ui.allocate_exact_size(Vec2::new(120.0, 96.0), Sense::hover());
         ui.painter().rect_filled(tile, 3.0, t.card_bg);
         ui.painter().rect_stroke(
@@ -867,11 +873,7 @@ fn backstage_card(ui: &mut Ui, icon: Icon, name: &str, enabled: bool) -> bool {
             Rect::from_center_size(tile.center(), Vec2::splat(44.0)),
             enabled,
         );
-        let tip = if enabled {
-            crate::i18n::strs().msg_start_an_empty_drawing()
-        } else {
-            crate::i18n::strs().msg_template_gallery_arrives_with_th()
-        };
+        let tip = crate::i18n::strs().msg_start_an_empty_drawing();
         let caption = ui
             .add(
                 egui::Label::new(egui::RichText::new(name).size(12.0).color(t.back_title))
@@ -1347,6 +1349,7 @@ mod sizepos;
 mod slideshow;
 mod snap;
 mod spell;
+mod tpl;
 
 #[cfg(test)]
 mod tests;

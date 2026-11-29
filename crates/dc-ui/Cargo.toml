@@ -142,6 +142,7 @@ sha2 = "0.11"
 # #246 i18n: typed Fluent accessors generated from the project-level
 # `locales/` catalogs (see build.rs; the generated src/l10n.rs is committed).
 fluent-typed = "0.10"
+ureq = "3.5.2"
 
 [build-dependencies]
 fluent-typed = { version = "0.10", features = ["build"] }

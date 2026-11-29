@@ -44,6 +44,9 @@ pub mod svgimg;
 /// #204: the Tell Me command search — the flattened-ribbon registry
 /// (step 1) and, in later steps, matching and the results popup.
 pub mod tellme;
+/// #111: the New-from-template gallery — the curated online seed
+/// index, the My Shapes template cache, and the on-demand fetch.
+pub mod templates;
 pub mod textedit;
 pub mod theme;
 pub mod units;
