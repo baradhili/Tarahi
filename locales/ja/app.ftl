@@ -117,8 +117,11 @@ cell-is-formula-driven = { $name } は数式で管理されています（{ $f }
 center = 中央
 change-shape = 図形の変更
 
-change-shape-planned = 図形の変更 — 計画中（#131）
+change-shape-done = 図形を変更しました。
+change-shape-pick-a-master = 選択した図形を入れ替えるマスターを選択してください:
+change-shape-pick-a-shape = 先に図形を選択してから図形の変更を実行してください。
 
+change-shape-tip = 図形の変更（マスターを入れ替え、テキスト・データ・接続を保持）
 chart = チャート
 charts-planned-later-milestone = チャート — 予定（後のマイルストーン）
 checking-the-clipboard-for-a-pic = クリップボードの画像を確認しています…

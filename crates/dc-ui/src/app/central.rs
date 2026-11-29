@@ -1136,6 +1136,7 @@ impl App {
         self.page_context_menu(ui.ctx());
         self.quick_shapes_menu(ui.ctx());
         self.quick_shapes_arrow_popup(ui.ctx());
+        self.change_shape_window(ui.ctx());
         self.tab_context_menu(ui.ctx());
     }
 }

@@ -18,6 +18,20 @@ impl App {
         self.autoadd(dir, key);
     }
 
+    /// #131: the shape's resolved master id.
+    pub fn debug_shape_master(&self, shape: i64) -> Option<i64> {
+        let ed = self.ed.as_ref()?;
+        let page = ed.doc.pages.get(self.page_idx)?;
+        let sh = vsdx::model::find_shape_by_id(&page.shapes, shape)?;
+        sh.master
+    }
+
+    /// #131: run the Change Shape pick at the app level (the picker
+    /// popup's click), for the kittest harness.
+    pub fn debug_change_shape_for_test(&mut self, sid: i64, doc_master: i64) {
+        self.apply_change_shape(sid, crate::stencil::StencilId::Document, doc_master);
+    }
+
     pub fn debug_set_shape_text_for_test(&mut self, shape: i64, text: &str) {
         let Some(page) = self.page_id() else {
             return;

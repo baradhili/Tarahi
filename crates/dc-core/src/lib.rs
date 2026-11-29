@@ -25,8 +25,7 @@ pub use commands::{
     place_master_from_stencil, scale_group_members, AddConnect, AddLayer, AddMasterInstance,
     AddPage, AddShape, DuplicateShape, FieldInsert, ImportMaster, InsertField, Macro, MovePage,
     RemoveConnect, RemoveLayer, RemovePage, RemoveShape, RenameLayer, RenamePage, ReorderShape,
-    ReplaceTextRange, SetCell, SetCellCache, SetGluedCell, SetRowCell, SetSectionRows, SetText,
-};
+    ReplaceTextRange, SetCell, SetCellCache, SetGluedCell, SetRowCell, SetSectionRows, SetText, ChangeShape,};
 pub use connects::{Connect, Connects, ConnectsOwner};
 pub use find::{
     find_matches, FindMatch, FindOptions, FindScope, FindTarget, FindTargetClass, FindTargets,

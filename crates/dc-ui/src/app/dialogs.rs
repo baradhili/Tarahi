@@ -605,6 +605,76 @@ impl App {
         }
     }
 
+    /// #131 Change Shape: the master picker — every visible master
+    /// of the document and the open stencils; a pick imports on
+    /// first use (stencil masters) and swaps the selected shape's
+    /// master through `dc_core::ChangeShape` — text, shape data and
+    /// formatting carry over, glue remaps by connection-point name —
+    /// one undo step. A status note names anything dropped.
+    pub(super) fn change_shape_window(&mut self, ctx: &egui::Context) {
+        if !self.changeshape_open {
+            return;
+        }
+        let Some((_page_id, sid)) = self.sel else {
+            self.changeshape_open = false;
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(crate::i18n::strs().msg_change_shape())
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .default_width(280.0)
+            .show(ctx, |ui| {
+                ui.label(crate::i18n::strs().msg_change_shape_pick_a_master());
+                // The document's own visible masters first, then each
+                // open stencil's — the pane's order.
+                let mut pick: Option<(crate::stencil::StencilId, i64, String)> = None;
+                if let Some(ed) = self.ed() {
+                    let mut doc_rows: Vec<(i64, String)> = ed
+                        .doc
+                        .masters
+                        .iter()
+                        .filter(|m| crate::stencil::visible_master(m))
+                        .filter_map(|m| {
+                            m.name_u.clone().map(|n| (m.id, n))
+                        })
+                        .collect();
+                    doc_rows.sort_by(|a, b| a.1.cmp(&b.1));
+                    for (id, name) in doc_rows {
+                        if ui.button(name).clicked() {
+                            pick = Some((crate::stencil::StencilId::Document, id, String::new()));
+                        }
+                    }
+                }
+                for ix in 0..self.stencils.len() {
+                    let Some(st) = self.stencils.get(ix) else {
+                        continue;
+                    };
+                    let mut rows: Vec<(i64, String)> = st
+                        .doc
+                        .masters
+                        .iter()
+                        .filter(|m| crate::stencil::visible_master(m))
+                        .filter_map(|m| m.name_u.clone().map(|n| (m.id, n)))
+                        .collect();
+                    rows.sort_by(|a, b| a.1.cmp(&b.1));
+                    for (id, name) in rows {
+                        if ui.button(name).clicked() {
+                            pick = Some((crate::stencil::StencilId::Open(ix), id, String::new()));
+                        }
+                    }
+                }
+                if let Some((src, master_id, _)) = pick {
+                    self.changeshape_open = false;
+                    self.apply_change_shape(sid, src, master_id);
+                }
+            });
+        if !open {
+            self.changeshape_open = false;
+        }
+    }
+
     /// The Snap & Glue dialog (#109, Visio 2016's View ▸ Visual Aids):
     /// per-target toggles for snap (URS-1100) and glue (URS-1112)
     /// plus the dynamic-grid aid (URS-1088). Every change writes

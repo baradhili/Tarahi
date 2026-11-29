@@ -40,10 +40,10 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
 fn editing_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
     vec![
         big(
-            RibbonButton::new(Icon::ChangeShape, s.msg_change_shape(), Action::Macros)
-                .enabled(false)
+            RibbonButton::new(Icon::ChangeShape, s.msg_change_shape(), Action::ChangeShape)
+                .enabled(ctx.has_doc && ctx.has_sel && !ctx.multi_sel)
                 .split()
-                .tip(s.msg_change_shape_planned()),
+                .tip(s.msg_change_shape_tip()),
         ),
         stack(vec![
             RibbonButton::new(Icon::Find, "", Action::FindMenu)

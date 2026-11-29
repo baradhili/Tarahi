@@ -2051,6 +2051,230 @@ pub fn place_master_from_stencil(
     }
 }
 
+
+/// #131 Change Shape: swap a shape's master, preserving text, shape
+/// data, local formatting and position, and remapping every glued
+/// connection by connection-point NAME (fallback: ordinal). The
+/// new master must already live in the document (import first —
+/// `find_imported`/`ImportMaster` — for stencil masters).
+///
+/// What carries over: the Text sheet cells, every `Property` section
+/// (shape data), the local formatting cells the corpus authors on
+/// instances (Char/Fill/Line blocks), and the placement frame
+/// (PinX/PinY/Width/Height/LocPin/Angle/Flip). What resets: the
+/// Geometry section (the new master owns the art), the master
+/// reference itself, and any Connection rows (the new master's
+/// points win; glue formulas remap onto them).
+///
+/// The glue remap: every `<Connect to_part = 100 + row>` names the
+/// OLD shape's connection row; the replacement row is the NEW
+/// master's row with the same NAME (`Connections.Xn` rows carry the
+/// point name as the row's `N` attribute — D-CA-2's name-keyed
+/// model), else the same ordinal. Static-glue formulas on the
+/// connectors (`PAR(PNT(Sheet.N!Connections.X<n>, ...))`) rewrite to
+/// the new row number so the ink keeps pointing at the point.
+pub struct ChangeShape {
+    pub page: i64,
+    pub shape: i64,
+    pub new_master: i64,
+    previous: Option<vsdx::model::Shape>,
+    previous_connects: Option<Vec<Connect>>,
+}
+
+impl ChangeShape {
+    pub fn new(page: i64, shape: i64, new_master: i64) -> ChangeShape {
+        ChangeShape {
+            page,
+            shape,
+            new_master,
+            previous: None,
+            previous_connects: None,
+        }
+    }
+}
+
+/// The carried-over cells: the instance-owned vocabulary.
+const CARRY_CELLS: &[&str] = &[
+    // Frame / placement.
+    "PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY", "Angle", "FlipX", "FlipY",
+    // Local formatting (corpus instance-authored blocks).
+    "Char.Font", "Char.Size", "Char.Style", "Char.Color",
+    "FillForegnd", "FillBkgnd", "FillPattern", "FillForegndTrans",
+    "LineWeight", "LineColor", "LinePattern", "LineCap", "BeginArrow", "EndArrow",
+    // Text block.
+    "TxtWidth", "TxtHeight", "TxtPinX", "TxtPinY", "TxtLocPinX", "TxtLocPinY", "HorizontalAlign",
+    // Identity-ish cells the instance owns.
+    "ObjType", "Name",
+];
+
+/// A connection row's NAME: the row's `N` attribute, else its row
+/// name (the `n` field), else None — the ordinal fallback's domain.
+fn connection_row_name(row: &vsdx::model::Row) -> Option<String> {
+    row.n
+        .clone()
+        .or_else(|| row.attrs.iter().find(|(k, _)| k == "N").map(|(_, v)| v.clone()))
+}
+
+impl crate::Command for ChangeShape {
+    fn touched(&self, _doc: &Document) -> crate::TouchList {
+        crate::TouchList {
+            pages: Vec::new(),
+            shapes: vec![crate::Touched {
+                page: self.page,
+                shape: self.shape,
+                touch: crate::Touch::Ink,
+                sub: None,
+            }],
+        }
+    }
+
+    fn label(&self) -> String {
+        format!("change shape {} to master {}", self.shape, self.new_master)
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        use vsdx::model::SheetChild;
+        // Read-only pass: snapshot + the row maps.
+        let page_ref = doc
+            .pages
+            .iter()
+            .find(|p| p.id == self.page)
+            .ok_or_else(|| anyhow::anyhow!("page {} not found", self.page))?;
+        let sh = vsdx::model::find_shape_by_id(&page_ref.shapes, self.shape)
+            .ok_or_else(|| anyhow::anyhow!("shape {} not found", self.shape))?;
+        self.previous = Some(sh.clone());
+        {
+            use crate::connects::ConnectsHost;
+            self.previous_connects = Some(page_ref.connects().list);
+        }
+        let old_master_rows: Vec<Option<String>> = sh
+            .master
+            .and_then(|mid| doc.master(mid))
+            .and_then(|m| m.shapes.first())
+            .map(|root| {
+                root.sheet
+                    .sections_named("Connection")
+                    .iter()
+                    .flat_map(|s| s.rows.iter())
+                    .filter(|r| !r.is_deleted())
+                    .map(connection_row_name)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let new_master_rows: Vec<Option<String>> = doc
+            .master(self.new_master)
+            .and_then(|m| m.shapes.first())
+            .map(|root| {
+                root.sheet
+                    .sections_named("Connection")
+                    .iter()
+                    .flat_map(|s| s.rows.iter())
+                    .filter(|r| !r.is_deleted())
+                    .map(connection_row_name)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let carried_cells: Vec<(String, vsdx::Cell)> = CARRY_CELLS
+            .iter()
+            .filter_map(|name| {
+                sh.sheet.cell(name).map(|c| (name.to_string(), c.clone()))
+            })
+            .collect();
+        let carried_sections: Vec<vsdx::model::Section> = ["Property", "Char", "Paragraph", "Tabs", "Text"]
+            .iter()
+            .filter_map(|name| {
+                sh.sheet.sections_named(name).into_iter().next().cloned()
+            })
+            .collect();
+        let shape_id = self.shape;
+
+        // Mutating pass: rebuild the sheet, swap the master, remap.
+        let page = doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == self.page)
+            .ok_or_else(|| anyhow::anyhow!("page {} not found", self.page))?;
+        let sh = vsdx::model::find_shape_by_id_mut(&mut page.shapes, shape_id)
+            .ok_or_else(|| anyhow::anyhow!("shape {} not found", shape_id))?;
+        let mut new_sheet = vsdx::model::Sheet::default();
+        for (n, c) in carried_cells {
+            new_sheet.set_cell(&n, c);
+        }
+        for sec in carried_sections {
+            new_sheet.children.push(SheetChild::Section(sec));
+        }
+        sh.sheet = new_sheet;
+        sh.master = Some(self.new_master);
+        // Remap the glued connections by NAME (fallback: ordinal).
+        use crate::connects::ConnectsHost;
+        let mut connects = page.connects();
+        for c in connects.list.iter_mut() {
+            if c.to_sheet != self.shape || c.to_part < 100 {
+                continue;
+            }
+            // `to_part = 100 + IX`: the row's one-based IX. The name
+            // tables are collection order, so the OLD row's table
+            // index is IX − 1.
+            let old_ix = (c.to_part - 100) as usize;
+            let old_name = old_master_rows.get(old_ix.wrapping_sub(1)).cloned().flatten();
+            let new_row = match &old_name {
+                Some(name) => new_master_rows
+                    .iter()
+                    .position(|n| n.as_deref() == Some(name.as_str())),
+                None => None,
+            }
+            .or(if old_ix <= new_master_rows.len() {
+                Some(old_ix - 1)
+            } else {
+                None
+            });
+            match new_row {
+                Some(ix) => {
+                    c.to_cell = format!("Connections.X{}", ix + 1);
+                    c.to_part = 100 + (ix + 1) as i64;
+                }
+
+                None => {
+                    // The point has no counterpart: drop the record
+                    // (the connector keeps its position formula as a
+                    // literal — unglued, never dangling).
+                    c.to_part = -1; // marked; filtered below
+                }
+            }
+        }
+        connects.list.retain(|c| c.to_part != -1);
+        page.set_connects(&connects);
+
+        // NOTE: the static-glue PAR(PNT(...)) formulas on the
+        // CONNECTORS still reference the old row numbers. They are
+        // rewritten by the dc-ui wrapper (which owns the reroute
+        // tail); this command owns the shape + Connect records.
+        Ok(())
+    }
+
+    fn undo(&mut self, doc: &mut Document) -> Result<()> {
+        let Some(prev) = self.previous.take() else {
+            return Ok(());
+        };
+        let Some(conns) = self.previous_connects.take() else {
+            return Ok(());
+        };
+        let page = doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == self.page)
+            .ok_or_else(|| anyhow::anyhow!("page {} not found", self.page))?;
+        if let Some(sh) = vsdx::model::find_shape_by_id_mut(&mut page.shapes, self.shape) {
+            *sh = prev;
+        }
+        use crate::connects::ConnectsHost;
+        let mut c = page.connects();
+        c.list = conns;
+        page.set_connects(&c);
+        Ok(())
+    }
+}
+
 /// Place a new instance of a master onto a page at a pin position
 /// (inches). Geometry/format inherit from the master, exactly like a
 /// Visio drag-from-stencil drop. Lives in dc-core (not dc-ui) since

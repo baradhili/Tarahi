@@ -141,6 +141,16 @@ impl App {
             // #115 phase 2 (FS 1 §3.2): the Editing group's Find
             // dropdown — anchored at the pointer's last position (the
             // Task Panes rule).
+            // #131: Home ▸ Editing ▸ Change Shape — the master
+            // picker (document + open stencil masters); a pick swaps
+            // the selection's master preserving text, data and glue.
+            Action::ChangeShape => {
+                if self.sel.is_some() {
+                    self.changeshape_open = true;
+                } else {
+                    self.status = crate::i18n::strs().msg_change_shape_pick_a_shape();
+                }
+            }
             Action::FindMenu => {
                 self.find_menu = Some(self.pointer_last);
                 self.find_menu_fresh = true;

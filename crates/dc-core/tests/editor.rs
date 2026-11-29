@@ -5,7 +5,7 @@
 //! package and parsed back so edits run against a retained source
 //! package — the real editing scenario.
 
-use dc_core::commands::{
+use dc_core::commands::{ChangeShape,
     AddConnect, AddLayer, AddPage, AddShape, DuplicatePage, GroupShapes, MovePage, RemoveConnect,
     RemoveLayer, RemovePage, RemoveShape, RenameLayer, RenamePage, RowSel, SetCell, SetRowCell,
     SetSectionRows, SetText, UngroupShape,
@@ -3479,4 +3479,166 @@ fn set_section_rows_undo_keeps_the_prestate_when_the_section_is_missing() {
     assert_eq!(geo.rows.len(), 2, "the original two rows are back");
     assert_eq!(geo.rows[0].cell("X").unwrap().v.as_deref(), Some("0"));
     assert_eq!(geo.rows[1].cell("X").unwrap().v.as_deref(), Some("4"));
+}
+
+// ---- #131 Change Shape -----------------------------------------------------
+
+/// Build a master with named connection rows: names at (1: "Top",
+/// 2: "Bottom", 3: "Left").
+fn master_with_connections(id: i64, name: &str, names: &[&str]) -> vsdx::Master {
+    let mut root = vsdx::model::Shape {
+        id: 5,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    let mut sec = vsdx::model::Section {
+        name: "Connection".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    for (i, n) in names.iter().enumerate() {
+        sec.rows.push(vsdx::model::Row {
+            ix: (i + 1) as i64,
+            n: Some(n.to_string()),
+            cells: vec![
+                ("X".to_string(), vsdx::Cell::value("0")),
+                ("Y".to_string(), vsdx::Cell::value("0")),
+            ],
+            ..Default::default()
+        });
+    }
+    root.sheet.children.push(vsdx::model::SheetChild::Section(sec));
+    vsdx::model::Master {
+        id,
+        name_u: Some(name.into()),
+        shapes: vec![root],
+        ..Default::default()
+    }
+}
+
+/// #131: the swap keeps text/data/frame, and the name-keyed remap
+/// moves a glued Connect onto the new master's same-named point;
+/// undo restores everything.
+#[test]
+fn change_shape_swaps_and_remaps_by_name() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    // Old master: (1: "Top", 2: "Bottom"); new: (1: "Bottom", 2: "Top")
+    // — the same names in SWAPPED order.
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top", "Bottom"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Bottom", "Top"]));
+    let mut sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    };
+    sh.sheet.set_cell("PinX", vsdx::Cell::value("2.5"));
+    sh.sheet.set_cell("PinY", vsdx::Cell::value("3.5"));
+    sh.sheet.set_cell("Width", vsdx::Cell::value("1.0"));
+    sh.sheet.set_cell("Height", vsdx::Cell::value("0.8"));
+    let mut prop = vsdx::model::Section {
+        name: "Property".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    prop.rows.push(vsdx::model::Row {
+        ix: 1,
+        n: Some("Cost".into()),
+        cells: vec![("Value".to_string(), vsdx::Cell::value("42"))],
+        ..Default::default()
+    });
+    sh.sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(prop));
+    let mut txt = vsdx::model::Section {
+        name: "Text".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    txt.rows.push(vsdx::model::Row {
+        t: Some("Text".into()),
+        ..Default::default()
+    });
+    sh.sheet.children.push(vsdx::model::SheetChild::Section(txt));
+    ed.doc.pages[0].shapes.push(sh);
+    // A connector statically glued to the OLD row 1 ("Top").
+    {
+        use dc_core::connects::ConnectsHost;
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(
+            2,
+            "EndX",
+            12,
+            1,
+            "Connections.X1",
+            101,
+        ));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(sh.master, Some(11), "the master swapped");
+    assert_eq!(
+        sh.sheet.cell("PinX").and_then(|c| c.numeric()),
+        Some(2.5),
+        "the frame carries over"
+    );
+    assert!(
+        sh.sheet.sections_named("Property").len() == 1,
+        "the shape data carries over"
+    );
+    // The glued "Top" now points at the NEW row 2 (name-keyed, not
+    // the ordinal 1).
+    use dc_core::connects::ConnectsHost;
+    let connects = ed.doc.pages[0].connects();
+    assert_eq!(connects.list.len(), 1, "the record survived");
+    assert_eq!(
+        connects.list[0].to_cell, "Connections.X2",
+        "name-keyed remap: Top is row 2 on the new master"
+    );
+    assert_eq!(connects.list[0].to_part, 102);
+
+    cmd.undo(&mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(sh.master, Some(10), "undo restores the master");
+    let connects = ed.doc.pages[0].connects();
+    assert_eq!(connects.list[0].to_cell, "Connections.X1", "undo restores the glue");
+}
+
+/// #131: a glued point with NO counterpart name drops its record
+/// (the ordinal fallback only fires when the new master HAS that
+/// many rows); the frame still swaps.
+#[test]
+fn change_shape_drops_unmatched_connections() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top", "Extra"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    let mut sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    };
+    sh.sheet.set_cell("PinX", vsdx::Cell::value("1.0"));
+    ed.doc.pages[0].shapes.push(sh);
+    {
+        use dc_core::connects::ConnectsHost;
+        let mut list = ed.doc.pages[0].connects();
+        // Glued to row 2 ("Extra") — the new master has no "Extra"
+        // and only one row, so even the ordinal fallback cannot land.
+        list.list.push(dc_core::Connect::new(2, "EndX", 12, 1, "Connections.X2", 102));
+        ed.doc.pages[0].set_connects(&list);
+    }
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+    use dc_core::connects::ConnectsHost;
+    let connects = ed.doc.pages[0].connects();
+    assert!(connects.list.is_empty(), "the unmatched glue dropped: {:?}", connects.list);
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(sh.master, Some(11), "the swap itself succeeded");
 }

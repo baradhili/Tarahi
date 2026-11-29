@@ -824,7 +824,7 @@ fn doc_cells<'a>(ed: &'a Editor, q: &str) -> Vec<Cell<'a>> {
 /// app-side — so the default is app-level too: the head masters of
 /// every source, document set first then each open stencil in pane
 /// order, hidden masters excluded.
-fn visible_master(m: &vsdx::Master) -> bool {
+pub fn visible_master(m: &vsdx::Master) -> bool {
     !m.attrs
         .iter()
         .any(|(k, v)| k == "Hidden" && v.trim() != "0")

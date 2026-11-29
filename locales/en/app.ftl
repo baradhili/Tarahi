@@ -131,8 +131,11 @@ cell-is-formula-driven = { $name } is formula-driven ({ $f })
 center = Center
 change-shape = Change Shape
 
-change-shape-planned = Change Shape — planned (#131)
+change-shape-done = Shape changed.
+change-shape-pick-a-master = Pick a master to swap the selected shape:
+change-shape-pick-a-shape = Select a shape first, then Change Shape.
 
+change-shape-tip = Change Shape (swap the master, keeping text, data and connections)
 chart = Chart
 charts-planned-later-milestone = Charts — planned (later milestone)
 checking-the-clipboard-for-a-pic = checking the clipboard for a picture…

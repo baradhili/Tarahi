@@ -125,8 +125,11 @@ cell-is-formula-driven = { $name } ist formelgetrieben ({ $f })
 center = Mitte
 change-shape = Shape ändern
 
-change-shape-planned = Shape ändern — geplant (#131)
+change-shape-done = Form geändert.
+change-shape-pick-a-master = Wählen Sie einen Master, um die ausgewählte Form zu tauschen:
+change-shape-pick-a-shape = Wählen Sie zuerst eine Form, dann Shape ändern.
 
+change-shape-tip = Shape ändern (Master tauschen, Text, Daten und Verbindungen bleiben)
 chart = Diagramm
 charts-planned-later-milestone = Diagramme — geplant (späterer Meilenstein)
 checking-the-clipboard-for-a-pic = Die Zwischenablage wird auf ein Bild geprüft …

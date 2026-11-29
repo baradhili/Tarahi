@@ -191,6 +191,7 @@ impl App {
             snap_dlg_open: false,
             snap_adv_tab: false,
             arrow_hover_at: None,
+            changeshape_open: false,
             zoom_dlg_open: false,
             zoom_pick: dialogs::ZoomPick::Preset(100),
             chrome_hidden: false,

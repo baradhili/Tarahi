@@ -128,8 +128,11 @@ cell-is-formula-driven = { $name } ist formelgetrieben ({ $f })
 center = Mitte
 change-shape = Shape ändern
 
-change-shape-planned = Shape ändern — geplant (#131)
+change-shape-done = Form geändert.
+change-shape-pick-a-master = Wählen Sie einen Master, um die ausgewählte Form zu tauschen:
+change-shape-pick-a-shape = Wählen Sie zuerst eine Form, dann Shape ändern.
 
+change-shape-tip = Shape ändern (Master tauschen, Text, Daten und Verbindungen bleiben)
 chart = Diagramm
 charts-planned-later-milestone = Diagramme — geplant (späterer Meilenstein)
 checking-the-clipboard-for-a-pic = Die Zwischenablage wird auf ein Bild geprüft …
@@ -1462,8 +1465,11 @@ cell-is-formula-driven = { $name } is formula-driven ({ $f })
 center = Center
 change-shape = Change Shape
 
-change-shape-planned = Change Shape — planned (#131)
+change-shape-done = Shape changed.
+change-shape-pick-a-master = Pick a master to swap the selected shape:
+change-shape-pick-a-shape = Select a shape first, then Change Shape.
 
+change-shape-tip = Change Shape (swap the master, keeping text, data and connections)
 chart = Chart
 charts-planned-later-milestone = Charts — planned (later milestone)
 checking-the-clipboard-for-a-pic = checking the clipboard for a picture…
@@ -2876,8 +2882,11 @@ cell-is-formula-driven = { $name } está controlado por una fórmula ({ $f })
 center = Centro
 change-shape = Cambiar forma
 
-change-shape-planned = Cambiar forma — previsto (#131)
+change-shape-done = Forma cambiada.
+change-shape-pick-a-master = Elija un patrón para cambiar la forma seleccionada:
+change-shape-pick-a-shape = Seleccione primero una forma y luego Cambiar forma.
 
+change-shape-tip = Cambiar forma (cambia el patrón conservando texto, datos y conexiones)
 chart = Gráfico
 charts-planned-later-milestone = Gráficos — planeado (hito posterior)
 checking-the-clipboard-for-a-pic = comprobando el portapapeles en busca de una imagen…
@@ -4269,8 +4278,11 @@ cell-is-formula-driven = { $name } فرمول‌محور است ({ $f })
 center = وسط
 change-shape = تغییر شکل
 
-change-shape-planned = تغییر شکل — برنامه‌ریزی‌شده (#131)
+change-shape-done = شکل تغییر کرد.
+change-shape-pick-a-master = یک استاد برای تعویض شکل انتخاب‌شده برگزینید:
+change-shape-pick-a-shape = ابتدا یک شکل انتخاب کنید، سپس تغییر شکل.
 
+change-shape-tip = تغییر شکل (تعویض استاد؛ متن، داده‌ها و اتصالات می‌مانند)
 chart = نمودار
 charts-planned-later-milestone = نمودارها — برنامه‌ریزی شده (نقطهٔ عطف بعدی)
 checking-the-clipboard-for-a-pic = بررسی کلیپ‌بورد برای تصویر…
@@ -5589,8 +5601,11 @@ cell-is-formula-driven = { $name } は数式で管理されています（{ $f }
 center = 中央
 change-shape = 図形の変更
 
-change-shape-planned = 図形の変更 — 計画中（#131）
+change-shape-done = 図形を変更しました。
+change-shape-pick-a-master = 選択した図形を入れ替えるマスターを選択してください:
+change-shape-pick-a-shape = 先に図形を選択してから図形の変更を実行してください。
 
+change-shape-tip = 図形の変更（マスターを入れ替え、テキスト・データ・接続を保持）
 chart = チャート
 charts-planned-later-milestone = チャート — 予定（後のマイルストーン）
 checking-the-clipboard-for-a-pic = クリップボードの画像を確認しています…
@@ -6816,8 +6831,11 @@ cell-is-formula-driven = { $name }은(는) 수식으로 관리됩니다({ $f })
 center = 가운데
 change-shape = 도형 변경
 
-change-shape-planned = 도형 변경 — 계획됨(#131)
+change-shape-done = 도형을 변경했습니다.
+change-shape-pick-a-master = 선택한 도형을 바꿀 마스터를 고르세요:
+change-shape-pick-a-shape = 먼저 도형을 선택한 다음 도형 변경을 실행하세요.
 
+change-shape-tip = 도형 변경(마스터를 바꾸되 텍스트·데이터·연결 유지)
 chart = 차트
 charts-planned-later-milestone = 차트 — 예정(이후 마일스톤)
 checking-the-clipboard-for-a-pic = 클립보드에서 그림을 확인하는 중…
@@ -8041,8 +8059,11 @@ cell-is-formula-driven = { $name }由公式驱动（{ $f }）
 center = 居中
 change-shape = 更改形状
 
-change-shape-planned = 更改形状 — 已计划（#131）
+change-shape-done = 已更改形状。
+change-shape-pick-a-master = 选择一个母版来替换所选形状:
+change-shape-pick-a-shape = 请先选择一个形状，再执行“更改形状”。
 
+change-shape-tip = 更改形状（换母版，保留文本、数据和连接）
 chart = 图表
 charts-planned-later-milestone = 图表 — 计划中（后期里程碑）
 checking-the-clipboard-for-a-pic = 正在检查剪贴板中的图片…

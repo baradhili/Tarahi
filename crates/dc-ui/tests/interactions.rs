@@ -6599,6 +6599,57 @@ fn autoconnect_arrow_duplicates_and_connects() {
 }
 
 
+
+/// #131 Change Shape: the Home ▸ Editing command opens the master
+/// picker; picking the document's OTHER master swaps the selection's
+/// master while keeping PinX (the frame carries), and one undo
+/// restores. Driven through the app-level apply (the picker list is
+/// an egui popup the kittest pointer cannot walk reliably here).
+#[test]
+fn change_shape_swaps_master_and_undoes() {
+    let mut h = harness_with_blank();
+    h.run();
+    h.run();
+    let (page, a) = place_master(&mut h, 2);
+    let pin_x = h
+        .state()
+        .debug_cell(page, a, "PinX")
+        .map(|(v, _)| v.parse::<f64>().unwrap())
+        .unwrap_or(0.0);
+
+    // The blank doc has two visible masters; pick the OTHER one (not
+    // master 2 the shape already uses).
+    let masters = h.state().debug_doc_masters();
+    let other = masters
+        .iter()
+        .find(|(id, _)| *id != 2)
+        .map(|(id, _)| *id)
+        .unwrap_or(2);
+    h.state_mut().debug_change_shape_for_test(a, other);
+    h.run();
+
+    let masters_after = h.state().debug_shape_master(a);
+    assert_eq!(masters_after, Some(other), "the master swapped");
+    let pin_after = h
+        .state()
+        .debug_cell(page, a, "PinX")
+        .map(|(v, _)| v.parse::<f64>().unwrap())
+        .unwrap_or(0.0);
+    assert!(
+        (pin_after - pin_x).abs() < 1e-6,
+        "the frame carries over: {pin_x} -> {pin_after}"
+    );
+
+    // One undo restores the original master.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(
+        h.state().debug_shape_master(a),
+        Some(2),
+        "undo restores the original master"
+    );
+}
+
 /// #186 AutoAdd: the Quick Shapes popup's pick places the CHOSEN
 /// master (imported on first use) instead of duplicating the
 /// selection, connected with the same dynamic-glue Macro — one undo

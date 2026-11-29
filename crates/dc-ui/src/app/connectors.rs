@@ -184,6 +184,48 @@ impl App {
     /// (dynamic glue both ends) — one undo Macro, Visio's
     /// click-the-blue-arrow flow. #209 step 2: gated by the document's
     /// AutoConnect toggle (status-bar Connect chip / View ribbon).
+    /// #131: apply the Change Shape pick — import the stencil master
+    /// on first use, then `dc_core::ChangeShape` swaps the selection's
+    /// master (text/data/format carried, glue remapped by connection
+    /// name) in ONE undo step. A status note reports the swap.
+    pub(super) fn apply_change_shape(
+        &mut self,
+        sid: i64,
+        src: crate::stencil::StencilId,
+        master_id: i64,
+    ) {
+        let Some(page_id) = self.page_id() else {
+            return;
+        };
+        let Some(ed) = self.ed() else { return };
+        // Resolve to a DOCUMENT master id (importing stencil masters
+        // first when needed).
+        let doc_master = match src {
+            crate::stencil::StencilId::Document => master_id,
+            crate::stencil::StencilId::Open(ix) => {
+                let Some(stencil_master) = self
+                    .stencils
+                    .get(ix)
+                    .and_then(|st| st.doc.master(master_id))
+                    .cloned()
+                else {
+                    return;
+                };
+                match dc_core::commands::find_imported(&ed.doc, &stencil_master) {
+                    Some(id) => id,
+                    None => {
+                        let id = dc_core::commands::next_master_id(&ed.doc);
+                        self.apply(dc_core::commands::ImportMaster::new(stencil_master));
+                        id
+                    }
+                }
+            }
+        };
+        let cmd = dc_core::ChangeShape::new(page_id, sid, doc_master);
+        self.apply(cmd);
+        self.status = crate::i18n::strs().msg_change_shape_done();
+    }
+
     pub(super) fn autoconnect(&mut self, dir: (f64, f64)) {
         self.autoconnect_with(dir, None);
     }

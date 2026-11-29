@@ -337,6 +337,8 @@ pub struct App {
     /// #186: the AutoConnect arrow under the pointer — (direction,
     /// tag center in screen px) — driving the Quick Shapes popup.
     pub(super) arrow_hover_at: Option<((f64, f64), egui::Pos2)>,
+    /// #131: the Change Shape master picker open.
+    pub(super) changeshape_open: bool,
     /// The Zoom dialog is open (#209 step 3 — the status-bar % button
     /// and the View ▸ Zoom… button).
     zoom_dlg_open: bool,

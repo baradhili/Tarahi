@@ -779,7 +779,28 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "change-shape-planned",
+        message: "change-shape-done",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "change-shape-pick-a-master",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "change-shape-pick-a-shape",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "change-shape-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -7933,13 +7954,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..55393,
-            Self::En => 55393..109016,
-            Self::Es => 109016..167575,
-            Self::Fa => 167575..237485,
-            Self::Ja => 237485..297192,
-            Self::Ko => 297192..351898,
-            Self::ZhHans => 351898..399780,
+            Self::De => 0..55633,
+            Self::En => 55633..109462,
+            Self::Es => 109462..168253,
+            Self::Fa => 168253..238461,
+            Self::Ja => 238461..298482,
+            Self::Ko => 298482..353453,
+            Self::ZhHans => 353453..401550,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8394,8 +8415,17 @@ impl L10nLanguage {
     pub fn msg_change_shape(&self) -> String {
         self.0.msg("change-shape", None).unwrap()
     }
-    pub fn msg_change_shape_planned(&self) -> String {
-        self.0.msg("change-shape-planned", None).unwrap()
+    pub fn msg_change_shape_done(&self) -> String {
+        self.0.msg("change-shape-done", None).unwrap()
+    }
+    pub fn msg_change_shape_pick_a_master(&self) -> String {
+        self.0.msg("change-shape-pick-a-master", None).unwrap()
+    }
+    pub fn msg_change_shape_pick_a_shape(&self) -> String {
+        self.0.msg("change-shape-pick-a-shape", None).unwrap()
+    }
+    pub fn msg_change_shape_tip(&self) -> String {
+        self.0.msg("change-shape-tip", None).unwrap()
     }
     pub fn msg_chart(&self) -> String {
         self.0.msg("chart", None).unwrap()
