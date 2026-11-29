@@ -1962,11 +1962,14 @@ fn reconciled_rows(
                 } else {
                     radii.1
                 };
-                (
-                    (j.at.0 - a.0) * dir.0 + (j.at.1 - a.1) * dir.1,
-                    j.style,
-                    r + j.arc - jr_page,
-                )
+                // Round to the WRITE precision first: the guard below
+                // must judge the value the file will carry, not the
+                // full-precision one — a half-chord just under the
+                // band top that rounds ONTO it would store an arc the
+                // next walk declines (CodeRabbit on the WS-C/B6
+                // round).
+                let h = ((r + j.arc - jr_page) * 1e6).round() / 1e6;
+                ((j.at.0 - a.0) * dir.0 + (j.at.1 - a.1) * dir.1, j.style, h)
             })
             .collect::<Vec<_>>();
         here.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -5224,6 +5227,83 @@ mod reconcile_jump_tests {
         let mine: Vec<&dc::geom::Jump> = js.iter().filter(|x| x.jumper == 5).collect();
         assert_eq!(mine.len(), 1, "re-recognized after the rewrite: {js:?}");
         assert!((mine[0].arc - (0.125 + 0.02)).abs() < 1e-4);
+    }
+
+    /// #301's RENDER path (CodeRabbit pre-merge check on the WS-C/B6
+    /// round): the issue's repro — a factor edit NO reconcile hook
+    /// rode (a CLI or external edit) — still recognizes at the
+    /// current cells. The stored arc was authored at the No-Style
+    /// radius R; the factor edit grows the page 3× to 0.125 (a = r/3,
+    /// inside the band's r/4 floor): the arc strips, the connector
+    /// STAYS in the crossing set, and the overlay draws its hop at
+    /// the current radius instead of double-painting.
+    #[test]
+    fn a_stale_arc_at_the_repro_radius_strips_without_the_hook() {
+        let (mut ed, page_id) = crossing_doc();
+        // The raw cell edit — NO ReconcileLineJumps rides it.
+        SetCellNew::apply_factor(&mut ed, page_id, 2.0);
+        let page = &ed.doc.pages[0];
+        let js = dc::geom::page_jumps_stripping(&ed.doc, page, &[], None);
+        let mine: Vec<&dc::geom::Jump> = js.iter().filter(|x| x.jumper == 5).collect();
+        assert_eq!(mine.len(), 1, "the jumper still hops: {js:?}");
+        assert!(
+            (mine[0].arc - 0.125).abs() < 1e-9,
+            "the hop sizes with the CURRENT radius: {js:?}"
+        );
+    }
+
+    /// #421 (CodeRabbit on the WS-C/B6 round): the writer's band guard
+    /// judges the SIX-DECIMAL value the file will carry (the half-chord
+    /// is rounded to write precision BEFORE the guard), and a merged
+    /// arc built right at the engine's span cap still round-trips —
+    /// the written row re-recognizes and the connector stays in the
+    /// crossing set.
+    #[test]
+    fn a_merged_arc_at_the_span_cap_round_trips() {
+        let mut ed = dc_core::Editor::new_blank();
+        let page_id = ed.doc.pages[0].id;
+        // r = 0.04 exactly (LineToLineX 0.08 × factor 1 / 2): the band
+        // top is 0.078 and the engine's span cap 1.9r = 0.076. Two
+        // crossings 0.0759995 apart — the cap's edge after six-decimal
+        // coordinate quantization — merge into h = 0.0779995, a hair
+        // under the top.
+        SetCell::new(
+            Scope::PageSheet { page: page_id },
+            "LineToLineX",
+            VCell::value("0.08"),
+        )
+        .apply(&mut ed.doc)
+        .unwrap();
+        SetCell::new(
+            Scope::PageSheet { page: page_id },
+            "LineJumpFactorX",
+            VCell::value("1"),
+        )
+        .apply(&mut ed.doc)
+        .unwrap();
+        let h = crate::connectors::connector_shape(5, (1.0, 4.0), (5.0, 4.0));
+        let v1 = crate::connectors::connector_shape(6, (2.5, 2.0), (2.5, 6.0));
+        let v2 = crate::connectors::connector_shape(7, (2.5759995, 2.0), (2.5759995, 6.0));
+        ed.doc.pages[0].shapes.push(h);
+        ed.doc.pages[0].shapes.push(v1);
+        ed.doc.pages[0].shapes.push(v2);
+        ReconcileLineJumps::new(page_id).apply(&mut ed.doc).unwrap();
+        let rows = rows_of(&ed, 5);
+        let arcs: Vec<&Row> = rows
+            .iter()
+            .filter(|r| r.t.as_deref() == Some("ArcTo"))
+            .collect();
+        assert_eq!(arcs.len(), 1, "one merged arc at the cap's edge: {rows:?}");
+        // The written A sits inside the recognition band as the FILE
+        // carries it — rounded to write precision, like the guard.
+        let a = cell(arcs[0], "A").abs();
+        assert!(a < 0.078, "under the band top: {rows:?}");
+        // Round-trip: the arc re-recognizes and the connector keeps
+        // its hop.
+        let page = &ed.doc.pages[0];
+        let js = dc::geom::page_jumps_stripping(&ed.doc, page, &[], None);
+        let mine: Vec<&dc::geom::Jump> = js.iter().filter(|x| x.jumper == 5).collect();
+        assert_eq!(mine.len(), 1, "re-recognized after the rewrite: {js:?}");
     }
 
     /// #301's zero case: factor 0 draws no hops — recognized at the

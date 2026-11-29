@@ -213,6 +213,33 @@ mod tests {
         assert_eq!(js.len(), 2, "beyond 2r stays separate: {js:?}");
     }
 
+    /// #421 (CodeRabbit on the WS-C/B6 round): hops near a route
+    /// VERTEX never pair — the wider arc would bridge past an
+    /// L-jumper's elbow into ink that is not there. Two crossings
+    /// close together but sitting beside the turn stay two hops.
+    #[test]
+    fn hops_beside_an_elbow_never_merge() {
+        // The L: (0,1) → (3,1) → (3,4). Two verticals at x 2.93 and
+        // 2.97 cross the horizontal leg 0.04 apart (< 2r) — but the
+        // second sits within r of the corner (x = 3), so its own slot
+        // does not fit the run and it must not pair: the merged arc
+        // would hang past the elbow.
+        let j = jline(1, 0, &[(0.0, 1.0), (3.0, 1.0), (3.0, 4.0)]);
+        let a = jline(2, 1, &[(2.93, 0.0), (2.93, 2.0)]);
+        let b = jline(3, 2, &[(2.97, 0.0), (2.97, 2.0)]);
+        let js = line_jumps_with(
+            &[j, a, b],
+            (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
+            &JumpRules::default(),
+        );
+        let mine: Vec<&Jump> = js.iter().filter(|x| x.jumper == 1).collect();
+        assert_eq!(mine.len(), 2, "no arc bridges the elbow: {js:?}");
+        assert!(
+            mine.iter().all(|x| (x.arc - TEST_JUMP_RADIUS).abs() < 1e-9),
+            "both stay plain single-crossing hops: {js:?}"
+        );
+    }
+
     /// #294: the stored-jump detector recognizes Visio's saved jump
     /// row (the repro's `X 1.4583→1.5417, A −0.0416667` — chord ON the
     /// run) and leaves corner arcs (diagonal chord), authored shallow
@@ -407,6 +434,29 @@ mod tests {
         assert!(is_stored_jump_arc(
             -0.0625,
             (0.125, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // …and the issue's own REPRO numbers: authored A 0.0416667 at
+        // the No-Style radius, the page since grown 3× to r 0.125
+        // (LineJumpFactorX 2/3 → 2) — a = r/3, inside the band's
+        // r/4 floor (CodeRabbit's pre-merge check on the WS-C/B6
+        // round: the repro must recognize and strip).
+        assert!(is_stored_jump_arc(
+            -0.041_666_7,
+            (0.083_333_3, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.125,
+            0.125,
+        ));
+        // The band's floor is r/4: a semicircle at 0.2r over collinear
+        // runs is authored art, not a stored jump.
+        assert!(!is_stored_jump_arc(
+            -0.008_333_3,
+            (0.016_666_7, 0.0),
             Some((1.0, 0.0)),
             Some((1.0, 0.0)),
             0.041_666_7,
