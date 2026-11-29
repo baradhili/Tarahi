@@ -470,6 +470,20 @@ pub struct GuideFx {
 /// rasters and cannot cut the jumper's ink the way the export does,
 /// so the gap mimics the cut in the color that would show through
 /// (#324 phase 3; paper white dashed every hop over a panel, #322)).
+/// A MERGED hop's second under run, repainted at ITS crossing through
+/// the wider gap like the first (#421) — the canvas-side twin of
+/// [`dc::geom::UnderHop`] (an egui color, f32 width).
+#[derive(Debug, Clone, Copy)]
+pub struct Under2Fx {
+    /// Where the second under line crosses the jumper (page, y-up).
+    pub at: (f64, f64),
+    /// Its direction, unit.
+    pub dir: (f32, f32),
+    /// Its stroke weight, INCHES — the draw converts with the ppi.
+    pub weight: f32,
+    pub color: Color32,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct JumpFx {
     pub at: (f64, f64),
@@ -479,12 +493,23 @@ pub struct JumpFx {
     pub gap_color: Color32,
     pub dir: (f64, f64),
     pub under: (f64, f64),
+    /// Where the under line crosses the JUMPER — its OWN crossing,
+    /// never the merged midpoint (#421): the gap bites the under ink
+    /// at the real crossings and each repaints there.
+    pub under_at: (f64, f64),
     pub weight: f64,
     pub under_weight: f64,
     pub color: Color32,
     pub under_color: Color32,
-    /// The page's resolved jump radius, inches (#294 — LineToLineX ×
-    /// LineJumpFactorX / 2, style-resolved).
+    /// A MERGED hop's second under run, repainted at ITS crossing
+    /// through the wider gap like the first (#421): position (page,
+    /// y-up), direction (y-flipped at draw), weight in INCHES — the
+    /// draw converts with the view's ppi — and color.
+    pub under2: Option<Under2Fx>,
+    /// The hop's own half-chord, inches — the axis radius the engine
+    /// picked (#294 — LineToLineX × LineJumpFactorX / 2,
+    /// style-resolved), widened to `r + span/2` on a MERGED hop
+    /// (#421).
     pub radius_in: f32,
 }
 
@@ -2012,12 +2037,26 @@ pub fn show(
         let g1 = at - dir * r;
         let g2 = at + dir * r;
         p.line_segment([g1, g2], Stroke::new(w + 2.0, j.gap_color));
-        // 2. the under line passes straight through the gap.
+        // 2. the under lines pass straight through the gap — EACH at
+        // its OWN crossing, never the merged midpoint (#421; the gap
+        // stroke erased their ink at the real crossings): the first
+        // under, and a MERGED hop's second.
+        let at_u = page_to_screen(j.under_at.0, j.under_at.1, view, page);
         let ext = r + uw + 1.0;
         p.line_segment(
-            [at - under * ext, at + under * ext],
+            [at_u - under * ext, at_u + under * ext],
             Stroke::new(uw, j.under_color),
         );
+        if let Some(u2) = j.under2 {
+            let u2at = page_to_screen(u2.at.0, u2.at.1, view, page);
+            let u2d = Vec2::new(u2.dir.0, -u2.dir.1); // y flip
+            // The weight arrives in INCHES — convert like the first
+            // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
+            // WS-C/B6 round).
+            let uw2 = (u2.weight as f64 * ppi as f64) as f32;
+            let e2 = r + uw2 + 1.0;
+            p.line_segment([u2at - u2d * e2, u2at + u2d * e2], Stroke::new(uw2, u2.color));
+        }
         // 3. the hop arc — the export's own direction rule (a
         // horizontal-class jumper bulges up on screen, a
         // vertical-class one left — the b01 witness, #322); page y-up

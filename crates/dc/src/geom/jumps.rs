@@ -23,6 +23,28 @@ pub struct JumpLine {
 /// line, both directions (unit), and both strokes. Visio's default
 /// crossing treatment — the more-horizontal line hops (ties: the
 /// later in z), arc style, never persisted.
+/// The widened jump-size band's TOP, in page radii (#301/#421): a
+/// stored semicircle with a sagitta at or beyond this is authored ink
+/// — the #121 instance-scaled pin sits at exactly 2r and keeps its
+/// ink — and the engine's per-jumper merge never emits a wider arc,
+/// so every stored merged arc re-recognizes on the next walk: the two
+/// ends of the contract meet at this constant (CodeRabbit on the
+/// WS-C/B6 round).
+pub const STORED_ARC_BAND_TOP_R: f64 = 1.95;
+
+/// One under run at a MERGED hop's second crossing (#421): WHERE it
+/// crosses the jumper (the canvas repaints each under line at its own
+/// crossing, never the merged midpoint — the gap bites the under ink
+/// at the real crossings), plus its direction (unit), stroke weight
+/// and stroke color.
+#[derive(Debug, Clone, Copy)]
+pub struct UnderHop {
+    pub at: (f64, f64),
+    pub dir: (f64, f64),
+    pub weight: f64,
+    pub color: (u8, u8, u8),
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Jump {
     pub at: (f64, f64),
@@ -30,6 +52,16 @@ pub struct Jump {
     pub dir: (f64, f64),
     /// Unit vector along the under line.
     pub under: (f64, f64),
+    /// Where the `under` line crosses the JUMPER — `at` itself on an
+    /// unmerged hop, the under's OWN crossing on a merged one (the
+    /// canvas repaints it there; CodeRabbit on the WS-C/B6 round).
+    pub under_at: (f64, f64),
+    /// A SECOND under run crossing a MERGED hop's wider slot (#421):
+    /// the canvas erases every under line's ink across its gap stroke
+    /// and redraws each through it — one `under` field per hop cannot
+    /// carry two. `None` on an unmerged hop; a 3+-crossing chain keeps
+    /// ONE other run (unwitnessed beyond two, like the chain itself).
+    pub under2: Option<UnderHop>,
     /// The JUMPING line's shape id (the stored-jump reconciliation,
     /// #303: hops are written into the jumper's own Geometry rows).
     pub jumper: i64,
@@ -40,6 +72,21 @@ pub struct Jump {
     /// The JUMPER's resolved hop style (#324 phase 4 — the row writer
     /// and both painters read it).
     pub style: JumpStyle,
+    /// The hop's half-chord along the run — the semicircle's own
+    /// radius (#421): the page's axis radius on an unmerged hop, and
+    /// `r + span/2` on a MERGED one (crossings of DIFFERENT under
+    /// lines closer than 2r on one jumper draw ONE wider arc — chord
+    /// 2r + span, `A` = r + span/2, the hop-merge.vsdx witness). Both
+    /// painters and the stored-row writer size the slot, the arc and
+    /// `A` from THIS, never from the page radius directly.
+    pub arc: f64,
+    /// The hop's own slot fits STRICTLY INSIDE its emitting run (both
+    /// feet clear of the run's ends): only such hops pair (#421). A
+    /// crossing AT or beside a route vertex — an L-jumper's elbow —
+    /// must not merge with a neighbor: the wider arc would bridge
+    /// PAST the turn into ink that is not there (CodeRabbit on the
+    /// WS-C/B6 round).
+    pub mid_run: bool,
 }
 
 /// Visio's jump radius (#294): `LineToLineX × LineJumpFactorX / 2`,
@@ -128,6 +175,38 @@ pub fn page_jump_style(doc: &vsdx::Document, page: &vsdx::Page) -> JumpStyle {
         .and_then(|c| c.numeric())
         .map(JumpStyle::from_cell)
         .unwrap_or(JumpStyle::Arc)
+}
+
+/// The page's own `LineRouteExt` (#346): Page Layout cell 357 (doc 09
+/// §3), style-resolved like the other page-layout cells. 0 absent
+/// (Visio's default), 1 straight, 2 curved (`visLORouteExtNURBS`).
+pub fn page_route_ext(doc: &vsdx::Document, page: &vsdx::Page) -> i64 {
+    doc.resolve_page_layout_cell(page, "LineRouteExt")
+        .and_then(|c| c.numeric())
+        .map_or(0, |v| v.round() as i64)
+}
+
+/// A connector's resolved route extension (#346): its own
+/// `ConLineRouteExt` (Shape Layout cell 324) — 1 straight, 2 curved —
+/// with 0/absent following the page's `LineRouteExt`, the
+/// `ConLineJumpStyle` convention. Value 2 is the crossing comparer's
+/// ONE eligibility exclusion, verbatim in the engine (doc 09 §9.2:
+/// route-kind 2 — curved connectors never hop and are never hopped
+/// over; live-measured by mk-git 2026-11-25 on #346). The
+/// straight-rows gate in [`page_jumps_stripping`] is the geometry
+/// half of "curved"; THIS cell is the route-style half — a connector
+/// marked curved stays out of the crossing set even when its stored
+/// rows happen to be straight runs.
+pub fn connector_route_ext(
+    doc: &vsdx::Document,
+    chain: &[&vsdx::model::Shape],
+    s: &vsdx::model::Shape,
+    page_ext: i64,
+) -> i64 {
+    doc.resolve_cell(s, chain, "ConLineRouteExt")
+        .and_then(|c| c.numeric())
+        .filter(|v| *v != 0.0)
+        .map_or(page_ext, |v| v.round() as i64)
 }
 
 /// The run continues along the chord: the neighboring segment exists,
@@ -339,11 +418,14 @@ pub fn is_stored_jump_gap(
 /// straight runs from a stored jump (a 1-inch arc with A=−0.5 over
 /// collinear runs matches every geometric test — CodeRabbit rounds 1–2
 /// on #121), so the radius is the deciding evidence: the arc strips
-/// only when its sagitta matches the page's resolved radius within
-/// writer rounding. An authored arc that happens to sit exactly at the
-/// page radius is indistinguishable from a stored jump and is
-/// deliberately preserved (the safer direction — never destroy
-/// authored geometry on a guess).
+/// when its sagitta matches the page's resolved radius within writer
+/// rounding (the #294 classic), or sits inside the widened jump-size
+/// BAND (r/4, ~2r) (#301/#421: a MERGED hop's wider semicircle
+/// A = r + gap/2, and a stored arc authored at a radius up to 4×
+/// SMALLER than the current cells — the #301 repro's 3× factor growth
+/// included). An authored arc far outside the band is deliberately
+/// preserved (the safer direction — never destroy authored geometry
+/// on a guess).
 pub fn is_stored_jump_arc(
     sagitta: f64,
     chord: (f64, f64),
@@ -383,7 +465,31 @@ pub fn is_stored_jump_arc(
         && {
             let near_diagonal = (chord.0.abs() - chord.1.abs()).abs() <= len * 0.02;
             let pick = |radius: f64| {
-                radius > 0.0 && (a - radius).abs() <= (radius * 0.05).max(1e-6)
+                // The classic #294 evidence: the sagitta IS the page's
+                // current radius, within writer rounding…
+                let slack = (radius * 0.05).max(1e-6);
+                let classic = radius > 0.0 && (a - radius).abs() <= slack;
+                // …plus the widened jump-size band (#301/#421): a
+                // semicircle whose sagitta sits in (r/4, ~2r) of the
+                // CURRENT chain. #421's MERGED arcs — one wider
+                // semicircle over crossings closer than 2r — store
+                // A = r + gap/2; the witness table tops at gap 0.06 of
+                // 2r 0.0656, i.e. a ≈ 1.914r (hop-merge.vsdx, Visio
+                // 2021), so the band reaches 1.95r and the BOUNDARY
+                // declines: an instance-scaled stored arc at exactly 2r
+                // is the #121 pin and keeps its ink — ties go to
+                // preservation. #301: an arc authored at a radius up to
+                // 4× SMALLER than the current cells still strips — the
+                // issue's own repro is a 3× growth (LineJumpFactorX
+                // 2/3 → 2: authored A 0.0417 against r 0.125, a = r/3)
+                // — instead of failing recognition, dropping the whole
+                // connector from the crossing set and double-painting
+                // the old bump under the new hop. An authored
+                // semicircle far outside the band (the pinned 12r
+                // case) still preserves — the radius stays the
+                // deciding evidence, just at band width.
+                let widened = radius > 0.0 && a > radius * 0.25 && a < radius * STORED_ARC_BAND_TOP_R;
+                classic || widened
             };
             if near_diagonal {
                 pick(radius_x) || pick(radius_y)
@@ -793,16 +899,31 @@ pub fn line_jumps_with(
                         (&lines[j], &lines[i])
                     };
                     let (d, du) = if i_jumps { (d1, d2) } else { (d2, d1) };
+                    // The hop's own slot fits inside its emitting run
+                    // (#421's pairing gate): the JUMPER's window is w1
+                    // when it hops, w2 otherwise.
+                    let (w0, w1) = if i_jumps { (w1[0], w1[1]) } else { (w2[0], w2[1]) };
+                    let jr_hop = if d.0.abs() >= d.1.abs() {
+                        radius
+                    } else {
+                        radius_y
+                    };
+                    let wt = (at.0 - w0.0) * d.0 + (at.1 - w0.1) * d.1;
+                    let wlen = (w1.0 - w0.0).hypot(w1.1 - w0.1);
                     pair.push(Jump {
                         at,
                         dir: d,
                         under: du,
+                        under_at: at,
+                        under2: None,
                         jumper: jmp.id,
                         weight: jmp.weight,
                         under_weight: und.weight,
                         color: jmp.color,
                         under_color: und.color,
                         style: jmp.style,
+                        arc: 0.0, // the cluster pass sets it (the axis radius)
+                        mid_run: wt > jr_hop && wlen - wt > jr_hop,
                     });
                 }
             }
@@ -811,7 +932,7 @@ pub fn line_jumps_with(
             // region" means visually. Distinct crossings beyond it
             // stay.
             let mut clustered: Vec<Jump> = Vec::new();
-            for jmp in pair {
+            for mut jmp in pair {
                 // The reach is the hop's OWN axis radius — the unrelated
                 // axis's would merge crossings the drawn arcs never
                 // overlap (PR #299 round-3 review).
@@ -830,6 +951,9 @@ pub fn line_jumps_with(
                 if jr <= 0.0 {
                     continue;
                 }
+                // The hop's own half-chord starts at the axis radius
+                // (#421: the per-jumper pass below may widen it).
+                jmp.arc = jr;
                 let reach = (jr * 2.0).max((jmp.weight + jmp.under_weight) * 2.0);
                 // Compare EVERY existing cluster (#218 review): the
                 // last-only check (under the old x-sort) let a jump
@@ -841,6 +965,11 @@ pub fn line_jumps_with(
                     let dd = (c.at.0 - jmp.at.0).hypot(c.at.1 - jmp.at.1);
                     if dd < reach {
                         c.at = ((c.at.0 + jmp.at.0) / 2.0, (c.at.1 + jmp.at.1) / 2.0);
+                        // The under's crossing follows the centroid it
+                        // is drawn at (the merge pass may move `at`
+                        // off it afterwards — the two only diverge on
+                        // a MERGED hop).
+                        c.under_at = c.at;
                         hit = true;
                         break;
                     }
@@ -852,7 +981,161 @@ pub fn line_jumps_with(
             out.extend(clustered);
         }
     }
+    merge_per_jumper(out, radius, radius_y)
+}
+
+/// #421's compute half: crossings of DIFFERENT under lines on ONE
+/// jumper closer than 2r along its run merge into a single wider hop
+/// — chord `2r + span`, `A = r + span/2`, one semicircle from the
+/// first crossing − r to the last + r (hop-merge.vsdx, Visio 2021:
+/// pairs 0.02/0.04/0.06 apart at r 0.0328 store exactly this; 0.08
+/// and 0.12, beyond 2r, store two arcs each). This extends the closed
+/// #251 rule — one REGION per PAIR — to per-JUMPER merging ACROSS
+/// pairs, PAIRS ONLY: the two-crossing merge is the witnessed form,
+/// so a third crossing starts a fresh pair rather than extending the
+/// chain (three-plus spans stay unwitnessed until measured). Only
+/// ARC-style jumpers merge: the semicircle family is the witnessed
+/// one, and the styled stored-row classifiers (gap skip ≈ 2r,
+/// POLYLINE box 2r × r) recognize the unmerged slot alone — a wider
+/// styled hop would be written but never re-recognized.
+///
+/// Four pairing guards (CodeRabbit on the WS-C/B6 rounds): a pair
+/// stops before its half-chord reaches [`STORED_ARC_BAND_TOP_R`] —
+/// every stored merged arc must re-recognize on the next walk; the
+/// crossings are SORTED along the run before pairing, so the merge
+/// never depends on which under line the pair walk happened to visit
+/// first; a candidate must RUN THE SEED'S HEADING — a leg doubling
+/// back along the same line never pairs across its turnaround; and
+/// both members must be MID-RUN (their own slots fitting strictly
+/// inside their run) — a crossing at or beside a route vertex, an
+/// L-jumper's elbow, never pairs across the turn.
+fn merge_per_jumper(jumps: Vec<Jump>, radius: f64, radius_y: f64) -> Vec<Jump> {
+    // One run at a time, in first-occurrence order: the run seeds at
+    // the next unused hop and takes every unused same-jumper Arc hop
+    // that lies ON its line (the perpendicular offset separates an
+    // L-jumper's other leg, which never merges — an arc cannot bend
+    // around a corner; the crossing walk's normalization collapses
+    // collinear subdivisions, so one straight run is one maximal
+    // window and every hop on it shares the seed's direction).
+    let mut out: Vec<Jump> = Vec::with_capacity(jumps.len());
+    let mut used = vec![false; jumps.len()];
+    for i in 0..jumps.len() {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        let seed = jumps[i];
+        if seed.style != JumpStyle::Arc || !seed.mid_run {
+            // Styled hops never merge (the witnessed family is the
+            // semicircle), and a hop whose own slot does not fit
+            // inside its run — at or beside a route vertex, an
+            // L-jumper's elbow — must not pair across the turn.
+            out.push(seed);
+            continue;
+        }
+        let d0 = seed.dir;
+        let origin = seed.at;
+        let jr = if d0.0.abs() >= d0.1.abs() {
+            radius
+        } else {
+            radius_y
+        };
+        // The run's crossings, ORDERED ALONG IT — pairs arrive in
+        // line-index order, so the left crossing of a pair can follow
+        // its right sibling (or precede it): sorting is what makes
+        // the chains independent of under-line order.
+        let mut run: Vec<(f64, usize)> = vec![(0.0, i)];
+        for j in (i + 1)..jumps.len() {
+            if used[j]
+                || jumps[j].jumper != seed.jumper
+                || jumps[j].style != JumpStyle::Arc
+                || !jumps[j].mid_run
+            {
+                continue;
+            }
+            let d = (jumps[j].at.0 - origin.0, jumps[j].at.1 - origin.1);
+            let along = d.0 * d0.0 + d.1 * d0.1;
+            let perp = (d.0 * d0.1 - d.1 * d0.0).abs();
+            // ON the seed's line AND running its heading: a hop can
+            // sit on the line while belonging to a leg that doubles
+            // back along it (a U-turn's collinear legs both lie on one
+            // line, opposite headings) — merging across the turnaround
+            // would bridge ink that is not there (CodeRabbit on the
+            // WS-C/B6 round).
+            let same_heading = d0.0 * jumps[j].dir.0 + d0.1 * jumps[j].dir.1 > 1.0 - 1e-9;
+            if perp > 1e-6 || !same_heading {
+                continue;
+            }
+            used[j] = true;
+            run.push((along, j));
+        }
+        run.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        // Chain greedily along the run, PAIRS ONLY: a crossing joins
+        // while the chain is a single crossing, the newcomer is closer
+        // than 2r, and the resulting half-chord stays under the
+        // recognition band's top — the (1.9r, 2r) gap sliver stays
+        // SEPARATE hops, the price of the round-trip contract (that
+        // sliver is past the widest witnessed merge, 0.914 · 2r). The
+        // two-crossing cap is deliberate: only the PAIR is witnessed
+        // (hop-merge.vsdx), and a longer chain's middle under lines
+        // would be erased by the wider gap without a repaint slot —
+        // three-plus crossings stay pairwise, the third starting a
+        // fresh pair (CodeRabbit on the WS-C/B6 round).
+        let max_span = 2.0 * (STORED_ARC_BAND_TOP_R - 1.0) * jr;
+        let mut chain: Vec<(f64, usize)> = Vec::new();
+        for hop in run {
+            let joins = match (chain.last(), chain.first()) {
+                (Some(&(last, _)), Some(&(first, _))) => {
+                    chain.len() < 2 && hop.0 - last < 2.0 * jr && hop.0 - first <= max_span
+                }
+                _ => true,
+            };
+            if joins {
+                chain.push(hop);
+            } else {
+                emit_chain(&mut out, &jumps, &chain, d0, origin, jr);
+                chain = vec![hop];
+            }
+        }
+        emit_chain(&mut out, &jumps, &chain, d0, origin, jr);
+    }
     out
+}
+
+/// Flush one chain: a single crossing passes through unchanged; a
+/// PAIR becomes ONE wider arc — centered on the two crossings'
+/// midpoint, half-chord `jr + span/2`, feet at first crossing − r and
+/// last + r (the witnessed stored form, `A = r + gap/2`) — the first
+/// member's under keeps its own crossing (`under_at`) and the second
+/// member's under rides along for the canvas to repaint at ITS
+/// crossing: a pair covers both unders.
+fn emit_chain(
+    out: &mut Vec<Jump>,
+    jumps: &[Jump],
+    chain: &[(f64, usize)],
+    d0: (f64, f64),
+    origin: (f64, f64),
+    jr: f64,
+) {
+    let Some(&(first, _)) = chain.first() else {
+        return;
+    };
+    let mut cur = jumps[chain[0].1];
+    if chain.len() > 1 {
+        let (last, last_j) = chain[chain.len() - 1];
+        cur.at = (
+            origin.0 + d0.0 * (first + last) / 2.0,
+            origin.1 + d0.1 * (first + last) / 2.0,
+        );
+        cur.arc = jr + (last - first) / 2.0;
+        cur.under2 = Some(UnderHop {
+            at: jumps[last_j].at,
+            dir: jumps[last_j].under,
+            weight: jumps[last_j].under_weight,
+            color: jumps[last_j].under_color,
+        });
+    }
+    out.push(cur);
 }
 
 /// Parse a `#rrggbb` line-color cell into the overlay's (r, g, b).
@@ -902,6 +1185,7 @@ pub fn page_jump_rules(doc: &vsdx::Document, page: &vsdx::Page) -> JumpRules {
         .resolve_page_layout_cell(page, "LineJumpCode")
         .and_then(|c| c.numeric())
         .map_or(1, |v| v.round() as i64);
+    let page_ext = page_route_ext(doc, page);
     let mut rules = JumpRules {
         page_code,
         ..JumpRules::default()
@@ -916,6 +1200,12 @@ pub fn page_jump_rules(doc: &vsdx::Document, page: &vsdx::Page) -> JumpRules {
             chain.push(root);
         }
         if !is_jump_candidate(doc, &chain, s) {
+            continue;
+        }
+        // #346: a curved-route connector never crosses, so its
+        // `ConLineJumpCode` can never apply — skip it like the walk
+        // does.
+        if connector_route_ext(doc, &chain, s, page_ext) == 2 {
             continue;
         }
         if let Some(code) = doc
@@ -959,6 +1249,7 @@ pub fn page_jumps_stripping(
     let radius = jump_radius_in(doc, page);
     let radius_y = jump_radius_y_in(doc, page);
     let (strip_r, strip_ry) = strip.unwrap_or((radius, radius_y));
+    let page_ext = page_route_ext(doc, page);
     let rules = page_jump_rules(doc, page);
     let page_style = page_jump_style(doc, page);
     let mut lines: Vec<JumpLine> = Vec::new();
@@ -994,6 +1285,16 @@ pub fn page_jumps_stripping(
         // crossing set — a plain glued 1D line never hops and is
         // never hopped over (#322's witness).
         if !is_jump_candidate(doc, &chain, s) {
+            continue;
+        }
+        // Curved-route exclusion (#346), the engine's own rule verbatim
+        // (doc 09 §9.2: route-kind 2 — `ConLineRouteExt` 324 over the
+        // page's `LineRouteExt` 357): a connector marked curved never
+        // hops and is never hopped over, even when its stored rows are
+        // straight runs (the row-shape gate below is the geometry half
+        // of "curved"; this cell is the route-style half). Live-
+        // measured: curved routing excludes even a dynamic connector.
+        if connector_route_ext(doc, &chain, s, page_ext) == 2 {
             continue;
         }
         let frame = hit_frame(doc, &chain, s, msize);

@@ -135,6 +135,11 @@ fn render_page_full(
     // computes no hops at all.
     let radius = crate::geom::jump_radius_in(doc, page);
     let radius_y = crate::geom::jump_radius_y_in(doc, page);
+    // The page's route-extension default (#346) — the crossing set
+    // applies the curved-route exclusion PER CONNECTOR (a straight
+    // override hops even on a curved page), and the per-shape strip
+    // radii below reuse it.
+    let page_ext = crate::geom::page_route_ext(doc, page);
     let jumps = if only.is_none() && page.line_jumps_shown() && (radius > 0.0 || radius_y > 0.0) {
         crate::geom::page_jumps(doc, page, hidden)
     } else {
@@ -171,20 +176,16 @@ fn render_page_full(
             } else {
                 format!("dc-jumpcut{}-{}", shape.id, k)
             };
-            // Per-crossing hop radius: the jumping SEGMENT's own axis
-            // (the more-horizontal line may hop on a vertical leg —
-            // Visio sizes that with the Y cells, PR #299 review). A
-            // zero on that axis never reaches here: the engine drops
-            // zero-axis hops before they can cluster (#324 phase 2).
-            let hop_r = if j.dir.0.abs() >= j.dir.1.abs() {
-                radius
-            } else {
-                radius_y
-            };
+            // The slot sizes with the hop's own half-chord (the axis
+            // radius the ENGINE picked — the more-horizontal line may
+            // hop on a vertical leg, PR #299 review — widened on a
+            // merged hop, #421). A zero-radius hop never reaches here:
+            // the engine drops zero-axis hops before they can cluster
+            // (#324 phase 2).
             let _ = writeln!(
                 svg,
                 r#"<clipPath id="{id}"><path clip-rule="evenodd" d="{}"/></clipPath><g clip-path="url(#{id})">"#,
-                jump_cut_clip_d(j, h, w, hop_r)
+                jump_cut_clip_d(j, h, w)
             );
         }
         render_shape(
@@ -216,8 +217,29 @@ fn render_page_full(
             // (`only`) renders draw no jump group (#251, #294 review) —
             // but the ink strips with the page's radius either way: a
             // stored arc is stale decoration even in a scoped view.
+            // The exception is PER CONNECTOR (#346): a shape whose
+            // EFFECTIVE route extension is curved (its own
+            // `ConLineRouteExt = 2`, or a curved page without a
+            // straight override) is out of the crossing set — nothing
+            // redraws a stripped arc, so its stored arcs are authored
+            // ink to preserve, like a scoped render's. Selecting by
+            // each connector's effective extension — not the page
+            // blanket — keeps the straight overrides on a curved page
+            // hopping AND stripping (CodeRabbit on the WS-C/B6 round).
             if only.is_none() {
-                crate::geom::jump_radii_in(doc, page)
+                let mut chain = vec![shape];
+                if let Some(root) = shape
+                    .master
+                    .and_then(|mid| doc.master(mid))
+                    .and_then(|m| m.shapes.first())
+                {
+                    chain.push(root);
+                }
+                if crate::geom::connector_route_ext(doc, &chain, shape, page_ext) == 2 {
+                    (0.0, 0.0)
+                } else {
+                    crate::geom::jump_radii_in(doc, page)
+                }
             } else {
                 (0.0, 0.0)
             },
@@ -230,19 +252,15 @@ fn render_page_full(
         // BEFORE later shapes, so an opaque shape above covers shaft
         // and hop alike, exactly as it covers the connector's own ink
         // (Visio's paint order; the old post-ink group floated arcs on
-        // top of everything — CodeRabbit round on #324 phase 3). The
-        // radius is the page's own LineToLineX/Y × LineJumpFactorX/Y /
-        // 2, resolved through the style chain — never the old 0.12
-        // constant (#294).
+        // top of everything — CodeRabbit round on #324 phase 3). Each
+        // arc sizes with its own half-chord: the page's axis radius
+        // (LineToLineX/Y × LineJumpFactorX/Y / 2, resolved through the
+        // style chain — never the old 0.12 constant, #294), widened on
+        // a MERGED hop (#421).
         if !cuts.is_empty() {
             let _ = writeln!(svg, r#"<g data-dc="line-jumps">"#);
             for j in &cuts {
-                let hop_r = if j.dir.0.abs() >= j.dir.1.abs() {
-                    radius
-                } else {
-                    radius_y
-                };
-                append_jump_scaled(&mut svg, h, j, hop_r);
+                append_jump_scaled(&mut svg, h, j);
             }
             let _ = writeln!(svg, "</g>");
         }

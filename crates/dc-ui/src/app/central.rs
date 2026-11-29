@@ -122,6 +122,11 @@ impl App {
                         at: j.at,
                         dir: j.dir,
                         under: j.under,
+                        // The under line repaints at ITS OWN crossing
+                        // — the merged midpoint only sizes the gap and
+                        // the arc (#421; CodeRabbit on the WS-C/B6
+                        // round).
+                        under_at: j.under_at,
                         weight: j.weight,
                         under_weight: j.under_weight,
                         color: Color32::from_rgb(j.color.0, j.color.1, j.color.2),
@@ -130,14 +135,19 @@ impl App {
                             j.under_color.1,
                             j.under_color.2,
                         ),
-                        // The hop sizes with the radius of the jumping
-                        // segment's own axis (the svg overlay's rule —
-                        // PR #299 review).
-                        radius_in: (if j.dir.0.abs() >= j.dir.1.abs() {
-                            jump_radius.0
-                        } else {
-                            jump_radius.1
-                        }) as f32,
+                        // A MERGED hop's second under run, redrawn at
+                        // its own crossing through the wider gap like
+                        // the first (#421).
+                        under2: j.under2.map(|u| canvas::Under2Fx {
+                            at: u.at,
+                            dir: (u.dir.0 as f32, u.dir.1 as f32),
+                            weight: u.weight as f32,
+                            color: Color32::from_rgb(u.color.0, u.color.1, u.color.2),
+                        }),
+                        // The hop sizes with its own half-chord — the
+                        // axis radius the engine picked (PR #299
+                        // review), widened on a merged hop (#421).
+                        radius_in: j.arc as f32,
                     }
                 })
                 .collect()

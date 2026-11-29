@@ -119,8 +119,17 @@ impl App {
                         // #294: connector ink strips stored jump arcs —
                         // the hit walk agrees with the rendered ink,
                         // with the SAME radius evidence the strip uses.
-                        let strip_jumps =
-                            crate::connectors::is_connector_in(&ed.doc, &chain, shape);
+                        // #346: a CURVED-route connector (route extension
+                        // 2, its own cell or the page default) keeps its
+                        // arcs in the ink — the hit walk preserves them
+                        // too, or the arc stops being clickable.
+                        let strip_jumps = crate::connectors::is_connector_in(&ed.doc, &chain, shape)
+                            && crate::connectors::connector_route_ext(
+                                &ed.doc,
+                                &chain,
+                                shape,
+                                crate::connectors::page_route_ext(&ed.doc, page),
+                            ) != 2;
                         let radius = crate::connectors::jump_radii_in(&ed.doc, page);
                         let segs = crate::connectors::geometry_hit_segments(
                             shape,

@@ -23,10 +23,12 @@ pub fn jump_normal(dir: (f64, f64)) -> (f64, f64) {
 }
 
 /// The clip that cuts a jumping connector open around its hops: the
-/// whole page plus, per hop, a slot across the line (2·r along it,
+/// whole page plus, per hop, a slot across the line (2·arc along it —
+/// the hop's own half-chord, `r` or the MERGED `r + span/2`, #421 —
 /// generously wide across), combined even-odd so the slots are holes.
 /// Coordinates are page-space SVG (y down).
-pub(crate) fn jump_cut_clip_d(j: &crate::geom::Jump, page_h: f64, page_w: f64, r: f64) -> String {
+pub(crate) fn jump_cut_clip_d(j: &crate::geom::Jump, page_h: f64, page_w: f64) -> String {
+    let r = j.arc;
     let pad = 4.0 * page_w.max(page_h).max(1.0);
     let mut d = format!(
         "M {:.4} {:.4} L {:.4} {:.4} L {:.4} {:.4} L {:.4} {:.4} Z ",
@@ -60,25 +62,22 @@ pub(crate) fn jump_cut_clip_d(j: &crate::geom::Jump, page_h: f64, page_w: f64, r
 }
 
 /// One hop's arc in page-space SVG (y-down: `sy = page_h − y`): a
-/// semicircle from `at − dir·r` to `at + dir·r` bulging along
-/// [`jump_normal`], in the jumper's own color and weight. The jumper
-/// itself is cut open beneath it ([`jump_cut_clip_d`]) and the arc
-/// feet lead half a pen INTO the un-cut run so the joint closes — no
-/// paper gap or under-line redraw is needed (the hop is part of the
-/// line, #322/#324 phase 3). `radius` is the page's resolved jump
-/// radius (#294 — LineToLineX × LineJumpFactorX / 2).
-pub(crate) fn append_jump_scaled(
-    svg: &mut String,
-    page_h: f64,
-    j: &crate::geom::Jump,
-    radius: f64,
-) {
+/// semicircle from `at − dir·arc` to `at + dir·arc` bulging along
+/// [`jump_normal`], in the jumper's own color and weight — `arc` is
+/// the hop's own half-chord, the page's axis radius or the MERGED
+/// `r + span/2` (#421), so a merged hop draws the one wider
+/// semicircle (chord 2r + span, `A` = arc). The jumper itself is cut
+/// open beneath it ([`jump_cut_clip_d`]) and the arc feet lead half a
+/// pen INTO the un-cut run so the joint closes — no paper gap or
+/// under-line redraw is needed (the hop is part of the line,
+/// #322/#324 phase 3).
+pub(crate) fn append_jump_scaled(svg: &mut String, page_h: f64, j: &crate::geom::Jump) {
     use crate::geom::JumpStyle;
     // Gap draws nothing — the cut slot is the whole treatment.
     if let JumpStyle::Gap = j.style {
         return;
     }
-    let (r, w) = (radius, j.weight);
+    let (r, w) = (j.arc, j.weight);
     let sy = |y: f64| page_h - y;
     let pt = |p: (f64, f64)| format!("{:.5} {:.5}", p.0, sy(p.1));
     let hex = |c: (u8, u8, u8)| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);

@@ -20,10 +20,11 @@ mod segments;
 pub use connector::{is_connector, is_connector_in};
 pub use hitframe::{hit_frame, HitFrame};
 pub use jumps::{
-    is_jump_candidate, is_stored_jump_arc, is_stored_jump_gap, is_stored_jump_polyline,
-    jump_radii_in, jump_radius_in, jump_radius_y_in, line_jumps, line_jumps_with, page_jump_rules,
-    page_jump_style, page_jumps, page_jumps_stripping, parse_polyline_controls, seg_cross, Jump,
-    JumpLine, JumpRules, JumpStyle,
+    connector_route_ext, is_jump_candidate, is_stored_jump_arc, is_stored_jump_gap,
+    is_stored_jump_polyline, jump_radii_in, jump_radius_in, jump_radius_y_in, line_jumps,
+    line_jumps_with, page_jump_rules, page_jump_style, page_jumps, page_jumps_stripping,
+    page_route_ext, parse_polyline_controls, seg_cross, Jump, JumpLine, JumpRules, JumpStyle,
+    UnderHop, STORED_ARC_BAND_TOP_R,
 };
 pub use rows::{arc_row, cubic_row, row_cell_value, ArcRow, CubicRow};
 pub use segments::{geometry_hit_segments, geometry_hit_segments_straight, MAX_WALK_ROWS};
@@ -133,6 +134,110 @@ mod tests {
             (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
         );
         assert_eq!(js.len(), 2, "distinct crossings stay separate: {js:?}");
+    }
+
+    /// #421 (CodeRabbit on the WS-C/B6 round): the per-jumper merge is
+    /// ORDER-INDEPENDENT — the crossing walk pairs lines by index, so
+    /// the LEFT crossing of a close pair can be visited AFTER its
+    /// right sibling; sorting each run's crossings along it merges the
+    /// pair either way, and every merged hop carries each under line's
+    /// OWN crossing for the canvas repaint (never the midpoint).
+    #[test]
+    fn merged_hops_ignore_under_line_order_and_carry_their_crossings() {
+        // The jumper first, then the RIGHT under, then the LEFT — the
+        // naive seed-from-first-pair rule left the left crossing
+        // unmerged.
+        let j = jline(1, 0, &[(0.0, 1.0), (5.0, 1.0)]);
+        let right = jline(2, 1, &[(2.54, 0.0), (2.54, 2.0)]);
+        let left = jline(3, 2, &[(2.5, 0.0), (2.5, 2.0)]);
+        let js = line_jumps_with(
+            &[j, right, left],
+            (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
+            &JumpRules::default(),
+        );
+        let mine: Vec<&Jump> = js.iter().filter(|x| x.jumper == 1).collect();
+        assert_eq!(mine.len(), 1, "one merged hop: {js:?}");
+        assert!((mine[0].at.0 - 2.52).abs() < 1e-9);
+        assert!((mine[0].arc - (TEST_JUMP_RADIUS + 0.02)).abs() < 1e-9);
+        // Each under repaints at ITS crossing: the chain's first
+        // member's own position, and the second member's.
+        assert!((mine[0].under_at.0 - 2.5).abs() < 1e-9, "{js:?}");
+        let u2 = mine[0].under2.expect("the second under rides along");
+        assert!((u2.at.0 - 2.54).abs() < 1e-9, "{js:?}");
+        // The mirror order (left under first in z) merges identically.
+        let j = jline(1, 0, &[(0.0, 1.0), (5.0, 1.0)]);
+        let left = jline(2, 1, &[(2.5, 0.0), (2.5, 2.0)]);
+        let right = jline(3, 2, &[(2.54, 0.0), (2.54, 2.0)]);
+        let js = line_jumps_with(
+            &[j, left, right],
+            (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
+            &JumpRules::default(),
+        );
+        let mine: Vec<&Jump> = js.iter().filter(|x| x.jumper == 1).collect();
+        assert_eq!(mine.len(), 1, "mirrored order merges too: {js:?}");
+        assert!((mine[0].at.0 - 2.52).abs() < 1e-9);
+        assert!((mine[0].arc - (TEST_JUMP_RADIUS + 0.02)).abs() < 1e-9);
+    }
+
+    /// #421 (CodeRabbit on the WS-C/B6 round): the merge stops before
+    /// its half-chord reaches the recognition band's top — every
+    /// stored merged arc must re-recognize on the next walk. Crossings
+    /// in the (1.9r, 2r) gap sliver stay separate (that sliver is past
+    /// the widest witnessed merge, 0.914 · 2r).
+    #[test]
+    fn merges_stop_at_the_recognition_band_top() {
+        let pair = |gap: f64| {
+            let j = jline(1, 0, &[(0.0, 1.0), (5.0, 1.0)]);
+            let a = jline(2, 1, &[(2.5, 0.0), (2.5, 2.0)]);
+            let b = jline(3, 2, &[(2.5 + gap, 0.0), (2.5 + gap, 2.0)]);
+            line_jumps_with(
+                &[j, a, b],
+                (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
+                &JumpRules::default(),
+            )
+            .into_iter()
+            .filter(|x| x.jumper == 1)
+            .collect::<Vec<Jump>>()
+        };
+        // 1.8r apart: arc = 1.9r, inside the band — merged.
+        let js = pair(TEST_JUMP_RADIUS * 1.8);
+        assert_eq!(js.len(), 1, "merges with arc 1.9r: {js:?}");
+        assert!((js[0].arc - TEST_JUMP_RADIUS * 1.9).abs() < 1e-9);
+        // 1.95r apart: the classic 2r threshold would merge it (arc
+        // 1.975r), the band cap declines — two separate hops.
+        let js = pair(TEST_JUMP_RADIUS * 1.95);
+        assert_eq!(js.len(), 2, "the cap declines past 1.9r of span: {js:?}");
+        assert!(js.iter().all(|x| (x.arc - TEST_JUMP_RADIUS).abs() < 1e-9));
+        // 2r apart: separate under the classic threshold too.
+        let js = pair(TEST_JUMP_RADIUS * 2.0);
+        assert_eq!(js.len(), 2, "beyond 2r stays separate: {js:?}");
+    }
+
+    /// #421 (CodeRabbit on the WS-C/B6 round): hops near a route
+    /// VERTEX never pair — the wider arc would bridge past an
+    /// L-jumper's elbow into ink that is not there. Two crossings
+    /// close together but sitting beside the turn stay two hops.
+    #[test]
+    fn hops_beside_an_elbow_never_merge() {
+        // The L: (0,1) → (3,1) → (3,4). Two verticals at x 2.93 and
+        // 2.97 cross the horizontal leg 0.04 apart (< 2r) — but the
+        // second sits within r of the corner (x = 3), so its own slot
+        // does not fit the run and it must not pair: the merged arc
+        // would hang past the elbow.
+        let j = jline(1, 0, &[(0.0, 1.0), (3.0, 1.0), (3.0, 4.0)]);
+        let a = jline(2, 1, &[(2.93, 0.0), (2.93, 2.0)]);
+        let b = jline(3, 2, &[(2.97, 0.0), (2.97, 2.0)]);
+        let js = line_jumps_with(
+            &[j, a, b],
+            (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
+            &JumpRules::default(),
+        );
+        let mine: Vec<&Jump> = js.iter().filter(|x| x.jumper == 1).collect();
+        assert_eq!(mine.len(), 2, "no arc bridges the elbow: {js:?}");
+        assert!(
+            mine.iter().all(|x| (x.arc - TEST_JUMP_RADIUS).abs() < 1e-9),
+            "both stay plain single-crossing hops: {js:?}"
+        );
     }
 
     /// #294: the stored-jump detector recognizes Visio's saved jump
@@ -285,6 +390,87 @@ mod tests {
             Some((0.0, 1.0)),
             0.041_666_7,
             0.0,
+        ));
+        // #421 recognition half — the MERGED stored arc: one wider
+        // semicircle over two crossings closer than 2r stores
+        // chord = 2r + gap, A = r + gap/2 (hop-merge.vsdx: gap 0.02
+        // with r 0.0328 → A 0.0428). It strips like a classic jump so
+        // the connector stays in the crossing set.
+        assert!(is_stored_jump_arc(
+            -0.051_666_7, // r + gap/2 = 0.0416667 + 0.01
+            (0.103_333_3, 0.0), // chord = 2r + gap
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // The witness table's widest merged arc (gap 0.06 of 2r
+        // 0.0656, a ≈ 1.72r here) still recognizes…
+        assert!(is_stored_jump_arc(
+            -0.071_666_7,
+            (0.143_333_3, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // …but the band ends BELOW 2r: an arc at exactly 2r is the
+        // #121 instance-scaled pin and keeps its ink — ties go to
+        // preservation.
+        assert!(!is_stored_jump_arc(
+            -0.083_333_3,
+            (0.166_666_7, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // #301 — the STALE radius: a classic stored jump authored at a
+        // radius within one factor step ABOVE the current cells (here
+        // 1.5×: authored A 0.0625, the page now 0.0417) still strips
+        // instead of judging the connector non-straight and dropping
+        // it from the crossing set while the overlay draws a fresh
+        // hop.
+        assert!(is_stored_jump_arc(
+            -0.0625,
+            (0.125, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // …and the issue's own REPRO numbers: authored A 0.0416667 at
+        // the No-Style radius, the page since grown 3× to r 0.125
+        // (LineJumpFactorX 2/3 → 2) — a = r/3, inside the band's
+        // r/4 floor (CodeRabbit's pre-merge check on the WS-C/B6
+        // round: the repro must recognize and strip).
+        assert!(is_stored_jump_arc(
+            -0.041_666_7,
+            (0.083_333_3, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.125,
+            0.125,
+        ));
+        // The band's floor is r/4: a semicircle at 0.2r over collinear
+        // runs is authored art, not a stored jump.
+        assert!(!is_stored_jump_arc(
+            -0.008_333_3,
+            (0.016_666_7, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // The widened band ends at 2r: an authored semicircle at 3r
+        // over collinear runs is ART, not a stored jump.
+        assert!(!is_stored_jump_arc(
+            -0.125,
+            (0.25, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
         ));
     }
 
@@ -1583,6 +1769,83 @@ mod tests {
         // Re-showing the layer restores the hop.
         let js = page_jumps(&doc, &page, &[]);
         assert_eq!(js.len(), 1, "visible again: {js:?}");
+    }
+
+    /// #346: a connector whose resolved route extension is 2 — CURVED,
+    /// its own `ConLineRouteExt` (cell 324) over the page's
+    /// `LineRouteExt` (357) — never hops and is never hopped over,
+    /// even when its stored rows are straight runs (the engine's one
+    /// crossing exclusion, verbatim: doc 09 §9.2, route-kind 2; live
+    /// round on the issue, mk-git 2026-11-25). Value 1 (straight)
+    /// keeps the connector eligible and overrides a curved page.
+    #[test]
+    fn page_jumps_exclude_curved_route_extensions() {
+        let doc = vsdx::Document::default();
+        let mk_page = |page_ext: Option<&str>, h_ext: Option<&str>, v_ext: Option<&str>| {
+            let mut page = vsdx::Page {
+                id: 0,
+                name: "T".into(),
+                ..vsdx::Page::default()
+            };
+            if let Some(e) = page_ext {
+                let mut sheet = vsdx::model::Sheet::default();
+                sheet.set_cell("LineRouteExt", Cell::value(e));
+                page.children.push(vsdx::model::IndexChild::Sheet {
+                    tag: "PageSheet".into(),
+                    sheet,
+                });
+            }
+            let mut h = straight_connector(1, (1.0, 1.0), (5.0, 1.0), None);
+            if let Some(e) = h_ext {
+                h.sheet.set_cell("ConLineRouteExt", Cell::value(e));
+            }
+            let mut v = straight_connector(2, (3.0, 0.0), (3.0, 2.0), None);
+            if let Some(e) = v_ext {
+                v.sheet.set_cell("ConLineRouteExt", Cell::value(e));
+            }
+            page.shapes.push(h);
+            page.shapes.push(v);
+            page
+        };
+        // Control: one hop — code 1, the horizontal hops.
+        assert_eq!(page_jumps(&doc, &mk_page(None, None, None), &[]).len(), 1);
+        // The JUMPER curved: it draws no hop and nothing hops over it.
+        assert_eq!(
+            page_jumps(&doc, &mk_page(None, Some("2"), None), &[]).len(),
+            0,
+            "a curved jumper never hops"
+        );
+        // The UNDER line curved: it is never hopped over.
+        assert_eq!(
+            page_jumps(&doc, &mk_page(None, None, Some("2")), &[]).len(),
+            0,
+            "a curved under line is never crossed"
+        );
+        // A straight override stays eligible.
+        assert_eq!(
+            page_jumps(&doc, &mk_page(None, Some("1"), None), &[]).len(),
+            1
+        );
+        // A curved PAGE excludes every connector without an override…
+        assert_eq!(
+            page_jumps(&doc, &mk_page(Some("2"), None, None), &[]).len(),
+            0,
+            "a curved page excludes the crossing set"
+        );
+        // …even when only one side carries the override (the curved
+        // under line is still never crossed)…
+        assert_eq!(
+            page_jumps(&doc, &mk_page(Some("2"), Some("1"), None), &[]).len(),
+            0,
+            "one override does not cross a still-curved under line"
+        );
+        // …and BOTH overrides cross again: the connector cells beat the
+        // page default.
+        assert_eq!(
+            page_jumps(&doc, &mk_page(Some("2"), Some("1"), Some("1")), &[]).len(),
+            1,
+            "the connector override beats the page default"
+        );
     }
 
     /// #333: a malformed non-ASCII `LineColor` (`#aé000` — six BYTES,
