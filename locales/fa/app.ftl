@@ -126,6 +126,11 @@ center = وسط
 change-shape = تغییر شکل
 
 change-shape-done = شکل تغییر کرد.
+# اتصالاتی که نتوانستند منتقل شوند
+change-shape-done-dropped = { $n ->
+    [one] شکل تغییر کرد؛ { $n } اتصال قابل انتقال نبود
+   *[other] شکل تغییر کرد؛ { $n } اتصال قابل انتقال نبودند
+}
 change-shape-pick-a-master = یک استاد برای تعویض شکل انتخاب‌شده برگزینید:
 change-shape-pick-a-shape = ابتدا یک شکل انتخاب کنید، سپس تغییر شکل.
 

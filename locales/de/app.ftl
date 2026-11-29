@@ -126,6 +126,11 @@ center = Mitte
 change-shape = Shape ändern
 
 change-shape-done = Form geändert.
+# Verbindungen, die nicht übernommen werden konnten
+change-shape-done-dropped = { $n ->
+    [one] Form geändert; { $n } Verbindung konnte nicht übernommen werden
+   *[other] Form geändert; { $n } Verbindungen konnten nicht übernommen werden
+}
 change-shape-pick-a-master = Wählen Sie einen Master, um die ausgewählte Form zu tauschen:
 change-shape-pick-a-shape = Wählen Sie zuerst eine Form, dann Shape ändern.
 

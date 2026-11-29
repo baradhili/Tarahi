@@ -131,7 +131,12 @@ cell-is-formula-driven = { $name } is formula-driven ({ $f })
 center = Center
 change-shape = Change Shape
 
-change-shape-done = Shape changed.
+change-shape-done = Shape changed
+# $n (Number) - connections that could not be carried over
+change-shape-done-dropped = { $n ->
+    [one] Shape changed; { $n } connection could not be carried over
+   *[other] Shape changed; { $n } connections could not be carried over
+}.
 change-shape-pick-a-master = Pick a master to swap the selected shape:
 change-shape-pick-a-shape = Select a shape first, then Change Shape.
 

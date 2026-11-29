@@ -131,6 +131,11 @@ center = Centro
 change-shape = Cambiar forma
 
 change-shape-done = Forma cambiada.
+# conexiones que no se pudieron conservar
+change-shape-done-dropped = { $n ->
+    [one] Forma cambiada; { $n } conexión no se pudo conservar
+   *[other] Forma cambiada; { $n } conexiones no se pudieron conservar
+}
 change-shape-pick-a-master = Elija un patrón para cambiar la forma seleccionada:
 change-shape-pick-a-shape = Seleccione primero una forma y luego Cambiar forma.
 

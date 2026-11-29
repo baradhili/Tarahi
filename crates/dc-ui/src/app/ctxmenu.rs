@@ -792,8 +792,12 @@ impl App {
                 }
             }
             Act::Delete => self.delete_selection(),
-            Act::Front => self.apply(ReorderShape::new(page_id, shape_id, true)),
-            Act::Back => self.apply(ReorderShape::new(page_id, shape_id, false)),
+            Act::Front => {
+                self.apply(ReorderShape::new(page_id, shape_id, true));
+            }
+            Act::Back => {
+                self.apply(ReorderShape::new(page_id, shape_id, false));
+            }
             Act::Rot(delta) => {
                 let cur = self.selected_cell(shape_id, "Angle").unwrap_or(0.0);
                 self.apply(SetCell::new(
@@ -967,6 +971,11 @@ impl App {
         let Some(page_id) = self.page_id() else {
             return;
         };
+        // The AutoAdd popup does not outlive the edit it overlaps: a
+        // pick during an edit would autoadd against a draft-holding
+        // selection (#186 review).
+        self.autoadd_open = None;
+        self.autoadd_rect = None;
         self.text_edit = Some(crate::textedit::TextEditSession::new(
             page_id, shape_id, draft, &self.view,
         ));

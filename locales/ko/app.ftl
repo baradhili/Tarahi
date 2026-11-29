@@ -119,6 +119,11 @@ center = 가운데
 change-shape = 도형 변경
 
 change-shape-done = 도형을 변경했습니다.
+# 유지되지 못한 연결 수
+change-shape-done-dropped = { $n ->
+    [one] 도형을 변경했습니다. 연결 { $n } 개를 유지할 수 없습니다
+   *[other] 도형을 변경했습니다. 연결 { $n } 개를 유지할 수 없습니다
+}
 change-shape-pick-a-master = 선택한 도형을 바꿀 마스터를 고르세요:
 change-shape-pick-a-shape = 먼저 도형을 선택한 다음 도형 변경을 실행하세요.
 

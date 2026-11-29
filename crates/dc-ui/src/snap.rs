@@ -205,7 +205,15 @@ impl SnapStrengths {
         for kv in body.split(',').filter_map(|p| p.split_once(':')) {
             let (k, v) = (
                 kv.0.trim().trim_matches('"'),
-                kv.1.trim().parse::<f32>().unwrap_or(8.0),
+                // `NaN`/`inf` PARSE as f32 — reject them with the
+                // malformed-value default (a NaN threshold would
+                // silently disable the family).
+                kv.1
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(8.0),
             );
             match k {
                 "ruler" => s.ruler_subdivisions = v,
@@ -1622,5 +1630,17 @@ mod guide_tests {
             SnapStrengths::default(),
             "a malformed value keeps the default"
         );
+        // NaN/inf PARSE as f32 — they must fall to the default like a
+        // malformed value (a NaN threshold silently disables the
+        // family).
+        let poisoned = SnapStrengths {
+            ruler_subdivisions: 20.0,
+            ..SnapStrengths::default()
+        }
+        .to_json()
+        .replace("\"ruler\":20", "\"ruler\":NaN");
+        let loaded = SnapStrengths::from_json(&poisoned);
+        assert_eq!(loaded.ruler_subdivisions, 8.0, "NaN rejects to the default");
+        assert_eq!(loaded.grid, 8.0, "the rest of the object still loads");
     }
 }

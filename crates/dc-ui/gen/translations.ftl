@@ -129,6 +129,11 @@ center = Mitte
 change-shape = Shape ändern
 
 change-shape-done = Form geändert.
+# Verbindungen, die nicht übernommen werden konnten
+change-shape-done-dropped = { $n ->
+    [one] Form geändert; { $n } Verbindung konnte nicht übernommen werden
+   *[other] Form geändert; { $n } Verbindungen konnten nicht übernommen werden
+}
 change-shape-pick-a-master = Wählen Sie einen Master, um die ausgewählte Form zu tauschen:
 change-shape-pick-a-shape = Wählen Sie zuerst eine Form, dann Shape ändern.
 
@@ -1465,7 +1470,12 @@ cell-is-formula-driven = { $name } is formula-driven ({ $f })
 center = Center
 change-shape = Change Shape
 
-change-shape-done = Shape changed.
+change-shape-done = Shape changed
+# $n (Number) - connections that could not be carried over
+change-shape-done-dropped = { $n ->
+    [one] Shape changed; { $n } connection could not be carried over
+   *[other] Shape changed; { $n } connections could not be carried over
+}.
 change-shape-pick-a-master = Pick a master to swap the selected shape:
 change-shape-pick-a-shape = Select a shape first, then Change Shape.
 
@@ -2883,6 +2893,11 @@ center = Centro
 change-shape = Cambiar forma
 
 change-shape-done = Forma cambiada.
+# conexiones que no se pudieron conservar
+change-shape-done-dropped = { $n ->
+    [one] Forma cambiada; { $n } conexión no se pudo conservar
+   *[other] Forma cambiada; { $n } conexiones no se pudieron conservar
+}
 change-shape-pick-a-master = Elija un patrón para cambiar la forma seleccionada:
 change-shape-pick-a-shape = Seleccione primero una forma y luego Cambiar forma.
 
@@ -4279,6 +4294,11 @@ center = وسط
 change-shape = تغییر شکل
 
 change-shape-done = شکل تغییر کرد.
+# اتصالاتی که نتوانستند منتقل شوند
+change-shape-done-dropped = { $n ->
+    [one] شکل تغییر کرد؛ { $n } اتصال قابل انتقال نبود
+   *[other] شکل تغییر کرد؛ { $n } اتصال قابل انتقال نبودند
+}
 change-shape-pick-a-master = یک استاد برای تعویض شکل انتخاب‌شده برگزینید:
 change-shape-pick-a-shape = ابتدا یک شکل انتخاب کنید، سپس تغییر شکل.
 
@@ -5602,6 +5622,11 @@ center = 中央
 change-shape = 図形の変更
 
 change-shape-done = 図形を変更しました。
+# 引き継げなかった接続の数
+change-shape-done-dropped = { $n ->
+    [one] 図形を変更しました。{ $n } 件の接続を引き継げませんでした
+   *[other] 図形を変更しました。{ $n } 件の接続を引き継げませんでした
+}
 change-shape-pick-a-master = 選択した図形を入れ替えるマスターを選択してください:
 change-shape-pick-a-shape = 先に図形を選択してから図形の変更を実行してください。
 
@@ -6832,6 +6857,11 @@ center = 가운데
 change-shape = 도형 변경
 
 change-shape-done = 도형을 변경했습니다.
+# 유지되지 못한 연결 수
+change-shape-done-dropped = { $n ->
+    [one] 도형을 변경했습니다. 연결 { $n } 개를 유지할 수 없습니다
+   *[other] 도형을 변경했습니다. 연결 { $n } 개를 유지할 수 없습니다
+}
 change-shape-pick-a-master = 선택한 도형을 바꿀 마스터를 고르세요:
 change-shape-pick-a-shape = 먼저 도형을 선택한 다음 도형 변경을 실행하세요.
 
@@ -8060,6 +8090,10 @@ center = 居中
 change-shape = 更改形状
 
 change-shape-done = 已更改形状。
+# 无法保留的连接数
+change-shape-done-dropped = { $n ->
+   *[other] 已更改形状；{ $n } 个连接无法保留
+}
 change-shape-pick-a-master = 选择一个母版来替换所选形状:
 change-shape-pick-a-shape = 请先选择一个形状，再执行“更改形状”。
 

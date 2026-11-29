@@ -392,6 +392,12 @@ impl App {
         self.sel = incoming.sel;
         self.sel_set = incoming.sel_set;
         self.group_edit = incoming.group_edit;
+        // The AutoAdd popup's anchor and arrow direction belong to
+        // the OUTGOING document — clear them so a pick cannot target
+        // the incoming one (#186 review); hovering an arrow reopens.
+        self.autoadd_open = None;
+        self.autoadd_rect = None;
+        self.autoadd_sel = None;
         // The Insert Field dialog does not carry across documents
         // (#267, CodeRabbit round 2): it is bound to a shape ID, and
         // IDs collide across documents as well as pages. The

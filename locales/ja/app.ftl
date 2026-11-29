@@ -118,6 +118,11 @@ center = 中央
 change-shape = 図形の変更
 
 change-shape-done = 図形を変更しました。
+# 引き継げなかった接続の数
+change-shape-done-dropped = { $n ->
+    [one] 図形を変更しました。{ $n } 件の接続を引き継げませんでした
+   *[other] 図形を変更しました。{ $n } 件の接続を引き継げませんでした
+}
 change-shape-pick-a-master = 選択した図形を入れ替えるマスターを選択してください:
 change-shape-pick-a-shape = 先に図形を選択してから図形の変更を実行してください。
 

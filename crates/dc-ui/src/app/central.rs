@@ -771,7 +771,7 @@ impl App {
         // opens (or retargets) it, but leaving the tag does NOT close
         // it (the pointer travels off the 18px tag into the popup's
         // buttons); a changed selection invalidates it.
-        if let Some(h) = out.arrow_hover {
+        if let Some(h) = out.arrow_hover.filter(|_| self.text_edit.is_none()) {
             self.autoadd_open = Some(h);
             self.autoadd_sel = self.sel;
         }

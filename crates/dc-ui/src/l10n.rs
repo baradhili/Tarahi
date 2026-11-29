@@ -786,6 +786,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "change-shape-done-dropped",
+        attribute: None,
+        vars: &["n"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "change-shape-pick-a-master",
         attribute: None,
         vars: &[],
@@ -7954,13 +7961,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..55661,
-            Self::En => 55661..109510,
-            Self::Es => 109510..168331,
-            Self::Fa => 168331..238572,
-            Self::Ja => 238572..298632,
-            Self::Ko => 298632..353646,
-            Self::ZhHans => 353646..401761,
+            Self::De => 0..55909,
+            Self::En => 55909..109996,
+            Self::Es => 109996..169032,
+            Self::Fa => 169032..239552,
+            Self::Ja => 239552..299877,
+            Self::Ko => 299877..355140,
+            Self::ZhHans => 355140..403379,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8417,6 +8424,14 @@ impl L10nLanguage {
     }
     pub fn msg_change_shape_done(&self) -> String {
         self.0.msg("change-shape-done", None).unwrap()
+    }
+    /// $n (Number) - connections that could not be carried over
+    pub fn msg_change_shape_done_dropped<F0: Into<FluentNumber>>(&self, n: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("n", n.into());
+        self.0
+            .msg("change-shape-done-dropped", Some(_args))
+            .unwrap()
     }
     pub fn msg_change_shape_pick_a_master(&self) -> String {
         self.0.msg("change-shape-pick-a-master", None).unwrap()

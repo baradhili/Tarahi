@@ -2233,13 +2233,25 @@ impl crate::Command for ChangeShape {
             for c in page.connects().list.iter() {
                 let aimed =
                     c.to_sheet == self.shape || descendants.contains(&c.to_sheet);
-                if aimed && c.from_sheet != self.shape && !shapes.iter().any(|t| t.shape == c.from_sheet) {
-                    shapes.push(crate::Touched {
-                        page: self.page,
-                        shape: c.from_sheet,
-                        touch: crate::Touch::Ink,
-                        sub: None,
-                    });
+                if !aimed || c.from_sheet == self.shape {
+                    continue;
+                }
+                // A NESTED connector's ink belongs to its top-level
+                // group's layer (the connector_touch rule): roll the
+                // touch up to that ancestor, naming the connector in
+                // `sub`; a connector already covered by an ancestor
+                // touch (e.g. the target's own group) adds nothing.
+                if let Some(conn_root) =
+                    crate::scope::top_level_ancestor(doc, self.page, c.from_sheet)
+                {
+                    if !shapes.iter().any(|t| t.shape == conn_root) {
+                        shapes.push(crate::Touched {
+                            page: self.page,
+                            shape: conn_root,
+                            touch: crate::Touch::Ink,
+                            sub: sub_shape(conn_root, c.from_sheet),
+                        });
+                    }
                 }
             }
         }
@@ -2255,6 +2267,12 @@ impl crate::Command for ChangeShape {
 
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
         use vsdx::model::SheetChild;
+        // A missing replacement master must refuse BEFORE any state
+        // changes (an empty connection table is a legitimate master
+        // with no points, not evidence of absence).
+        if doc.master(self.new_master).is_none() {
+            anyhow::bail!("master {} not found", self.new_master);
+        }
         // Read-only pass: snapshot, the row tables, the carry sets,
         // and the glue-repair plan.
         let page_ref = doc
@@ -2272,17 +2290,19 @@ impl crate::Command for ChangeShape {
             .map(|pos| (pos, page_ref.contents_raw[pos].clone()));
         // The OLD-side rows: the instance's own Connection rows
         // first (the glue workflow's precedence — glue_candidates
-        // resolves local rows before master rows), else the old
-        // master's.
+        // resolves local rows before master rows), else the rows of
+        // the shape's INHERITED SOURCE — instance_source's rule, so a
+        // bare group member (no master of its own, MasterShape into
+        // the enclosing master's tree) keeps its inherited points.
         let old_rows: Vec<(i64, Option<String>)> = {
             let local = connection_rows(&sh.sheet);
             if !local.is_empty() {
                 local
             } else {
-                sh.master
-                    .and_then(|mid| doc.master(mid))
-                    .and_then(|m| m.shapes.first())
-                    .map(|root| connection_rows(&root.sheet))
+                let chain =
+                    crate::scope::shape_chain(doc, self.page, self.shape).unwrap_or_default();
+                doc.instance_source(sh, &chain)
+                    .map(|src| connection_rows(&src.sheet))
                     .unwrap_or_default()
             }
         };
@@ -2315,13 +2335,14 @@ impl crate::Command for ChangeShape {
         };
         // "Prop" rides along until #433 unifies the two authoring
         // spellings (the dialog/debug path writes Prop, the corpus and
-        // the CLI cell router write Property).
+        // the CLI cell router write Property). "User" rows are the
+        // value source for carried text fields (User.Label). EVERY
+        // matching section copies — a sheet can carry e.g. Property
+        // at IX 0 and IX 2.
         let carried_sections: Vec<vsdx::model::Section> =
-            ["Property", "Prop", "Character", "Paragraph", "Tabs", "Field"]
+            ["Property", "Prop", "Character", "Paragraph", "Tabs", "Field", "User"]
                 .iter()
-                .filter_map(|name| {
-                    sh.sheet.sections_named(name).into_iter().next().cloned()
-                })
+                .flat_map(|name| sh.sheet.sections_named(name).into_iter().cloned())
                 .collect();
         let text = sh.sheet.text.clone();
         let text_raw = sh.sheet.text_raw.clone();
@@ -2344,11 +2365,18 @@ impl crate::Command for ChangeShape {
         let mut edits: Vec<EndpointEdit> = Vec::new();
         for c in connects.list.iter() {
             // A record glued to a REMOVED descendant drops (the child's
-            // points vanish with the old art); anything else not aimed
-            // at the target is not ours.
+            // points vanish with the old art), and so does a record
+            // whose CONNECTOR is a removed descendant (an inline
+            // connector deleted with the group's old art); anything
+            // else not aimed at the target is not ours.
+            let from_removed = removed_descendants.contains(&c.from_sheet);
             let targets_self = c.to_sheet == self.shape && c.to_part >= 100;
             let targets_removed =
                 !targets_self && removed_descendants.contains(&c.to_sheet);
+            if from_removed {
+                outcomes.push(None);
+                continue;
+            }
             if !targets_self && !targets_removed {
                 continue;
             }
@@ -2387,16 +2415,16 @@ impl crate::Command for ChangeShape {
             ) {
                 let conn_chain =
                     crate::scope::shape_chain(doc, self.page, c.from_sheet).unwrap_or_default();
-                let glue_sig = |n: &str, tail: char| {
-                    effective_formula(doc, conn_sh, &conn_chain, n).is_some_and(|f| {
-                        f.contains("PAR(PNT(")
-                            && f.contains(&format!(
-                                "Connections.{tail}{want_ix}{}",
-                                if tail == 'X' { ',' } else { ')' }
-                            ))
-                    })
+                // EXACT match against the generated pair for THIS
+                // record's target and row — a formula aimed at another
+                // shape (Sheet.8!...X1) must survive a record for
+                // Sheet.1 row 1 untouched.
+                let generated = static_glue_formula(c.to_sheet, want_ix);
+                let is_mine = |n: &str| {
+                    effective_formula(doc, conn_sh, &conn_chain, n).as_deref()
+                        == Some(generated.as_str())
                 };
-                let is_static = glue_sig(&c.from_cell, 'X') && glue_sig(&y_name, 'Y');
+                let is_static = is_mine(&c.from_cell) && is_mine(&y_name);
                 if is_static {
                     let v = |n: &str| {
                         doc.resolve_cell(conn_sh, &conn_chain, n)
@@ -2462,7 +2490,8 @@ impl crate::Command for ChangeShape {
         let mut planned = outcomes.into_iter();
         for c in connects.list.iter_mut() {
             let aimed = (c.to_sheet == self.shape && c.to_part >= 100)
-                || removed_descendants.contains(&c.to_sheet);
+                || removed_descendants.contains(&c.to_sheet)
+                || removed_descendants.contains(&c.from_sheet);
             if !aimed {
                 continue;
             }

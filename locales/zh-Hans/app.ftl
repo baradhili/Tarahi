@@ -117,6 +117,10 @@ center = 居中
 change-shape = 更改形状
 
 change-shape-done = 已更改形状。
+# 无法保留的连接数
+change-shape-done-dropped = { $n ->
+   *[other] 已更改形状；{ $n } 个连接无法保留
+}
 change-shape-pick-a-master = 选择一个母版来替换所选形状:
 change-shape-pick-a-shape = 请先选择一个形状，再执行“更改形状”。
 

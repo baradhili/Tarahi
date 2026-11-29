@@ -226,15 +226,44 @@ impl App {
                 }
             }
         };
-        let change = dc_core::ChangeShape::new(page_id, sid, doc_master);
-        match import {
-            Some(import) => self.apply(Macro::new(
-                crate::i18n::strs().msg_change_shape(),
-                vec![import, Box::new(change)],
-            )),
-            None => self.apply(change),
+        // #131 review: reroute after the swap — the remapped endpoint
+        // formulas leave the frame and route stale until the glued
+        // connectors replan (the endpoint-drag path does the same).
+        let reroute = crate::cmd::RerouteConnectors::new_including(&ed.doc, page_id, vec![sid]);
+        let mut cmds: Vec<Box<dyn dc_core::Command>> = Vec::new();
+        if let Some(import) = import {
+            cmds.push(import);
         }
-        self.status = crate::i18n::strs().msg_change_shape_done();
+        cmds.push(Box::new(dc_core::ChangeShape::new(page_id, sid, doc_master)));
+        cmds.push(Box::new(reroute));
+        // #131 review: connections the replacement cannot carry drop
+        // silently inside the command — count them for the status.
+        let glued_before = {
+            use dc_core::connects::ConnectsHost;
+            ed.doc
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .map(|p| p.connects().list.iter().filter(|c| c.to_sheet == sid).count())
+                .unwrap_or(0)
+        };
+        let applied = self.apply(Macro::new(crate::i18n::strs().msg_change_shape(), cmds));
+        if !applied {
+            return; // the error status stays
+        }
+        let glued_after = {
+            use dc_core::connects::ConnectsHost;
+            self.ed()
+                .and_then(|ed| ed.doc.pages.iter().find(|p| p.id == page_id))
+                .map(|p| p.connects().list.iter().filter(|c| c.to_sheet == sid).count())
+                .unwrap_or(0)
+        };
+        let dropped = glued_before.saturating_sub(glued_after);
+        self.status = if dropped > 0 {
+            crate::i18n::strs().msg_change_shape_done_dropped(dropped as i32)
+        } else {
+            crate::i18n::strs().msg_change_shape_done()
+        };
     }
 
     pub(super) fn autoconnect(&mut self, dir: (f64, f64)) {
@@ -296,10 +325,19 @@ impl App {
         let picked_frame = pick.and_then(|key| {
             let m = match key.0 {
                 crate::stencil::StencilId::Document => ed.doc.master(key.1),
-                crate::stencil::StencilId::Open(ix) => self
-                    .stencils
-                    .get(ix)
-                    .and_then(|st| st.doc.master(key.1)),
+                crate::stencil::StencilId::Open(ix) => {
+                    let src = self
+                        .stencils
+                        .get(ix)
+                        .and_then(|st| st.doc.master(key.1))?;
+                    // Placement reuses a matching document master
+                    // (find_imported — BaseID/MatchByName); measure
+                    // THAT master so the endpoint matches the placed
+                    // geometry.
+                    dc_core::commands::find_imported(&ed.doc, src)
+                        .and_then(|id| ed.doc.master(id))
+                        .or(Some(src))
+                }
             }?;
             let root = m.shapes.first()?;
             let num = |n: &str| root.sheet.cell(n).and_then(|c| c.numeric());
