@@ -2127,6 +2127,9 @@ const CARRY_CELLS: &[&str] = &[
     "TxtWidth", "TxtHeight", "TxtPinX", "TxtPinY", "TxtLocPinX", "TxtLocPinY", "HorizontalAlign",
     // Identity-ish cells the instance owns.
     "ObjType", "Name",
+    // Layer membership: a layered target stays layered (visibility and
+    // the ShapeSheet's Layer Membership display read this cell).
+    "LayerMember",
 ];
 
 /// The placement frame: cells with no local value still resolve
@@ -2202,19 +2205,48 @@ impl crate::Command for ChangeShape {
     fn touched(&self, doc: &Document) -> crate::TouchList {
         // Sub-shape targets roll up to their top-level ancestor —
         // the canvas layer owns the subtree's ink, so a nested swap
-        // must invalidate the ancestor, not just the member.
-        if let Some(root) = crate::scope::top_level_ancestor(doc, self.page, self.shape) {
-            return crate::TouchList {
-                pages: Vec::new(),
-                shapes: vec![crate::Touched {
-                    page: self.page,
-                    shape: root,
-                    touch: crate::Touch::Ink,
-                    sub: (root != self.shape).then_some(self.shape),
-                }],
-            };
+        // must invalidate the ancestor, not just the member. The
+        // CONNECTORS this command rewrites (endpoint formulas) need
+        // their own layers invalidated too, or the canvas keeps
+        // their old ink until something else repaints.
+        let Some(root) = crate::scope::top_level_ancestor(doc, self.page, self.shape) else {
+            return crate::TouchList::page(self.page);
+        };
+        let mut shapes = vec![crate::Touched {
+            page: self.page,
+            shape: root,
+            touch: crate::Touch::Ink,
+            sub: (root != self.shape).then_some(self.shape),
+        }];
+        if let Some(page) = doc.pages.iter().find(|p| p.id == self.page) {
+            use crate::connects::ConnectsHost;
+            let mut descendants: Vec<i64> = Vec::new();
+            if let Some(sh) = vsdx::model::find_shape_by_id(&page.shapes, self.shape) {
+                fn collect_ids(shapes: &[vsdx::model::Shape], out: &mut Vec<i64>) {
+                    for sub in shapes {
+                        out.push(sub.id);
+                        collect_ids(&sub.sub_shapes, out);
+                    }
+                }
+                collect_ids(&sh.sub_shapes, &mut descendants);
+            }
+            for c in page.connects().list.iter() {
+                let aimed =
+                    c.to_sheet == self.shape || descendants.contains(&c.to_sheet);
+                if aimed && c.from_sheet != self.shape && !shapes.iter().any(|t| t.shape == c.from_sheet) {
+                    shapes.push(crate::Touched {
+                        page: self.page,
+                        shape: c.from_sheet,
+                        touch: crate::Touch::Ink,
+                        sub: None,
+                    });
+                }
+            }
         }
-        crate::TouchList::page(self.page)
+        crate::TouchList {
+            pages: Vec::new(),
+            shapes,
+        }
     }
 
     fn label(&self) -> String {
@@ -2281,8 +2313,11 @@ impl crate::Command for ChangeShape {
                 })
                 .collect()
         };
+        // "Prop" rides along until #433 unifies the two authoring
+        // spellings (the dialog/debug path writes Prop, the corpus and
+        // the CLI cell router write Property).
         let carried_sections: Vec<vsdx::model::Section> =
-            ["Property", "Character", "Paragraph", "Tabs", "Field"]
+            ["Property", "Prop", "Character", "Paragraph", "Tabs", "Field"]
                 .iter()
                 .filter_map(|name| {
                     sh.sheet.sections_named(name).into_iter().next().cloned()
@@ -2290,19 +2325,39 @@ impl crate::Command for ChangeShape {
                 .collect();
         let text = sh.sheet.text.clone();
         let text_raw = sh.sheet.text_raw.clone();
+        // The inline children the swap deletes: their glued connectors
+        // need the same release treatment as a dropped point.
+        let removed_descendants: Vec<i64> = {
+            fn collect_ids(shapes: &[vsdx::model::Shape], out: &mut Vec<i64>) {
+                for sub in shapes {
+                    out.push(sub.id);
+                    collect_ids(&sub.sub_shapes, out);
+                }
+            }
+            let mut ids = Vec::new();
+            collect_ids(&sh.sub_shapes, &mut ids);
+            ids
+        };
         // The per-record outcomes and the endpoint repairs.
         let connects = page_ref.connects();
         let mut outcomes: Vec<Option<i64>> = Vec::new();
         let mut edits: Vec<EndpointEdit> = Vec::new();
         for c in connects.list.iter() {
-            if c.to_sheet != self.shape || c.to_part < 100 {
+            // A record glued to a REMOVED descendant drops (the child's
+            // points vanish with the old art); anything else not aimed
+            // at the target is not ours.
+            let targets_self = c.to_sheet == self.shape && c.to_part >= 100;
+            let targets_removed =
+                !targets_self && removed_descendants.contains(&c.to_sheet);
+            if !targets_self && !targets_removed {
                 continue;
             }
             // `to_part = 100 + IX`: the row's IX (0 for IX-less rows),
             // resolved by IX — never by subtracting positions (a
             // `to_part` of exactly 100 must not underflow).
             let want_ix = c.to_part - 100;
-            let outcome = match old_rows.iter().position(|(ix, _)| *ix == want_ix) {
+            let outcome = if targets_self {
+                match old_rows.iter().position(|(ix, _)| *ix == want_ix) {
                 None => None, // stale record: no such row — drop
                 Some(p) => old_rows[p]
                     .1
@@ -2314,22 +2369,34 @@ impl crate::Command for ChangeShape {
                     })
                     .or_else(|| new_rows.iter().find(|(ix, _)| *ix == want_ix))
                     .or_else(|| new_rows.get(p))
-                    .map(|(ix, _)| *ix),
+                    .map(|(ix, _)| *ix)
+                }
+            }
+            // A removed descendant has no replacement row by
+            // construction.
+            else {
+                None
             };
             // The endpoint repair, when the connector end carries OUR
-            // static-glue signature for THIS row.
+            // static-glue signature for THIS row — on BOTH cells (a
+            // user-authored Y formula keeps the pair untouched, the
+            // unglue rule).
             if let (Some(conn_sh), Some(y_name)) = (
                 vsdx::model::find_shape_by_id(&page_ref.shapes, c.from_sheet),
                 c.from_cell.strip_suffix('X').map(|b| format!("{b}Y")),
             ) {
                 let conn_chain =
                     crate::scope::shape_chain(doc, self.page, c.from_sheet).unwrap_or_default();
-                let is_static = effective_formula(doc, conn_sh, &conn_chain, &c.from_cell)
-                    .is_some_and(|f| {
+                let glue_sig = |n: &str, tail: char| {
+                    effective_formula(doc, conn_sh, &conn_chain, n).is_some_and(|f| {
                         f.contains("PAR(PNT(")
-                            // Comma-terminated so X1 does not match X10.
-                            && f.contains(&format!("Connections.X{want_ix},"))
-                    });
+                            && f.contains(&format!(
+                                "Connections.{tail}{want_ix}{}",
+                                if tail == 'X' { ',' } else { ')' }
+                            ))
+                    })
+                };
+                let is_static = glue_sig(&c.from_cell, 'X') && glue_sig(&y_name, 'Y');
                 if is_static {
                     let v = |n: &str| {
                         doc.resolve_cell(conn_sh, &conn_chain, n)
@@ -2394,7 +2461,9 @@ impl crate::Command for ChangeShape {
         let mut connects = page.connects();
         let mut planned = outcomes.into_iter();
         for c in connects.list.iter_mut() {
-            if c.to_sheet != self.shape || c.to_part < 100 {
+            let aimed = (c.to_sheet == self.shape && c.to_part >= 100)
+                || removed_descendants.contains(&c.to_sheet);
+            if !aimed {
                 continue;
             }
             match planned.next() {
