@@ -160,9 +160,13 @@ impl App {
             let g = |n: &str| ed.doc.resolve_cell(sh, &chain, n).and_then(|c| c.numeric());
             Some(((g("BeginX")?, g("BeginY")?), (g("EndX")?, g("EndY")?)))
         });
-        let mut reroute = crate::cmd::RerouteConnectors::new_including(page_id, vec![sid]);
+        // #226: constructed pre-move, so the trigger captures see the
+        // pre-pose.
+        let pre_doc = &self.ed.as_ref().expect("glue owns an editor").doc;
+        let mut reroute = crate::cmd::RerouteConnectors::new_including(pre_doc, page_id, vec![sid]);
         if let Some(pre) = pre_pose {
             reroute = crate::cmd::RerouteConnectors::new_including_with_pre(
+                pre_doc,
                 page_id,
                 vec![sid],
                 [(sid, pre)].into_iter().collect(),
@@ -823,8 +827,30 @@ impl App {
             .list
             .iter()
             .any(|c| moved.contains(&c.to_sheet));
-        touches.then(|| {
-            Box::new(crate::cmd::RerouteConnectors::new(page_id, moved.to_vec()))
+        // A moved PLACEABLE shape schedules the reroute even with no
+        // incoming glue — the crossing scan inside decides (#226;
+        // CodeRabbit on the WS-D round: a resize across an unglued
+        // ConFixedCode 0 connector used to leave the stale path). The
+        // lookup resolves through GROUP MEMBERS: a moved group's
+        // placeable children trigger even when the group frame itself
+        // is not placeable, and the scan measures the group's composed
+        // frame (the members live inside it).
+        let placeable = page.shapes.iter().any(|s| {
+            if !moved.contains(&s.id) {
+                return false;
+            }
+            let Ok(chain) = dc_core::scope::shape_chain(&ed.doc, page_id, s.id) else {
+                return false;
+            };
+            let code = |sh: &vsdx::model::Shape| {
+                ed.doc
+                    .resolve_cell(sh, &chain, "ObjType")
+                    .and_then(|c| c.numeric())
+            };
+            code(s) == Some(1.0) || s.sub_shapes.iter().any(|m| code(m) == Some(1.0))
+        });
+        (touches || placeable).then(|| {
+            Box::new(crate::cmd::RerouteConnectors::new(&ed.doc, page_id, moved.to_vec()))
                 as Box<dyn dc_core::Command>
         })
     }
@@ -949,6 +975,54 @@ impl App {
             let page2 = ep.doc.pages.iter().find(|p| p.id == page_id)?;
             let conn = vsdx::model::find_shape_by_id(&page2.shapes, sid)?;
             let chain2 = shape_chain(&ep.doc, page_id, sid).ok()?;
+            // #226: the preview mirrors the COMMIT's frozen decision:
+            // code 2 keeps the path; code 3 keeps it unless the
+            // proposed endpoints change the connector's hop count
+            // (the same stage-and-count the commit runs, on this
+            // connector alone — the snapshot's rows are the pre-drag
+            // pose; CodeRabbit on the WS-D round: a ghost that
+            // reroutes what the drop freezes is a lie).
+            let con_fixed = ep
+                .doc
+                .resolve_cell(conn, &chain2, "ConFixedCode")
+                .and_then(|c| c.numeric())
+                .map(|v| v.round() as i64);
+            let frozen = match con_fixed {
+                Some(2) => true,
+                Some(3) => {
+                    let rctx = crate::connectors::route_ctx(&ep.doc, page2);
+                    let style = ep
+                        .doc
+                        .resolve_cell(conn, &chain2, "ShapeRouteStyle")
+                        .and_then(|c| c.numeric())
+                        .map(|v| format!("{}", v as i64))
+                        .unwrap_or_else(|| crate::connectors::ROUTE_RIGHT_ANGLE.into());
+                    let before = dc::geom::page_jumps(&ep.doc, page2, &[])
+                        .into_iter()
+                        .filter(|j| j.jumper == sid)
+                        .count();
+                    let mut wd = ep.doc.clone();
+                    crate::cmd::stage_would_be_preview(
+                        &mut wd,
+                        page_id,
+                        &rctx,
+                        &[(sid, beg, endp, style, false)],
+                    );
+                    let after = wd
+                        .pages
+                        .iter()
+                        .find(|p| p.id == page_id)
+                        .map(|p| {
+                            dc::geom::page_jumps(&wd, p, &[])
+                                .into_iter()
+                                .filter(|j| j.jumper == sid)
+                                .count()
+                        })
+                        .unwrap_or(before);
+                    before == after
+                }
+                _ => false,
+            };
             crate::cmd::plan_connector_frame(
                 &ep.doc,
                 conn,
@@ -957,6 +1031,8 @@ impl App {
                 endp,
                 (ep.pre_beg, ep.pre_end),
                 dc::geom::jump_radii_in(&ep.doc, page2),
+                frozen,
+                Some(&crate::connectors::route_ctx(&ep.doc, page2)),
             )
         };
         // Apply the plan's writes to the snapshot (plain cache writes
@@ -992,7 +1068,7 @@ impl App {
                     sec.rows = rep.clone();
                 }
             }
-            for (ix, x, y) in &plan.rows {
+            for (_sec_ix, ix, x, y) in &plan.rows {
                 for (name, v) in [("X", *x), ("Y", *y)] {
                     let _ = dc_core::commands::set_row_cell(
                         &mut conn.sheet,

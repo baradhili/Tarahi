@@ -138,6 +138,7 @@ fn release_commit_lands_the_arc_end_on_the_drop_point() {
             .unwrap();
     }
     ed.apply(dc_ui::cmd::RerouteConnectors::new_including(
+        &ed.doc,
         page_id,
         vec![ARC],
     ))
@@ -190,7 +191,7 @@ fn moving_the_target_drags_the_glued_arc() {
         (pin.0 + 1.0, pin.1 - 0.5),
     ))
     .unwrap();
-    ed.apply(dc_ui::cmd::RerouteConnectors::new(page_id, vec![TARGET]))
+    ed.apply(dc_ui::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![TARGET]))
         .unwrap();
 
     let post_begin = (resolved(&ed, ARC, "BeginX"), resolved(&ed, ARC, "BeginY"));
@@ -257,6 +258,7 @@ fn preview_planner_matches_the_commit_reroute() {
             }
         }
         e.apply(dc_ui::cmd::RerouteConnectors::new_including(
+            &e.doc,
             page_id,
             vec![ARC],
         ))
@@ -282,6 +284,8 @@ fn preview_planner_matches_the_commit_reroute() {
             drop,
             (pre_beg, pre_end),
             dc::geom::jump_radii_in(&ed.doc, page),
+            false,
+            None,
         )
     };
     {

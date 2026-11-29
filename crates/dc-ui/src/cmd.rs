@@ -447,6 +447,20 @@ pub struct RerouteConnectors {
     /// master-based connector's formula-driven frame caches must
     /// refresh either way or the render keeps the pre-drag pose.
     also: Vec<i64>,
+    /// #226: the moved shapes' PRE-move placement rects, captured at
+    /// construction (the move lands after) — the placeable-crossing
+    /// trigger tests a connector's route against the shape's before ∪
+    /// after bounds.
+    pre_rects: std::collections::HashMap<i64, (f64, f64, f64, f64)>,
+    /// #226: the page's per-connector crossing-point SETS at
+    /// construction — the OnCrossover (ConFixedCode 3) delta input.
+    /// Captured only when the page carries a 3-coded connector (rare,
+    /// so the ordinary move never pays a crossing-set pass). The flag
+    /// is separate from the map's emptiness: a successful capture of
+    /// a hop-free page yields an EMPTY map that still stages
+    /// (CodeRabbit PR round — gating on non-emptiness made every
+    /// first-hop appearance invisible).
+    pre_hops: Option<std::collections::HashMap<i64, std::collections::BTreeSet<(i64, i64)>>>,
     inner: Vec<Box<dyn dc_core::Command>>,
     /// The apply-time touch list, merged once pass 2 finishes. `undo`
     /// clears `inner` (its commands are spent), but the history asks
@@ -463,16 +477,81 @@ pub struct RerouteConnectors {
     also_pre: PrePose,
 }
 
-impl RerouteConnectors {
-    pub fn new(page: i64, moved: Vec<i64>) -> RerouteConnectors {
-        RerouteConnectors {
-            page,
-            moved,
-            also: Vec::new(),
-            inner: Vec::new(),
-            touched_cache: dc_core::TouchList::default(),
-            also_pre: PrePose::new(),
+/// A shape's placement rect in PAGE space, (x0, y0, x1, y1) — the
+/// TRANSFORMED bounds (rotation + flips through the render's own
+/// frame math; CodeRabbit on the WS-D round: a rotated placeable
+/// occupies its rotated extent), the reroute's trigger geometry
+/// (#226).
+fn placement_rect(
+    doc: &Document,
+    page: i64,
+    shape: &vsdx::model::Shape,
+) -> Option<(f64, f64, f64, f64)> {
+    let chain = dc_core::scope::shape_chain(doc, page, shape.id).ok()?;
+    let msize = shape
+        .master
+        .and_then(|mid| doc.master(mid))
+        .and_then(|m| m.shapes.first())
+        .map(|root| {
+            let f = |n: &str| {
+                doc.resolve_cell(root, &[root], n)
+                    .and_then(|c| c.numeric())
+                    .unwrap_or(1.0)
+            };
+            (f("Width"), f("Height"))
+        })
+        .unwrap_or((1.0, 1.0));
+    let frame = dc::geom::hit_frame(doc, &chain, shape, msize);
+    let (x0, y0, x1, y1) = frame.page_bounds();
+    Some((x0, y0, x1, y1))
+}
+
+/// Does the closed segment a→b meet the closed rect (x0, y0, x1, y1)?
+/// Liang–Barsky's boolean form — the placeable-crossing trigger's
+/// route/bounds test (#226).
+fn seg_meets_rect(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
+    let (x0, y0, x1, y1) = r;
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [(-dx, a.0 - x0), (dx, x1 - a.0), (-dy, a.1 - y0), (dy, y1 - a.1)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false; // parallel and outside the slab
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                if t > t1 {
+                    return false;
+                }
+                if t > t0 {
+                    t0 = t;
+                }
+            } else {
+                if t < t0 {
+                    return false;
+                }
+                if t < t1 {
+                    t1 = t;
+                }
+            }
         }
+    }
+    true
+}
+
+/// One staged would-be route (#226): (connector id, begin, end,
+/// style, frozen) — the preview and the commit share the shape. A
+/// FROZEN entry stages the commit's frozen treatment (rows kept, the
+/// terminal row moved to the new endpoint) instead of the full route:
+/// the staged page must match what the commit will actually write
+/// (CodeRabbit PR round — staging a chord for a code-2 peer misreads
+/// every downstream delta).
+pub type StagedRoute = (i64, (f64, f64), (f64, f64), String, bool);
+
+impl RerouteConnectors {
+    pub fn new(doc: &Document, page: i64, moved: Vec<i64>) -> RerouteConnectors {
+        Self::with_captures(doc, page, moved, Vec::new(), PrePose::new())
     }
 
     /// Plan these connectors by ID — every glue record they carry
@@ -483,20 +562,81 @@ impl RerouteConnectors {
     /// already written the new endpoint cells when the command
     /// applies, so the pre pose must ride along or literal geometry
     /// rows never translate.
-    pub fn new_including_with_pre(page: i64, also: Vec<i64>, pre: PrePose) -> RerouteConnectors {
-        let mut cmd = Self::new_including(page, also);
-        cmd.also_pre = pre;
-        cmd
+    pub fn new_including_with_pre(
+        doc: &Document,
+        page: i64,
+        also: Vec<i64>,
+        pre: PrePose,
+    ) -> RerouteConnectors {
+        Self::with_captures(doc, page, Vec::new(), also, pre)
     }
 
-    pub fn new_including(page: i64, also: Vec<i64>) -> RerouteConnectors {
+    pub fn new_including(doc: &Document, page: i64, also: Vec<i64>) -> RerouteConnectors {
+        Self::with_captures(doc, page, Vec::new(), also, PrePose::new())
+    }
+
+    /// The constructing constructor (#226): snapshots the trigger
+    /// inputs BEFORE the move lands — the moved shapes' placement
+    /// rects, and the per-connector hop counts when the page carries a
+    /// ConFixedCode 3 connector (the OnCrossover delta input; the
+    /// crossing-set pass is too costly to pay on every move when
+    /// nothing on the page can consume it).
+    fn with_captures(
+        doc: &Document,
+        page: i64,
+        moved: Vec<i64>,
+        also: Vec<i64>,
+        also_pre: PrePose,
+    ) -> RerouteConnectors {
+        let mut pre_rects = std::collections::HashMap::new();
+        let mut pre_hops: Option<
+            std::collections::HashMap<i64, std::collections::BTreeSet<(i64, i64)>>,
+        > = None;
+        if let Some(p) = doc.pages.iter().find(|p| p.id == page) {
+            for sid in &moved {
+                if let Some(s) = vsdx::model::find_shape_by_id(&p.shapes, *sid) {
+                    if let Some(r) = placement_rect(doc, page, s) {
+                        pre_rects.insert(*sid, r);
+                    }
+                }
+            }
+            // The OnCrossover input, only when a 3-coded connector can
+            // consume it.
+            let code3 = p.shapes.iter().any(|s| {
+                let Ok(chain) = dc_core::scope::shape_chain(doc, page, s.id) else {
+                    return false;
+                };
+                doc.resolve_cell(s, &chain, "ConFixedCode")
+                    .and_then(|c| c.numeric())
+                    .is_some_and(|v| v == 3.0)
+            });
+            if code3 {
+                let mut m: std::collections::HashMap<
+                    i64,
+                    std::collections::BTreeSet<(i64, i64)>,
+                > = std::collections::HashMap::new();
+                for j in dc::geom::page_jumps(doc, p, &[]) {
+                    // A stable crossing identity: the jumper plus the
+                    // crossing point at drawing precision — counts
+                    // alone miss removed+added pairs (CodeRabbit PR
+                    // round).
+                    m.entry(j.jumper).or_default().insert((
+                        (j.at.0 * 1e4).round() as i64,
+                        (j.at.1 * 1e4).round() as i64,
+                    ));
+                }
+                pre_hops = Some(m);
+            }
+        }
         RerouteConnectors {
             page,
-            moved: Vec::new(),
+            moved,
             also,
+            pre_rects,
+            pre_hops,
             inner: Vec::new(),
             touched_cache: dc_core::TouchList::default(),
-            also_pre: PrePose::new(),
+            also_pre,
         }
     }
 
@@ -513,6 +653,149 @@ impl RerouteConnectors {
             .into_iter()
             .map(|(id, _)| id)
             .collect()
+    }
+
+    /// #226's placeable-crossing scan: the connector ids whose CURRENT
+    /// route meets a moved PLACEABLE shape's before ∪ after bounds —
+    /// a moved ObjType 1 shape (labels (ObjType 4), plain 2-D art and
+    /// contextual 0 trigger NOTHING, witnessed: a label moved across
+    /// routes rerouted zero connectors) — restricted to `ConFixedCode`
+    /// 0 ("freely"; the witnessed crossing event rerouted exactly the
+    /// 0-coded connector; the corpus default 6 and every other code
+    /// stay glue-follow-only). The connector's route is its
+    /// as-authored geometry — nothing has rerouted yet at discovery
+    /// time.
+    fn placeable_crossing_ids(&self, doc: &Document, page: &vsdx::Page) -> Vec<i64> {
+        let placeable: Vec<i64> = self
+            .moved
+            .iter()
+            .copied()
+            .filter(|sid| {
+                vsdx::model::find_shape_by_id(&page.shapes, *sid).is_some_and(|s| {
+                    dc_core::scope::shape_chain(doc, self.page, *sid)
+                        .ok()
+                        .and_then(|chain| {
+                            doc.resolve_cell(s, &chain, "ObjType").and_then(|c| c.numeric())
+                        })
+                        .is_some_and(|v| v == 1.0)
+                })
+            })
+            .collect();
+        if placeable.is_empty() {
+            return Vec::new();
+        }
+        // The OLD and NEW rects tested SEPARATELY — the documented
+        // before/after union, not the enclosing bbox: a move from
+        // (1,1) to (5,5) must not sweep the whole diagonal's corners
+        // into the trigger (CodeRabbit on the WS-D round).
+        let test_rects: Vec<(f64, f64, f64, f64)> = placeable
+            .iter()
+            .filter_map(|sid| {
+                let s = page.shapes.iter().find(|sh| sh.id == *sid)?;
+                let post = placement_rect(doc, self.page, s)?;
+                let pre = self.pre_rects.get(sid).copied().unwrap_or(post);
+                Some([pre, post])
+            })
+            .flatten()
+            .collect();
+        if test_rects.is_empty() {
+            return Vec::new();
+        }
+        let radii = dc::geom::jump_radii_in(doc, page);
+        let mut out = Vec::new();
+        for s in &page.shapes {
+            let Ok(chain) = dc_core::scope::shape_chain(doc, self.page, s.id) else {
+                continue;
+            };
+            if !crate::connectors::is_connector_in(doc, &chain, s) {
+                continue;
+            }
+            let fixed = doc
+                .resolve_cell(s, &chain, "FixedRoute")
+                .and_then(|c| c.numeric());
+            if fixed == Some(1.0) {
+                continue;
+            }
+            // Only "freely" reroutes on a placeable crossing.
+            let code = doc
+                .resolve_cell(s, &chain, "ConFixedCode")
+                .and_then(|c| c.numeric());
+            if code != Some(0.0) {
+                continue;
+            }
+            let g = |n: &str| doc.resolve_cell(s, &chain, n).and_then(|v| v.numeric());
+            if g("BeginX").is_none() || g("EndX").is_none() {
+                continue;
+            }
+            let msize = s
+                .master
+                .and_then(|mid| doc.master(mid))
+                .and_then(|m| m.shapes.first())
+                .map(|root| {
+                    let f = |n: &str| {
+                        doc.resolve_cell(root, &[root], n)
+                            .and_then(|c| c.numeric())
+                            .unwrap_or(1.0)
+                    };
+                    (f("Width"), f("Height"))
+                })
+                .unwrap_or((1.0, 1.0));
+            let frame = dc::geom::hit_frame(doc, &chain, s, msize);
+            let segs =
+                dc::geom::geometry_hit_segments(s, chain.get(1).copied(), &frame, Some(radii));
+            if segs
+                .iter()
+                .any(|(a, b)| test_rects.iter().any(|r| seg_meets_rect(*a, *b, *r)))
+            {
+                out.push(s.id);
+            }
+        }
+        out
+    }
+
+    /// #226's OnCrossover staging: plant every candidate's WOULD-BE
+    /// route into a scratch clone of the document — the canonical
+    /// route (obstacle-aware, the SAME ctx the planner draws with)
+    /// between each candidate's new endpoints. The live rows still
+    /// show the pre-move pose, and a concurrently-moved connector's
+    /// rows are stale the same way, so deltas must be read against a
+    /// page where EVERY affected route is staged — otherwise the
+    /// verdict depends on candidate order (CodeRabbit on the WS-D
+    /// round).
+    fn stage_would_be(
+        &self,
+        wd: &mut Document,
+        rctx: &crate::connectors::RouteCtx,
+        staged: &[StagedRoute],
+    ) {
+        stage_would_be_preview(wd, self.page, rctx, staged);
+    }
+
+
+    /// #226's OnCrossover delta against the STAGED page: did the
+    /// connector's crossing-SET change from the construction-time
+    /// snapshot? (Sets, not counts — two removed and two added
+    /// crossings is a change.)
+    fn hop_delta_on(&self, staged: &Document, conn_id: i64) -> bool {
+        let Some(before) = &self.pre_hops else {
+            return false;
+        };
+        let Some(p) = staged.pages.iter().find(|p| p.id == self.page) else {
+            return false;
+        };
+        let now: std::collections::BTreeSet<(i64, i64)> = dc::geom::page_jumps(staged, p, &[])
+            .into_iter()
+            .filter(|j| j.jumper == conn_id)
+            .map(|j| {
+                (
+                    (j.at.0 * 1e4).round() as i64,
+                    (j.at.1 * 1e4).round() as i64,
+                )
+            })
+            .collect();
+        // A hopless jumper is ABSENT from the snapshot map — default
+        // both sides to the empty set.
+        before.get(&conn_id).cloned().unwrap_or_default() != now
     }
 
     /// The shared discovery (`touched()` takes the IDs, apply's pass 1
@@ -551,6 +834,16 @@ impl RerouteConnectors {
                 );
             }
         }
+        // #226's PLACEABLE-CROSSING trigger (the shared scan —
+        // `apply` also asks it which ids it added, so its empty-record
+        // skip does not drop a connector the trigger discovered). A
+        // crossing-only candidate carries NO glue records (CodeRabbit
+        // PR round): its targets did not move, so attachment
+        // resolution would rewrite stationary endpoint cells — the
+        // plan runs on the current endpoints alone.
+        for id in self.placeable_crossing_ids(doc, page) {
+            by_connector.entry(id).or_default();
+        }
         by_connector
             .into_iter()
             .filter(|(conn_id, _)| {
@@ -563,12 +856,10 @@ impl RerouteConnectors {
                 if !crate::connectors::is_connector_in(doc, &chain, conn) {
                     return false;
                 }
-                if conn
-                    .sheet
-                    .cell("FixedRoute")
-                    .and_then(|v| v.numeric())
-                    .is_some_and(|v| v == 1.0)
-                {
+                let fixed = doc
+                    .resolve_cell(conn, &chain, "FixedRoute")
+                    .and_then(|v| v.numeric());
+                if fixed == Some(1.0) {
                     return false;
                 }
                 let get = |n: &str| doc.resolve_cell(conn, &chain, n).and_then(|v| v.numeric());
@@ -772,8 +1063,11 @@ pub struct FramePlan {
     /// writes through SetGluedCell (formula kept), `None` is a plain
     /// literal.
     pub cells: Vec<(String, f64, Option<String>)>,
-    /// Literal route-row rewrites: (row ix, x, y).
-    pub rows: Vec<(i64, f64, f64)>,
+    /// Literal route-row rewrites: (section ix, row ix, x, y) — the
+    /// SECTION the plan read the rows from, so a first Geometry
+    /// section with IX≠0 is written where it was read (CodeRabbit on
+    /// the WS-D round).
+    pub rows: Vec<(i64, i64, f64, f64)>,
     /// #303 GROWTH: a wholesale replacement for the connector's route
     /// rows (a fresh `MoveTo(0,0)` + the route's `LineTo`s,
     /// renumbered 1..=n) in the connector's own Geometry section
@@ -798,7 +1092,12 @@ pub struct FramePlan {
 /// `jump_radii` is the page's resolved hop radii
 /// (`dc::geom::jump_radii_in`): the grow path's stored-jump allowance
 /// classifies `ArcTo` rows at the same evidence the renderer strips
-/// with.
+/// with. `frozen` (#226) keeps the PATH: a ConFixedCode 2 connector
+/// ("never reroute") or an unfired 3 ("on crossover") plans the
+/// endpoint-tracking frame caches and the literal-row translation
+/// ONLY — `route()` is never recomputed and the row set is never
+/// replaced, so the authored path shape survives the edit.
+#[allow(clippy::too_many_arguments)] // the planner's evidence contract, one fact per argument
 pub fn plan_connector_frame(
     doc: &Document,
     conn: &vsdx::model::Shape,
@@ -807,17 +1106,29 @@ pub fn plan_connector_frame(
     endp: (f64, f64),
     pre: ((f64, f64), (f64, f64)),
     jump_radii: (f64, f64),
+    frozen: bool,
+    route_ctx: Option<&crate::connectors::RouteCtx>,
 ) -> FramePlan {
     let (pre_beg, pre_end) = pre;
     let get = |n: &str| doc.resolve_cell(conn, chain, n).and_then(|v| v.numeric());
     let mut cells: Vec<(String, f64, Option<String>)> = Vec::new();
 
-    // Frame + route once, from both new endpoints.
+    // Frame + route once, from both new endpoints. A frozen path
+    // (#226) skips the route compute entirely — the rows below ride
+    // the translate branch.
     let style = get("ShapeRouteStyle")
         .map(|v| format!("{}", v as i64))
         .unwrap_or_else(|| crate::connectors::ROUTE_RIGHT_ANGLE.into());
-    let pts = crate::connectors::route(&style, beg, endp);
-    let rows = crate::connectors::route_rows(beg, &pts);
+    let pts = if frozen {
+        Vec::new()
+    } else {
+        crate::connectors::route_obstacle(&style, beg, endp, route_ctx)
+    };
+    let rows = if frozen {
+        Vec::new()
+    } else {
+        crate::connectors::route_rows(beg, &pts)
+    };
     // #175: a derived cell whose effective formula
     // REFERENCES the endpoints/sizes must have its cached V
     // refreshed — the renderer reads the cache, and skipping
@@ -877,12 +1188,13 @@ pub fn plan_connector_frame(
         };
         (dim("Width"), dim("Height"))
     };
-    let line_frame = conn.master.is_some()
-        && conn
-            .sheet
-            .sections_named("Geometry")
-            .first()
-            .is_some_and(|g| route_owned_rows(g, &master_rows, jump_radii, conn_wh));
+    let line_frame = !frozen
+        && conn.master.is_some()
+            && conn
+                .sheet
+                .sections_named("Geometry")
+                .first()
+                .is_some_and(|g| route_owned_rows(g, &master_rows, jump_radii, conn_wh));
     // #226 (MisterDiagram parity evidence): the CHORD-frame
     // masters — a master-based curve connector whose
     // inherited geometry rows derive their coordinates from
@@ -902,8 +1214,11 @@ pub fn plan_connector_frame(
         .instance_source(conn, chain)
         .and_then(|src| src.sheet.cell("Width").and_then(|c| c.f.clone()))
         .is_some_and(|f| f.to_uppercase().contains("SQRT("));
-    let chord_frame = conn.master.is_some()
-        && !line_frame
+    // A FROZEN route still refreshes the chord frame's caches —
+    // freezing stops ROUTE REPLACEMENT, never the endpoint tracking
+    // (an arc's Angle and terminal caches must follow the endpoints;
+    // CodeRabbit on the WS-D round).
+    let chord_frame = conn.master.is_some() && !line_frame
         && (master_chord
             || conn
                 .sheet
@@ -1056,17 +1371,17 @@ pub fn plan_connector_frame(
     // rows through InsertSectionRow (with a proper row
     // type — SetRowCell's chain-seeded default row would
     // serialize typeless).
-    let existing: Vec<i64> = {
-        let mut v: Vec<i64> = conn
-            .sheet
-            .sections_named("Geometry")
-            .first()
-            .map(|g| g.rows.iter().map(|r| r.ix).collect::<Vec<_>>())
-            .unwrap_or_default();
-        v.sort_unstable();
-        v
-    };
-    let planned_rows = if conn.master.is_some() && !line_frame {
+    let (geo_ix, existing): (i64, Vec<i64>) = conn
+        .sheet
+        .sections_named("Geometry")
+        .first()
+        .map(|g| {
+            let mut v: Vec<i64> = g.rows.iter().map(|r| r.ix).collect();
+            v.sort_unstable();
+            (g.ix, v)
+        })
+        .unwrap_or((0, Vec::new()));
+    let planned_rows = if frozen || (conn.master.is_some() && !line_frame) {
         // #175: a MASTER-based CURVE connector's rows are
         // its own frame (an arc's EllipticalArcTo) —
         // translating the EXISTING literal coordinates by
@@ -1114,7 +1429,7 @@ pub fn plan_connector_frame(
                 Some(_) => None,
             }
         };
-        let translated = conn
+        let mut translated = conn
             .sheet
             .sections_named("Geometry")
             .first()
@@ -1129,11 +1444,40 @@ pub fn plan_connector_frame(
                     .filter_map(|r| {
                         let x = literal(r, "X")?;
                         let y = literal(r, "Y")?;
-                        Some((r.ix, x + dx, y + dy))
+                        Some((geo_ix, r.ix, x + dx, y + dy))
                     })
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        // A FROZEN route's terminal row still lands ON the endpoint
+        // (the W4 witness: row literals and Width updated, the path
+        // kept): a literal-frame connector's axes translate nothing,
+        // so without this the ink would end where the handle no
+        // longer is (CodeRabbit on the WS-D round). The TERMINAL is
+        // the last LIVE row (max ix) — not the last row the literal
+        // filter happened to keep: a formula-driven terminal refreshes
+        // through its cache below, and an earlier literal bend must
+        // never be dragged to the endpoint in its place (CodeRabbit
+        // PR round).
+        if frozen {
+            let terminal_ix = conn
+                .sheet
+                .sections_named("Geometry")
+                .first()
+                .and_then(|g| {
+                    g.rows
+                        .iter()
+                        .filter(|r| !r.is_deleted() && (2..=4).contains(&r.ix))
+                        .map(|r| r.ix)
+                        .max()
+                });
+            if let Some(tix) = terminal_ix {
+                if let Some(slot) = translated.iter_mut().find(|( _, ix, _, _)| *ix == tix) {
+                    slot.2 = endp.0 - beg.0;
+                    slot.3 = endp.1 - beg.1;
+                }
+            }
+        }
         // A curve keeps its rows — no wholesale replace on this path.
         (translated, None)
     } else {
@@ -1164,7 +1508,11 @@ pub fn plan_connector_frame(
                 .unwrap_or(false)
         };
         let frame_spans = dim_landed("Width", w_new) && dim_landed("Height", h_new);
-        let route4 = crate::connectors::route(&style, beg, endp).len() == 4;
+        // #225: stubbed obstacle routes carry five or six points —
+        // any multi-row route grows a route-owned connector. The
+        // already-computed pts answer this (CodeRabbit PR round): a
+        // second obstacle search per plan is pure cost.
+        let route4 = pts.len() >= 4;
         let overgrown = existing.iter().any(|ix| *ix > 4);
         // line_frame's route_owned_rows call already decided this
         // (a master-based line connector is route-owned by
@@ -1176,25 +1524,66 @@ pub fn plan_connector_frame(
                 .sections_named("Geometry")
                 .first()
                 .is_some_and(|g| route_owned_rows(g, &master_rows, jump_radii, conn_wh));
-        let grow = (route4 || overgrown) && !existing.is_empty() && rows_owned && frame_spans;
-        let mut planned: Vec<(i64, f64, f64)> = rows
+        // AUTHORED STROKE BREAKS never grow: a connector with more
+        // than one live MoveTo (a genuine multi-stroke route) keeps
+        // its rows — the replacement emits one stroke and would join
+        // what were separate inks (CodeRabbit on the WS-D round). A
+        // RECOGNIZED stored gap (the reconcile's own mid-route
+        // MoveTo) is single-stroke by the same count.
+        let strokes = conn
+            .sheet
+            .sections_named("Geometry")
+            .first()
+            .map(|g| {
+                g.rows
+                    .iter()
+                    .filter(|r| !r.is_deleted())
+                    // The EFFECTIVE type — a typeless local row
+                    // inherits its master row's (CodeRabbit PR round:
+                    // an inherited stroke break must count).
+                    .filter(|r| {
+                        let t = r
+                            .t
+                            .as_deref()
+                            .or_else(|| {
+                                master_rows
+                                    .iter()
+                                    .find(|m| m.ix == r.ix)
+                                    .and_then(|m| m.t.as_deref())
+                            });
+                        t == Some("MoveTo") || t == Some("RelMoveTo")
+                    })
+                    .count()
+            })
+            .unwrap_or(1);
+        let single_stroke = strokes <= 1;
+        let grow = (route4 || overgrown)
+            && !existing.is_empty()
+            && rows_owned
+            && frame_spans
+            && single_stroke;
+        let mut planned: Vec<(i64, i64, f64, f64)> = rows
             .iter()
             .enumerate()
-            .map(|(i, (x, y))| ((i + 2) as i64, *x, *y))
-            .filter(|(ix, _, _)| existing.contains(ix))
+            .map(|(i, (x, y))| (geo_ix, (i + 2) as i64, *x, *y))
+            .filter(|(_, ix, _, _)| existing.contains(ix))
             .collect();
         let max_ix = existing
             .iter()
             .copied()
             .filter(|ix| (2..=4).contains(ix))
             .max();
-        if let (Some(last), Some(max_ix)) = (planned.last_mut(), max_ix) {
-            if max_ix < 4 {
-                *last = (max_ix, endp.0 - beg.0, endp.1 - beg.1);
-            }
+        if let Some(last) = planned.last_mut() {
+            // The terminal row ALWAYS lands on the endpoint when the
+            // route did not grow (a guarded Height keeping the frame
+            // off the endpoints would otherwise strand the ink at the
+            // old end — CodeRabbit PR round); the row it maps to is
+            // the connector's max existing ix.
+            let target_ix = max_ix.filter(|ix| *ix < 4).unwrap_or(4);
+            *last = (geo_ix, target_ix, endp.0 - beg.0, endp.1 - beg.1);
         }
         if line_frame && existing.contains(&1) {
-            planned.insert(0, (1, 0.0, 0.0));
+            planned.insert(0, (geo_ix, 1, 0.0, 0.0));
         }
         let rows_replace = grow.then(|| {
             let geos = conn.sheet.sections_named("Geometry");
@@ -1467,6 +1856,91 @@ fn route_owned_rows(
     true
 }
 
+/// The staging half of [`RerouteConnectors::stage_would_be`] as a free
+/// function — the live drag preview mirrors the commit's OnCrossover
+/// decision with it (#226; CodeRabbit on the WS-D round).
+pub fn stage_would_be_preview(
+    wd: &mut Document,
+    page: i64,
+    rctx: &crate::connectors::RouteCtx,
+    staged: &[StagedRoute],
+) {
+        let Some(p) = wd.pages.iter_mut().find(|p| p.id == page) else {
+            return;
+        };
+        for (conn_id, beg, endp, style, frozen) in staged {
+            let Some(cs) = vsdx::model::find_shape_by_id_mut(&mut p.shapes, *conn_id) else {
+                continue;
+            };
+            if *frozen {
+                // The commit's frozen treatment (the W4 shape): the
+                // rows stay, the TERMINAL row lands on the new
+                // endpoint. Only the frame cells move.
+                if let Some(vsdx::model::SheetChild::Section(sec)) = cs.sheet.children.iter_mut()
+                    .find(|c| {
+                        matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry")
+                    }) {
+                    if let Some(last) = sec.rows.iter_mut().filter(|r| !r.is_deleted()).last() {
+                        for (n, v) in [
+                            ("X", format!("{:.6}", endp.0 - beg.0)),
+                            ("Y", format!("{:.6}", endp.1 - beg.1)),
+                        ] {
+                            match last.cells.iter_mut().find(|(cn, _)| cn == n) {
+                                Some((_, c)) => *c = Cell::value(v),
+                                None => last.cells.push((n.to_string(), Cell::value(v))),
+                            }
+                        }
+                    }
+                }
+                for (n, v) in [
+                    ("PinX", (beg.0 + endp.0) / 2.0),
+                    ("PinY", (beg.1 + endp.1) / 2.0),
+                    ("Width", endp.0 - beg.0),
+                    ("Height", endp.1 - beg.1),
+                ] {
+                    cs.sheet.set_cell(n, Cell::value(format!("{v:.6}")));
+                }
+                continue;
+            }
+            let pts = crate::connectors::route_obstacle(style, *beg, *endp, Some(rctx));
+            let mut rows = vec![vsdx::model::Row {
+                t: Some("MoveTo".into()),
+                ix: 1,
+                cells: vec![
+                    ("X".to_string(), Cell::value("0")),
+                    ("Y".to_string(), Cell::value("0")),
+                ],
+                ..Default::default()
+            }];
+            for (i, (x, y)) in pts.iter().skip(1).enumerate() {
+                rows.push(vsdx::model::Row {
+                    t: Some("LineTo".into()),
+                    ix: (i + 2) as i64,
+                    cells: vec![
+                        ("X".to_string(), Cell::value(format!("{:.6}", x - beg.0))),
+                        ("Y".to_string(), Cell::value(format!("{:.6}", y - beg.1))),
+                    ],
+                    ..Default::default()
+                });
+            }
+            if let Some(vsdx::model::SheetChild::Section(sec)) = cs.sheet.children.iter_mut().find(
+                |c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry"),
+            ) {
+                sec.rows = rows;
+            }
+            for (n, v) in [
+                ("PinX", beg.0),
+                ("PinY", beg.1),
+                ("LocPinX", 0.0),
+                ("LocPinY", 0.0),
+                ("Width", endp.0 - beg.0),
+                ("Height", endp.1 - beg.1),
+            ] {
+                cs.sheet.set_cell(n, Cell::value(format!("{v:.6}")));
+            }
+        }
+    }
+
 impl Command for RerouteConnectors {
     fn touched(&self, doc: &Document) -> dc_core::TouchList {
         // #178: after undo spends `inner`, the cached apply-time list
@@ -1519,7 +1993,7 @@ impl Command for RerouteConnectors {
         struct Plan {
             conn_id: i64,
             cells: Vec<(String, f64, Option<String>)>,
-            rows: Vec<(i64, f64, f64)>,
+            rows: Vec<(i64, i64, f64, f64)>,
             /// #303: the wholesale route-row replacement (the grow
             /// path) — one SetSectionRows replaces the row set.
             rows_replace: Option<(i64, Vec<vsdx::model::Row>)>,
@@ -1566,6 +2040,30 @@ impl Command for RerouteConnectors {
             // resolved hop radii, the same values the renderer strips
             // with.
             let jump_radii = dc::geom::jump_radii_in(doc, page_ref);
+            // #225: the page's obstacle context — the route the
+            // planner draws clears the placeable shapes.
+            let rctx = crate::connectors::route_ctx(doc, page_ref);
+            // #226: the crossing trigger's ids — a discovered
+            // connector with no glue records is still planned (the
+            // skip below used to drop it).
+            let crossing_ids = self.placeable_crossing_ids(doc, page_ref);
+            // Phase A — resolve every candidate's post-move endpoints
+            // (attachment resolution against the post-move shapes,
+            // BEFORE any write), so the OnCrossover staging can plant
+            // ALL the would-be routes at once: a delta verdict read
+            // against partially-updated rows would depend on candidate
+            // order (CodeRabbit on the WS-D round).
+            struct Resolved {
+                conn_id: i64,
+                beg: (f64, f64),
+                endp: (f64, f64),
+                end_cells: Vec<(String, f64, Option<String>)>,
+                con_fixed: Option<i64>,
+                pre_beg: (f64, f64),
+                pre_end: (f64, f64),
+                style: String,
+            }
+            let mut resolved: Vec<Resolved> = Vec::new();
             for (conn_id, recs) in candidates {
                 let Some(conn) = vsdx::model::find_shape_by_id(page_shapes, conn_id) else {
                     continue;
@@ -1634,7 +2132,10 @@ impl Command for RerouteConnectors {
                     end_cells.push((end.cell().to_string(), attach.0, endf.clone()));
                     end_cells.push((end.y_cell().to_string(), attach.1, endf));
                 }
-                if end_cells.is_empty() && !self.also.contains(&conn_id) {
+                if end_cells.is_empty()
+                    && !self.also.contains(&conn_id)
+                    && !crossing_ids.contains(&conn_id)
+                {
                     continue;
                 }
                 // Frame + route once, from both new endpoints — the
@@ -1649,19 +2150,83 @@ impl Command for RerouteConnectors {
                     .get(&conn.id)
                     .copied()
                     .unwrap_or(((bx, by), (ex, ey)));
+                let style = get("ShapeRouteStyle")
+                    .map(|v| format!("{}", v as i64))
+                    .unwrap_or_else(|| crate::connectors::ROUTE_RIGHT_ANGLE.into());
+                resolved.push(Resolved {
+                    conn_id: conn.id,
+                    beg,
+                    endp,
+                    end_cells,
+                    con_fixed: get("ConFixedCode").map(|v| v.round() as i64),
+                    pre_beg,
+                    pre_end,
+                    style,
+                });
+            }
+            // Phase B — stage every would-be route ONCE (only when a
+            // ConFixedCode 3 candidate can consume the delta), then
+            // plan against the staged page.
+            let mut would_be: Option<Document> = None;
+            if self.pre_hops.is_some() && resolved.iter().any(|r| r.con_fixed == Some(3)) {
+                let staged: Vec<StagedRoute> = resolved
+                    .iter()
+                    .map(|r| {
+                        // Code 2 stages the frozen treatment; code 3
+                        // stages the would-be route (the delta is what
+                        // decides whether it lands); everything else
+                        // stages the route it will take.
+                        (
+                            r.conn_id,
+                            r.beg,
+                            r.endp,
+                            r.style.clone(),
+                            r.con_fixed == Some(2),
+                        )
+                    })
+                    .collect();
+                let mut wd = doc.clone();
+                self.stage_would_be(&mut wd, &rctx, &staged);
+                would_be = Some(wd);
+            }
+            for r in resolved {
+                let Some(conn) = vsdx::model::find_shape_by_id(page_shapes, r.conn_id) else {
+                    continue;
+                };
+                let Ok(chain) = dc_core::scope::shape_chain(doc, self.page, r.conn_id) else {
+                    continue;
+                };
+                // #226 ConFixedCode semantics (witnessed, the
+                // MisterDiagram parity round): 2 "never reroute the
+                // path" — the glued ends and the frame caches still
+                // track (W4: row literals and Width updated, the path
+                // shape kept); 3 "on crossover" — frozen the same way
+                // UNLESS the connector's hop set changed across this
+                // edit (the shared crossing set is the input; a
+                // placeable moving across the route changes no hop and
+                // fires nothing — the witnessed non-event). Every
+                // other value reroutes on glue-follow as before.
+                let crossover = r.con_fixed == Some(3)
+                    && would_be
+                        .as_ref()
+                        .is_some_and(|wd| self.hop_delta_on(wd, r.conn_id));
+                let frozen =
+                    matches!(r.con_fixed, Some(2)) || (r.con_fixed == Some(3) && !crossover);
                 let plan = plan_connector_frame(
                     doc,
                     conn,
                     &chain,
-                    beg,
-                    endp,
-                    (pre_beg, pre_end),
+                    r.beg,
+                    r.endp,
+                    (r.pre_beg, r.pre_end),
                     jump_radii,
+                    frozen,
+                    Some(&rctx),
                 );
-                let mut cells = end_cells;
+                let mut cells = r.end_cells;
                 cells.extend(plan.cells);
                 plans.push(Plan {
-                    conn_id: conn.id,
+                    conn_id: r.conn_id,
                     cells,
                     rows: plan.rows,
                     rows_replace: plan.rows_replace,
@@ -1670,13 +2235,42 @@ impl Command for RerouteConnectors {
             }
         }
         // Pass 2 (mutable): apply the planned commands, capturing each
-        // for undo.
+        // for undo. A FAILED write rolls the pass back in reverse —
+        // the document is unchanged after any failed reroute
+        // (CodeRabbit PR round: a refused mid-macro write used to
+        // strand the earlier candidates' geometry).
+        let mut pass_result: anyhow::Result<()> = Ok(());
         for plan in plans {
             let scope = dc_core::Scope::Shape {
                 page: self.page,
                 shape: plan.conn_id,
             };
             for (n, v, f) in plan.cells {
+                // A NO-OP plain write never lands: an unchanged value
+                // could still trip a Protection refusal (LockHeight
+                // on a crossing-triggered connector whose geometry
+                // did not move — CodeRabbit on the WS-D round),
+                // failing the macro halfway with earlier candidates
+                // already written. Formula-carrying refreshes stay —
+                // they are cache writes by design and the formula
+                // path cannot be refused.
+                if f.is_none() {
+                    let cur = doc
+                        .pages
+                        .iter()
+                        .find(|p| p.id == self.page)
+                        .and_then(|p| vsdx::model::find_shape_by_id(&p.shapes, plan.conn_id))
+                        .and_then(|sh| {
+                            dc_core::scope::shape_chain(doc, self.page, plan.conn_id)
+                                .ok()
+                                .and_then(|chain| {
+                                    doc.resolve_cell(sh, &chain, &n).and_then(|c| c.numeric())
+                                })
+                        });
+                    if cur.is_some_and(|c| (c - v).abs() < 1e-9) {
+                        continue;
+                    }
+                }
                 // Formula-carrying writes are the glue engine
                 // updating its own GUARDed endpoint caches —
                 // SetGluedCell (plain derived cells stay SetCell).
@@ -1701,8 +2295,12 @@ impl Command for RerouteConnectors {
                         },
                     )) as Box<dyn Command>
                 };
-                c.apply(doc)?;
-                self.inner.push(c);
+                if pass_result.is_ok() {
+                    pass_result = c.apply(doc).map(|_| ());
+                }
+                if pass_result.is_ok() {
+                    self.inner.push(c);
+                }
             }
             // #303: the grow path replaces the route rows wholesale —
             // growing a three-row instance to the four-row Z, or
@@ -1710,21 +2308,29 @@ impl Command for RerouteConnectors {
             // undoable SetSectionRows.
             if let Some((sec_ix, rep)) = plan.rows_replace {
                 let mut c = dc_core::SetSectionRows::new(scope.clone(), "Geometry", sec_ix, rep);
-                c.apply(doc)?;
-                self.inner.push(Box::new(c));
+                if pass_result.is_ok() {
+                    pass_result = c.apply(doc).map(|_| ());
+                }
+                if pass_result.is_ok() {
+                    self.inner.push(Box::new(c));
+                }
             }
-            for (ix, x, y) in plan.rows {
+            for (sec_ix, ix, x, y) in plan.rows {
                 for (cell, v) in [("X", x), ("Y", y)] {
                     let mut c = dc_core::SetRowCell::new(
                         scope.clone(),
                         "Geometry",
-                        0,
+                        sec_ix,
                         dc_core::commands::RowSel::Ix(ix),
                         cell,
                         Cell::value(format!("{v:.6}")),
                     );
-                    c.apply(doc)?;
-                    self.inner.push(Box::new(c));
+                    if pass_result.is_ok() {
+                        pass_result = c.apply(doc).map(|_| ());
+                    }
+                    if pass_result.is_ok() {
+                        self.inner.push(Box::new(c));
+                    }
                 }
             }
             // #202: refresh the curved route's formula-driven control
@@ -1739,9 +2345,22 @@ impl Command for RerouteConnectors {
                     name.clone(),
                     cell.clone(),
                 );
-                c.apply(doc)?;
-                self.inner.push(Box::new(c));
+                if pass_result.is_ok() {
+                    pass_result = c.apply(doc).map(|_| ());
+                }
+                if pass_result.is_ok() {
+                    self.inner.push(Box::new(c));
+                }
             }
+        }
+        if let Err(e) = pass_result {
+            // Roll the pass back in reverse — the document is
+            // unchanged after a failed reroute.
+            for c in self.inner.iter_mut().rev() {
+                c.undo(doc)?;
+            }
+            self.inner.clear();
+            return Err(e);
         }
         // #303: the reroute moved routes — the page's stored jumps may
         // sit at stale crossings now (the #303 repro's crossed A→B
@@ -3001,6 +3620,459 @@ mod reroute_master_tests {
         (ed, page_id)
     }
 
+    /// #226 test helpers: the row readers the reconcile module carries,
+    /// local to the reroute tests.
+    fn rrows(ed: &dc_core::Editor, id: i64) -> Vec<Row> {
+        vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, id)
+            .unwrap()
+            .sheet
+            .sections_named("Geometry")
+            .into_iter()
+            .next()
+            .unwrap()
+            .rows
+            .clone()
+    }
+
+    fn rcell(r: &Row, n: &str) -> f64 {
+        r.cell(n).and_then(|c| c.numeric()).unwrap_or(f64::NAN)
+    }
+
+    fn rset(s: &mut vsdx::model::Shape, rows: Vec<Row>) {
+        for c in s.sheet.children.iter_mut() {
+            if let SheetChild::Section(sec) = c {
+                if sec.name == "Geometry" {
+                    sec.rows = rows;
+                    return;
+                }
+            }
+        }
+        panic!("no geometry section");
+    }
+
+    fn rl(ix: i64, x: f64, y: f64) -> Row {
+        Row {
+            t: Some("LineTo".into()),
+            ix,
+            cells: vec![
+                ("X".to_string(), VCell::value(format!("{x}"))),
+                ("Y".to_string(), VCell::value(format!("{y}"))),
+            ],
+            ..Row::default()
+        }
+    }
+
+    /// #226 (witnessed, the MisterDiagram parity round): ConFixedCode 2
+    /// — "never reroute the path" — freezes the route rows while the
+    /// glued ends and the frame caches still track (W4: row literals
+    /// and Width updated, the path shape kept).
+    #[test]
+    fn con_fixed_code_2_freezes_the_path_while_ends_track() {
+        let mut ed = dc_core::Editor::new_blank();
+        let page_id = ed.doc.pages[0].id;
+        let mut h = crate::connectors::connector_shape(5, (1.0, 4.0), (5.0, 4.0));
+        h.sheet.set_cell("ConFixedCode", VCell::value("2"));
+        ed.doc.pages[0].shapes.push(h);
+        let before = rrows(&ed, 5);
+        // The end drops to (3, 4) — no reconcile hook, the plain
+        // endpoint move path.
+        for (n, v) in [("EndX", "3.0"), ("EndY", "4.0")] {
+            ed.apply(dc_core::SetCell::new(
+                dc_core::Scope::Shape {
+                    page: page_id,
+                    shape: 5,
+                },
+                n,
+                VCell::value(v),
+            ))
+            .unwrap();
+        }
+        RerouteConnectors::new_including(&ed.doc, page_id, vec![5])
+            .apply(&mut ed.doc)
+            .unwrap();
+        let after = rrows(&ed, 5);
+        assert_eq!(
+            before.len(),
+            after.len(),
+            "the row count is untouched (no grow/replace)"
+        );
+        // The BENDS stay frozen (every row but the terminal keeps its
+        // authored coordinates); the TERMINAL row lands on the new
+        // endpoint — the W4 witness (row literals updated, the path
+        // shape kept; CodeRabbit on the WS-D round: the ink must end
+        // where the handle is).
+        let n = after.len();
+        for (i, (b, a)) in before.iter().zip(after.iter()).enumerate() {
+            assert_eq!(b.t, a.t);
+            if i + 1 == n {
+                continue;
+            }
+            for name in ["X", "Y"] {
+                assert!(
+                    (rcell(b, name) - rcell(a, name)).abs() < 1e-9,
+                    "the bends are FROZEN: {before:?} -> {after:?}"
+                );
+            }
+        }
+        let last = after.last().unwrap();
+        assert!(
+            (rcell(last, "X") - 2.0).abs() < 1e-6 && (rcell(last, "Y") - 0.0).abs() < 1e-6,
+            "the terminal row lands on the new end (2, 4): {after:?}"
+        );
+        // The frame still tracks: Width's cache reads the new span.
+        let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 5).unwrap();
+        let w = conn.sheet.cell("Width").and_then(|c| c.numeric()).unwrap();
+        assert!((w - 2.0).abs() < 1e-6, "Width tracks the endpoints: {w}");
+    }
+
+    /// #226's placeable-crossing trigger: a moved PLACEABLE shape
+    /// (ObjType 1) crossing connectors' routes reroutes exactly the
+    /// ConFixedCode 0 connector; the corpus-default 6 stays
+    /// glue-follow-only, and a non-placeable move (a label, ObjType 4)
+    /// triggers nothing.
+    #[test]
+    fn placeable_crossing_reroutes_only_con_fixed_code_0() {
+        // Two bent horizontal connectors (an authored jog the canonical
+        // route would collapse) crossed by the moved shape's before ∪
+        // after bounds.
+        let mk = |ed: &mut dc_core::Editor, id: i64, code: &str| {
+            let mut c = crate::connectors::connector_shape(id, (0.0, 3.0), (5.0, 3.0));
+            c.sheet.set_cell("ConFixedCode", VCell::value(code));
+            rset(
+                &mut c,
+                vec![
+                    Row {
+                        t: Some("MoveTo".into()),
+                        ix: 1,
+                        cells: vec![
+                        ("X".to_string(), VCell::value("0")),
+                        ("Y".to_string(), VCell::value("0")),
+                    ],
+                        ..Row::default()
+                    },
+                    rl(2, 2.0, 0.0),
+                    rl(3, 2.0, 0.5),
+                    rl(4, 5.0, 0.5),
+                ],
+            );
+            ed.doc.pages[0].shapes.push(c);
+        };
+        let mut ed = dc_core::Editor::new_blank();
+        let page_id = ed.doc.pages[0].id;
+        mk(&mut ed, 5, "0");
+        mk(&mut ed, 6, "6");
+        let mut rect = Shape {
+            id: 7,
+            type_: Some("Shape".into()),
+            ..Shape::default()
+        };
+        for (n, v) in [
+            ("PinX", "2.0"),
+            ("PinY", "6.0"),
+            ("Width", "2.0"),
+            ("Height", "2.0"),
+            ("LocPinX", "1.0"),
+            ("LocPinY", "1.0"),
+            ("ObjType", "1"),
+        ] {
+            rect.sheet.set_cell(n, VCell::value(v));
+        }
+        ed.doc.pages[0].shapes.push(rect);
+        // Constructed BEFORE the move lands — the trigger's pre-rect
+        // source.
+        let pre_doc = ed.doc.clone();
+        for sh in ed.doc.pages[0].shapes.iter_mut() {
+            if sh.id == 7 {
+                sh.sheet.set_cell("PinY", VCell::value("3.0"));
+            }
+        }
+        RerouteConnectors::new(&pre_doc, page_id, vec![7])
+            .apply(&mut ed.doc)
+            .unwrap();
+        // Code 0: rerouted — and the obstacle router now DODGES the
+        // placeable the move dropped onto the line: the run lifts past
+        // the moved rect's inflated far side (band y 1.8125..4.1875,
+        // line y 3 → far side 1.1875 → snapped 1.2 → page y 4.2 =
+        // local 1.2).
+        let rows0 = rrows(&ed, 5);
+        assert!(
+            (rcell(&rows0[1], "X") - 0.0).abs() < 1e-6 && (rcell(&rows0[1], "Y") - 1.2).abs() < 1e-6,
+            "the freely-coded connector reroutes around the placeable: {rows0:?}"
+        );
+        assert!(
+            (rcell(&rows0[3], "X") - 5.0).abs() < 1e-6,
+            "the route still ends at the endpoint: {rows0:?}"
+        );
+        // Code 6: the authored jog survives.
+        let rows6 = rrows(&ed, 6);
+        assert!(
+            (rcell(&rows6[1], "X") - 2.0).abs() < 1e-6
+                && (rcell(&rows6[2], "Y") - 0.5).abs() < 1e-6,
+            "the default-coded connector stays glue-follow-only: {rows6:?}"
+        );
+        // A non-placeable move (a label) triggers nothing.
+        let mut ed = dc_core::Editor::new_blank();
+        let page_id = ed.doc.pages[0].id;
+        mk(&mut ed, 5, "0");
+        let mut label = Shape {
+            id: 7,
+            type_: Some("Shape".into()),
+            ..Shape::default()
+        };
+        for (n, v) in [
+            ("PinX", "2.0"),
+            ("PinY", "6.0"),
+            ("Width", "2.0"),
+            ("Height", "2.0"),
+            ("LocPinX", "1.0"),
+            ("LocPinY", "1.0"),
+            ("ObjType", "4"),
+        ] {
+            label.sheet.set_cell(n, VCell::value(v));
+        }
+        ed.doc.pages[0].shapes.push(label);
+        let pre_doc = ed.doc.clone();
+        for sh in ed.doc.pages[0].shapes.iter_mut() {
+            if sh.id == 7 {
+                sh.sheet.set_cell("PinY", VCell::value("3.0"));
+            }
+        }
+        RerouteConnectors::new(&pre_doc, page_id, vec![7])
+            .apply(&mut ed.doc)
+            .unwrap();
+        let rows = rrows(&ed, 5);
+        assert!(
+            (rcell(&rows[1], "X") - 2.0).abs() < 1e-6,
+            "a label move reroutes nothing: {rows:?}"
+        );
+    }
+
+    /// #226's OnCrossover (ConFixedCode 3): the connector reroutes only
+    /// when its hop set changes across the edit — the shared crossing
+    /// set is the input. An endpoint drop that creates no new crossing
+    /// keeps the path frozen; one that creates a crossing reroutes.
+    #[test]
+    fn on_crossover_fires_only_when_hops_change() {
+        let mk = |end_x: f64| {
+            let mut ed = dc_core::Editor::new_blank();
+            let page_id = ed.doc.pages[0].id;
+            let mut h = crate::connectors::connector_shape(5, (1.0, 4.0), (3.0, 4.0));
+            h.sheet.set_cell("ConFixedCode", VCell::value("3"));
+            rset(
+                &mut h,
+                vec![
+                    Row {
+                        t: Some("MoveTo".into()),
+                        ix: 1,
+                        cells: vec![
+                        ("X".to_string(), VCell::value("0")),
+                        ("Y".to_string(), VCell::value("0")),
+                    ],
+                        ..Row::default()
+                    },
+                    rl(2, 0.5, 0.0),
+                    rl(3, 0.5, 0.5),
+                    rl(4, 2.0, 0.5),
+                ],
+            );
+            // A vertical under-line at x 5: crossing it (or not) is the
+            // delta.
+            let v = crate::connectors::connector_shape(6, (5.0, 2.0), (5.0, 6.0));
+            ed.doc.pages[0].shapes.push(h);
+            ed.doc.pages[0].shapes.push(v);
+            let pre_doc = ed.doc.clone();
+            for (n, val) in [("EndX", format!("{end_x}")), ("EndY", "4.0".to_string())] {
+                ed.apply(dc_core::SetCell::new(
+                    dc_core::Scope::Shape {
+                        page: page_id,
+                        shape: 5,
+                    },
+                    n,
+                    VCell::value(val),
+                ))
+                .unwrap();
+            }
+            (ed, page_id, pre_doc)
+        };
+        // Drop to (2, 4): no crossing with the x-5 vertical appears —
+        // frozen.
+        let (mut ed, page_id, pre_doc) = mk(2.0);
+        RerouteConnectors::new_including(&pre_doc, page_id, vec![5])
+            .apply(&mut ed.doc)
+            .unwrap();
+        let rows = rrows(&ed, 5);
+        assert!(
+            (rcell(&rows[1], "X") - 0.5).abs() < 1e-9,
+            "no hop change — the path stays frozen: {rows:?}"
+        );
+        // Drop to (6, 4): the connector now crosses the vertical, a
+        // hop appears — rerouted.
+        let (mut ed, page_id, pre_doc) = mk(6.0);
+        RerouteConnectors::new_including(&pre_doc, page_id, vec![5])
+            .apply(&mut ed.doc)
+            .unwrap();
+        let rows = rrows(&ed, 5);
+        // The path RESHAPED to the new span (the frozen jog is gone)
+        // and the tail reconcile stored the new hop.
+        let last = rows.len() - 1;
+        assert!(
+            (rcell(&rows[last], "X") - 5.0).abs() < 1e-6,
+            "a hop appeared — the connector reroutes to the new span: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.t.as_deref() == Some("ArcTo")),
+            "the new crossing lands as a stored hop: {rows:?}"
+        );
+    }
+
+    /// #226's ownership guards: a reroute never writes ConFixedCode,
+    /// never flattens the Geometry section's flags, and never replaces
+    /// an endpoint cell's formula with an inherited cache (the #36
+    /// corruption class).
+    #[test]
+    fn reroute_owns_only_the_route_rows() {
+        let (mut ed, page_id) = doc_with_master_connector(100, false);
+        // User cells and section flags on the connector.
+        {
+            let conn = ed
+                .doc
+                .pages[0]
+                .shapes
+                .iter_mut()
+                .find(|s| s.id == 11)
+                .unwrap();
+            conn.sheet.set_cell("ConFixedCode", VCell::value("6"));
+            for (sec, n, v) in [("Geometry", "NoFill", "1"), ("Geometry", "NoSnap", "1")] {
+                let _ = (sec, n, v);
+            }
+            if let Some(vsdx::model::SheetChild::Section(sec)) = conn
+                .sheet
+                .children
+                .iter_mut()
+                .find(|c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry"))
+            {
+                sec.cells.push(("NoFill".to_string(), VCell::value("1")));
+                sec.cells.push(("NoSnap".to_string(), VCell::value("1")));
+            }
+            conn.sheet.set_cell(
+                "EndX",
+                VCell {
+                    v: Some("2.0".into()),
+                    f: Some("PAR(PNT(Sheet.10!Connections.X1,Sheet.10!Connections.Y1))".into()),
+                    ..VCell::default()
+                },
+            );
+        }
+        let end_f_before = {
+            let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
+            conn.sheet.cell("EndX").and_then(|c| c.f.clone())
+        };
+        for sh in ed.doc.pages[0].shapes.iter_mut() {
+            if sh.id == 10 {
+                sh.sheet.set_cell("PinX", VCell::value("4.0"));
+            }
+        }
+        let pre_doc = ed.doc.clone();
+        RerouteConnectors::new(&pre_doc, page_id, vec![10])
+            .apply(&mut ed.doc)
+            .unwrap();
+        let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
+        // ConFixedCode reads back unchanged.
+        assert_eq!(
+            conn.sheet.cell("ConFixedCode").and_then(|c| c.v.clone()),
+            Some("6".into()),
+            "the user cell survives the reroute"
+        );
+        // The section flags survive.
+        let geo_flags = conn
+            .sheet
+            .children
+            .iter()
+            .find_map(|c| match c {
+                vsdx::model::SheetChild::Section(s) if s.name == "Geometry" => Some(&s.cells),
+                _ => None,
+            })
+            .unwrap();
+        for (n, want) in [("NoFill", "1"), ("NoSnap", "1")] {
+            assert_eq!(
+                geo_flags
+                    .iter()
+                    .find(|(cn, _)| cn == n)
+                    .and_then(|(_, c)| c.v.clone()),
+                Some(want.into()),
+                "the {n} flag survives the row rewrite"
+            );
+        }
+        // The GLUED endpoint's formula is never replaced with an
+        // inherited cache — and its cached VALUE tracks the moved
+        // target through the formula (CodeRabbit PR round: the
+        // ownership test belongs on the end that actually moves).
+        assert_eq!(
+            conn.sheet.cell("EndX").and_then(|c| c.f.clone()),
+            end_f_before,
+            "the endpoint formula survives verbatim"
+        );
+        assert_ne!(
+            conn.sheet.cell("EndX").and_then(|c| c.f.as_deref()),
+            Some("Inh"),
+            "never an inherited cache over an endpoint"
+        );
+        let ex = conn.sheet.cell("EndX").and_then(|c| c.numeric()).unwrap();
+        assert!(
+            (ex - 3.0).abs() < 1e-6,
+            "the glued end's cached value tracks the moved target: {ex}"
+        );
+    }
+
+
+    /// #225 end to end: a glued connector whose target is PLACEABLE
+    /// reroutes with the measured 0.1875 in entry stub — the new row
+    /// set carries the perpendicular exit even on an otherwise
+    /// straight route, and the long run rides the stub's exit line
+    /// off the shape border.
+    #[test]
+    fn a_glued_reroute_carries_the_entry_stub() {
+        let (mut ed, page_id) = doc_with_master_connector(100, false);
+        // The target becomes a routing obstacle (placeable).
+        for sh in ed.doc.pages[0].shapes.iter_mut() {
+            if sh.id == 10 {
+                sh.sheet.set_cell("ObjType", VCell::value("1"));
+            }
+        }
+        let pre_doc = ed.doc.clone();
+        // Move the target right by 1in — the connector's glued end
+        // lands on (3, 6), the moved connection point.
+        for sh in ed.doc.pages[0].shapes.iter_mut() {
+            if sh.id == 10 {
+                sh.sheet.set_cell("PinX", VCell::value("4.0"));
+            }
+        }
+        RerouteConnectors::new(&pre_doc, page_id, vec![10])
+            .apply(&mut ed.doc)
+            .unwrap();
+        let rows = rrows(&ed, 11);
+        // The begin is free (1, 6); the glued end (3, 5.5) sits ON the
+        // moved target's LEFT face — the entry crosses it at a RIGHT
+        // ANGLE: the final approach is HORIZONTAL, and its run stays
+        // outside the target's clearance band (x ≤ 3 − 0.1875). Local
+        // frame = page − begin (1, 6): the end is (2, −0.5); the
+        // approach row shares its y and starts clear of the band.
+        let last = rows.len() - 1;
+        assert!(
+            (rcell(&rows[last], "X") - 2.0).abs() < 1e-6
+                && (rcell(&rows[last], "Y") - (-0.5)).abs() < 1e-6,
+            "the last row is the end: {rows:?}"
+        );
+        assert!(
+            (rcell(&rows[last - 1], "Y") - rcell(&rows[last], "Y")).abs() < 1e-9,
+            "the approach enters perpendicular to the left face: {rows:?}"
+        );
+        assert!(
+            rcell(&rows[last - 1], "X") <= 2.0 - 0.1875 + 1e-6,
+            "the approach run stays outside the clearance band: {rows:?}"
+        );
+    }
+
     /// #174: a master-based connector's glued endpoint follows its
     /// target after RerouteConnectors — the local-only ObjType check
     /// used to skip it entirely.
@@ -3013,7 +4085,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinX", VCell::value("4.0"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let ex = conn.sheet.cell("EndX").and_then(|c| c.numeric()).unwrap();
@@ -3044,7 +4116,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinX", VCell::value("4.0"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let ex = conn.sheet.cell("EndX").and_then(|c| c.numeric()).unwrap();
@@ -3082,7 +4154,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinX", VCell::value("4.0"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let geo = conn.sheet.sections_named("Geometry").remove(0);
@@ -3139,7 +4211,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinX", VCell::value("4.0"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let geo = conn.sheet.sections_named("Geometry").remove(0);
@@ -3200,7 +4272,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinX", VCell::value("4.0"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let touched = cmd.touched(&ed.doc);
         assert!(
@@ -3244,7 +4316,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("EndY", VCell::value("5.0"));
             }
         }
-        let mut cmd = RerouteConnectors::new_including(page_id, vec![11]);
+        let mut cmd = RerouteConnectors::new_including(&ed.doc, page_id, vec![11]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let cell = |n: &str| conn.sheet.cell(n).and_then(|c| c.numeric()).unwrap();
@@ -3313,7 +4385,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinY", VCell::value("5.0"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let cell = |n: &str| conn.sheet.cell(n).and_then(|c| c.numeric()).unwrap();
@@ -3407,7 +4479,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinY", VCell::value("3.5"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let geo = conn.sheet.sections_named("Geometry").remove(0);
@@ -3497,7 +4569,7 @@ mod reroute_master_tests {
                     sh.sheet.set_cell("PinY", VCell::value("3.5"));
                 }
             }
-            RerouteConnectors::new(page_id, vec![10])
+            RerouteConnectors::new(&ed.doc, page_id, vec![10])
                 .apply(&mut ed.doc)
                 .unwrap();
             let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
@@ -3593,7 +4665,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinY", VCell::value("3.5"));
             }
         }
-        RerouteConnectors::new(page_id, vec![10])
+        RerouteConnectors::new(&ed.doc, page_id, vec![10])
             .apply(&mut ed.doc)
             .unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
@@ -3709,7 +4781,7 @@ mod reroute_master_tests {
                     sh.sheet.set_cell("PinY", VCell::value("3.5"));
                 }
             }
-            RerouteConnectors::new(page_id, vec![10])
+            RerouteConnectors::new(&ed.doc, page_id, vec![10])
                 .apply(&mut ed.doc)
                 .unwrap();
             let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
@@ -3797,7 +4869,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinY", VCell::value("4.0"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let geo = conn.sheet.sections_named("Geometry").remove(0);
@@ -3926,7 +4998,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinX", VCell::value("3.5"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0]
             .shapes
@@ -3972,6 +5044,9 @@ mod reroute_master_tests {
 
         // A CUSTOMIZED control (literal, formula replaced by the #202
         // handle drag) keeps its value across reroutes.
+        // #226: the trigger captures read the PRE-move doc (ed is
+        // moved into ed2 below).
+        let pre_doc = ed.doc.clone();
         let mut ed2 = ed;
         for sh in ed2.doc.pages[0].shapes.iter_mut() {
             if sh.id == 11 {
@@ -3994,7 +5069,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinX", VCell::value("4.5"));
             }
         }
-        let mut cmd2 = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd2 = RerouteConnectors::new(&pre_doc, page_id, vec![10]);
         cmd2.apply(&mut ed2.doc).unwrap();
         let conn2 = ed2.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let a2 = conn2.sheet.sections_named("Geometry")[0]
@@ -4189,7 +5264,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinY", VCell::value("4.5"));
             }
         }
-        let mut cmd = RerouteConnectors::new(page_id, vec![10]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         cmd.apply(&mut ed.doc).unwrap();
         let conn = ed.doc.pages[0].shapes.iter().find(|s| s.id == 11).unwrap();
         let geo = conn
@@ -4271,7 +5346,7 @@ mod reroute_master_tests {
         page.shapes.push(group);
 
         // Pre-apply: the candidate discovery names the nested connector.
-        let cmd = RerouteConnectors::new(page_id, vec![10]);
+        let cmd = RerouteConnectors::new(&ed.doc, page_id, vec![10]);
         let pre_touched = cmd.touched(&ed.doc);
         assert!(
             pre_touched
@@ -4294,7 +5369,7 @@ mod reroute_master_tests {
             }),
             "the harvest pins the connector's pre bounds: {pre:?}"
         );
-        let (_, touched) = ed.apply(RerouteConnectors::new(page_id, vec![10])).unwrap();
+        let (_, touched) = ed.apply(RerouteConnectors::new(&ed.doc, page_id, vec![10])).unwrap();
         assert!(
             touched
                 .shapes
@@ -4498,7 +5573,8 @@ mod reroute_master_tests {
         let pre = [(11i64, ((1.0f64, 6.0f64), (2.0f64, 6.0f64)))]
             .into_iter()
             .collect();
-        let mut cmd = RerouteConnectors::new_including_with_pre(page_id, vec![11], pre);
+        let mut cmd =
+            RerouteConnectors::new_including_with_pre(&ed.doc, page_id, vec![11], pre);
         cmd.apply(&mut ed.doc).unwrap();
 
         // The begin→end offset grew from (1, 0) to (3.5, 1): the
@@ -4545,7 +5621,7 @@ mod reroute_master_tests {
             ed.apply(SetCell::new(scope.clone(), n, VCell::value(v)))
                 .unwrap();
         }
-        let mut cmd = RerouteConnectors::new_including(page_id, vec![11]);
+        let mut cmd = RerouteConnectors::new_including(&ed.doc, page_id, vec![11]);
         cmd.apply(&mut ed.doc).unwrap();
 
         let chord = 2.5f64.hypot(0.2);
@@ -4701,7 +5777,7 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinY", VCell::value("5.5"));
             }
         }
-        ed.apply(RerouteConnectors::new(page_id, vec![10])).unwrap();
+        ed.apply(RerouteConnectors::new(&ed.doc, page_id, vec![10])).unwrap();
 
         let chord = 2.3f64.hypot(0.5);
         let conn = vsdx::model::find_shape_by_id(
@@ -5394,7 +6470,7 @@ mod reconcile_jump_tests {
     #[test]
     fn reroute_tail_reconciles_in_the_same_undo_step() {
         let (mut ed, page_id) = crossing_doc();
-        let mut cmd = RerouteConnectors::new(page_id, vec![]);
+        let mut cmd = RerouteConnectors::new(&ed.doc, page_id, vec![]);
         cmd.apply(&mut ed.doc).unwrap();
         let rows = rows_of(&ed, 5);
         assert_eq!(rows[2].t.as_deref(), Some("ArcTo"));

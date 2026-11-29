@@ -364,7 +364,7 @@ fn exercise_mode(master: &vsdx::Master, static_only: bool) -> Exercised {
             if static_only { 102 } else { 3 },
         ),
     }));
-    cmds.push(Box::new(RerouteConnectors::new_including(0, vec![conn_id])));
+    cmds.push(Box::new(RerouteConnectors::new_including(&ed.doc, 0, vec![conn_id])));
     let glue = ed.apply(dc_core::Macro::new("glue", cmds));
     let mut out = Exercised {
         lock_refused: glue.is_err(),
@@ -413,7 +413,7 @@ fn exercise_mode(master: &vsdx::Master, static_only: bool) -> Exercised {
         "move B",
         vec![
             Box::new(MoveShape::new(0, 2, (10.0, 6.5))),
-            Box::new(RerouteConnectors::new(0, vec![2])),
+            Box::new(RerouteConnectors::new(&ed.doc, 0, vec![2])),
         ],
     ))
     .unwrap_or_else(|e| panic!("{name}: the move phase applies: {e}"));
