@@ -371,10 +371,12 @@ pub fn is_stored_jump_gap(
 /// straight runs from a stored jump (a 1-inch arc with A=−0.5 over
 /// collinear runs matches every geometric test — CodeRabbit rounds 1–2
 /// on #121), so the radius is the deciding evidence: the arc strips
-/// only when its sagitta matches the page's resolved radius within
-/// writer rounding. An authored arc that happens to sit exactly at the
-/// page radius is indistinguishable from a stored jump and is
-/// deliberately preserved (the safer direction — never destroy
+/// when its sagitta matches the page's resolved radius within writer
+/// rounding (the #294 classic), or sits inside the widened jump-size
+/// BAND (r/2, ~2r) (#301/#421: a MERGED hop's wider semicircle
+/// A = r + gap/2, and a stored arc authored at a radius one factor
+/// step from the current cells). An authored arc far outside the band
+/// is deliberately preserved (the safer direction — never destroy
 /// authored geometry on a guess).
 pub fn is_stored_jump_arc(
     sagitta: f64,
@@ -415,7 +417,31 @@ pub fn is_stored_jump_arc(
         && {
             let near_diagonal = (chord.0.abs() - chord.1.abs()).abs() <= len * 0.02;
             let pick = |radius: f64| {
-                radius > 0.0 && (a - radius).abs() <= (radius * 0.05).max(1e-6)
+                // The classic #294 evidence: the sagitta IS the page's
+                // current radius, within writer rounding…
+                let slack = (radius * 0.05).max(1e-6);
+                let classic = radius > 0.0 && (a - radius).abs() <= slack;
+                // …plus the widened jump-size band (#301/#421): a
+                // semicircle whose sagitta sits in (r/2, ~2r) of the
+                // CURRENT chain. #421's MERGED arcs — one wider
+                // semicircle over crossings closer than 2r — store
+                // A = r + gap/2; the witness table tops at gap 0.06 of
+                // 2r 0.0656, i.e. a ≈ 1.914r (hop-merge.vsdx, Visio
+                // 2021), so the band reaches 1.95r and the BOUNDARY
+                // declines: an instance-scaled stored arc at exactly 2r
+                // is the #121 pin and keeps its ink — ties go to
+                // preservation. #301: an arc authored at a radius
+                // within one factor step of the current cells (a size
+                // edit the normalize-on-edit hook did not ride — a CLI
+                // or external edit) still strips instead of failing
+                // recognition, dropping the whole connector from the
+                // crossing set and double-painting the old bump under
+                // the new hop. An authored semicircle far outside the
+                // band (the pinned 12r case) still preserves — the
+                // radius stays the deciding evidence, just at band
+                // width.
+                let widened = radius > 0.0 && a > radius * 0.5 && a < radius * 1.95;
+                classic || widened
             };
             if near_diagonal {
                 pick(radius_x) || pick(radius_y)

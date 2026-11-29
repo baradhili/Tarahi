@@ -286,6 +286,64 @@ mod tests {
             0.041_666_7,
             0.0,
         ));
+        // #421 recognition half — the MERGED stored arc: one wider
+        // semicircle over two crossings closer than 2r stores
+        // chord = 2r + gap, A = r + gap/2 (hop-merge.vsdx: gap 0.02
+        // with r 0.0328 → A 0.0428). It strips like a classic jump so
+        // the connector stays in the crossing set.
+        assert!(is_stored_jump_arc(
+            -0.051_666_7, // r + gap/2 = 0.0416667 + 0.01
+            (0.103_333_3, 0.0), // chord = 2r + gap
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // The witness table's widest merged arc (gap 0.06 of 2r
+        // 0.0656, a ≈ 1.72r here) still recognizes…
+        assert!(is_stored_jump_arc(
+            -0.071_666_7,
+            (0.143_333_3, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // …but the band ends BELOW 2r: an arc at exactly 2r is the
+        // #121 instance-scaled pin and keeps its ink — ties go to
+        // preservation.
+        assert!(!is_stored_jump_arc(
+            -0.083_333_3,
+            (0.166_666_7, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // #301 — the STALE radius: a classic stored jump authored at a
+        // radius within one factor step ABOVE the current cells (here
+        // 1.5×: authored A 0.0625, the page now 0.0417) still strips
+        // instead of judging the connector non-straight and dropping
+        // it from the crossing set while the overlay draws a fresh
+        // hop.
+        assert!(is_stored_jump_arc(
+            -0.0625,
+            (0.125, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
+        // The widened band ends at 2r: an authored semicircle at 3r
+        // over collinear runs is ART, not a stored jump.
+        assert!(!is_stored_jump_arc(
+            -0.125,
+            (0.25, 0.0),
+            Some((1.0, 0.0)),
+            Some((1.0, 0.0)),
+            0.041_666_7,
+            0.041_666_7,
+        ));
     }
 
     /// Round 3 (PR #299 review): the cluster reach is the crossing's
