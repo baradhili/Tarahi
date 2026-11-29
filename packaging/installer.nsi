@@ -17,6 +17,11 @@
 ; paths relative to this script, not the invocation directory).
 Name "${APPNAME}"
 OutFile "Tarahi_${VERSION}_windows_x64_setup.exe"
+; #424: installer and uninstaller chrome carry the app icon (beside
+; this script in packaging/); the shortcuts inherit the icon embedded
+; in tarahi.exe by dc-ui's build.rs.
+Icon "tarahi.ico"
+UninstallIcon "tarahi.ico"
 ; Per-user install (#423): the installer runs unelevated and never
 ; touches HKLM or Program Files, so a standard account can install
 ; and uninstall without a UAC prompt. The convention modern Windows

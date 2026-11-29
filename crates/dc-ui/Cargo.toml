@@ -24,13 +24,29 @@ maintainer = "Tarahi contributors"
 depends = "$auto"
 section = "graphics"
 priority = "optional"
+# #424: refresh the hicolor/desktop caches on install/remove — a stale
+# icon cache shows no app icon on Ubuntu's grid. The dpkg trigger
+# (triggers file) covers the icon cache; postinst/postrm are the
+# explicit fallback plus update-desktop-database.
+maintainer-scripts = "../../packaging/deb"
+triggers-file = "../../packaging/deb/triggers"
 extended-description = """Native Linux diagram editor for Visio files: read, render, edit and
 write .vsdx/.vstx/.vssx packages losslessly, with a Visio-style ribbon
 GUI, stencils and ShapeSheet inspector."""
 assets = [
     ["target/release/tarahi", "usr/bin/", "755"],
     ["../../packaging/tarahi.desktop", "usr/share/applications/", "644"],
-    ["../../packaging/tarahi.png", "usr/share/icons/hicolor/512x512/apps/tarahi.png", "644"],
+    # Full hicolor size set (#424): desktop shells request common
+    # sizes; a lone 512 leaves small-icon contexts without a match.
+    ["../../packaging/icons/hicolor/16x16/apps/tarahi.png", "usr/share/icons/hicolor/16x16/apps/tarahi.png", "644"],
+    ["../../packaging/icons/hicolor/24x24/apps/tarahi.png", "usr/share/icons/hicolor/24x24/apps/tarahi.png", "644"],
+    ["../../packaging/icons/hicolor/32x32/apps/tarahi.png", "usr/share/icons/hicolor/32x32/apps/tarahi.png", "644"],
+    ["../../packaging/icons/hicolor/48x48/apps/tarahi.png", "usr/share/icons/hicolor/48x48/apps/tarahi.png", "644"],
+    ["../../packaging/icons/hicolor/64x64/apps/tarahi.png", "usr/share/icons/hicolor/64x64/apps/tarahi.png", "644"],
+    ["../../packaging/icons/hicolor/96x96/apps/tarahi.png", "usr/share/icons/hicolor/96x96/apps/tarahi.png", "644"],
+    ["../../packaging/icons/hicolor/128x128/apps/tarahi.png", "usr/share/icons/hicolor/128x128/apps/tarahi.png", "644"],
+    ["../../packaging/icons/hicolor/256x256/apps/tarahi.png", "usr/share/icons/hicolor/256x256/apps/tarahi.png", "644"],
+    ["../../packaging/icons/hicolor/512x512/apps/tarahi.png", "usr/share/icons/hicolor/512x512/apps/tarahi.png", "644"],
     ["../../LICENSE-MIT", "usr/share/doc/tarahi/LICENSE-MIT", "644"],
     ["../../LICENSE-APACHE", "usr/share/doc/tarahi/LICENSE-APACHE", "644"],
     # Every vendored asset's license accompanies the package (PR #299
@@ -61,7 +77,16 @@ name = "tarahi"
 assets = [
     { source = "../../target/release/tarahi", dest = "/usr/bin/tarahi", mode = "755" },
     { source = "../../packaging/tarahi.desktop", dest = "/usr/share/applications/tarahi.desktop", mode = "644" },
-    { source = "../../packaging/tarahi.png", dest = "/usr/share/icons/hicolor/512x512/apps/tarahi.png", mode = "644" },
+    # Full hicolor size set (#424), matching the deb assets above.
+    { source = "../../packaging/icons/hicolor/16x16/apps/tarahi.png", dest = "/usr/share/icons/hicolor/16x16/apps/tarahi.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/24x24/apps/tarahi.png", dest = "/usr/share/icons/hicolor/24x24/apps/tarahi.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/32x32/apps/tarahi.png", dest = "/usr/share/icons/hicolor/32x32/apps/tarahi.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/48x48/apps/tarahi.png", dest = "/usr/share/icons/hicolor/48x48/apps/tarahi.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/64x64/apps/tarahi.png", dest = "/usr/share/icons/hicolor/64x64/apps/tarahi.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/96x96/apps/tarahi.png", dest = "/usr/share/icons/hicolor/96x96/apps/tarahi.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/128x128/apps/tarahi.png", dest = "/usr/share/icons/hicolor/128x128/apps/tarahi.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/256x256/apps/tarahi.png", dest = "/usr/share/icons/hicolor/256x256/apps/tarahi.png", mode = "644" },
+    { source = "../../packaging/icons/hicolor/512x512/apps/tarahi.png", dest = "/usr/share/icons/hicolor/512x512/apps/tarahi.png", mode = "644" },
     { source = "../../LICENSE-MIT", dest = "/usr/share/licenses/tarahi/LICENSE-MIT", mode = "644" },
     { source = "../../LICENSE-APACHE", dest = "/usr/share/licenses/tarahi/LICENSE-APACHE", mode = "644" },
     # Every vendored asset's license accompanies the package (PR #299
@@ -81,6 +106,15 @@ assets = [
     { source = "../../crates/dc/assets/dictionaries/de_DE/README_de_DE_frami.txt", dest = "/usr/share/licenses/tarahi/README-dict-de-DE-frami", mode = "644" },
     { source = "../../crates/dc/assets/dictionaries/fa_IR/LICENSE", dest = "/usr/share/licenses/tarahi/LICENSE-dict-fa-IR", mode = "644" },
 ]
+# #424: same cache refresh as the deb's postinst/postrm — rpm has no
+# dpkg-trigger equivalent, so the scriptlets do it explicitly.
+post_install_script = """
+if [ -x /usr/bin/gtk-update-icon-cache ]; then /usr/bin/gtk-update-icon-cache -qtf /usr/share/icons/hicolor || true; fi
+if [ -x /usr/bin/update-desktop-database ]; then /usr/bin/update-desktop-database -q /usr/share/applications || true; fi
+"""
+post_uninstall_script = """
+if [ -x /usr/bin/gtk-update-icon-cache ]; then /usr/bin/gtk-update-icon-cache -qtf /usr/share/icons/hicolor || true; fi
+"""
 
 [package.metadata.generate-rpm.obsoletes]
 dc-ui = "*"
@@ -112,9 +146,10 @@ fluent-typed = "0.10"
 [build-dependencies]
 fluent-typed = { version = "0.10", features = ["build"] }
 
-# Windows: a VERSIONINFO resource on tarahi.exe, so installers and the
-# ArtCraft Launcher can read the installed version (build.rs). Host-gated:
-# only a Windows build compiles it.
+# Windows: a VERSIONINFO resource and the app icon (#424) on
+# tarahi.exe, so installers and the ArtCraft Launcher can read the
+# installed version (build.rs). Host-gated: only a Windows build
+# compiles it.
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1", default-features = false }
 
