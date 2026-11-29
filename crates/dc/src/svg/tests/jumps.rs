@@ -419,13 +419,16 @@ fn curved_connectors_leave_the_crossing_set() {
     );
 }
 
-/// Two hops closer together than their radii still open the shaft
-/// along BOTH: the clips NEST one per hop (clip groups intersect),
-/// where a single even-odd path with overlapping slots would re-keep
-/// the overlap and the shaft would reappear between the arcs
-/// (CodeRabbit round on #324 phase 3).
+/// #421's compute half in the export: two crossings of DIFFERENT
+/// under lines closer than 2r on one jumper draw ONE wider arc —
+/// chord 2r + span, `A` = r + span/2 (hop-merge.vsdx, Visio 2021) —
+/// so one clip cuts the wider slot and one arc bridges it. The
+/// clip-NESTING mechanic the old two-close-hops case exercised lives
+/// on below, at an L-jumper's elbow (the one place two separate hops
+/// can still own overlapping slots: crossings on DIFFERENT runs
+/// never merge).
 #[test]
-fn export_cuts_overlapping_hop_slots_apart() {
+fn export_merges_hops_closer_than_2r_into_one_wider_arc() {
     let connector = |id: i64, pin: (f64, f64), w: f64, h: f64| {
         let mut s = shape_at(id, pin, w, h, 0.0);
         s.sheet.set_cell("ObjType", Cell::value("2"));
@@ -458,24 +461,164 @@ fn export_cuts_overlapping_hop_slots_apart() {
         s.sheet.children.push(SheetChild::Section(sec));
         s
     };
-    // FactorX 0.8 → radius 0.05: two verticals 0.06 apart cross the
-    // horizontal jumper — the slots [2.95, 3.05] and [3.01, 3.11]
-    // overlap.
-    let (mut doc, mut page) = page_fixture(vec![
+    // FactorX 0.8 → radius 0.05: two verticals 0.06 apart (< 2r 0.10)
+    // cross the horizontal jumper — ONE merged arc spans both, its
+    // half-chord r + span/2 = 0.08, centered midway at x 3.03. (The
+    // factor cell must land on the RENDERED page — `page_fixture`
+    // hands the doc its own clone.)
+    let (doc, mut page) = page_fixture(vec![
         connector(1, (3.0, 5.0), 4.0, 0.0),
         connector(2, (3.0, 5.0), 0.0, 4.0),
         connector(3, (3.06, 5.0), 0.0, 4.0),
     ]);
-    doc.pages[0]
-        .sheet_mut()
+    page.sheet_mut()
         .unwrap()
         .set_cell("LineJumpFactorX", Cell::value("0.8"));
-    let _ = &mut page;
+    let svg = render_page(&doc, &page).unwrap();
+    assert_eq!(
+        svg.matches(r#"data-dc="hop-arc""#).count(),
+        1,
+        "one merged hop arc: {svg}"
+    );
+    assert_eq!(
+        svg.matches(r#"<clipPath id="dc-jumpcut1""#).count(),
+        1,
+        "one clip cuts the wider slot"
+    );
+    assert!(
+        !svg.contains("dc-jumpcut1-1"),
+        "no second slot — the crossings merged: {svg}"
+    );
+    // The merged arc's apex: r + span/2 = 0.08 above the midpoint
+    // x 3.03 (page y 5 → SVG y 11 − 5.08).
+    let apex = format!("{:.5} {:.5}", 3.03, 11.0 - 5.08);
+    assert!(
+        svg.contains(&apex),
+        "the wider semicircle apex sits 0.08 over the midpoint: {apex}\n{svg}"
+    );
+}
+
+/// Two hops whose slots still OVERLAP — crossings on DIFFERENT runs
+/// of one L-jumper, straddling the elbow (they never merge; an arc
+/// cannot bend around a corner) — open the shaft along BOTH: the
+/// clips NEST one per hop (clip groups intersect), where a single
+/// even-odd path with overlapping slots would re-keep the overlap
+/// and the shaft would reappear between the arcs (CodeRabbit round
+/// on #324 phase 3).
+#[test]
+fn export_cuts_overlapping_hop_slots_apart() {
+    // The L-jumper (ConLineJumpCode 2 — it hops at both crossings):
+    // horizontal leg (1,4)→(3,4), then up to (3,6). A vertical under
+    // line crosses the leg near its end (2.9, 4); a horizontal under
+    // line crosses the vertical leg just past the corner (3, 4.03) —
+    // the two slots overlap around (2.9..3.05, 3.97..4.08).
+    let mut l = shape_at(1, (2.0, 5.0), 2.0, 2.0, 0.0);
+    l.sheet.set_cell("ObjType", Cell::value("2"));
+    l.sheet.set_cell("ConLineJumpCode", Cell::value("2"));
+    let line = |ix: i64, x: f64, y: f64| Row {
+        t: Some("LineTo".into()),
+        ix,
+        cells: vec![
+            ("X".to_string(), Cell::value(format!("{x}"))),
+            ("Y".to_string(), Cell::value(format!("{y}"))),
+        ],
+        ..Row::default()
+    };
+    let mut sec = Section {
+        name: "Geometry".into(),
+        ix: 0,
+        ..Section::default()
+    };
+    sec.rows = vec![
+        Row {
+            t: Some("MoveTo".into()),
+            ix: 1,
+            cells: vec![
+                ("X".to_string(), Cell::value("0")),
+                ("Y".to_string(), Cell::value("0")),
+            ],
+            ..Row::default()
+        },
+        line(2, 2.0, 0.0),
+        line(3, 2.0, 2.0),
+    ];
+    l.sheet.children.push(SheetChild::Section(sec));
+    let v = {
+        let mut s = shape_at(2, (2.9, 4.0), 0.0, 2.0, 0.0);
+        s.sheet.set_cell("ObjType", Cell::value("2"));
+        let mut sec = Section {
+            name: "Geometry".into(),
+            ix: 0,
+            ..Section::default()
+        };
+        sec.rows = vec![
+            Row {
+                t: Some("MoveTo".into()),
+                ix: 1,
+                cells: vec![
+                    ("X".to_string(), Cell::value("0")),
+                    ("Y".to_string(), Cell::value("0")),
+                ],
+                ..Row::default()
+            },
+            Row {
+                t: Some("LineTo".into()),
+                ix: 2,
+                cells: vec![
+                    ("X".to_string(), Cell::value("0")),
+                    ("Y".to_string(), Cell::value("2")),
+                ],
+                ..Row::default()
+            },
+        ];
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let h = {
+        let mut s = shape_at(3, (3.475, 4.03), 1.05, 0.0, 0.0);
+        s.sheet.set_cell("ObjType", Cell::value("2"));
+        let mut sec = Section {
+            name: "Geometry".into(),
+            ix: 0,
+            ..Section::default()
+        };
+        sec.rows = vec![
+            Row {
+                t: Some("MoveTo".into()),
+                ix: 1,
+                cells: vec![
+                    ("X".to_string(), Cell::value("0")),
+                    ("Y".to_string(), Cell::value("0")),
+                ],
+                ..Row::default()
+            },
+            Row {
+                t: Some("LineTo".into()),
+                ix: 2,
+                cells: vec![
+                    ("X".to_string(), Cell::value("1.05")),
+                    ("Y".to_string(), Cell::value("0")),
+                ],
+                ..Row::default()
+            },
+        ];
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    // FactorX/Y 0.8 → radius 0.05 on both axes (on the RENDERED page —
+    // `page_fixture` hands the doc its own clone).
+    let (doc, mut page) = page_fixture(vec![l, v, h]);
+    page.sheet_mut()
+        .unwrap()
+        .set_cell("LineJumpFactorX", Cell::value("0.8"));
+    page.sheet_mut()
+        .unwrap()
+        .set_cell("LineJumpFactorY", Cell::value("0.8"));
     let svg = render_page(&doc, &page).unwrap();
     assert_eq!(
         svg.matches(r#"data-dc="hop-arc""#).count(),
         2,
-        "two hop arcs: {svg}"
+        "the elbow's two hops stay separate: {svg}"
     );
     // The jumper's clips NEST: one group per hop (the outer id, then
     // the -1 twin), so the intersection cuts both slots — and the

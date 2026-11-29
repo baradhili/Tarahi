@@ -130,14 +130,19 @@ impl App {
                             j.under_color.1,
                             j.under_color.2,
                         ),
-                        // The hop sizes with the radius of the jumping
-                        // segment's own axis (the svg overlay's rule —
-                        // PR #299 review).
-                        radius_in: (if j.dir.0.abs() >= j.dir.1.abs() {
-                            jump_radius.0
-                        } else {
-                            jump_radius.1
-                        }) as f32,
+                        // A MERGED hop's second under run, redrawn
+                        // through the wider gap like the first (#421).
+                        under2: j.under2.map(|(d, w, c)| {
+                            (
+                                (d.0 as f32, d.1 as f32),
+                                w as f32,
+                                Color32::from_rgb(c.0, c.1, c.2),
+                            )
+                        }),
+                        // The hop sizes with its own half-chord — the
+                        // axis radius the engine picked (PR #299
+                        // review), widened on a merged hop (#421).
+                        radius_in: j.arc as f32,
                     }
                 })
                 .collect()

@@ -488,7 +488,9 @@ fn canvas_jump_overlay_is_the_export_crossing_set() {
         "palette index 2 hops red, not the #424242 gray"
     );
     // Hop for hop, the overlay IS the export's crossing set: position,
-    // ink color, and the per-axis radius the svg overlay's rule picks.
+    // ink color, and the hop's own half-chord — the axis radius the
+    // ENGINE picked (widened on a merged hop, #421), one source for
+    // every painter.
     let doc = &app.ed.as_ref().unwrap().doc;
     let page = &doc.pages[0];
     let export = dc::geom::page_jumps(doc, page, &[]);
@@ -499,12 +501,8 @@ fn canvas_jump_overlay_is_the_export_crossing_set() {
             f.color,
             egui::Color32::from_rgb(j.color.0, j.color.1, j.color.2)
         );
-        let want = if j.dir.0.abs() >= j.dir.1.abs() {
-            radius.0
-        } else {
-            radius.1
-        };
-        assert!((f.radius_in as f64 - want).abs() < 1e-9);
+        // f32 width: the canvas carries the half-chord at f32 precision.
+        assert!((f.radius_in as f64 - j.arc).abs() < 1e-7);
     }
     // A hidden-layer member leaves the crossing set — the list the
     // frame already hands the compositor is the list the overlay

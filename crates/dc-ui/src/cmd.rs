@@ -1935,11 +1935,15 @@ fn reconciled_rows(
             radii.1
         };
         // The hops on THIS segment, ordered along the run — with the
-        // jumper's resolved style (#324 phase 4). The classifier
-        // reads chords at ANY angle now (the axis-aligned write gate
-        // is retired with it — a diagonal stored arc re-recognizes on
-        // the next walk), so every crossing writes its hop row.
-        let mut here: Vec<(f64, dc::geom::JumpStyle)> = hops
+        // jumper's resolved style (#324 phase 4) and the hop's own
+        // half-chord (#421: `r`, or `r + span/2` on a MERGED hop —
+        // the stored row writes the wider arc the engine computed,
+        // chord 2r + span, A = −(r + span/2), exactly Visio's stored
+        // form in hop-merge.vsdx). The classifier reads chords at ANY
+        // angle now (the axis-aligned write gate is retired with it —
+        // a diagonal stored arc re-recognizes on the next walk), so
+        // every crossing writes its hop row.
+        let mut here: Vec<(f64, dc::geom::JumpStyle, f64)> = hops
             .iter()
             .filter(|j| {
                 let d = (j.at.0 - a.0, j.at.1 - a.1);
@@ -1947,16 +1951,21 @@ fn reconciled_rows(
                 let perp = (d.0 * dir.1 - d.1 * dir.0).abs();
                 t > 1e-9 && t < len - 1e-9 && perp < 1e-6
             })
-            .map(|j| ((j.at.0 - a.0) * dir.0 + (j.at.1 - a.1) * dir.1, j.style))
+            .map(|j| (
+                (j.at.0 - a.0) * dir.0 + (j.at.1 - a.1) * dir.1,
+                j.style,
+                j.arc,
+            ))
             .collect::<Vec<_>>();
         here.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
         let arcs = shown && r > 0.0;
         // (C) Two hops closer than 2r would emit an arc starting
         // before the previous one ends — a backwards segment. Walk a
         // cursor: a hop that does not clear the last arc's end is
-        // left as a plain crossing.
+        // left as a plain crossing. (A MERGED hop arrives as ONE row
+        // with the wider half-chord, #421 — the cursor spaces by it.)
         let mut cursor = 0.0f64;
-        for (t, hop_style) in here {
+        for (t, hop_style, h) in here {
             // (D) The geometry walks cap at 64 rows: an arc pair
             // must leave room for every remaining route point (the
             // segment-end lines) and the caller's master shadows —
@@ -1970,12 +1979,12 @@ fn reconciled_rows(
             // LineTo between arcs breaks the classifier's neighbor
             // walk and both arcs would stop being stored jumps (PR
             // #305 review).
-            if !arcs || t - r <= cursor + 2e-6 || t + r >= len - 1e-9 {
+            if !arcs || t - h <= cursor + 2e-6 || t + h >= len - 1e-9 {
                 continue; // overlapping or no room — a plain crossing
             }
-            cursor = t + r;
-            let p0 = (a.0 + dir.0 * (t - r), a.1 + dir.1 * (t - r));
-            let p1 = (a.0 + dir.0 * (t + r), a.1 + dir.1 * (t + r));
+            cursor = t + h;
+            let p0 = (a.0 + dir.0 * (t - h), a.1 + dir.1 * (t - h));
+            let p1 = (a.0 + dir.0 * (t + h), a.1 + dir.1 * (t + h));
             push_line(&mut rows, to_local(p0));
             let ix = rows.len() as i64 + 1;
             let end = to_local(p1);
@@ -1988,8 +1997,10 @@ fn reconciled_rows(
                             ("X".to_string(), Cell::value(format!("{:.6}", end.0))),
                             ("Y".to_string(), Cell::value(format!("{:.6}", end.1))),
                             // The corpus form: A = −radius (#294's
-                            // pinned row).
-                            ("A".to_string(), Cell::value(format!("{:.6}", -r))),
+                            // pinned row); on a MERGED hop the arc's
+                            // own half-chord — A = −(r + span/2), the
+                            // hop-merge.vsdx stored form (#421).
+                            ("A".to_string(), Cell::value(format!("{:.6}", -h))),
                         ],
                         ..Default::default()
                     });
@@ -5047,6 +5058,56 @@ mod reconcile_jump_tests {
         assert!((cell(&rows[1], "X") - (2.0 - big)).abs() < 1e-5);
         assert!((cell(&rows[2], "X") - (2.0 + big)).abs() < 1e-5);
         assert!((cell(&rows[2], "A") - (-big)).abs() < 1e-5);
+    }
+
+    /// #421 compute half, stored: two crossings of DIFFERENT under
+    /// lines closer than 2r on one jumper write ONE wider `ArcTo` —
+    /// chord 2r + span, `A = r + span/2`, the hop-merge.vsdx stored
+    /// form. Idempotent: a second reconcile recognizes the merged arc
+    /// (the widened band) and writes the same rows again.
+    #[test]
+    fn reconcile_writes_one_merged_arc_for_crossings_closer_than_2r() {
+        let mut ed = dc_core::Editor::new_blank();
+        let page_id = ed.doc.pages[0].id;
+        let h = crate::connectors::connector_shape(5, (1.0, 4.0), (5.0, 4.0));
+        // Two verticals 0.04 apart (< 2r 0.0833) cross the horizontal
+        // at x 2.5 and 2.54 — the pair merges.
+        let v1 = crate::connectors::connector_shape(6, (2.5, 2.0), (2.5, 6.0));
+        let v2 = crate::connectors::connector_shape(7, (2.54, 2.0), (2.54, 6.0));
+        ed.doc.pages[0].shapes.push(h);
+        ed.doc.pages[0].shapes.push(v1);
+        ed.doc.pages[0].shapes.push(v2);
+        ReconcileLineJumps::new(page_id).apply(&mut ed.doc).unwrap();
+        let rows = rows_of(&ed, 5);
+        let arcs: Vec<&Row> = rows
+            .iter()
+            .filter(|r| r.t.as_deref() == Some("ArcTo"))
+            .collect();
+        assert_eq!(arcs.len(), 1, "one merged arc: {rows:?}");
+        // Local x = page x − 1 (the begin-corner frame): the merged arc
+        // is CENTERED on the crossings' midpoint (2.52) with half-chord
+        // h = r + span/2 = R + 0.02 — its feet sit at the first
+        // crossing − r and the last + r, the witnessed stored form.
+        let h0 = R + 0.02;
+        assert!(
+            (cell(arcs[0], "X") - (2.52 + h0 - 1.0)).abs() < 1e-5,
+            "the arc's far foot is the last crossing + r: {rows:?}"
+        );
+        assert!((cell(arcs[0], "A") - (-h0)).abs() < 1e-5);
+        // The split point before the arc is the span's near foot (the
+        // first crossing − r).
+        let split = rows
+            .iter()
+            .position(|r| r.t.as_deref() == Some("ArcTo"))
+            .unwrap();
+        assert!((cell(&rows[split - 1], "X") - (2.52 - h0 - 1.0)).abs() < 1e-5);
+        // Idempotence: a second pass recognizes the merged arc at the
+        // widened band and writes the same target (no churn).
+        let before = rows_of(&ed, 5);
+        ReconcileLineJumps::new(page_id).apply(&mut ed.doc).unwrap();
+        let after = rows_of(&ed, 5);
+        assert_eq!(before.len(), after.len());
+        assert!((cell(&after[split], "A") - cell(&before[split], "A")).abs() < 1e-9);
     }
 
     /// #301's zero case: factor 0 draws no hops — recognized at the

@@ -483,8 +483,13 @@ pub struct JumpFx {
     pub under_weight: f64,
     pub color: Color32,
     pub under_color: Color32,
-    /// The page's resolved jump radius, inches (#294 — LineToLineX ×
-    /// LineJumpFactorX / 2, style-resolved).
+    /// A MERGED hop's second under run ((direction, weight, color)),
+    /// redrawn through the wider gap like the first (#421).
+    pub under2: Option<((f32, f32), f32, Color32)>,
+    /// The hop's own half-chord, inches — the axis radius the engine
+    /// picked (#294 — LineToLineX × LineJumpFactorX / 2,
+    /// style-resolved), widened to `r + span/2` on a MERGED hop
+    /// (#421).
     pub radius_in: f32,
 }
 
@@ -2012,12 +2017,19 @@ pub fn show(
         let g1 = at - dir * r;
         let g2 = at + dir * r;
         p.line_segment([g1, g2], Stroke::new(w + 2.0, j.gap_color));
-        // 2. the under line passes straight through the gap.
+        // 2. the under line passes straight through the gap — and a
+        // MERGED hop's SECOND under line too (#421): the gap stroke
+        // erased both unders' ink across the wider slot.
         let ext = r + uw + 1.0;
         p.line_segment(
             [at - under * ext, at + under * ext],
             Stroke::new(uw, j.under_color),
         );
+        if let Some((u2, uw2, uc2)) = j.under2 {
+            let u2 = Vec2::new(u2.0, -u2.1); // y flip
+            let e2 = r + uw2 + 1.0;
+            p.line_segment([at - u2 * e2, at + u2 * e2], Stroke::new(uw2, uc2));
+        }
         // 3. the hop arc — the export's own direction rule (a
         // horizontal-class jumper bulges up on screen, a
         // vertical-class one left — the b01 witness, #322); page y-up

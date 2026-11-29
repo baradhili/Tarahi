@@ -23,6 +23,10 @@ pub struct JumpLine {
 /// line, both directions (unit), and both strokes. Visio's default
 /// crossing treatment — the more-horizontal line hops (ties: the
 /// later in z), arc style, never persisted.
+/// One under run at a hop: its direction (unit), stroke weight and
+/// stroke color — the fields the canvas redraws through a gap.
+pub type UnderRun = ((f64, f64), f64, (u8, u8, u8));
+
 #[derive(Debug, Clone, Copy)]
 pub struct Jump {
     pub at: (f64, f64),
@@ -30,6 +34,13 @@ pub struct Jump {
     pub dir: (f64, f64),
     /// Unit vector along the under line.
     pub under: (f64, f64),
+    /// A SECOND under run crossing a MERGED hop's wider slot (#421):
+    /// the canvas erases every under line's ink across its gap stroke
+    /// and redraws each through it — one `under` field per hop cannot
+    /// carry two. `None` on an unmerged hop; a 3+-crossing chain keeps
+    /// the LAST distinct run (unwitnessed beyond two, like the chain
+    /// itself).
+    pub under2: Option<UnderRun>,
     /// The JUMPING line's shape id (the stored-jump reconciliation,
     /// #303: hops are written into the jumper's own Geometry rows).
     pub jumper: i64,
@@ -40,6 +51,14 @@ pub struct Jump {
     /// The JUMPER's resolved hop style (#324 phase 4 — the row writer
     /// and both painters read it).
     pub style: JumpStyle,
+    /// The hop's half-chord along the run — the semicircle's own
+    /// radius (#421): the page's axis radius on an unmerged hop, and
+    /// `r + span/2` on a MERGED one (crossings of DIFFERENT under
+    /// lines closer than 2r on one jumper draw ONE wider arc — chord
+    /// 2r + span, `A` = r + span/2, the hop-merge.vsdx witness). Both
+    /// painters and the stored-row writer size the slot, the arc and
+    /// `A` from THIS, never from the page radius directly.
+    pub arc: f64,
 }
 
 /// Visio's jump radius (#294): `LineToLineX × LineJumpFactorX / 2`,
@@ -855,12 +874,14 @@ pub fn line_jumps_with(
                         at,
                         dir: d,
                         under: du,
+                        under2: None,
                         jumper: jmp.id,
                         weight: jmp.weight,
                         under_weight: und.weight,
                         color: jmp.color,
                         under_color: und.color,
                         style: jmp.style,
+                        arc: 0.0, // the cluster pass sets it (the axis radius)
                     });
                 }
             }
@@ -869,7 +890,7 @@ pub fn line_jumps_with(
             // region" means visually. Distinct crossings beyond it
             // stay.
             let mut clustered: Vec<Jump> = Vec::new();
-            for jmp in pair {
+            for mut jmp in pair {
                 // The reach is the hop's OWN axis radius — the unrelated
                 // axis's would merge crossings the drawn arcs never
                 // overlap (PR #299 round-3 review).
@@ -888,6 +909,9 @@ pub fn line_jumps_with(
                 if jr <= 0.0 {
                     continue;
                 }
+                // The hop's own half-chord starts at the axis radius
+                // (#421: the per-jumper pass below may widen it).
+                jmp.arc = jr;
                 let reach = (jr * 2.0).max((jmp.weight + jmp.under_weight) * 2.0);
                 // Compare EVERY existing cluster (#218 review): the
                 // last-only check (under the old x-sort) let a jump
@@ -909,6 +933,96 @@ pub fn line_jumps_with(
             }
             out.extend(clustered);
         }
+    }
+    merge_per_jumper(out, radius, radius_y)
+}
+
+/// #421's compute half: crossings of DIFFERENT under lines on ONE
+/// jumper closer than 2r along its run merge into a single wider hop
+/// — chord `2r + span`, `A = r + span/2`, one semicircle from the
+/// first crossing − r to the last + r (hop-merge.vsdx, Visio 2021:
+/// pairs 0.02/0.04/0.06 apart at r 0.0328 store exactly this; 0.08
+/// and 0.12, beyond 2r, store two arcs each). This extends the closed
+/// #251 rule — one REGION per PAIR — to per-JUMPER merging ACROSS
+/// pairs; a chain of three or more crossings extends the two-crossing
+/// case and stays UNWITNESSED until measured. Only ARC-style jumpers
+/// merge: the semicircle family is the witnessed one, and the styled
+/// stored-row classifiers (gap skip ≈ 2r, POLYLINE box 2r × r)
+/// recognize the unmerged slot alone — a wider styled hop would be
+/// written but never re-recognized.
+fn merge_per_jumper(jumps: Vec<Jump>, radius: f64, radius_y: f64) -> Vec<Jump> {
+    // One chain at a time, in first-occurrence order: a chain seeds at
+    // the next unused hop and absorbs the nearest qualifying hop of
+    // the same jumper until none is close enough.
+    let mut out: Vec<Jump> = Vec::with_capacity(jumps.len());
+    let mut used = vec![false; jumps.len()];
+    for i in 0..jumps.len() {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        let mut cur = jumps[i];
+        if cur.style != JumpStyle::Arc {
+            out.push(cur);
+            continue;
+        }
+        // The chain's run: its seed's direction and position. The
+        // crossing walk's normalization collapses collinear
+        // subdivisions, so one straight run is one maximal window and
+        // every hop on it shares this direction.
+        let d0 = cur.dir;
+        let origin = cur.at;
+        let jr = if d0.0.abs() >= d0.1.abs() {
+            radius
+        } else {
+            radius_y
+        };
+        let mut t_last = 0.0f64;
+        let mut under2 = None;
+        loop {
+            // The nearest unused same-jumper hop ON THIS RUN (the
+            // perpendicular offset separates an L-jumper's other leg,
+            // which never merges — an arc cannot bend around a corner)
+            // within 2r of the chain's end.
+            let mut best: Option<(usize, f64)> = None;
+            for j in (i + 1)..jumps.len() {
+                if used[j] || jumps[j].jumper != cur.jumper {
+                    continue;
+                }
+                if jumps[j].style != JumpStyle::Arc {
+                    continue;
+                }
+                let d = (jumps[j].at.0 - origin.0, jumps[j].at.1 - origin.1);
+                let along = d.0 * d0.0 + d.1 * d0.1;
+                let perp = (d.0 * d0.1 - d.1 * d0.0).abs();
+                if perp > 1e-6 || along <= t_last || along - t_last >= 2.0 * jr {
+                    continue;
+                }
+                if best.is_none_or(|(_, t)| along < t) {
+                    best = Some((j, along));
+                }
+            }
+            match best {
+                Some((j, along)) => {
+                    used[j] = true;
+                    t_last = along;
+                    under2 = Some((jumps[j].under, jumps[j].under_weight, jumps[j].under_color));
+                }
+                None => break,
+            }
+        }
+        if t_last > 0.0 {
+            // ONE wider arc over the whole chain: centered on the
+            // crossings' midpoint, half-chord r + span/2 — the
+            // witnessed stored form (A = r + gap/2 at two crossings).
+            cur.at = (
+                origin.0 + d0.0 * t_last / 2.0,
+                origin.1 + d0.1 * t_last / 2.0,
+            );
+            cur.arc = jr + t_last / 2.0;
+            cur.under2 = under2;
+        }
+        out.push(cur);
     }
     out
 }

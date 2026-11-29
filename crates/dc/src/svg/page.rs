@@ -179,20 +179,16 @@ fn render_page_full(
             } else {
                 format!("dc-jumpcut{}-{}", shape.id, k)
             };
-            // Per-crossing hop radius: the jumping SEGMENT's own axis
-            // (the more-horizontal line may hop on a vertical leg —
-            // Visio sizes that with the Y cells, PR #299 review). A
-            // zero on that axis never reaches here: the engine drops
-            // zero-axis hops before they can cluster (#324 phase 2).
-            let hop_r = if j.dir.0.abs() >= j.dir.1.abs() {
-                radius
-            } else {
-                radius_y
-            };
+            // The slot sizes with the hop's own half-chord (the axis
+            // radius the ENGINE picked — the more-horizontal line may
+            // hop on a vertical leg, PR #299 review — widened on a
+            // merged hop, #421). A zero-radius hop never reaches here:
+            // the engine drops zero-axis hops before they can cluster
+            // (#324 phase 2).
             let _ = writeln!(
                 svg,
                 r#"<clipPath id="{id}"><path clip-rule="evenodd" d="{}"/></clipPath><g clip-path="url(#{id})">"#,
-                jump_cut_clip_d(j, h, w, hop_r)
+                jump_cut_clip_d(j, h, w)
             );
         }
         render_shape(
@@ -242,19 +238,15 @@ fn render_page_full(
         // BEFORE later shapes, so an opaque shape above covers shaft
         // and hop alike, exactly as it covers the connector's own ink
         // (Visio's paint order; the old post-ink group floated arcs on
-        // top of everything — CodeRabbit round on #324 phase 3). The
-        // radius is the page's own LineToLineX/Y × LineJumpFactorX/Y /
-        // 2, resolved through the style chain — never the old 0.12
-        // constant (#294).
+        // top of everything — CodeRabbit round on #324 phase 3). Each
+        // arc sizes with its own half-chord: the page's axis radius
+        // (LineToLineX/Y × LineJumpFactorX/Y / 2, resolved through the
+        // style chain — never the old 0.12 constant, #294), widened on
+        // a MERGED hop (#421).
         if !cuts.is_empty() {
             let _ = writeln!(svg, r#"<g data-dc="line-jumps">"#);
             for j in &cuts {
-                let hop_r = if j.dir.0.abs() >= j.dir.1.abs() {
-                    radius
-                } else {
-                    radius_y
-                };
-                append_jump_scaled(&mut svg, h, j, hop_r);
+                append_jump_scaled(&mut svg, h, j);
             }
             let _ = writeln!(svg, "</g>");
         }
