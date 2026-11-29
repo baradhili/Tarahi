@@ -10750,13 +10750,22 @@ fn page_and_document_shapesheets_open_from_the_page_and_the_ribbon() {
     );
     h.get_by_label("Developer").click();
     h.run();
-    h.get_by_label("Document ShapeSheet").click();
+    // #212 (FS-048): the big Show ShapeSheet button opens the dropdown
+    // — "Shape" needs a selection, so it is disabled on the empty page,
+    // while "Page" and "Document" route the existing sheet toggles.
+    h.get_by_label("Show ShapeSheet").click();
+    h.run();
+    assert!(h.query_by_label("Page").is_some());
+    assert!(h.query_by_label("Document").is_some());
+    h.get_by_label("Document").click();
     h.run();
     assert_eq!(
         h.state().debug_sheet_targets(),
         vec![SheetTarget::Page(page), SheetTarget::Document]
     );
-    h.get_by_label("Page ShapeSheet").click();
+    h.get_by_label("Show ShapeSheet").click();
+    h.run();
+    h.get_by_label("Page").click();
     h.run();
     assert_eq!(h.state().debug_sheet_targets(), vec![SheetTarget::Document]);
     // Esc on an open page menu dismisses only the menu; the open

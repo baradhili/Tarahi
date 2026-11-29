@@ -94,6 +94,14 @@ File names map 1:1 to the `Icon` enum asset stems in
 | dock-top | dock-top (Options ▸ Quick Access Toolbar header, #396 2026-11-27) |
 | puzzle | puzzle (Options ▸ Add-ins header, #396 2026-11-27) |
 | translate | translate (vendored since #246; mapped for the Options ▸ Language header, #396 2026-11-27) |
+| code-tags | code-tags (Visual Basic / View Code, #212 Developer ribbon, 2026-11-29) |
+| record | record (Record Macro, #212, 2026-11-29) |
+| pause | pause (Pause Recording, #212, 2026-11-29) |
+| shield-check-outline | shield-check-outline (Macro Security, #212, 2026-11-29) |
+| pencil-ruler | pencil-ruler (Design Mode, #212, 2026-11-29) |
+| table-cog | table-cog (Properties, #212, 2026-11-29) |
+| cursor-default-click-outline | cursor-default-click-outline (Add-ins ▸ Insert dropdown, #212, 2026-11-29) |
+| rename-box | rename-box (Shape Name, #212, 2026-11-29) |
 
 Posters note: MDI is an open-source set, not Microsoft artwork; the
 cleanroom rule (no Microsoft assets) still holds. Fluent UI icons were

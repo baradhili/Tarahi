@@ -157,7 +157,8 @@ pub const LIGHT: ShellTokens = ShellTokens {
     tab_active: TAB_ACTIVE,
     tab_text_active: Color32::from_rgb(30, 30, 30),
     tab_text_inactive: Color32::from_rgb(90, 90, 90),
-    tab_strip_text: Color32::from_rgb(70, 70, 70),
+    // #212 (DS-014): the inactive strip tab text — the spec's #333333.
+    tab_strip_text: Color32::from_rgb(51, 51, 51),
     rail_selected: RAIL_SELECTED,
     rail_disabled: RAIL_DISABLED,
     back_title: BACK_TITLE,

@@ -113,6 +113,19 @@ fn shell_snapshot_selected_shapesheet() {
     run_shell("dc_ui_shell_shapesheet", app);
 }
 
+/// #212: the Developer tab's DS-014…DS-017 contract surface with no
+/// selection — the reworked Code/Add-ins/Controls/Shape Design/
+/// Stencil/Show/Hide groups, every not-yet-backed command disabled,
+/// the Show ShapeSheet dropdown caret, the checkbox tier and the
+/// trailing divider.
+#[test]
+fn shell_snapshot_developer_tab() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::with_doc(&fixture(tmp.path()));
+    app.set_tab_for_test(dc_ui::ribbon::Tab::Developer);
+    run_shell("dc_ui_shell_developer", app);
+}
+
 #[test]
 fn shell_snapshot_backstage() {
     let tmp = tempfile::tempdir().unwrap();

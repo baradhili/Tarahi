@@ -402,6 +402,15 @@ fn litscan_flags_unrouted_chrome_literals() {
         "Container".to_string(),
         "Background".to_string(),
         "Calibri".to_string(),
+        // The Select-By-Type criterion fallback when a shape carries
+        // no type string (dialogs.rs) — shape DATA, never translated
+        // (#212 added the ShapeSheet-scope menu label of the same
+        // English word).
+        "Shape".to_string(),
+        // The status bar's page-NAME fallback — default page names
+        // are model vocabulary (#212 added the ShapeSheet-scope menu
+        // label of the same English word).
+        "Page".to_string(),
         // The My Shapes FOLDER NAME on disk (Visio convention; never
         // translated — `my_shapes_path` joins it literally). The
         // More Shapes MENU label translates (#266); the directory

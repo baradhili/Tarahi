@@ -14,15 +14,12 @@ action-deferred = { $what } postergado: { $why }
 # $what - el nombre de la acción
 action-display-only = { $what } es de solo lectura
 active = Activo
-activex-era-likely-cut-scope-cal = Era de ActiveX — probablemente excluido (decisión de alcance en #252)
 add = Agregar
 add-a-comment = Agregar un comentario
 # $next_ix - argumento
 # $hit - argumento
 add-connection-point-next-ix-on = agregar el punto de conexión { $next_ix } en la forma { $hit }
 add-in-hosting-arrives-with-m8 = El hospedaje de complementos llega con M8
-add-in-manager = Administrador de complementos
-add-in-manager-m8 = Administrador de complementos — M8
 add-ins = Complementos
 # $name - argumento
 add-line-jumps-to = Agregar saltos de línea a:
@@ -214,7 +211,6 @@ could-not-open-address-e = no se pudo abrir { $address }: { $e }
 # $e - texto del error
 could-not-read-path = no se pudo leer { $path }: { $e }
 create-a-background-page-planned = Crear una página de fondo — planeado (Diseño ▸ Fondos lo asigna hoy)
-create-a-stencil-planned = Crear una galería de símbolos — planeado
 create-new-data-graphic = Crear un nuevo gráfico de datos
 cross-functional = Función cruzada
 crow-s-foot = Pata de gallo
@@ -272,7 +268,6 @@ document-masters = Patrones del documento
 document-protection-arrives-with = La protección de documentos llega con un hito posterior
 document-recovery = Recuperación de documentos
 
-document-shapesheet = ShapeSheet del documento
 document-sheet-name = Documento
 document-stencil = Galería del documento
 document-stencil-planned = Galería del documento — planeado
@@ -297,7 +292,6 @@ edit = Editar
 edit-comment = Editar comentario
 edit-data-graphic = Editar gráfico de datos
 edit-hyperlink = editar hipervínculo
-edit-stencil = Editar galería
 edit-text = Editar texto…
 edit-the-selected-shape-s-hyperl = Edite los hipervínculos de la forma seleccionada (Ctrl+K)
 editing = Edición
@@ -355,10 +349,12 @@ field-subject = Asunto
 field-title = Título
 field-width = Ancho
 get-help-on = Obtener ayuda sobre "{ $query }"
+group-dropdown-planned = Agrupar — planeado (desplegable)
 horizontal-size = Tamaño horizontal:
 
 insert-a-text-field = Insertar un campo de texto
 insert-field = Insertar campo
+insert-tip = Insertar un control en la página — decisión de alcance de ActiveX
 line-jump-style = Estilo de salto de línea:
 
 line-jump-style-set = estilo de salto de línea establecido en { $style }
@@ -391,7 +387,21 @@ lj-style-gap = Separación
 
 lj-style-square = Cuadrado
 
+master-explorer = Explorador de patrones
+master-explorer-tip = Explorador de patrones — planeado
+new-stencil-metric = Nueva galería (métrica)
+new-stencil-metric-tip = Crear una nueva galería métrica — planeado
+new-stencil-us-units = Nueva galería (unidades de EE. UU.)
+new-stencil-us-units-tip = Crear una nueva galería en unidades de EE. UU. — planeado
 no-matching-commands = No hay comandos coincidentes
+pause-recording = Pausar grabación
+pause-recording-tip = Pausar la grabación en curso — M7 (VBA)
+properties = Propiedades
+properties-tip = Hoja de propiedades del control — decisión de alcance de ActiveX
+record-macro = Grabar macro
+record-macro-tip = Grabar una macro — M7 (VBA)
+rectangle = Rectángulo
+rectangle-tip = Rectángulo, Elipse, Línea, Formas libres, Arco, Lápiz — planeado
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.
@@ -414,9 +424,6 @@ routing-unrelated-lines = Líneas no relacionadas
 
 routing-using-style = Según el estilo de enrutamiento
 
-inspect-the-current-page-cells = Inspeccionar las celdas de la página actual (PageSheet)
-inspect-the-document-cells = Inspeccionar las celdas del documento (DocumentSheet)
-page-shapesheet = ShapeSheet de página
 select-a-shape-to-insert-a-field = Seleccione una forma para insertar un campo.
 
 even-horizontal-spacing-3-shapes = Espaciado horizontal uniforme (3+ formas)
@@ -580,11 +587,9 @@ inherited = heredado
 inherited-from-the-shape-s-maste = Heredado del patrón de la forma — edítelo para sobrescribirlo en esta forma
 insert = Insertar
 insert-a-png-or-jpeg-picture-fro = Insertar una imagen PNG o JPEG desde un archivo
-insert-control = Insertar control
 insert-page = Insertar página…
 insert-pages = Páginas
 inspect-drawing = Inspeccionar dibujo…
-inspect-the-selected-shape-s-cel = Inspeccionar las celdas de la forma seleccionada
 italic = Cursiva
 italic-planned = Cursiva — planeado
 justify = Justificar
@@ -676,7 +681,6 @@ member-highlight-on = resaltado de miembros activado
 membership = Pertenencia
 metric-stencils = Galerías métricas
 middle = Centro
-mm-in = mm/pulg
 more-shapes = Más formas
 move-container-and-members = mover contenedor y miembros
 move-down = Bajar
@@ -695,7 +699,6 @@ new-blank-drawing = Nuevo dibujo en blanco
 new-blank-drawing-unsaved = nuevo dibujo en blanco (sin guardar)
 new-choice = nueva opción
 new-page = Nueva página
-new-stencil = Nueva galería
 new-window = Nueva ventana
 new-window-planned-single-window = Nueva ventana — planeado (hoy es de una sola ventana)
 next-comment = Comentario siguiente
@@ -949,8 +952,6 @@ save-ctrl-s = Guardar (Ctrl+S)
 # $e - texto del error
 save-failed-e = falló el guardado: { $e }
 save-new = Guardar y nuevo
-save-stencil = Guardar galería
-save-the-stencil-planned = Guardar la galería — planeado
 # $path - ruta del archivo
 saved-path = se guardó { $path }
 scale = Escala
@@ -1037,6 +1038,8 @@ shape-id-s-handle = tirador de la forma { $id }
 # $id - argumento
 shape-id-s-vertex = vértice de la forma { $id }
 shape-intersections = Intersecciones de formas
+shape-name = Nombre de la forma
+shape-name-tip = Cambiar el nombre de la forma seleccionada — planeado
 shape-protection-planned = Protección de forma — planeado
 shape-report = Informe de formas
 shape-reports-planned = Informes de formas — planeado
@@ -1047,9 +1050,11 @@ shape-text = Texto de la forma
 shape-type = Tipo de forma
 shape-vertices = Vértices de forma
 shapes = Formas
-shapesheet = ShapeSheet
 # $name - argumento
 shapesheet-name = ShapeSheet — { $name }
+shapesheet-scope-document = Documento
+shapesheet-scope-page = Página
+shapesheet-scope-shape = Forma
 share = Compartir
 share-a-copy = Compartir una copia…
 share-a-copy-of-the-drawing = Compartir una copia del dibujo
@@ -1058,7 +1063,6 @@ sharing-arrives-with-m6 = El uso compartido llega con M6
 short-dash = Guion corto
 show = Mostrar
 show-connection-points-planned-m = Mostrar puntos de conexión — planeado (se movió de Mostrar; Visio lo lista aquí)
-show-document-stencil = Mostrar galería del documento
 show-hide = Mostrar u ocultar
 show-hide-comments = Mostrar u ocultar comentarios
 show-hide-comments-planned-view = Mostrar u ocultar comentarios — planeado (hoy el interruptor está en Ver)
@@ -1066,6 +1070,7 @@ show-hide-data-graphics-on-the-p = Mostrar u ocultar los gráficos de datos de l
 show-markup = Mostrar marcado
 show-markup-planned = Mostrar marcado — planeado
 show-shapesheet = Mostrar ShapeSheet
+show-shapesheet-menu-tip = Mostrar la ShapeSheet de la forma, la página o el documento
 size = Tamaño
 size-cell-is-formula-driven-f = { $size_cell } está controlado por una fórmula ({ $f })
 size-position = Tamaño y posición
@@ -1151,10 +1156,7 @@ start-an-empty-us-letter-drawing = Iniciar un dibujo vacío tamaño carta de EE.
 status = Estado
 stealth-dart = Dardo sigiloso
 stencil = Galería
-stencil-editing-planned-scope-ca = Edición de galerías — planeado (decisión de alcance en #252)
 stencil-fallback = galería
-stencil-settings = Configuración de galería
-stencil-settings-planned = Configuración de galería — planeado
 # $stem - argumento
 stencil-stem-is-already-open-exp = la galería { $stem } ya está abierta — expandida
 straight-connector = Conector recto
@@ -1225,7 +1227,6 @@ tint-the-container-s-members-whi = Teñir los miembros del contenedor mientras e
 title = Título
 title-planned = Título — planeado
 to-page = A la página
-toggle-display-units-model-stays = Alternar las unidades de presentación (el modelo permanece en pulgadas)
 toggle-member-highlight = alternar el resaltado de miembros
 tools = Herramientas
 track-markup = Seguir el marcado
@@ -1328,6 +1329,8 @@ vertex-drag-refused = arrastre de vértice rechazado: { $cell } está controlado
 vertical-size = Tamaño vertical:
 
 view = Ver
+view-code = Ver código
+view-code-tip = Editar el código del control — M7 (VBA)
 views = Vistas
 visio-drawing = Dibujo de Visio
 visio-stencil = Galería de Visio
