@@ -753,11 +753,20 @@ impl App {
         // writes here materialized missing Geometry rows on
         // master-based connectors and skipped formula-owned Pin
         // caches; the planner refreshes through guards and only
-        // rewrites rows the connector already has).
-        cmds.push(Box::new(crate::cmd::RerouteConnectors::new_including(
+        // rewrites rows the connector already has). The PRE-drag
+        // endpoint pair rides along (#218; CodeRabbit on the WS-D
+        // round): the move above writes the new free-end cells first,
+        // so without it a frozen connector's literal-row delta
+        // subtracts the new span from itself and the terminal row
+        // never moves.
+        let pre = [(shape_id, ((bx, by), (ex, ey)))]
+            .into_iter()
+            .collect();
+        cmds.push(Box::new(crate::cmd::RerouteConnectors::new_including_with_pre(
             &ed.doc,
             page_id,
             vec![shape_id],
+            pre,
         )));
         // Connectors glued TO this one re-attach in the same undo
         // step.

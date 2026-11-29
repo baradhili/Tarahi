@@ -827,7 +827,22 @@ impl App {
             .list
             .iter()
             .any(|c| moved.contains(&c.to_sheet));
-        touches.then(|| {
+        // A moved PLACEABLE shape schedules the reroute even with no
+        // incoming glue — the crossing scan inside decides (#226;
+        // CodeRabbit on the WS-D round: a resize across an unglued
+        // ConFixedCode 0 connector used to leave the stale path).
+        let placeable = page.shapes.iter().any(|s| {
+            moved.contains(&s.id)
+                && dc_core::scope::shape_chain(&ed.doc, page_id, s.id)
+                    .ok()
+                    .and_then(|chain| {
+                        ed.doc
+                            .resolve_cell(s, &chain, "ObjType")
+                            .and_then(|c| c.numeric())
+                    })
+                    .is_some_and(|v| v == 1.0)
+        });
+        (touches || placeable).then(|| {
             Box::new(crate::cmd::RerouteConnectors::new(&ed.doc, page_id, moved.to_vec()))
                 as Box<dyn dc_core::Command>
         })
@@ -953,15 +968,54 @@ impl App {
             let page2 = ep.doc.pages.iter().find(|p| p.id == page_id)?;
             let conn = vsdx::model::find_shape_by_id(&page2.shapes, sid)?;
             let chain2 = shape_chain(&ep.doc, page_id, sid).ok()?;
-            // #226: a ConFixedCode 2 connector's live drag preview keeps
-            // the path (frozen) exactly as the commit will — the
-            // OnCrossover (3) delta is decided at commit time, so the
-            // preview shows the reroute it would take.
+            // #226: the preview mirrors the COMMIT's frozen decision:
+            // code 2 keeps the path; code 3 keeps it unless the
+            // proposed endpoints change the connector's hop count
+            // (the same stage-and-count the commit runs, on this
+            // connector alone — the snapshot's rows are the pre-drag
+            // pose; CodeRabbit on the WS-D round: a ghost that
+            // reroutes what the drop freezes is a lie).
             let con_fixed = ep
                 .doc
                 .resolve_cell(conn, &chain2, "ConFixedCode")
                 .and_then(|c| c.numeric())
                 .map(|v| v.round() as i64);
+            let frozen = match con_fixed {
+                Some(2) => true,
+                Some(3) => {
+                    let rctx = crate::connectors::route_ctx(&ep.doc, page2);
+                    let style = ep
+                        .doc
+                        .resolve_cell(conn, &chain2, "ShapeRouteStyle")
+                        .and_then(|c| c.numeric())
+                        .map(|v| format!("{}", v as i64))
+                        .unwrap_or_else(|| crate::connectors::ROUTE_RIGHT_ANGLE.into());
+                    let before = dc::geom::page_jumps(&ep.doc, page2, &[])
+                        .into_iter()
+                        .filter(|j| j.jumper == sid)
+                        .count();
+                    let mut wd = ep.doc.clone();
+                    crate::cmd::stage_would_be_preview(
+                        &mut wd,
+                        page_id,
+                        &rctx,
+                        &[(sid, beg, endp, style)],
+                    );
+                    let after = wd
+                        .pages
+                        .iter()
+                        .find(|p| p.id == page_id)
+                        .map(|p| {
+                            dc::geom::page_jumps(&wd, p, &[])
+                                .into_iter()
+                                .filter(|j| j.jumper == sid)
+                                .count()
+                        })
+                        .unwrap_or(before);
+                    before == after
+                }
+                _ => false,
+            };
             crate::cmd::plan_connector_frame(
                 &ep.doc,
                 conn,
@@ -970,7 +1024,7 @@ impl App {
                 endp,
                 (ep.pre_beg, ep.pre_end),
                 dc::geom::jump_radii_in(&ep.doc, page2),
-                con_fixed == Some(2),
+                frozen,
                 Some(&crate::connectors::route_ctx(&ep.doc, page2)),
             )
         };
@@ -1007,7 +1061,7 @@ impl App {
                     sec.rows = rep.clone();
                 }
             }
-            for (ix, x, y) in &plan.rows {
+            for (_sec_ix, ix, x, y) in &plan.rows {
                 for (name, v) in [("X", *x), ("Y", *y)] {
                     let _ = dc_core::commands::set_row_cell(
                         &mut conn.sheet,

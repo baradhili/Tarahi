@@ -703,6 +703,11 @@ impl RouteCtx {
     }
 }
 
+/// Does the closed rect contain the point (inclusive)?
+fn contains(r: (f64, f64, f64, f64), p: (f64, f64)) -> bool {
+    p.0 >= r.0 && p.0 <= r.2 && p.1 >= r.1 && p.1 <= r.3
+}
+
 /// Does the closed segment a→b meet the rect r (Liang–Barsky)?
 fn seg_hits_rect(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
     let (x0, y0, x1, y1) = r;
@@ -751,19 +756,29 @@ pub fn route_ctx(doc: &vsdx::Document, page: &vsdx::model::Page) -> RouteCtx {
         if g("ObjType") != Some(1.0) {
             continue;
         }
-        let Some((px, py)) = g("PinX").zip(g("PinY")) else {
-            continue;
-        };
-        let (w, h) = (g("Width").unwrap_or(1.0), g("Height").unwrap_or(1.0));
-        let (lx, ly) = (
-            g("LocPinX").unwrap_or(w / 2.0),
-            g("LocPinY").unwrap_or(h / 2.0),
-        );
-        let (x, y) = (px - lx, py - ly);
+        // TRANSFORMED bounds (rotation + flips): a 2 × 0.2 placeable
+        // rotated 90° occupies the rotated extent, not its axis box
+        // (CodeRabbit on the WS-D round) — the same frame math the
+        // render and crossing walk use.
+        let msize = s
+            .master
+            .and_then(|mid| doc.master(mid))
+            .and_then(|m| m.shapes.first())
+            .map(|root| {
+                let f = |n: &str| {
+                    doc.resolve_cell(root, &[root], n)
+                        .and_then(|c| c.numeric())
+                        .unwrap_or(1.0)
+                };
+                (f("Width"), f("Height"))
+            })
+            .unwrap_or((1.0, 1.0));
+        let frame = dc::geom::hit_frame(doc, &chain, s, msize);
+        let (x0, y0, x1, y1) = frame.page_bounds();
         let permeable = g("ShapePermeableX").is_some_and(|v| v != 0.0)
             && g("ShapePermeableY").is_some_and(|v| v != 0.0);
         obstacles.push(RouteObstacle {
-            rect: (x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)),
+            rect: (x0, y0, x1, y1),
             permeable,
         });
     }
@@ -857,16 +872,68 @@ pub fn route_obstacle(
     let (dx, dy) = (end.0 - begin.0, end.1 - begin.1);
     let horizontal = dx.abs() >= dy.abs();
     // A collinear pair is the chord — UNLESS an end sits on a
-    // placeable: the measured entry stub bends even a straight route
-    // out through the shape's face (two connectors arriving at the
-    // same edge never overlap).
-    if (dx.abs() < 1e-6 || dy.abs() < 1e-6)
-        && stub_exit(begin, &ctx.obstacles, horizontal).is_none()
-        && stub_exit(end, &ctx.obstacles, horizontal).is_none()
-    {
-        return vec![begin, end];
+    // placeable (the measured entry stub bends even a straight route
+    // out through the shape's face) or a blocker sits ON the chord
+    // (CodeRabbit on the WS-D round): a blocked collinear route
+    // DOGLEGS around on the clearance-snapped perpendicular.
+    if dx.abs() < 1e-6 || dy.abs() < 1e-6 {
+        let stubbed = stub_exit(begin, &ctx.obstacles, horizontal).is_some()
+            || stub_exit(end, &ctx.obstacles, horizontal).is_some();
+        let rects: Vec<(f64, f64, f64, f64)> = ctx
+            .obstacles
+            .iter()
+            .filter(|o| !o.permeable)
+            .map(|o| {
+                (
+                    o.rect.0 - ctx.clearance + 1e-9,
+                    o.rect.1 - ctx.clearance + 1e-9,
+                    o.rect.2 + ctx.clearance - 1e-9,
+                    o.rect.3 + ctx.clearance - 1e-9,
+                )
+            })
+            .collect();
+        // A blocker between the ends (not one containing an end —
+        // that is the endpoint-inside case).
+        let blocking = |r: &(f64, f64, f64, f64)| {
+            seg_hits_rect(begin, end, *r) && !(contains(*r, begin) || contains(*r, end))
+        };
+        if !stubbed && !rects.iter().any(blocking) {
+            return vec![begin, end];
+        }
+        if !stubbed {
+            // The dogleg: run parallel to the line, off it by the
+            // snapped distance past every straddling blocker's FAR
+            // side (a blocker crossing the line needs the run beyond
+            // its whole band, not one clearance off the line).
+            let line = if dx.abs() < 1e-6 { begin.0 } else { begin.1 };
+            let mut need = ctx.clearance;
+            for r in rects.iter().filter(|r| blocking(r)) {
+                // The PERPENDICULAR extent: x for a vertical line,
+                // y for a horizontal one.
+                let (lo, hi) = if dx.abs() < 1e-6 { (r.0, r.2) } else { (r.1, r.3) };
+                need = need.max((hi - line).abs()).max((line - lo).abs());
+            }
+            let off = ((need - 1e-9) / ctx.snap).ceil().max(1.0) * ctx.snap;
+            for sign in [1.0, -1.0] {
+                let (o1, o2) = if dx.abs() < 1e-6 {
+                    ((begin.0 + sign * off, begin.1), (end.0 + sign * off, end.1))
+                } else {
+                    ((begin.0, begin.1 + sign * off), (end.0, end.1 + sign * off))
+                };
+                let dogleg = vec![begin, o1, o2, end];
+                let hits = rects.iter().any(|r| {
+                    dogleg.windows(2).any(|w| {
+                        seg_hits_rect(w[0], w[1], *r)
+                            && !(contains(*r, begin) || contains(*r, end))
+                    })
+                });
+                if !hits {
+                    return dogleg;
+                }
+            }
+            return vec![begin, end];
+        }
     }
-
     // The obstacles that block, inflated by the clearance.
     let blocked = |skip: &[usize]| -> Vec<(f64, f64, f64, f64)> {
         ctx.obstacles
@@ -943,9 +1010,25 @@ pub fn route_obstacle(
         pts.windows(2)
             .enumerate()
             .all(|(i, w)| {
-                // The endpoint-adjacent segments (the stubs into
-                // their own targets) are exempt; the RUN must clear.
-                i == 0 || i + 2 == pts.len() || rects.iter().all(|r| !seg_hits_rect(w[0], w[1], *r))
+                // An endpoint-adjacent segment (a stub) is exempt
+                // ONLY against the rects containing that endpoint —
+                // its own target's contact. Every ordinary leg, and
+                // every OTHER rect, must clear (CodeRabbit on the
+                // WS-D round: the blanket first/last exemption let an
+                // unrelated obstacle sit on the first leg).
+                let endpoint = if i == 0 {
+                    Some(pts[0])
+                } else if i + 2 == pts.len() {
+                    Some(*pts.last().unwrap())
+                } else {
+                    None
+                };
+                rects.iter().all(|r| {
+                    let exempt = endpoint.is_some_and(|p| {
+                        p.0 >= r.0 && p.0 <= r.2 && p.1 >= r.1 && p.1 <= r.3
+                    });
+                    exempt || !seg_hits_rect(w[0], w[1], *r)
+                })
             })
     };
 
@@ -1787,20 +1870,17 @@ mod tests {
             .find(|p| (p.0 - 3.7).abs() < 1e-9)
             .expect("the jog sits on the snapped 0.1-multiple offset");
         assert!((jog.1 - 0.0).abs() < 1e-9);
-        // Every RUN segment clears the obstacle by the clearance
-        // (grazing AT the clearance is the measured lane distance —
-        // the first trunk sits exactly 0.1875 from the edge).
+        // Every segment clears the obstacle's clearance band outright
+        // (grazing AT the band edge is clearing — the measured lane
+        // distance; the strict-inequality form below admits it).
         for w in pts.windows(2) {
             let (x0, y0, x1, y1) = (2.5 - 0.1875, 0.4 - 0.1875, 3.5 + 0.1875, 1.6 + 0.1875);
-            let hits = w[0].0.max(x0) <= w[1].0.min(x1)
-                && w[0].1.max(y0) <= w[1].1.min(y1);
-            // Slab overlap check for axis-aligned segments:
             let overlap = if (w[0].1 - w[1].1).abs() < 1e-9 {
                 w[0].1 > y0 && w[0].1 < y1 && w[0].0.min(w[1].0) < x1 && w[0].0.max(w[1].0) > x0
             } else {
                 w[0].0 > x0 && w[0].0 < x1 && w[0].1.min(w[1].1) < y1 && w[0].1.max(w[1].1) > y0
             };
-            assert!(!overlap || !hits || w[0] == (0.0, 0.0), "run clears: {pts:?}");
+            assert!(!overlap, "every leg clears the band: {pts:?}");
         }
     }
 
@@ -1865,6 +1945,100 @@ mod tests {
             "the stub exits the nearest (top) face: {pts:?}"
         );
         assert!(near(*pts.last().unwrap(), (6.0, 5.5)));
+    }
+
+
+    /// CodeRabbit on the WS-D round: the stub exemption is PER-TARGET —
+    /// an unrelated obstacle sitting on the first LEG blocks the route
+    /// even though that leg is endpoint-adjacent.
+    #[test]
+    fn an_obstacle_on_the_first_leg_still_blocks() {
+        // (0,0)→(6,2) with a small blocker under the first leg, away
+        // from both endpoints: the natural mid jog must move clear.
+        let ctx = RouteCtx::new(
+            vec![RouteObstacle {
+                rect: (0.8, -0.3, 1.2, 0.2),
+                permeable: false,
+            }],
+            0.1875,
+        );
+        let pts = route_obstacle(ROUTE_RIGHT_ANGLE, (0.0, 0.0), (6.0, 2.0), Some(&ctx));
+        // The first leg (y 0) crossed the inflated blocker
+        // (−0.4875..0.3875 × 0.6125..1.6125 in x): the accepted route
+        // must lift its first-leg y clear of 0.3875.
+        // Whatever dodge the arithmetic chose (lifting the leg or
+        // pulling the jog before the blocker), every segment clears
+        // the blocker's inflated band.
+        for w in pts.windows(2) {
+            let (x0, y0, x1, y1) = (0.8 - 0.1875, -0.3 - 0.1875, 1.2 + 0.1875, 0.2 + 0.1875);
+            let overlap = if (w[0].1 - w[1].1).abs() < 1e-9 {
+                w[0].1 > y0 && w[0].1 < y1 && w[0].0.min(w[1].0) < x1 && w[0].0.max(w[1].0) > x0
+            } else {
+                w[0].0 > x0 && w[0].0 < x1 && w[0].1.min(w[1].1) < y1 && w[0].1.max(w[1].1) > y0
+            };
+            assert!(!overlap, "the route dodges the blocker: {pts:?}");
+        }
+    }
+
+    /// CodeRabbit on the WS-D round: a collinear route with a blocker
+    /// ON the chord doglegs around instead of crossing it.
+    #[test]
+    fn a_collinear_route_doglegs_around_a_blocker() {
+        let ctx = RouteCtx::new(
+            vec![RouteObstacle {
+                rect: (2.0, -0.5, 4.0, 0.5),
+                permeable: false,
+            }],
+            0.1875,
+        );
+        let pts = route_obstacle(ROUTE_RIGHT_ANGLE, (0.0, 0.0), (6.0, 0.0), Some(&ctx));
+        assert!(pts.len() == 4, "a dogleg, not the chord: {pts:?}");
+        // The run lifts past the straddling blocker's FAR side, on the
+        // snapped multiple (0.7 = ceil(0.6875/0.1)×0.1).
+        assert!(
+            (pts[1].1 - 0.7).abs() < 1e-6 || (pts[1].1 + 0.7).abs() < 1e-6,
+            "the dogleg clears the far side on the snap: {pts:?}"
+        );
+        // …and every non-entry segment clears the inflated band.
+        for w in pts.windows(2) {
+            if (w[0].1 - w[1].1).abs() < 1e-9 && w[0].1.abs() > 1e-9 {
+                assert!(w[0].1 > 0.6875 - 1e-9 || w[0].1 < -0.6875 + 1e-9, "{pts:?}");
+            }
+        }
+    }
+
+    /// CodeRabbit on the WS-D round: route_ctx measures TRANSFORMED
+    /// bounds — a rotated placeable occupies its rotated extent.
+    #[test]
+    fn route_ctx_measures_rotated_bounds() {
+        let mut ed = dc_core::Editor::new_blank();
+        let mut rect = vsdx::model::Shape {
+            id: 2,
+            type_: Some("Shape".into()),
+            ..Default::default()
+        };
+        for (n, v) in [
+            ("PinX", "3.0"),
+            ("PinY", "1.0"),
+            ("Width", "2.0"),
+            ("Height", "0.2"),
+            ("LocPinX", "1.0"),
+            ("LocPinY", "0.1"),
+            ("Angle", "1.5707963267948966"),
+            ("ObjType", "1"),
+        ] {
+            rect.sheet
+                .set_cell(n, vsdx::Cell::value(v));
+        }
+        ed.doc.pages[0].shapes.push(rect);
+        let page = &ed.doc.pages[0];
+        let ctx = route_ctx(&ed.doc, page);
+        assert_eq!(ctx.obstacles.len(), 1, "one placeable");
+        let (x0, y0, x1, y1) = ctx.obstacles[0].rect;
+        assert!(
+            (y1 - y0 - 2.0).abs() < 1e-6 && (x1 - x0 - 0.2).abs() < 1e-6,
+            "the rotated extent, not the axis box: {x0}..{x1} × {y0}..{y1}"
+        );
     }
 
     /// No obstacles: the obstacle router degenerates to the classic
