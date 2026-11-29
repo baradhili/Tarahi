@@ -49,7 +49,7 @@ Section "${APPNAME} (required)"
   ClearErrors
   ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "UninstallString"
   StrCmp $0 "" legacy_done 0
-  MessageBox MB_ICONINFORMATION|MB_OK /SD IDOK "An older all-users Tarahi installation was found. This per-user install does not modify it. Uninstall the old copy separately (its uninstaller asks for administrator rights) if you do not want two copies; note that doing so also removes the shortcuts this install creates."
+  MessageBox MB_ICONINFORMATION|MB_OK "An older all-users Tarahi installation was found. This per-user install does not modify it. Uninstall the old copy separately (its uninstaller asks for administrator rights) if you do not want two copies; note that doing so also removes the shortcuts this install creates." /SD IDOK
   legacy_done:
   SetOutPath "$INSTDIR"
   File "${BINDIR}\tarahi.exe"
