@@ -29,6 +29,17 @@ impl App {
     /// opens used to stay synchronous — the owner's #242 report: the
     /// parse froze the UI and the loading scrim never showed).
     pub(super) fn begin_async_load(&mut self, path: PathBuf) {
+        self.begin_async_load_inner(path, None);
+    }
+
+    /// #111: the New-from-template variant — the same worker flight,
+    /// but the landing creates a NEW untitled drawing from the parsed
+    /// package (no MRU entry, no file path) instead of opening it.
+    pub(super) fn begin_async_load_as_new(&mut self, path: PathBuf, name: String) {
+        self.begin_async_load_inner(path, Some(name));
+    }
+
+    fn begin_async_load_inner(&mut self, path: PathBuf, new_name: Option<String>) {
         if self.loading.is_some() {
             return; // one in-flight open at a time (modal for v1)
         }
@@ -62,6 +73,7 @@ impl App {
             started: std::time::Instant::now(),
             rx,
             result: None,
+            new_name,
         });
     }
 
@@ -72,8 +84,14 @@ impl App {
     /// refuse (with a status note) and their callers must not enter
     /// the render-completion scrim (PR #269 review: an async no-pages
     /// open kept the loading scrim up forever — nothing renders, so
-    /// the drain never closes it).
-    pub(super) fn finish_load(&mut self, path: PathBuf, result: Result<vsdx::Document, String>) -> bool {
+    /// the drain never closes it). `as_new` (#111) reroutes a
+    /// successful parse into the New-from-template landing instead.
+    pub(super) fn finish_load(
+        &mut self,
+        path: PathBuf,
+        result: Result<vsdx::Document, String>,
+        as_new: Option<String>,
+    ) -> bool {
         match result {
             Ok(ed) => {
                 // #263: a package that parses but carries NO pages (the
@@ -90,6 +108,19 @@ impl App {
                         crate::i18n::strs().msg_open_failed_no_pages(path.display().to_string());
                     self.abort_restore_landing();
                     return false;
+                }
+                // #111: a New-from-template flight — the package's
+                // content becomes a NEW UNTITLED drawing (Visio's
+                // semantics: the template is never the document's
+                // path, so Save asks for a name). The blank-New
+                // teardown, this editor, a status note naming the
+                // source template.
+                if let Some(name) = as_new {
+                    self.land_new_document(
+                        Editor::new(ed),
+                        crate::i18n::strs().msg_new_drawing_from_name(name),
+                    );
+                    return true;
                 }
                 self.status = crate::i18n::strs().msg_opened_path(path.display().to_string());
                 // #213: a RESTORE's landing records nothing — the MRU
@@ -244,7 +275,8 @@ impl App {
         {
             let result = load.result.take().expect("result gated the landing");
             let path = load.path.clone();
-            let loaded = self.finish_load(path.clone(), result);
+            let new_name = load.new_name.clone();
+            let loaded = self.finish_load(path.clone(), result, new_name);
             // The first render is the heavy half (every shape rasters +
             // lands): keep the scrim up until the layer store drains
             // (#242 — "run until render is complete"). A FAILED open

@@ -265,6 +265,8 @@ impl App {
             stencil_prefs: crate::stencil::prefs::StencilPrefs::ephemeral(),
             stencil_disk: false,
             stencil_extract: None,
+            tpl: tpl::Gallery::default(),
+            new_target: None,
             os_theme: None,
             keytips: crate::keytips::Keytips::new(),
             // #213 AutoRecover: headless defaults — the tick's clock
@@ -282,7 +284,7 @@ impl App {
             // parse synchronously (the interactive open paths use the
             // async load(); tests assert right after the ctor).
             let result = vsdx::parse::parse(&p).map_err(|e| format!("{e:#}"));
-            let _ = app.finish_load(p, result);
+            let _ = app.finish_load(p, result, None);
         }
         app
     }
@@ -401,7 +403,7 @@ impl App {
     #[doc(hidden)]
     pub fn debug_load_sync_for_test(&mut self, path: &std::path::Path) {
         let result = vsdx::parse::parse(path).map_err(|e| format!("{e:#}"));
-        let _ = self.finish_load(path.to_path_buf(), result);
+        let _ = self.finish_load(path.to_path_buf(), result, None);
     }
 
     /// #263 tests: the production CLI dispatch exactly as `App::new`

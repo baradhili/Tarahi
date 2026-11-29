@@ -1,0 +1,387 @@
+//! The New-from-template gallery's shipped index and on-demand fetch
+//! (GitHub #111, owner decision 2026-11-10).
+//!
+//! The gallery pulls Microsoft's PUBLIC no-login template set at
+//! runtime: the 42 direct CDN `.vstx`/`.vsdx` downloads behind the
+//! "Featured Visio templates" support page, enumerated below as a
+//! curated seed index (name / category / exact URL — refreshed per
+//! release; the support page's HTML is never parsed). Downloads are
+//! strictly user-initiated (a card click) and land in the app's
+//! template folder under My Shapes, where the cached file becomes the
+//! entry's identity — the #104 disk-first pattern. Previews are
+//! rendered by our own renderer from the downloaded file; the
+//! support-page PNGs are never hotlinked.
+//!
+//! Cleanroom: the end user's runtime download is not redistribution.
+//! No Microsoft bytes live in this repo, its tests, or its release
+//! artifacts — only the names, categories, and URLs of the public
+//! index (facts, not content).
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+/// One curated gallery entry: the template's display name (the index
+/// key the support page itself uses), its category, and the exact CDN
+/// URL (verified `HTTP 200`, no sign-in, 2026-11-10). Names stay
+/// English proper nouns — they identify the downloadable artifact,
+/// like a master's NameU — while categories translate as chrome.
+pub struct TemplateEntry {
+    pub name: &'static str,
+    pub category: Category,
+    pub url: &'static str,
+}
+
+/// The gallery's category vocabulary — the support page's desktop
+/// taxonomy (observed Visio behavior, fair to mirror), display order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Category {
+    General,
+    Flowcharts,
+    Networks,
+    FloorPlans,
+    SoftwareDatabase,
+    Azure,
+    Aws,
+    Schedules,
+    Business,
+    Engineering,
+}
+
+impl Category {
+    /// Translated display name (#246: resolved per call, so a language
+    /// switch re-renders the gallery).
+    pub fn label(self) -> String {
+        match self {
+            Category::General => crate::i18n::strs().msg_category_general(),
+            Category::Flowcharts => crate::i18n::strs().msg_category_flowcharts(),
+            Category::Networks => crate::i18n::strs().msg_category_networks(),
+            Category::FloorPlans => crate::i18n::strs().msg_category_floor_plans(),
+            Category::SoftwareDatabase => crate::i18n::strs().msg_category_software_database(),
+            Category::Azure => crate::i18n::strs().msg_category_azure(),
+            Category::Aws => crate::i18n::strs().msg_category_aws(),
+            Category::Schedules => crate::i18n::strs().msg_category_schedules(),
+            Category::Business => crate::i18n::strs().msg_category_business(),
+            Category::Engineering => crate::i18n::strs().msg_category_engineering(),
+        }
+    }
+}
+
+/// The 42-entry seed index (2026-11-10 enumeration, owner-verified
+/// end-to-end: every URL answered 200 with no sign-in, and four
+/// samples parsed clean through `dc inspect`). A `static`, not a
+/// `const`: a const slices a fresh copy into every use site, so
+/// `by_slug` lookups would answer a different instantiation's
+/// address than the gallery iterates (pointer identity across uses
+/// only holds over one static).
+pub static CATALOG: &[TemplateEntry] = &[
+    // General
+    TemplateEntry { name: "Computer block diagram", category: Category::General, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403437.vsdx" },
+    TemplateEntry { name: "Property buying flow", category: Category::General, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403429.vsdx" },
+    // Flowcharts
+    TemplateEntry { name: "Basic flowchart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf11712902.vstx" },
+    TemplateEntry { name: "Cross-functional flowchart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56636647.vstx" },
+    TemplateEntry { name: "BPMN cross-functional chart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16393606.vstx" },
+    // Networks
+    TemplateEntry { name: "Basic home network", category: Category::Networks, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf78855695.vstx" },
+    TemplateEntry { name: "Office network plan", category: Category::Networks, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403889.vsdx" },
+    TemplateEntry { name: "Star network diagram", category: Category::Networks, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403888.vsdx" },
+    TemplateEntry { name: "Detailed network", category: Category::Networks, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf33958593.vstx" },
+    TemplateEntry { name: "Ethernet LAN diagram", category: Category::Networks, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16393633.vstx" },
+    // Floor plans
+    TemplateEntry { name: "Floor plan", category: Category::FloorPlans, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16393871.vstx" },
+    TemplateEntry { name: "Social-distancing floor plan, U.S.", category: Category::FloorPlans, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf33393545.vstx" },
+    TemplateEntry { name: "Social-distancing floor plan, Metric", category: Category::FloorPlans, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf12087500.vstx" },
+    // Software and database
+    TemplateEntry { name: "SDLC waterfall process", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403474.vsdx" },
+    TemplateEntry { name: "UML class with interface", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56596082.vsdx" },
+    TemplateEntry { name: "Basic UML sequence", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf44565379.vsdx" },
+    TemplateEntry { name: "Basic UML use case", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf11670301.vsdx" },
+    TemplateEntry { name: "Basic UML communication", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf22725921.vsdx" },
+    TemplateEntry { name: "Basic UML component", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf33765020.vsdx" },
+    TemplateEntry { name: "Login-registry activity", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56142499.vsdx" },
+    TemplateEntry { name: "Basic UML deployment", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf22667440.vsdx" },
+    TemplateEntry { name: "UML state: ATM", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf11406762.vsdx" },
+    TemplateEntry { name: "UML database for employees", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf33998165.vsdx" },
+    TemplateEntry { name: "Bank Account database", category: Category::SoftwareDatabase, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf22876660.vsdx" },
+    // Azure
+    TemplateEntry { name: "Jenkins Server on Azure", category: Category::Azure, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf66956692.vsdx" },
+    TemplateEntry { name: "On-prem AD domains with Azure AD", category: Category::Azure, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf11735520.vsdx" },
+    TemplateEntry { name: "Dev-Test deployment for PaaS", category: Category::Azure, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56120631.vsdx" },
+    // AWS
+    TemplateEntry { name: "Chef Automate Architecture on AWS", category: Category::Aws, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf22747140.vsdx" },
+    TemplateEntry { name: "Git to S3 Webhooks", category: Category::Aws, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf44960194.vsdx" },
+    TemplateEntry { name: "SAP", category: Category::Aws, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56005033.vsdx" },
+    // Schedules
+    TemplateEntry { name: "Expanded block timeline", category: Category::Schedules, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf55727920.vstx" },
+    // Business
+    TemplateEntry { name: "Organizational chart", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf33878858.vstx" },
+    TemplateEntry { name: "Hierarchical organization chart", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16393630.vstx" },
+    TemplateEntry { name: "Basic auditing", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf78098178.vstx" },
+    TemplateEntry { name: "Credit approval process", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403552.vsdx" },
+    TemplateEntry { name: "HR Management System", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf66758849.vsdx" },
+    TemplateEntry { name: "Inventory management", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf33862015.vsdx" },
+    TemplateEntry { name: "Construction management", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf45362171.vsdx" },
+    TemplateEntry { name: "Theater booking process", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf04165247.vstx" },
+    TemplateEntry { name: "Marketing mix", category: Category::Business, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403445.vsdx" },
+    // Engineering
+    TemplateEntry { name: "Basic electrical", category: Category::Engineering, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf89278354.vstx" },
+    TemplateEntry { name: "SDL game process", category: Category::Engineering, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403432.vsdx" },
+];
+
+/// The CDN host every catalog URL must live on — the exact-path
+/// server the 2026-11-10 enumeration verified (also the guard the
+/// URL-shape test pins, so a future edit cannot quietly point the
+/// gallery somewhere else).
+pub const CDN_HOST: &str = "createcatalog.public.onecdn.static.microsoft";
+
+/// The categories that actually carry entries, in display order.
+pub fn categories() -> Vec<Category> {
+    let mut out = Vec::new();
+    for e in CATALOG {
+        if !out.contains(&e.category) {
+            out.push(e.category);
+        }
+    }
+    out
+}
+
+/// The entry's stable identity: the URL's file stem (the support
+/// page's own `tf<id>` index key — the same id the launch links
+/// carry). Doubles as the cache file stem.
+pub fn slug(e: &TemplateEntry) -> String {
+    Path::new(e.url)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The entry's package format, from the URL's extension (`.vstx`
+/// template or `.vsdx` sample diagram — both parse through the same
+/// reader and both serve as starting points).
+pub fn format(e: &TemplateEntry) -> &'static str {
+    if e.url.ends_with(".vstx") {
+        "vstx"
+    } else {
+        "vsdx"
+    }
+}
+
+/// Look a slug up in the catalog.
+pub fn by_slug(slug: &str) -> Option<&'static TemplateEntry> {
+    CATALOG.iter().find(|e| slug == self::slug(e))
+}
+
+/// Where the gallery's files live: `<My Shapes>/Templates` — the
+/// download cache AND the user's save-as-`.vstx` drop folder (the
+/// #104 My Shapes convention: real files the user can open, copy,
+/// and inspect).
+pub fn templates_dir(my_shapes: &Path) -> PathBuf {
+    my_shapes.join("Templates")
+}
+
+/// The cache file a catalog entry opens through: the templates dir +
+/// `<slug>.<ext>` (the cached file IS the entry's identity).
+pub fn cache_path(dir: &Path, slug: &str, format: &str) -> PathBuf {
+    dir.join(format!("{slug}.{format}"))
+}
+
+/// A plausible OPC package: a ZIP local-file-header (or end-of-central
+/// / span-marker) magic up front. The CDN is exact-path and answers a
+/// WRONG path with a 215-byte `BlobNotFound` XML stub over `HTTP 200`
+/// (observed live) — content, not extension or status, decides.
+pub fn is_zip(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
+        || bytes.starts_with(b"PK\x05\x06")
+        || bytes.starts_with(b"PK\x07\x08")
+}
+
+/// A download's in-memory ceiling — the largest shipped template is a
+/// few MB; anything past this is a server error, not a template.
+const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
+
+/// One user-initiated fetch of a catalog entry. Blocking — call from
+/// a worker thread. The response body is validated by content
+/// ([`is_zip`]) before it counts: the observed failure modes (the
+/// `BlobNotFound` XML stub, a truncated body, a redirect to an error
+/// page) all fail the signature check and surface as errors, so a
+/// dead index entry degrades to a status note, never a corrupt file.
+pub fn download(url: &str) -> Result<Vec<u8>, String> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(60)))
+            .build(),
+    );
+    let resp = agent.get(url).call().map_err(|e| format!("{e}"))?;
+    let mut bytes = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .take(MAX_DOWNLOAD_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{e}"))?;
+    if bytes.len() as u64 > MAX_DOWNLOAD_BYTES {
+        return Err("the download exceeded 64 MiB".into());
+    }
+    if !is_zip(&bytes) {
+        // A 200 that is not a package — the BlobNotFound stub shape.
+        return Err("the server returned no template package".into());
+    }
+    Ok(bytes)
+}
+
+/// The user's own templates in the templates dir (save-as-`.vstx`
+/// output or manually dropped files): `.vstx`/`.vsdx` files whose
+/// stem is not a catalog slug (those belong to their categories),
+/// name-sorted like the My Shapes scan. Absent/unreadable dir →
+/// empty — the gallery simply hides the section.
+pub fn scan_user_templates(dir: Option<&Path>) -> Vec<(String, PathBuf)> {
+    let Some(dir) = dir else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            // Dot entries are filesystem noise (the My Shapes scan's
+            // rule) — not user templates.
+            !p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                && p.is_file()
+                && p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("vstx") || x.eq_ignore_ascii_case("vsdx"))
+        })
+        .filter(|p| {
+            // The catalog's cached files show under their categories.
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            by_slug(&stem).is_none()
+        })
+        .map(|p| {
+            let name = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.display().to_string());
+            (name, p)
+        })
+        .collect();
+    out.sort_by_key(|(name, _)| name.to_lowercase());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The catalog is the exact 2026-11-10 enumeration: 42 entries,
+    /// unique names and unique URLs (the support page's own keys),
+    /// every URL on the verified CDN host over https with the
+    /// `tf<id>` file-name shape and a known extension.
+    #[test]
+    fn catalog_is_the_enumerated_seed_index() {
+        assert_eq!(CATALOG.len(), 42, "the owner-verified 42-entry index");
+        let mut names = std::collections::BTreeSet::new();
+        let mut urls = std::collections::BTreeSet::new();
+        let mut slugs = std::collections::BTreeSet::new();
+        for e in CATALOG {
+            assert!(
+                names.insert(e.name),
+                "duplicate name {}",
+                e.name
+            );
+            assert!(urls.insert(e.url), "duplicate url {}", e.url);
+            assert!(e.url.starts_with(&format!("https://{CDN_HOST}/")), "{url}", url = e.url);
+            assert!(e.url.ends_with(".vstx") || e.url.ends_with(".vsdx"), "{url}", url = e.url);
+            let slug = slug(e);
+            assert!(slugs.insert(slug.clone()), "duplicate slug {slug}");
+            assert!(slug.starts_with("tf"), "the tf<id> key: {slug}");
+            assert_eq!(slug.len(), 10, "tf + 9 digits: {slug}");
+            assert!(slug[2..].chars().all(|c| c.is_ascii_digit()), "{slug}");
+            assert_eq!(format(e), if e.url.ends_with(".vstx") { "vstx" } else { "vsdx" });
+            // Round-trip: a slug resolves back to its entry.
+            assert!(std::ptr::eq(by_slug(&slug).unwrap(), e));
+        }
+        // 15 .vstx + 27 .vsdx — the comment's own split.
+        assert_eq!(CATALOG.iter().filter(|e| e.url.ends_with(".vstx")).count(), 15);
+        assert_eq!(CATALOG.iter().filter(|e| e.url.ends_with(".vsdx")).count(), 27);
+    }
+
+    /// Categories come out in display order, once each, and every one
+    /// carries at least one entry.
+    #[test]
+    fn categories_are_ordered_and_nonempty() {
+        let cats = categories();
+        assert_eq!(
+            cats,
+            vec![
+                Category::General,
+                Category::Flowcharts,
+                Category::Networks,
+                Category::FloorPlans,
+                Category::SoftwareDatabase,
+                Category::Azure,
+                Category::Aws,
+                Category::Schedules,
+                Category::Business,
+                Category::Engineering,
+            ]
+        );
+        for c in &cats {
+            assert!(CATALOG.iter().any(|e| e.category == *c), "{c:?} empty");
+        }
+    }
+
+    /// Content validation: ZIP magics pass, the observed BlobNotFound
+    /// XML stub and other 200-status garbage fail.
+    #[test]
+    fn zip_signature_decides() {
+        assert!(is_zip(b"PK\x03\x04rest-of-package"));
+        assert!(is_zip(b"PK\x05\x06"));
+        assert!(is_zip(b"PK\x07\x08"));
+        assert!(!is_zip(b"\xef\xbf\xbb<?xml BlobNotFound"));
+        assert!(!is_zip(b""));
+        assert!(!is_zip(b"<html>redirect</html>"));
+    }
+
+    /// The scan lists user `.vstx`/`.vsdx` files name-sorted, skips
+    /// the catalog's cached slug files and non-template entries, and
+    /// degrades to empty without a dir.
+    #[test]
+    fn user_templates_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for name in [
+            "zeta.vstx",
+            "Alpha.vstx",
+            "sample.vsdx",
+            "note.txt",
+            ".hidden.vstx",
+            "tf11712902.vstx", // the catalog's cached Basic flowchart
+        ] {
+            std::fs::write(dir.join(name), b"PK\x03\x04synthetic").unwrap();
+        }
+        let names: Vec<String> = scan_user_templates(Some(dir))
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(names, vec!["Alpha", "sample", "zeta"]);
+        assert!(scan_user_templates(None).is_empty());
+        let missing = tmp.path().join("never-created");
+        assert!(scan_user_templates(Some(&missing)).is_empty());
+    }
+
+    /// The cache path is the dir + `<slug>.<ext>`; the templates dir
+    /// sits under My Shapes beside the #104 built-ins.
+    #[test]
+    fn paths_are_derived_from_the_dir() {
+        let dir = templates_dir(Path::new("/home/u/Documents/My Shapes"));
+        assert_eq!(dir, Path::new("/home/u/Documents/My Shapes/Templates"));
+        assert_eq!(
+            cache_path(&dir, "tf11712902", "vstx"),
+            dir.join("tf11712902.vstx")
+        );
+    }
+}

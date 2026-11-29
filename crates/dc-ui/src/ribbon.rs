@@ -468,6 +468,9 @@ pub enum Icon {
     Pin,
     /// #212 (DS-019): the Drawing Explorer footer's close (X).
     WindowClose,
+    /// #111: a New-gallery template card that has no local copy yet
+    /// (MDI cloud-download-outline — the fetch-on-first-use affordance).
+    CloudDownload,
 }
 
 impl Icon {
@@ -586,6 +589,7 @@ impl Icon {
             Icon::RenameBox => "rename-box",
             Icon::Pin => "pin",
             Icon::WindowClose => "window-close",
+            Icon::CloudDownload => "cloud-download",
         };
         Some(a)
     }
@@ -1733,7 +1737,8 @@ impl Icon {
             | Icon::CursorClick
             | Icon::RenameBox
             | Icon::Pin
-            | Icon::WindowClose => {
+            | Icon::WindowClose
+            | Icon::CloudDownload => {
                 p.rect_filled(r.shrink(6.0), 2.0, gray);
             }
         }

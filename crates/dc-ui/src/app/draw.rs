@@ -204,6 +204,9 @@ impl App {
         self.update_drag(&ctx);
         self.poll_dialog(&ctx);
         self.poll_stencil_extraction(&ctx);
+        // #111: the template gallery's workers — the user-initiated
+        // download flight and the per-file preview parses.
+        self.poll_tpl(&ctx);
         // #213 AutoRecover: the interval autosave tick (deadline check
         // + worker snapshot writes) and the startup Document Recovery
         // pane — both run before the slideshow/backstage early
@@ -633,8 +636,14 @@ impl App {
                 if drained {
                     // The same routed message the sync landing uses
                     // (PR #269 review: this bare literal was the one
-                    // unrouted status on the open path).
-                    self.status = crate::i18n::strs().msg_opened_path(path.display().to_string());
+                    // unrouted status on the open path). An EMPTY
+                    // path means a New-from-template landing (#111):
+                    // keep its "new drawing from …" note instead of
+                    // overwriting it with "opened ".
+                    if !path.as_os_str().is_empty() {
+                        self.status =
+                            crate::i18n::strs().msg_opened_path(path.display().to_string());
+                    }
                     self.rendering = None;
                 } else {
                     scrim = Some((crate::i18n::strs().msg_rendering_scrim(), *started));

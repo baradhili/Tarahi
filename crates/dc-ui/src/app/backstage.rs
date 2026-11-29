@@ -541,15 +541,19 @@ impl App {
                             // the document and its recovery copy
                             // (PR #419 review).
                             if !self.dirty {
-                                self.start_new();
+                                self.consume_new_target();
                             }
                         }
                     }
                     if ui.button(crate::i18n::strs().msg_discard_new()).clicked() {
-                        self.start_new();
+                        self.consume_new_target();
                     }
                     if ui.button(crate::i18n::strs().msg_cancel()).clicked() {
                         self.confirm_new = false;
+                        // #111: the cancelled prompt drops its pending
+                        // template target — the next blank New must
+                        // not run it by accident.
+                        self.new_target = None;
                     }
                 });
             });
@@ -945,37 +949,11 @@ impl App {
                             });
                         });
                         ui.add_space(4.0);
-                        ui.weak(crate::i18n::strs().msg_suggested_flowchart_network_floo());
-                        ui.add_space(12.0);
-                        let q = search_text.trim().to_lowercase();
-                        let mut card_click = false;
-                        ui.horizontal_wrapped(|ui| {
-                            if backstage_card(
-                                ui,
-                                Icon::New,
-                                &crate::i18n::strs().msg_blank_drawing(),
-                                q.is_empty(),
-                            ) {
-                                card_click = true;
-                            }
-                            for (name, icon) in new_template_entries() {
-                                if !q.is_empty() && !name.to_lowercase().contains(&q) {
-                                    continue;
-                                }
-                                backstage_card(ui, icon, &name, false);
-                            }
-                        });
-                        if card_click {
+                        // #111: the gallery — categories, cached-file
+                        // previews, and the user's own templates (the
+                        // domain lives in `app/tpl.rs`).
+                        if self.backstage_new_page(ui, &mut search_text) {
                             new_blank = true;
-                        }
-                        if !q.is_empty()
-                            && !"blank drawing".contains(&q)
-                            && new_template_entries()
-                                .iter()
-                                .all(|(n, _)| !n.to_lowercase().contains(&q))
-                        {
-                            ui.add_space(8.0);
-                            ui.weak(crate::i18n::strs().msg_no_templates_match(search_text.trim()));
                         }
                     }
                     BackPage::Print => backstage_stub(

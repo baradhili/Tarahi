@@ -104,6 +104,7 @@ File names map 1:1 to the `Icon` enum asset stems in
 | rename-box | rename-box (Shape Name, #212, 2026-11-29) |
 | pin | pin (Drawing Explorer footer pin, #212, 2026-11-29) |
 | window-close | window-close (Drawing Explorer footer close, #212, 2026-11-29) |
+| cloud-download | cloud-download-outline (New-gallery card not yet downloaded, #111, 2026-11-29) |
 
 Posters note: MDI is an open-source set, not Microsoft artwork; the
 cleanroom rule (no Microsoft assets) still holds. Fluent UI icons were
