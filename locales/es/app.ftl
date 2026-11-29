@@ -134,7 +134,7 @@ change-shape-done = Forma cambiada.
 change-shape-pick-a-master = Elija un patrón para cambiar la forma seleccionada:
 change-shape-pick-a-shape = Seleccione primero una forma y luego Cambiar forma.
 
-change-shape-tip = Cambiar forma (cambia el patrón conservando texto, datos y conexiones)
+change-shape-tip = Cambiar forma (cambia el patrón conservando texto y datos; las conexiones coincidentes se conservan)
 chart = Gráfico
 charts-planned-later-milestone = Gráficos — planeado (hito posterior)
 checking-the-clipboard-for-a-pic = comprobando el portapapeles en busca de una imagen…

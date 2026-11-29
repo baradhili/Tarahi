@@ -122,7 +122,7 @@ change-shape-done = 도형을 변경했습니다.
 change-shape-pick-a-master = 선택한 도형을 바꿀 마스터를 고르세요:
 change-shape-pick-a-shape = 먼저 도형을 선택한 다음 도형 변경을 실행하세요.
 
-change-shape-tip = 도형 변경(마스터를 바꾸되 텍스트·데이터·연결 유지)
+change-shape-tip = 도형 변경(마스터를 바꾸되 텍스트와 데이터는 유지되고, 일치하는 연결만 유지됩니다)
 chart = 차트
 charts-planned-later-milestone = 차트 — 예정(이후 마일스톤)
 checking-the-clipboard-for-a-pic = 클립보드에서 그림을 확인하는 중…

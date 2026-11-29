@@ -13,15 +13,21 @@ impl App {
     /// AutoConnect arrow — up to four Quick Shapes in pane order
     /// (Visio's cap); a pick runs the same autoconnect Macro with the
     /// chosen master placed (imported on first use) instead of the
-    /// duplicate. Clicking outside or leaving the arrow closes it.
+    /// duplicate. The popup owns its lifetime (#186 review): a pick,
+    /// an outside primary click, the pointer leaving BOTH the arrow
+    /// tag and the popup, or a selection change closes it — moving
+    /// from the tag into the buttons keeps it open.
     pub(super) fn quick_shapes_arrow_popup(&mut self, ctx: &egui::Context) {
         use crate::stencil::{quick_pick_keys, MasterKey, StencilId};
-        let Some(((dir_x, dir_y), anchor)) = self.arrow_hover_at else {
+        let Some(((dir_x, dir_y), anchor)) = self.autoadd_open else {
+            self.autoadd_rect = None;
             return;
         };
         let Some(ed) = self.ed() else { return };
         let keys: Vec<MasterKey> = quick_pick_keys(ed, &self.stencils, &self.quick_shapes, 4);
         if keys.is_empty() {
+            self.autoadd_open = None;
+            self.autoadd_rect = None;
             return;
         }
         // Resolve each key's display name through its source.
@@ -49,7 +55,7 @@ impl App {
         )
         .kind(egui::PopupKind::Menu)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        popup.show(|ui| {
+        let shown = popup.show(|ui| {
             ui.set_min_width(180.0);
             ui.strong(crate::i18n::strs().msg_autoadd_pick());
             for key in &keys {
@@ -62,8 +68,33 @@ impl App {
                 }
             }
         });
+        self.autoadd_rect = shown.as_ref().map(|ir| ir.response.rect);
+        // Close on an outside PRIMARY click (the shape menu's idiom).
+        let outside_primary = ctx.input(|i| i.pointer.primary_clicked());
+        if let Some(ir) = &shown {
+            if outside_primary
+                && !ir
+                    .response
+                    .rect
+                    .contains(ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default())
+            {
+                self.autoadd_open = None;
+                return;
+            }
+        }
+        // Leaving both the arrow tag and the popup closes it; moving
+        // between them (tag → buttons) keeps it open.
+        let inside_popup = self.autoadd_rect.is_some_and(|r| {
+            ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p))
+        });
+        if self.arrow_hover_at.is_none() && !inside_popup {
+            self.autoadd_open = None;
+            self.autoadd_rect = None;
+            return;
+        }
         if let Some(key) = picked {
-            self.arrow_hover_at = None;
+            self.autoadd_open = None;
+            self.autoadd_rect = None;
             self.autoadd((dir_x, dir_y), key);
         }
     }

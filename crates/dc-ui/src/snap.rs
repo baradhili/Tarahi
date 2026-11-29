@@ -543,6 +543,16 @@ pub fn point_snap(
     glue: bool,
 ) -> Option<((f64, f64), SnapHit)> {
     let mut best: PtBest = None;
+    // #183 review: each candidate competes at ITS family's threshold
+    // (the Advanced tab's per-target strengths), the same selection
+    // snap_translation makes — with the flat threshold for the
+    // glue-side tags that have no family (handles, vertices; for_hit's
+    // fallback).
+    let thr_of = |hit: &SnapHit| {
+        ctx.family_thresholds_in
+            .as_ref()
+            .map_or(ctx.threshold_in, |f| f.for_hit(hit, ctx.threshold_in))
+    };
     let consider_line =
         |at: f64, vertical: bool, hit: SnapHit, span: Option<(f64, f64)>, best: &mut PtBest| {
             if let Some((lo, hi)) = span {
@@ -556,13 +566,13 @@ pub fn point_snap(
             } else {
                 ((p.0, at), (at - p.1).abs())
             };
-            if d <= ctx.threshold_in && best.as_ref().is_none_or(|(_, _, c)| d < *c) {
+            if d <= thr_of(&hit) && best.as_ref().is_none_or(|(_, _, c)| d < *c) {
                 *best = Some((snapped, hit, d));
             }
         };
     let consider_point = |q: (f64, f64), hit: SnapHit, best: &mut PtBest| {
         let d = (q.0 - p.0).hypot(q.1 - p.1);
-        if d <= ctx.threshold_in && best.as_ref().is_none_or(|(_, _, c)| d < *c) {
+        if d <= thr_of(&hit) && best.as_ref().is_none_or(|(_, _, c)| d < *c) {
             *best = Some((q, hit, d));
         }
     };
@@ -1194,6 +1204,33 @@ mod tests {
         let (p, hit) = point_snap((0.52, 1.18), &ctx(&targets, &[]), &s, true).unwrap();
         assert!((p.0 - 0.5).abs() < 1e-9 && (p.1 - 1.2).abs() < 1e-9);
         assert_eq!(hit, SnapHit::ShapeVertex(4));
+    }
+
+    #[test]
+    fn point_snap_uses_family_thresholds() {
+        // #183 review: a glue-side candidate competes at ITS family's
+        // strength — a guide 12 px out is beyond the flat 8 px but
+        // inside a 20 px guides strength (the connector-endpoint path
+        // reaches point_snap with family thresholds supplied).
+        let s = SnapSettings {
+            glue_shape_handles: false,
+            glue_shape_vertices: false,
+            ..SnapSettings::default()
+        };
+        let guides = [Guide::Line { id: 7, horizontal: true, at: 2.0 }];
+        let probe = (1.0, 2.0 + 0.12); // 0.12 in from the guide line
+        let mut c = ctx(&[], &guides);
+        assert!(
+            point_snap(probe, &c, &s, true).is_none(),
+            "flat 0.08 threshold rejects the 0.12 distance"
+        );
+        c.family_thresholds_in = Some(FamilyThresholds {
+            guides: 0.20,
+            ..FamilyThresholds::from_strengths(&SnapStrengths::default(), 96.0)
+        });
+        let (p, hit) = point_snap(probe, &c, &s, true).unwrap();
+        assert!((p.1 - 2.0).abs() < 1e-9, "the guide line wins y");
+        assert_eq!(hit, SnapHit::Guide(7));
     }
 
     #[test]

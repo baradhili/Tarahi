@@ -121,7 +121,7 @@ change-shape-done = 図形を変更しました。
 change-shape-pick-a-master = 選択した図形を入れ替えるマスターを選択してください:
 change-shape-pick-a-shape = 先に図形を選択してから図形の変更を実行してください。
 
-change-shape-tip = 図形の変更（マスターを入れ替え、テキスト・データ・接続を保持）
+change-shape-tip = 図形の変更（マスターを入れ替え、テキストとデータを保持し、対応する接続は引き継がれます）
 chart = チャート
 charts-planned-later-milestone = チャート — 予定（後のマイルストーン）
 checking-the-clipboard-for-a-pic = クリップボードの画像を確認しています…

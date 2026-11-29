@@ -4843,7 +4843,18 @@ fn synth_stencil_opts(
     masters: &[(&str, i64)],
     hidden: &[(&str, i64)],
 ) -> std::path::PathBuf {
-    synth_stencil_full(dir, stem, masters, hidden, &[])
+    synth_stencil_full(dir, stem, masters, hidden, &[], &[])
+}
+
+/// [`synth_stencil_full`] with per-master sizes (`(name, w, h)`;
+/// unlisted masters keep the 1×1 default).
+fn synth_stencil_sized(
+    dir: &std::path::Path,
+    stem: &str,
+    masters: &[(&str, i64)],
+    sizes: &[(&str, f64, f64)],
+) -> std::path::PathBuf {
+    synth_stencil_full(dir, stem, masters, &[], &[], sizes)
 }
 
 /// [`synth_stencil_full`] with connection points on every master's
@@ -4854,15 +4865,17 @@ fn synth_stencil_conn(
     masters: &[(&str, i64)],
     conn: &[(i64, f64, f64)],
 ) -> std::path::PathBuf {
-    synth_stencil_full(dir, stem, masters, &[], conn)
+    synth_stencil_full(dir, stem, masters, &[], conn, &[])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn synth_stencil_full(
     dir: &std::path::Path,
     stem: &str,
     masters: &[(&str, i64)],
     hidden: &[(&str, i64)],
     conn: &[(i64, f64, f64)],
+    sizes: &[(&str, f64, f64)],
 ) -> std::path::PathBuf {
     use vsdx::model::*;
     let xmlns = || {
@@ -4906,11 +4919,16 @@ fn synth_stencil_full(
         .collect();
     for (i, (name, id, is_hidden)) in all.iter().enumerate() {
         let mut sheet = Sheet::default();
+        let (w, h) = sizes
+            .iter()
+            .find(|(n, _, _)| *n == *name)
+            .map(|(_, w, h)| (format!("{w}"), format!("{h}")))
+            .unwrap_or_else(|| ("1".into(), "1".into()));
         for (n, v) in [
             ("PinX", "1"),
             ("PinY", "1"),
-            ("Width", "1"),
-            ("Height", "1"),
+            ("Width", w.as_str()),
+            ("Height", h.as_str()),
         ] {
             sheet.set_cell(n, Cell::value(v));
         }
@@ -6719,6 +6737,132 @@ fn autoadd_arrow_hover_reaches_the_app() {
     h.hover_at(egui::pos2(640.0, 60.0));
     h.run();
     assert_eq!(h.state().debug_arrow_hover(), None, "no tag, no hover");
+}
+
+/// #186 review: the AutoAdd popup owns its lifetime — the pointer can
+/// travel from the arrow tag into the popup's buttons (it stays),
+/// leaving both closes it, and a selection change invalidates it.
+#[test]
+fn autoadd_popup_survives_leaving_the_tag() {
+    let mut h = harness_with_blank();
+    h.run();
+    let (_page, a) = place_master(&mut h, 2);
+    let rect = h.state().debug_shape_screen_rect(a).expect("shape on screen");
+    let tag = egui::pos2(rect.right() + 9.0, rect.center().y);
+    h.hover_at(tag);
+    h.run();
+    assert!(h.state().debug_autoadd_open().is_some(), "tag hover opens the popup");
+    // Into the popup's own rect: stays open (the pick is reachable).
+    let prect = h.state().debug_autoadd_rect().expect("the popup rendered");
+    h.hover_at(prect.center());
+    h.run();
+    assert!(
+        h.state().debug_autoadd_open().is_some(),
+        "the pointer inside the popup keeps it open"
+    );
+    // Off both the tag and the popup: closes.
+    h.hover_at(egui::pos2(640.0, 60.0));
+    h.run();
+    assert!(h.state().debug_autoadd_open().is_none(), "leaving both closes it");
+    // A selection change invalidates an open popup.
+    h.hover_at(tag);
+    h.run();
+    assert!(h.state().debug_autoadd_open().is_some(), "reopened");
+    let canvas = h.state().debug_canvas_rect();
+    let empty = egui::pos2(canvas.left() + 24.0, canvas.top() + 24.0);
+    click_at(&mut h, empty, egui::PointerButton::Primary);
+    assert!(h.state().debug_sel().is_none(), "empty click cleared the selection");
+    assert!(
+        h.state().debug_autoadd_open().is_none(),
+        "the selection change closed the popup"
+    );
+}
+
+/// #131 review: the first-use stencil import and the Change Shape
+/// swap land as ONE undo step — one Ctrl+Z restores the shape AND
+/// rolls the import back.
+#[test]
+fn change_shape_first_use_import_rolls_back_in_one_undo() {
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    let src = synth_stencil_opts(tmp.path(), "alpha", &[("Square", 1)], &[]);
+    h.state_mut().open_stencil_for_test(&src);
+    h.run();
+    let (_page, a) = place_master(&mut h, 2);
+    let m0 = h.state().debug_doc_masters().len();
+    h.state_mut().debug_change_shape_stencil_for_test(a, 0, 1);
+    h.run();
+    let imported = h
+        .state()
+        .debug_doc_masters()
+        .into_iter()
+        .find(|(_, name)| name == "Square")
+        .map(|(id, _)| id)
+        .expect("imported on first use");
+    assert_eq!(h.state().debug_shape_master(a), Some(imported), "the swap landed");
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(h.state().debug_shape_master(a), Some(2), "undo restores the master");
+    assert_eq!(
+        h.state().debug_doc_masters().len(),
+        m0,
+        "ONE undo rolls the import back too"
+    );
+}
+
+/// #186 review: a picked Quick Shape keeps ITS OWN size — the placed
+/// shape's bounds (not the duplicate-sized rectangle) drive the
+/// connector's end attachment: a 2×1 pick gets its LEFT edge (facing
+/// the source) as the connector end.
+#[test]
+fn autoadd_attachment_uses_the_picked_master_bounds() {
+    use dc_ui::stencil::StencilId;
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    // A 2×1 master: wider than the 1×1 selection.
+    let src = synth_stencil_sized(tmp.path(), "beta", &[("Wide", 1)], &[("Wide", 2.0, 1.0)]);
+    h.state_mut().open_stencil_for_test(&src);
+    h.run();
+    let (page, _a) = place_master(&mut h, 2);
+    h.state_mut().debug_autoadd_for_test((1.0, 0.0), (StencilId::Open(0), 1));
+    h.run();
+    let (page2, placed) = h.state().debug_sel().expect("the pick selected the placed shape");
+    assert_eq!(page, page2);
+    let w = h
+        .state()
+        .debug_cell(page, placed, "Width")
+        .map(|(v, _)| v.parse::<f64>().unwrap())
+        .expect("placed Width");
+    assert!((w - 2.0).abs() < 1e-9, "the picked master kept its own size: {w}");
+    let pin_x = h
+        .state()
+        .debug_cell(page, placed, "PinX")
+        .map(|(v, _)| v.parse::<f64>().unwrap())
+        .expect("placed PinX");
+    // The connector: the EndX record's from-sheet.
+    let conn = h
+        .state()
+        .debug_connects()
+        .into_iter()
+        .find(|(_, from_cell, _, to_sheet, _, _)| *to_sheet == placed && from_cell == "EndX")
+        .map(|(from_sheet, ..)| from_sheet)
+        .expect("the placed shape carries the EndX glue");
+    let end_x = h
+        .state()
+        .debug_cell(page, conn, "EndX")
+        .map(|(v, _)| v.parse::<f64>().unwrap())
+        .expect("connector EndX");
+    // The placed 2-wide shape centers on the duplicate's center
+    // (LocPin at w/2), so its LEFT edge — the side facing the source
+    // — is PinX - w/2; the stale duplicate-sized attachment would sit
+    // 0.5 further right.
+    assert!(
+        (end_x - (pin_x - w / 2.0)).abs() < 1e-6,
+        "the end attaches at the placed master's edge: end={end_x} left={}",
+        pin_x - w / 2.0
+    );
 }
 
 /// #108 line jumps: a glued horizontal connector and a free-ended

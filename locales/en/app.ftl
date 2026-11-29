@@ -135,7 +135,7 @@ change-shape-done = Shape changed.
 change-shape-pick-a-master = Pick a master to swap the selected shape:
 change-shape-pick-a-shape = Select a shape first, then Change Shape.
 
-change-shape-tip = Change Shape (swap the master, keeping text, data and connections)
+change-shape-tip = Change Shape (swap the master, keeping text and data; matching connections carry over)
 chart = Chart
 charts-planned-later-milestone = Charts — planned (later milestone)
 checking-the-clipboard-for-a-pic = checking the clipboard for a picture…

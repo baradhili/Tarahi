@@ -132,7 +132,7 @@ change-shape-done = Form geändert.
 change-shape-pick-a-master = Wählen Sie einen Master, um die ausgewählte Form zu tauschen:
 change-shape-pick-a-shape = Wählen Sie zuerst eine Form, dann Shape ändern.
 
-change-shape-tip = Shape ändern (Master tauschen, Text, Daten und Verbindungen bleiben)
+change-shape-tip = Shape ändern (Master tauschen, Text und Daten bleiben; passende Verbindungen werden übernommen)
 chart = Diagramm
 charts-planned-later-milestone = Diagramme — geplant (späterer Meilenstein)
 checking-the-clipboard-for-a-pic = Die Zwischenablage wird auf ein Bild geprüft …
@@ -1469,7 +1469,7 @@ change-shape-done = Shape changed.
 change-shape-pick-a-master = Pick a master to swap the selected shape:
 change-shape-pick-a-shape = Select a shape first, then Change Shape.
 
-change-shape-tip = Change Shape (swap the master, keeping text, data and connections)
+change-shape-tip = Change Shape (swap the master, keeping text and data; matching connections carry over)
 chart = Chart
 charts-planned-later-milestone = Charts — planned (later milestone)
 checking-the-clipboard-for-a-pic = checking the clipboard for a picture…
@@ -2886,7 +2886,7 @@ change-shape-done = Forma cambiada.
 change-shape-pick-a-master = Elija un patrón para cambiar la forma seleccionada:
 change-shape-pick-a-shape = Seleccione primero una forma y luego Cambiar forma.
 
-change-shape-tip = Cambiar forma (cambia el patrón conservando texto, datos y conexiones)
+change-shape-tip = Cambiar forma (cambia el patrón conservando texto y datos; las conexiones coincidentes se conservan)
 chart = Gráfico
 charts-planned-later-milestone = Gráficos — planeado (hito posterior)
 checking-the-clipboard-for-a-pic = comprobando el portapapeles en busca de una imagen…
@@ -4282,7 +4282,7 @@ change-shape-done = شکل تغییر کرد.
 change-shape-pick-a-master = یک استاد برای تعویض شکل انتخاب‌شده برگزینید:
 change-shape-pick-a-shape = ابتدا یک شکل انتخاب کنید، سپس تغییر شکل.
 
-change-shape-tip = تغییر شکل (تعویض استاد؛ متن، داده‌ها و اتصالات می‌مانند)
+change-shape-tip = تغییر شکل (تعویض استاد؛ متن و داده‌ها می‌مانند و اتصالات همتا حفظ می‌شوند)
 chart = نمودار
 charts-planned-later-milestone = نمودارها — برنامه‌ریزی شده (نقطهٔ عطف بعدی)
 checking-the-clipboard-for-a-pic = بررسی کلیپ‌بورد برای تصویر…
@@ -5605,7 +5605,7 @@ change-shape-done = 図形を変更しました。
 change-shape-pick-a-master = 選択した図形を入れ替えるマスターを選択してください:
 change-shape-pick-a-shape = 先に図形を選択してから図形の変更を実行してください。
 
-change-shape-tip = 図形の変更（マスターを入れ替え、テキスト・データ・接続を保持）
+change-shape-tip = 図形の変更（マスターを入れ替え、テキストとデータを保持し、対応する接続は引き継がれます）
 chart = チャート
 charts-planned-later-milestone = チャート — 予定（後のマイルストーン）
 checking-the-clipboard-for-a-pic = クリップボードの画像を確認しています…
@@ -6835,7 +6835,7 @@ change-shape-done = 도형을 변경했습니다.
 change-shape-pick-a-master = 선택한 도형을 바꿀 마스터를 고르세요:
 change-shape-pick-a-shape = 먼저 도형을 선택한 다음 도형 변경을 실행하세요.
 
-change-shape-tip = 도형 변경(마스터를 바꾸되 텍스트·데이터·연결 유지)
+change-shape-tip = 도형 변경(마스터를 바꾸되 텍스트와 데이터는 유지되고, 일치하는 연결만 유지됩니다)
 chart = 차트
 charts-planned-later-milestone = 차트 — 예정(이후 마일스톤)
 checking-the-clipboard-for-a-pic = 클립보드에서 그림을 확인하는 중…
@@ -8063,7 +8063,7 @@ change-shape-done = 已更改形状。
 change-shape-pick-a-master = 选择一个母版来替换所选形状:
 change-shape-pick-a-shape = 请先选择一个形状，再执行“更改形状”。
 
-change-shape-tip = 更改形状（换母版，保留文本、数据和连接）
+change-shape-tip = 更改形状（换母版，保留文本和数据；匹配的连接会保留）
 chart = 图表
 charts-planned-later-milestone = 图表 — 计划中（后期里程碑）
 checking-the-clipboard-for-a-pic = 正在检查剪贴板中的图片…

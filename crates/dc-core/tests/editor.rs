@@ -3686,6 +3686,26 @@ fn change_shape_keeps_text_character_and_frozen_frame() {
     sh.sheet
         .children
         .push(vsdx::model::SheetChild::Section(ch));
+    // An inserted text field (its Field section keeps the formula).
+    let mut fld = vsdx::model::Section {
+        name: "Field".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    fld.rows.push(vsdx::model::Row {
+        ix: 1,
+        cells: vec![(
+            "Value".to_string(),
+            vsdx::Cell {
+                f: Some("=PageNumber".into()),
+                ..Default::default()
+            },
+        )],
+        ..Default::default()
+    });
+    sh.sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(fld));
     sh.sheet.text = Some("Label".into());
     sh.sheet.text_raw = Some("Label".into());
     sh.sub_shapes.push(vsdx::model::Shape {
@@ -3710,6 +3730,16 @@ fn change_shape_keeps_text_character_and_frozen_frame() {
     );
     let row = &sh.sheet.sections_named("Character")[0].rows[0];
     assert_eq!(row.cell("Font").and_then(|c| c.v.clone()), Some("2".into()));
+    assert_eq!(
+        sh.sheet.sections_named("Field").len(),
+        1,
+        "inserted text fields carry"
+    );
+    assert_eq!(
+        sh.sheet.sections_named("Field")[0].rows[0].cell("Value").and_then(|c| c.f.clone()),
+        Some("=PageNumber".into()),
+        "the field formula carries"
+    );
     assert_eq!(
         sh.sheet.cell("FillForegnd").and_then(|c| c.v.clone()),
         Some("2".into()),

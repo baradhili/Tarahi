@@ -2282,7 +2282,7 @@ impl crate::Command for ChangeShape {
                 .collect()
         };
         let carried_sections: Vec<vsdx::model::Section> =
-            ["Property", "Character", "Paragraph", "Tabs"]
+            ["Property", "Character", "Paragraph", "Tabs", "Field"]
                 .iter()
                 .filter_map(|name| {
                     sh.sheet.sections_named(name).into_iter().next().cloned()

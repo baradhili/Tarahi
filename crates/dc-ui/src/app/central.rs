@@ -767,6 +767,18 @@ impl App {
         // popup (Visio shows the picker on arrow hover); moving off
         // the arrow closes it.
         self.arrow_hover_at = out.arrow_hover;
+        // #186 review: the popup's lifetime is its own state — hover
+        // opens (or retargets) it, but leaving the tag does NOT close
+        // it (the pointer travels off the 18px tag into the popup's
+        // buttons); a changed selection invalidates it.
+        if let Some(h) = out.arrow_hover {
+            self.autoadd_open = Some(h);
+            self.autoadd_sel = self.sel;
+        }
+        if self.autoadd_open.is_some() && self.autoadd_sel != self.sel {
+            self.autoadd_open = None;
+            self.autoadd_rect = None;
+        }
         if self.text_edit.is_some() {
             // Click anywhere on the canvas = click outside the text:
             // end the edit (commit; the editor decided Esc the same

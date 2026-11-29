@@ -337,6 +337,14 @@ pub struct App {
     /// #186: the AutoConnect arrow under the pointer — (direction,
     /// tag center in screen px) — driving the Quick Shapes popup.
     pub(super) arrow_hover_at: Option<((f64, f64), egui::Pos2)>,
+    /// #186 review: the ACTIVE AutoAdd popup — opening on arrow hover
+    /// but owning its own lifetime, so the pointer can travel from
+    /// the 18px tag into the popup's buttons without it closing.
+    pub(super) autoadd_open: Option<((f64, f64), egui::Pos2)>,
+    /// The popup's last rendered rect (leave-detection).
+    pub(super) autoadd_rect: Option<egui::Rect>,
+    /// The selection the popup opened under (invalidation).
+    pub(super) autoadd_sel: Option<(i64, i64)>,
     /// #131: the Change Shape master picker open.
     pub(super) changeshape_open: bool,
     /// The Zoom dialog is open (#209 step 3 — the status-bar % button

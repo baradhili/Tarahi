@@ -32,6 +32,17 @@ impl App {
         self.apply_change_shape(sid, crate::stencil::StencilId::Document, doc_master);
     }
 
+    /// #131: the same pick resolved through an OPEN STENCIL (the
+    /// first-use import path), for the kittest harness.
+    pub fn debug_change_shape_stencil_for_test(
+        &mut self,
+        sid: i64,
+        ix: usize,
+        master_id: i64,
+    ) {
+        self.apply_change_shape(sid, crate::stencil::StencilId::Open(ix), master_id);
+    }
+
     pub fn debug_set_shape_text_for_test(&mut self, shape: i64, text: &str) {
         let Some(page) = self.page_id() else {
             return;
@@ -694,6 +705,16 @@ impl App {
     #[doc(hidden)]
     pub fn debug_arrow_hover(&self) -> Option<((f64, f64), egui::Pos2)> {
         self.arrow_hover_at
+    }
+    /// The ACTIVE AutoAdd popup state (#186 review: lifetime tests).
+    #[doc(hidden)]
+    pub fn debug_autoadd_open(&self) -> Option<((f64, f64), egui::Pos2)> {
+        self.autoadd_open
+    }
+    /// The AutoAdd popup's last rendered rect (#186 review).
+    #[doc(hidden)]
+    pub fn debug_autoadd_rect(&self) -> Option<egui::Rect> {
+        self.autoadd_rect
     }
     /// Context-menu rect from the last frame; None while closed
     /// (placement tests, issue #49).

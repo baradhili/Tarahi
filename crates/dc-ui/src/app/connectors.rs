@@ -199,7 +199,11 @@ impl App {
         };
         let Some(ed) = self.ed() else { return };
         // Resolve to a DOCUMENT master id (importing stencil masters
-        // first when needed).
+        // first when needed). #131 review: the first-use import and
+        // the swap submit as ONE Macro — one undo reverts both (the
+        // import rolls back if the swap fails), like first-use
+        // placement already does.
+        let mut import: Option<Box<dyn dc_core::Command>> = None;
         let doc_master = match src {
             crate::stencil::StencilId::Document => master_id,
             crate::stencil::StencilId::Open(ix) => {
@@ -215,14 +219,21 @@ impl App {
                     Some(id) => id,
                     None => {
                         let id = dc_core::commands::next_master_id(&ed.doc);
-                        self.apply(dc_core::commands::ImportMaster::new(stencil_master));
+                        import =
+                            Some(Box::new(dc_core::commands::ImportMaster::new(stencil_master)));
                         id
                     }
                 }
             }
         };
-        let cmd = dc_core::ChangeShape::new(page_id, sid, doc_master);
-        self.apply(cmd);
+        let change = dc_core::ChangeShape::new(page_id, sid, doc_master);
+        match import {
+            Some(import) => self.apply(Macro::new(
+                crate::i18n::strs().msg_change_shape(),
+                vec![import, Box::new(change)],
+            )),
+            None => self.apply(change),
+        }
         self.status = crate::i18n::strs().msg_change_shape_done();
     }
 
@@ -277,8 +288,30 @@ impl App {
         let src_c = (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0);
         let dup_rect = (rect.0 + offset.0, rect.1 + offset.1, rect.2, rect.3);
         let dup_c = (dup_rect.0 + rect.2 / 2.0, dup_rect.1 + rect.3 / 2.0);
+        // #186 review: a picked Quick Shape keeps ITS OWN size — the
+        // placed rect (and so the connector's end attachment) comes
+        // from the master, not the duplicate-sized rectangle; the
+        // placement still centers on the duplicate's center. Visio's
+        // duplicate keeps the selected size, so None keeps dup_rect.
+        let picked_frame = pick.and_then(|key| {
+            let m = match key.0 {
+                crate::stencil::StencilId::Document => ed.doc.master(key.1),
+                crate::stencil::StencilId::Open(ix) => self
+                    .stencils
+                    .get(ix)
+                    .and_then(|st| st.doc.master(key.1)),
+            }?;
+            let root = m.shapes.first()?;
+            let num = |n: &str| root.sheet.cell(n).and_then(|c| c.numeric());
+            let w = num("Width")?;
+            let h = num("Height")?;
+            let lpx = num("LocPinX").unwrap_or(w / 2.0);
+            let lpy = num("LocPinY").unwrap_or(h / 2.0);
+            Some((dup_c.0 - lpx, dup_c.1 - lpy, w, h, lpx, lpy))
+        });
+        let placed_rect = picked_frame.map_or(dup_rect, |(x, y, w, h, _, _)| (x, y, w, h));
         let beg_attach = attach_point(rect, dup_c);
-        let end_attach = attach_point(dup_rect, src_c);
+        let end_attach = attach_point(placed_rect, src_c);
         let mut conn = connector_shape(conn_id, beg_attach, end_attach);
         let pts = route(ROUTE_RIGHT_ANGLE, beg_attach, end_attach);
         rewrite_route_rows(&mut conn, &route_rows(beg_attach, &pts));
@@ -307,7 +340,11 @@ impl App {
         let place: Box<dyn dc_core::Command> = match pick {
             None => Box::new(dc_core::commands::DuplicateShape::new(page_id, sid, offset)),
             Some(key) => {
-                let pin = (dup_rect.0 + rect.2 / 2.0, dup_rect.1 + rect.3 / 2.0);
+                // Top-left + the master's LocPin: centers the placed
+                // instance on the duplicate's center.
+                let pin = picked_frame
+                    .map(|(x, y, _, _, lpx, lpy)| (x + lpx, y + lpy))
+                    .unwrap_or(dup_c);
                 match key.0 {
                     crate::stencil::StencilId::Document => Box::new(
                         dc_core::commands::AddMasterInstance::new(page_id, key.1, pin),

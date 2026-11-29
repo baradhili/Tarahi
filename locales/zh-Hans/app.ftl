@@ -120,7 +120,7 @@ change-shape-done = 已更改形状。
 change-shape-pick-a-master = 选择一个母版来替换所选形状:
 change-shape-pick-a-shape = 请先选择一个形状，再执行“更改形状”。
 
-change-shape-tip = 更改形状（换母版，保留文本、数据和连接）
+change-shape-tip = 更改形状（换母版，保留文本和数据；匹配的连接会保留）
 chart = 图表
 charts-planned-later-milestone = 图表 — 计划中（后期里程碑）
 checking-the-clipboard-for-a-pic = 正在检查剪贴板中的图片…

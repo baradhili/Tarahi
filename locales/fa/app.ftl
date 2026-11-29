@@ -129,7 +129,7 @@ change-shape-done = شکل تغییر کرد.
 change-shape-pick-a-master = یک استاد برای تعویض شکل انتخاب‌شده برگزینید:
 change-shape-pick-a-shape = ابتدا یک شکل انتخاب کنید، سپس تغییر شکل.
 
-change-shape-tip = تغییر شکل (تعویض استاد؛ متن، داده‌ها و اتصالات می‌مانند)
+change-shape-tip = تغییر شکل (تعویض استاد؛ متن و داده‌ها می‌مانند و اتصالات همتا حفظ می‌شوند)
 chart = نمودار
 charts-planned-later-milestone = نمودارها — برنامه‌ریزی شده (نقطهٔ عطف بعدی)
 checking-the-clipboard-for-a-pic = بررسی کلیپ‌بورد برای تصویر…
