@@ -67,36 +67,75 @@ fn folder_children(doc: &vsdx::model::Document, f: ExplorerFolder) -> Vec<String
         ExplorerFolder::Styles => doc
             .stylesheets
             .iter()
-            .filter_map(|s| s.name_u.clone())
+            .map(|s| named_label(s.name_u.as_deref(), &s.attrs, s.id))
             .collect(),
+        // Ordinary shape masters — custom patterns live in their own
+        // folders below.
         ExplorerFolder::Masters => doc
             .masters
             .iter()
-            .filter_map(|m| m.name_u.clone())
+            .filter(|m| pattern_kind(m).is_none())
+            .map(|m| named_label(m.name_u.as_deref(), &m.attrs, m.id))
             .collect(),
-        // The pattern tables live on the DocumentSheet — named rows
-        // by name, unnamed ones by row index.
-        ExplorerFolder::FillPatterns => pattern_rows(doc, "FillPattern"),
-        ExplorerFolder::LinePatterns => pattern_rows(doc, "LinePattern"),
-        ExplorerFolder::LineEnds => pattern_rows(doc, "LineEnd"),
+        // Custom patterns are MASTERS (MS-VSDX Custom Pattern /
+        // Master_Type PatternFlags), not DocumentSheet sections —
+        // 4100/20484 = fill, 1/65 = line, 2/1026 = line end (the
+        // larger value is the page-scaled variant).
+        ExplorerFolder::FillPatterns => pattern_masters(doc, PatternKind::Fill),
+        ExplorerFolder::LinePatterns => pattern_masters(doc, PatternKind::Line),
+        ExplorerFolder::LineEnds => pattern_masters(doc, PatternKind::LineEnd),
     }
 }
 
-/// The DocumentSheet pattern rows for one table (`FillPattern`,
-/// `LinePattern`, `LineEnd`), by row name or index.
-fn pattern_rows(doc: &vsdx::model::Document, section: &str) -> Vec<String> {
-    doc.sheet
-        .section(section, 0)
-        .map(|s| {
-            s.rows
-                .iter()
-                .map(|r| match &r.n {
-                    Some(n) => n.clone(),
-                    None => format!("#{}", r.ix),
-                })
-                .collect()
+/// A master's custom-pattern kind, from its `PatternFlags` attr.
+fn pattern_kind(m: &vsdx::model::Master) -> Option<PatternKind> {
+    let flags: u64 = m
+        .attrs
+        .iter()
+        .find(|(k, _)| k == "PatternFlags")
+        .and_then(|(_, v)| v.parse().ok())?;
+    match flags {
+        4100 | 20484 => Some(PatternKind::Fill),
+        1 | 65 => Some(PatternKind::Line),
+        2 | 1026 => Some(PatternKind::LineEnd),
+        _ => None,
+    }
+}
+
+enum PatternKind {
+    Fill,
+    Line,
+    LineEnd,
+}
+
+fn pattern_masters(doc: &vsdx::model::Document, kind: PatternKind) -> Vec<String> {
+    doc.masters
+        .iter()
+        .filter(|m| {
+            matches!(
+                (pattern_kind(m), &kind),
+                (Some(PatternKind::Fill), PatternKind::Fill)
+                    | (Some(PatternKind::Line), PatternKind::Line)
+                    | (Some(PatternKind::LineEnd), PatternKind::LineEnd)
+            )
         })
-        .unwrap_or_default()
+        .map(|m| named_label(m.name_u.as_deref(), &m.attrs, m.id))
+        .collect()
+}
+
+/// A tree row label for a named model entity: `NameU`, then the
+/// language-dependent `Name`, then the ID — never dropped for
+/// missing names (NameU is optional in the file format).
+fn named_label(name_u: Option<&str>, attrs: &vsdx::model::Attrs, id: i64) -> String {
+    if let Some(n) = name_u.filter(|n| !n.is_empty()) {
+        return n.to_string();
+    }
+    if let Some((_, n)) = attrs.iter().find(|(k, _)| k == "Name") {
+        if !n.is_empty() {
+            return n.clone();
+        }
+    }
+    format!("#{id}")
 }
 
 impl App {
@@ -172,8 +211,9 @@ impl App {
                             } else {
                                 root
                             };
+                            let row_w = row_width(ui, &root, 20.0);
                             let (rr, rresp) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), 20.0),
+                                egui::vec2(row_w, 20.0),
                                 egui::Sense::hover(),
                             );
                             rresp.widget_info(|| {
@@ -183,7 +223,7 @@ impl App {
                                     root.as_str(),
                                 )
                             });
-                            explorer_doc_glyph(ui, rr.left_top() + egui::vec2(2.0, 2.0));
+                            explorer_doc_glyph(ui, glyph_at(rr, 2.0, 16.0, 2.0));
                             explorer_text(
                                 ui,
                                 rr,
@@ -199,8 +239,9 @@ impl App {
                                     let open =
                                         self.explorer_expanded.contains(&f);
                                     let label = f.label(strs);
+                                    let row_w = row_width(ui, &label, 36.0);
                                     let (fr, fresp) = ui.allocate_exact_size(
-                                        egui::vec2(ui.available_width(), 20.0),
+                                        egui::vec2(row_w, 20.0),
                                         egui::Sense::click(),
                                     );
                                     fresp.widget_info(|| {
@@ -214,8 +255,12 @@ impl App {
                                         toggles.push(f);
                                     }
                                     let hot = fresp.hovered();
-                                    explorer_toggle(ui, fr.left_top() + egui::vec2(4.0, 5.0), open);
-                                    explorer_folder(ui, fr.left_top() + egui::vec2(18.0, 2.0));
+                                    explorer_toggle(
+                                        ui,
+                                        glyph_at(fr, 4.0, 10.0, 5.0),
+                                        open,
+                                    );
+                                    explorer_folder(ui, glyph_at(fr, 18.0, 15.0, 2.0));
                                     explorer_text(
                                         ui,
                                         fr,
@@ -228,8 +273,9 @@ impl App {
                                         for child in
                                             folder_children(&ed.doc, f)
                                         {
+                                            let row_w = row_width(ui, &child, 38.0);
                                             let (cr, cresp) = ui.allocate_exact_size(
-                                                egui::vec2(ui.available_width(), 18.0),
+                                                egui::vec2(row_w, 18.0),
                                                 egui::Sense::hover(),
                                             );
                                             cresp.widget_info(|| {
@@ -239,7 +285,7 @@ impl App {
                                                     child.as_str(),
                                                 )
                                             });
-                                            explorer_leaf(ui, cr.left_top() + egui::vec2(22.0, 3.0));
+                                            explorer_leaf(ui, glyph_at(cr, 22.0, 11.0, 3.0));
                                             explorer_text(
                                                 ui,
                                                 cr,
@@ -422,6 +468,33 @@ fn explorer_toggle(ui: &mut Ui, at: egui::Pos2, open: bool) {
             egui::Stroke::new(1.1, egui::Color32::from_rgb(0x50, 0x50, 0x50)),
         );
     }
+}
+
+/// A tree row's allocation width (DS-019's horizontal scrollbar): the
+/// label's measured width plus its indentation, floored at the
+/// viewport — a long file path must widen the scroll content, not
+/// paint past the clip (CodeRabbit local review).
+fn row_width(ui: &Ui, text: &str, indent: f32) -> f32 {
+    let gal = ui.painter().layout(
+        text.to_string(),
+        egui::FontId::proportional(10.5),
+        egui::Color32::WHITE,
+        f32::INFINITY,
+    );
+    ui.available_width().max(indent + gal.size().x + 10.0)
+}
+
+/// A row glyph's top-left position `indent` from the row's READING
+/// start — the left edge in LTR, the right edge (minus the glyph
+/// width) under RTL, so labels never run over the controls
+/// (CodeRabbit local review).
+fn glyph_at(row: egui::Rect, indent: f32, w: f32, y: f32) -> egui::Pos2 {
+    let x = if crate::i18n::rtl() {
+        row.right() - indent - w
+    } else {
+        row.left() + indent
+    };
+    egui::pos2(x, row.top() + y)
 }
 
 /// One tree row's text — painted galley, named for screen readers by

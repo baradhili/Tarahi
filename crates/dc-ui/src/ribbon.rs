@@ -2002,16 +2002,20 @@ impl RibbonButton {
         on_rect(self, r);
         // Painted galley caption — name the control (GitHub #56); the
         // compact icon-only tier carries its name in `alt` (#252).
+        // The checkbox tier also PUBLISHES its checked state — a bare
+        // label leaves screen readers guessing (CodeRabbit local
+        // review).
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                if self.check {
-                    egui::Role::CheckBox
-                } else {
-                    egui::Role::Button
-                },
-                self.enabled,
-                self.a11y_label(),
-            )
+            if self.check {
+                egui::WidgetInfo::selected(
+                    egui::Role::CheckBox,
+                    self.enabled,
+                    self.selected,
+                    self.a11y_label(),
+                )
+            } else {
+                egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+            }
         });
         let resp = resp.on_hover_text(&self.tip);
         self.paint_frame(ui, r, &resp);

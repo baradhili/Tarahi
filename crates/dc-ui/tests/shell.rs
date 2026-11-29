@@ -129,10 +129,14 @@ fn shell_snapshot_developer_tab() {
 /// #212 (FS-044/DS-019): the Drawing Explorer open on the Developer
 /// tab — the left-docked tree with its rotated blue title, the
 /// file-path root, the seven folders, and the footer pin + close.
+/// The path is pinned: the root row shows the file's FULL path and
+/// must not embed this run's random tempdir (the backstage golden's
+/// rule — CodeRabbit local review).
 #[test]
 fn shell_snapshot_developer_explorer() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = App::with_doc(&fixture(tmp.path()));
+    app.set_path_for_test(std::path::PathBuf::from("/golden/shell.vsdx"));
     app.set_tab_for_test(dc_ui::ribbon::Tab::Developer);
     app.set_drawing_explorer_for_test(true);
     run_shell("dc_ui_shell_developer_explorer", app);

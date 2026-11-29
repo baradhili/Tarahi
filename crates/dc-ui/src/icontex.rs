@@ -87,6 +87,21 @@ fn svg(name: &str) -> Option<&'static str> {
         // mapping was missing, so the header fell to the gray glyph
         // fallback — review round).
         "translate" => include_str!("../assets/icons/translate.svg"),
+        // #212 Developer ribbon wave (CodeRabbit local review: the
+        // assets shipped without registry arms, so every new icon
+        // painted the gray placeholder chip).
+        "code-tags" => include_str!("../assets/icons/code-tags.svg"),
+        "record" => include_str!("../assets/icons/record.svg"),
+        "pause" => include_str!("../assets/icons/pause.svg"),
+        "shield-check-outline" => include_str!("../assets/icons/shield-check-outline.svg"),
+        "pencil-ruler" => include_str!("../assets/icons/pencil-ruler.svg"),
+        "table-cog" => include_str!("../assets/icons/table-cog.svg"),
+        "cursor-default-click-outline" => {
+            include_str!("../assets/icons/cursor-default-click-outline.svg")
+        }
+        "rename-box" => include_str!("../assets/icons/rename-box.svg"),
+        "pin" => include_str!("../assets/icons/pin.svg"),
+        "window-close" => include_str!("../assets/icons/window-close.svg"),
         _ => return None,
     })
 }
