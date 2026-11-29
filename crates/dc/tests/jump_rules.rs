@@ -255,8 +255,12 @@ fn hop_merge_witness_computes_visio_stored_merged_arcs() {
         );
     }
     // The merged hops carry their second under run (the canvas redraws
-    // it through the wider gap).
+    // it through the wider gap) — and each under repaints at ITS OWN
+    // crossing, never the merged midpoint (CodeRabbit on the WS-C/B6
+    // round): the 0.02 pair's members sit at x 1.0 and 1.02.
     assert!(h[0].under2.is_some(), "the merged hop spans two unders");
+    assert!((h[0].under_at.0 - 1.0).abs() < 1e-9, "{js:?}");
+    assert!((h[0].under2.unwrap().at.0 - 1.02).abs() < 1e-9, "{js:?}");
     assert!(h[3].under2.is_none(), "a separate hop has one under");
     // The diagonal hops over its vertical once, unmerged.
     let d: Vec<&dc::geom::Jump> = js.iter().filter(|j| j.jumper == 13).collect();

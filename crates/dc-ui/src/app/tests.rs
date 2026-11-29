@@ -497,6 +497,9 @@ fn canvas_jump_overlay_is_the_export_crossing_set() {
     assert_eq!(fx.len(), export.len(), "no drift in the hop count");
     for (f, j) in fx.iter().zip(&export) {
         assert_eq!(f.at, j.at);
+        // The under line repaints at ITS OWN crossing (== at on an
+        // unmerged hop; the merged case keeps them apart, #421).
+        assert_eq!(f.under_at, j.under_at);
         assert_eq!(
             f.color,
             egui::Color32::from_rgb(j.color.0, j.color.1, j.color.2)

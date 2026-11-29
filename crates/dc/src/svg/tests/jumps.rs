@@ -861,3 +861,76 @@ fn backdrop_blends_lower_fills_under_upper() {
         "red·0.75 + blue·0.25: the upper fill wins by its own alpha"
     );
 }
+
+/// #346 (CodeRabbit on the WS-C/B6 round): the curved-route exclusion
+/// is PER CONNECTOR, never a page blanket — on a page set
+/// `LineRouteExt = 2`, the connectors that override it straight
+/// (`ConLineRouteExt = 1`) still hop, while the pair without overrides
+/// (inherit curved) stays hop-free and keeps its stored arcs.
+#[test]
+fn a_curved_page_still_hops_straight_override_connectors() {
+    let connector = |id: i64, pin: (f64, f64), w: f64, h: f64, ext: Option<&str>| {
+        let mut s = shape_at(id, pin, w, h, 0.0);
+        s.sheet.set_cell("ObjType", Cell::value("2"));
+        if let Some(e) = ext {
+            s.sheet.set_cell("ConLineRouteExt", Cell::value(e));
+        }
+        let line = |ix: i64, x: f64, y: f64| Row {
+            t: Some("LineTo".into()),
+            ix,
+            cells: vec![
+                ("X".to_string(), Cell::value(format!("{x}"))),
+                ("Y".to_string(), Cell::value(format!("{y}"))),
+            ],
+            ..Row::default()
+        };
+        let mut sec = Section {
+            name: "Geometry".into(),
+            ix: 0,
+            ..Section::default()
+        };
+        sec.rows = vec![
+            Row {
+                t: Some("MoveTo".into()),
+                ix: 1,
+                cells: vec![
+                    ("X".to_string(), Cell::value("0")),
+                    ("Y".to_string(), Cell::value("0")),
+                ],
+                ..Row::default()
+            },
+            line(2, w, h),
+        ];
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    // A curved PAGE, both connectors overriding straight: the hop
+    // draws. (The factor cell must land on the RENDERED page —
+    // `page_fixture` hands the doc its own clone.)
+    let (doc, mut page) = page_fixture(vec![
+        connector(1, (3.0, 5.0), 4.0, 0.0, Some("1")),
+        connector(2, (3.0, 5.0), 0.0, 4.0, Some("1")),
+    ]);
+    page.sheet_mut()
+        .unwrap()
+        .set_cell("LineRouteExt", Cell::value("2"));
+    let svg = render_page(&doc, &page).unwrap();
+    assert_eq!(
+        svg.matches(r#"data-dc="hop-arc""#).count(),
+        1,
+        "the straight overrides hop on a curved page: {svg}"
+    );
+    // No overrides: the pair inherits curved — nothing hops.
+    let (doc, mut page) = page_fixture(vec![
+        connector(1, (3.0, 5.0), 4.0, 0.0, None),
+        connector(2, (3.0, 5.0), 0.0, 4.0, None),
+    ]);
+    page.sheet_mut()
+        .unwrap()
+        .set_cell("LineRouteExt", Cell::value("2"));
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        !svg.contains(r#"data-dc="line-jumps""#),
+        "the inherited-curved pair never hops: {svg}"
+    );
+}

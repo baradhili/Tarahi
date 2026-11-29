@@ -24,6 +24,7 @@ pub use jumps::{
     is_stored_jump_polyline, jump_radii_in, jump_radius_in, jump_radius_y_in, line_jumps,
     line_jumps_with, page_jump_rules, page_jump_style, page_jumps, page_jumps_stripping,
     page_route_ext, parse_polyline_controls, seg_cross, Jump, JumpLine, JumpRules, JumpStyle,
+    UnderHop, STORED_ARC_BAND_TOP_R,
 };
 pub use rows::{arc_row, cubic_row, row_cell_value, ArcRow, CubicRow};
 pub use segments::{geometry_hit_segments, geometry_hit_segments_straight, MAX_WALK_ROWS};
@@ -133,6 +134,83 @@ mod tests {
             (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
         );
         assert_eq!(js.len(), 2, "distinct crossings stay separate: {js:?}");
+    }
+
+    /// #421 (CodeRabbit on the WS-C/B6 round): the per-jumper merge is
+    /// ORDER-INDEPENDENT — the crossing walk pairs lines by index, so
+    /// the LEFT crossing of a close pair can be visited AFTER its
+    /// right sibling; sorting each run's crossings along it merges the
+    /// pair either way, and every merged hop carries each under line's
+    /// OWN crossing for the canvas repaint (never the midpoint).
+    #[test]
+    fn merged_hops_ignore_under_line_order_and_carry_their_crossings() {
+        // The jumper first, then the RIGHT under, then the LEFT — the
+        // naive seed-from-first-pair rule left the left crossing
+        // unmerged.
+        let j = jline(1, 0, &[(0.0, 1.0), (5.0, 1.0)]);
+        let right = jline(2, 1, &[(2.54, 0.0), (2.54, 2.0)]);
+        let left = jline(3, 2, &[(2.5, 0.0), (2.5, 2.0)]);
+        let js = line_jumps_with(
+            &[j, right, left],
+            (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
+            &JumpRules::default(),
+        );
+        let mine: Vec<&Jump> = js.iter().filter(|x| x.jumper == 1).collect();
+        assert_eq!(mine.len(), 1, "one merged hop: {js:?}");
+        assert!((mine[0].at.0 - 2.52).abs() < 1e-9);
+        assert!((mine[0].arc - (TEST_JUMP_RADIUS + 0.02)).abs() < 1e-9);
+        // Each under repaints at ITS crossing: the chain's first
+        // member's own position, and the second member's.
+        assert!((mine[0].under_at.0 - 2.5).abs() < 1e-9, "{js:?}");
+        let u2 = mine[0].under2.expect("the second under rides along");
+        assert!((u2.at.0 - 2.54).abs() < 1e-9, "{js:?}");
+        // The mirror order (left under first in z) merges identically.
+        let j = jline(1, 0, &[(0.0, 1.0), (5.0, 1.0)]);
+        let left = jline(2, 1, &[(2.5, 0.0), (2.5, 2.0)]);
+        let right = jline(3, 2, &[(2.54, 0.0), (2.54, 2.0)]);
+        let js = line_jumps_with(
+            &[j, left, right],
+            (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
+            &JumpRules::default(),
+        );
+        let mine: Vec<&Jump> = js.iter().filter(|x| x.jumper == 1).collect();
+        assert_eq!(mine.len(), 1, "mirrored order merges too: {js:?}");
+        assert!((mine[0].at.0 - 2.52).abs() < 1e-9);
+        assert!((mine[0].arc - (TEST_JUMP_RADIUS + 0.02)).abs() < 1e-9);
+    }
+
+    /// #421 (CodeRabbit on the WS-C/B6 round): the merge stops before
+    /// its half-chord reaches the recognition band's top — every
+    /// stored merged arc must re-recognize on the next walk. Crossings
+    /// in the (1.9r, 2r) gap sliver stay separate (that sliver is past
+    /// the widest witnessed merge, 0.914 · 2r).
+    #[test]
+    fn merges_stop_at_the_recognition_band_top() {
+        let pair = |gap: f64| {
+            let j = jline(1, 0, &[(0.0, 1.0), (5.0, 1.0)]);
+            let a = jline(2, 1, &[(2.5, 0.0), (2.5, 2.0)]);
+            let b = jline(3, 2, &[(2.5 + gap, 0.0), (2.5 + gap, 2.0)]);
+            line_jumps_with(
+                &[j, a, b],
+                (TEST_JUMP_RADIUS, TEST_JUMP_RADIUS),
+                &JumpRules::default(),
+            )
+            .into_iter()
+            .filter(|x| x.jumper == 1)
+            .collect::<Vec<Jump>>()
+        };
+        // 1.8r apart: arc = 1.9r, inside the band — merged.
+        let js = pair(TEST_JUMP_RADIUS * 1.8);
+        assert_eq!(js.len(), 1, "merges with arc 1.9r: {js:?}");
+        assert!((js[0].arc - TEST_JUMP_RADIUS * 1.9).abs() < 1e-9);
+        // 1.95r apart: the classic 2r threshold would merge it (arc
+        // 1.975r), the band cap declines — two separate hops.
+        let js = pair(TEST_JUMP_RADIUS * 1.95);
+        assert_eq!(js.len(), 2, "the cap declines past 1.9r of span: {js:?}");
+        assert!(js.iter().all(|x| (x.arc - TEST_JUMP_RADIUS).abs() < 1e-9));
+        // 2r apart: separate under the classic threshold too.
+        let js = pair(TEST_JUMP_RADIUS * 2.0);
+        assert_eq!(js.len(), 2, "beyond 2r stays separate: {js:?}");
     }
 
     /// #294: the stored-jump detector recognizes Visio's saved jump

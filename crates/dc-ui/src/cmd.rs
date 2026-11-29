@@ -1935,14 +1935,19 @@ fn reconciled_rows(
             radii.1
         };
         // The hops on THIS segment, ordered along the run — with the
-        // jumper's resolved style (#324 phase 4) and the hop's own
+        // jumper's resolved style (#324 phase 4) and the hop's stored
         // half-chord (#421: `r`, or `r + span/2` on a MERGED hop —
         // the stored row writes the wider arc the engine computed,
         // chord 2r + span, A = −(r + span/2), exactly Visio's stored
-        // form in hop-merge.vsdx). The classifier reads chords at ANY
-        // angle now (the axis-aligned write gate is retired with it —
-        // a diagonal stored arc re-recognizes on the next walk), so
-        // every crossing writes its hop row.
+        // form in hop-merge.vsdx). The half-chord rides the ROW-LOCAL
+        // axis radius — the frame the classifier re-reads on the next
+        // walk — with the merged SPAN carried over from the engine's
+        // page-space arc (span is frame-invariant; to_local is
+        // rigid): `h = r + (arc − jr_page)`. Writing the page-axis
+        // half-chord into a rotated frame would re-read against the
+        // WRONG axis whenever the X/Y radii differ (CodeRabbit on
+        // the WS-C/B6 round). The classifier reads chords at ANY
+        // angle now, so every crossing writes its hop row.
         let mut here: Vec<(f64, dc::geom::JumpStyle, f64)> = hops
             .iter()
             .filter(|j| {
@@ -1951,11 +1956,18 @@ fn reconciled_rows(
                 let perp = (d.0 * dir.1 - d.1 * dir.0).abs();
                 t > 1e-9 && t < len - 1e-9 && perp < 1e-6
             })
-            .map(|j| (
-                (j.at.0 - a.0) * dir.0 + (j.at.1 - a.1) * dir.1,
-                j.style,
-                j.arc,
-            ))
+            .map(|j| {
+                let jr_page = if j.dir.0.abs() >= j.dir.1.abs() {
+                    radii.0
+                } else {
+                    radii.1
+                };
+                (
+                    (j.at.0 - a.0) * dir.0 + (j.at.1 - a.1) * dir.1,
+                    j.style,
+                    r + j.arc - jr_page,
+                )
+            })
             .collect::<Vec<_>>();
         here.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
         let arcs = shown && r > 0.0;
@@ -1978,9 +1990,18 @@ fn reconciled_rows(
             // nonzero after six-decimal row formatting — a zero-length
             // LineTo between arcs breaks the classifier's neighbor
             // walk and both arcs would stop being stored jumps (PR
-            // #305 review).
-            if !arcs || t - h <= cursor + 2e-6 || t + h >= len - 1e-9 {
-                continue; // overlapping or no room — a plain crossing
+            // #305 review). A half-chord at the recognition band's
+            // top (this frame's axis) is the same deal: an
+            // over-merged hop on a rotated unequal-radii frame stays
+            // a plain CROSSING here — the overlay still draws it, and
+            // every written arc re-recognizes on the next walk
+            // (CodeRabbit on the WS-C/B6 round).
+            if !arcs
+                || t - h <= cursor + 2e-6
+                || t + h >= len - 1e-9
+                || h >= r * dc::geom::STORED_ARC_BAND_TOP_R
+            {
+                continue; // overlapping, no room, or past the band — a plain crossing
             }
             cursor = t + h;
             let p0 = (a.0 + dir.0 * (t - h), a.1 + dir.1 * (t - h));
@@ -2096,6 +2117,7 @@ impl Command for ReconcileLineJumps {
         let Some(page) = doc.pages.iter().find(|p| p.id == self.page) else {
             return dc_core::TouchList::default();
         };
+        let page_ext = dc::geom::page_route_ext(doc, page);
         let mut list = dc_core::TouchList::default();
         for s in &page.shapes {
             if s.type_.as_deref() == Some("Guide") {
@@ -2110,7 +2132,12 @@ impl Command for ReconcileLineJumps {
             // Jump candidacy (#324 phase 2): stored hops straighten
             // and re-hop only on lines the crossing set owns — the
             // glue-ownership gate stays on the unglue/reroute paths.
-            if dc::geom::is_jump_candidate(doc, &chain, s) {
+            // A CURVED-route connector (#346) is out of the crossing
+            // set and its arcs are authored ink — the reconcile never
+            // touches it either (CodeRabbit on the WS-C/B6 round).
+            if dc::geom::is_jump_candidate(doc, &chain, s)
+                && dc::geom::connector_route_ext(doc, &chain, s, page_ext) != 2
+            {
                 list.shapes.push(dc_core::Touched {
                     page: self.page,
                     shape: s.id,
@@ -2136,6 +2163,7 @@ impl Command for ReconcileLineJumps {
         let radii = dc::geom::jump_radii_in(doc, page);
         let strip = self.strip.unwrap_or(radii);
         let shown = page.line_jumps_shown();
+        let page_ext = dc::geom::page_route_ext(doc, page);
         // The hops compute at the CURRENT radius with the override's
         // classification (#301): page_jumps_stripping is exactly the
         // render overlay's crossing walk. Hidden jumps never consume
@@ -2183,6 +2211,15 @@ impl Command for ReconcileLineJumps {
                 })
                 .unwrap_or((1.0, 1.0));
             if !dc::geom::is_jump_candidate(doc, &chain, s) {
+                continue;
+            }
+            // #346: a curved-route connector's arcs are authored ink —
+            // the ink, the hit walk and the crossing set all preserve
+            // them, so the reconcile must not strip-and-flatten them
+            // either (CodeRabbit on the WS-C/B6 round: with the
+            // crossing set excluding it, my_hops is empty and the
+            // rewrite would delete every stored arc it strips).
+            if dc::geom::connector_route_ext(doc, &chain, s, page_ext) == 2 {
                 continue;
             }
             let weight = doc
@@ -5108,6 +5145,85 @@ mod reconcile_jump_tests {
         let after = rows_of(&ed, 5);
         assert_eq!(before.len(), after.len());
         assert!((cell(&after[split], "A") - cell(&before[split], "A")).abs() < 1e-9);
+    }
+
+    /// #346 (CodeRabbit on the WS-C/B6 round): a curved-route
+    /// connector's stored arcs are AUTHORED INK — the ink, the hit
+    /// walk and the crossing set all preserve them — so the reconcile
+    /// must not strip-and-flatten them either (with the crossing set
+    /// excluding the connector, the rewrite would delete every arc it
+    /// strips and leave a hop-less skeleton).
+    #[test]
+    fn reconcile_leaves_curved_route_connectors_alone() {
+        let (mut ed, page_id) = crossing_doc();
+        // Mark the jumper curved: its stale stored arc stays verbatim.
+        ed.doc.pages[0]
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == 5)
+            .unwrap()
+            .sheet
+            .set_cell("ConLineRouteExt", VCell::value("2"));
+        ReconcileLineJumps::new(page_id).apply(&mut ed.doc).unwrap();
+        let rows = rows_of(&ed, 5);
+        assert_eq!(rows.len(), 4, "the stored rows are untouched: {rows:?}");
+        assert_eq!(rows[2].t.as_deref(), Some("ArcTo"));
+        assert!((cell(&rows[2], "X") - (1.5 + R)).abs() < 1e-6);
+        assert!((cell(&rows[2], "A") - (-R)).abs() < 1e-6);
+    }
+
+    /// #421 (CodeRabbit on the WS-C/B6 round): the stored half-chord
+    /// rides the ROW-LOCAL axis radius — the frame the classifier
+    /// re-reads — with the merged span carried over rigidly. A
+    /// ROTATED jumper on a page with unequal X/Y radii (the engine
+    /// merges at the page-vertical r_y; the writer stores at the
+    /// local-horizontal r_x + span/2) round-trips: the written arc
+    /// re-recognizes and the connector stays in the crossing set.
+    #[test]
+    fn reconcile_merged_arc_round_trips_through_a_rotated_frame() {
+        let mut ed = dc_core::Editor::new_blank();
+        let page_id = ed.doc.pages[0].id;
+        // FactorY 2: r_y = 0.125, r_x stays R — the axes disagree 3:1.
+        SetCell::new(
+            Scope::PageSheet { page: page_id },
+            "LineJumpFactorY",
+            VCell::value("2"),
+        )
+        .apply(&mut ed.doc)
+        .unwrap();
+        // The jumper, rotated 90°: local rows run horizontal, the page
+        // run is the vertical x=3, y ∈ [2, 6]. ConLineJumpCode 2 — it
+        // hops at both crossings (the horizontal unders are flatter).
+        let mut j = crate::connectors::connector_shape(5, (1.0, 4.0), (5.0, 4.0));
+        j.sheet.set_cell("Angle", VCell::value("1.5707963267948966"));
+        j.sheet.set_cell("ConLineJumpCode", VCell::value("2"));
+        let v1 = crate::connectors::connector_shape(6, (1.0, 3.98), (5.0, 3.98));
+        let v2 = crate::connectors::connector_shape(7, (1.0, 4.02), (5.0, 4.02));
+        ed.doc.pages[0].shapes.push(j);
+        ed.doc.pages[0].shapes.push(v1);
+        ed.doc.pages[0].shapes.push(v2);
+        ReconcileLineJumps::new(page_id).apply(&mut ed.doc).unwrap();
+        let rows = rows_of(&ed, 5);
+        let arcs: Vec<&Row> = rows
+            .iter()
+            .filter(|r| r.t.as_deref() == Some("ArcTo"))
+            .collect();
+        assert_eq!(arcs.len(), 1, "one merged arc: {rows:?}");
+        // The LOCAL-axis half-chord: r_x + span/2 = R + 0.02 — NOT the
+        // engine's page-axis 0.145, which the local-frame walk would
+        // read against r_x and reject (3.5 R, outside the band).
+        let want = R + 0.02;
+        assert!(
+            (cell(arcs[0], "A") - (-want)).abs() < 1e-5,
+            "A rides the local axis: {rows:?}"
+        );
+        // Round-trip: the written arc re-recognizes — the connector
+        // stays in the crossing set with its merged hop.
+        let page = &ed.doc.pages[0];
+        let js = dc::geom::page_jumps_stripping(&ed.doc, page, &[], None);
+        let mine: Vec<&dc::geom::Jump> = js.iter().filter(|x| x.jumper == 5).collect();
+        assert_eq!(mine.len(), 1, "re-recognized after the rewrite: {js:?}");
+        assert!((mine[0].arc - (0.125 + 0.02)).abs() < 1e-4);
     }
 
     /// #301's zero case: factor 0 draws no hops — recognized at the

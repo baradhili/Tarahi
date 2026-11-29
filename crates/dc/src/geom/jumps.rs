@@ -23,9 +23,27 @@ pub struct JumpLine {
 /// line, both directions (unit), and both strokes. Visio's default
 /// crossing treatment — the more-horizontal line hops (ties: the
 /// later in z), arc style, never persisted.
-/// One under run at a hop: its direction (unit), stroke weight and
-/// stroke color — the fields the canvas redraws through a gap.
-pub type UnderRun = ((f64, f64), f64, (u8, u8, u8));
+/// The widened jump-size band's TOP, in page radii (#301/#421): a
+/// stored semicircle with a sagitta at or beyond this is authored ink
+/// — the #121 instance-scaled pin sits at exactly 2r and keeps its
+/// ink — and the engine's per-jumper merge never emits a wider arc,
+/// so every stored merged arc re-recognizes on the next walk: the two
+/// ends of the contract meet at this constant (CodeRabbit on the
+/// WS-C/B6 round).
+pub const STORED_ARC_BAND_TOP_R: f64 = 1.95;
+
+/// One under run at a MERGED hop's second crossing (#421): WHERE it
+/// crosses the jumper (the canvas repaints each under line at its own
+/// crossing, never the merged midpoint — the gap bites the under ink
+/// at the real crossings), plus its direction (unit), stroke weight
+/// and stroke color.
+#[derive(Debug, Clone, Copy)]
+pub struct UnderHop {
+    pub at: (f64, f64),
+    pub dir: (f64, f64),
+    pub weight: f64,
+    pub color: (u8, u8, u8),
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Jump {
@@ -34,13 +52,16 @@ pub struct Jump {
     pub dir: (f64, f64),
     /// Unit vector along the under line.
     pub under: (f64, f64),
+    /// Where the `under` line crosses the JUMPER — `at` itself on an
+    /// unmerged hop, the under's OWN crossing on a merged one (the
+    /// canvas repaints it there; CodeRabbit on the WS-C/B6 round).
+    pub under_at: (f64, f64),
     /// A SECOND under run crossing a MERGED hop's wider slot (#421):
     /// the canvas erases every under line's ink across its gap stroke
     /// and redraws each through it — one `under` field per hop cannot
     /// carry two. `None` on an unmerged hop; a 3+-crossing chain keeps
-    /// the LAST distinct run (unwitnessed beyond two, like the chain
-    /// itself).
-    pub under2: Option<UnderRun>,
+    /// ONE other run (unwitnessed beyond two, like the chain itself).
+    pub under2: Option<UnderHop>,
     /// The JUMPING line's shape id (the stored-jump reconciliation,
     /// #303: hops are written into the jumper's own Geometry rows).
     pub jumper: i64,
@@ -459,7 +480,8 @@ pub fn is_stored_jump_arc(
                 // band (the pinned 12r case) still preserves — the
                 // radius stays the deciding evidence, just at band
                 // width.
-                let widened = radius > 0.0 && a > radius * 0.5 && a < radius * 1.95;
+                let widened =
+                    radius > 0.0 && a > radius * 0.5 && a < radius * STORED_ARC_BAND_TOP_R;
                 classic || widened
             };
             if near_diagonal {
@@ -874,6 +896,7 @@ pub fn line_jumps_with(
                         at,
                         dir: d,
                         under: du,
+                        under_at: at,
                         under2: None,
                         jumper: jmp.id,
                         weight: jmp.weight,
@@ -923,6 +946,11 @@ pub fn line_jumps_with(
                     let dd = (c.at.0 - jmp.at.0).hypot(c.at.1 - jmp.at.1);
                     if dd < reach {
                         c.at = ((c.at.0 + jmp.at.0) / 2.0, (c.at.1 + jmp.at.1) / 2.0);
+                        // The under's crossing follows the centroid it
+                        // is drawn at (the merge pass may move `at`
+                        // off it afterwards — the two only diverge on
+                        // a MERGED hop).
+                        c.under_at = c.at;
                         hit = true;
                         break;
                     }
@@ -950,10 +978,21 @@ pub fn line_jumps_with(
 /// stored-row classifiers (gap skip ≈ 2r, POLYLINE box 2r × r)
 /// recognize the unmerged slot alone — a wider styled hop would be
 /// written but never re-recognized.
+///
+/// Two round-trip guards (CodeRabbit on the WS-C/B6 round): a chain
+/// STOPS extending before its half-chord reaches
+/// [`STORED_ARC_BAND_TOP_R`] — every stored merged arc must
+/// re-recognize on the next walk — and the crossings are SORTED along
+/// the run before chaining, so the merge never depends on which under
+/// line the pair walk happened to visit first.
 fn merge_per_jumper(jumps: Vec<Jump>, radius: f64, radius_y: f64) -> Vec<Jump> {
-    // One chain at a time, in first-occurrence order: a chain seeds at
-    // the next unused hop and absorbs the nearest qualifying hop of
-    // the same jumper until none is close enough.
+    // One run at a time, in first-occurrence order: the run seeds at
+    // the next unused hop and takes every unused same-jumper Arc hop
+    // that lies ON its line (the perpendicular offset separates an
+    // L-jumper's other leg, which never merges — an arc cannot bend
+    // around a corner; the crossing walk's normalization collapses
+    // collinear subdivisions, so one straight run is one maximal
+    // window and every hop on it shares the seed's direction).
     let mut out: Vec<Jump> = Vec::with_capacity(jumps.len());
     let mut used = vec![false; jumps.len()];
     for i in 0..jumps.len() {
@@ -961,70 +1000,100 @@ fn merge_per_jumper(jumps: Vec<Jump>, radius: f64, radius_y: f64) -> Vec<Jump> {
             continue;
         }
         used[i] = true;
-        let mut cur = jumps[i];
-        if cur.style != JumpStyle::Arc {
-            out.push(cur);
+        let seed = jumps[i];
+        if seed.style != JumpStyle::Arc {
+            out.push(seed);
             continue;
         }
-        // The chain's run: its seed's direction and position. The
-        // crossing walk's normalization collapses collinear
-        // subdivisions, so one straight run is one maximal window and
-        // every hop on it shares this direction.
-        let d0 = cur.dir;
-        let origin = cur.at;
+        let d0 = seed.dir;
+        let origin = seed.at;
         let jr = if d0.0.abs() >= d0.1.abs() {
             radius
         } else {
             radius_y
         };
-        let mut t_last = 0.0f64;
-        let mut under2 = None;
-        loop {
-            // The nearest unused same-jumper hop ON THIS RUN (the
-            // perpendicular offset separates an L-jumper's other leg,
-            // which never merges — an arc cannot bend around a corner)
-            // within 2r of the chain's end.
-            let mut best: Option<(usize, f64)> = None;
-            for j in (i + 1)..jumps.len() {
-                if used[j] || jumps[j].jumper != cur.jumper {
-                    continue;
-                }
-                if jumps[j].style != JumpStyle::Arc {
-                    continue;
-                }
-                let d = (jumps[j].at.0 - origin.0, jumps[j].at.1 - origin.1);
-                let along = d.0 * d0.0 + d.1 * d0.1;
-                let perp = (d.0 * d0.1 - d.1 * d0.0).abs();
-                if perp > 1e-6 || along <= t_last || along - t_last >= 2.0 * jr {
-                    continue;
-                }
-                if best.is_none_or(|(_, t)| along < t) {
-                    best = Some((j, along));
-                }
+        // The run's crossings, ORDERED ALONG IT — pairs arrive in
+        // line-index order, so the left crossing of a pair can follow
+        // its right sibling (or precede it): sorting is what makes
+        // the chains independent of under-line order.
+        let mut run: Vec<(f64, usize)> = vec![(0.0, i)];
+        for j in (i + 1)..jumps.len() {
+            if used[j] || jumps[j].jumper != seed.jumper || jumps[j].style != JumpStyle::Arc {
+                continue;
             }
-            match best {
-                Some((j, along)) => {
-                    used[j] = true;
-                    t_last = along;
-                    under2 = Some((jumps[j].under, jumps[j].under_weight, jumps[j].under_color));
+            let d = (jumps[j].at.0 - origin.0, jumps[j].at.1 - origin.1);
+            let along = d.0 * d0.0 + d.1 * d0.1;
+            let perp = (d.0 * d0.1 - d.1 * d0.0).abs();
+            if perp > 1e-6 {
+                continue;
+            }
+            used[j] = true;
+            run.push((along, j));
+        }
+        run.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        // Chain greedily along the run: a crossing joins the chain
+        // while it is closer than 2r to the chain's last member AND
+        // the resulting half-chord stays under the recognition band's
+        // top — the (1.9r, 2r) gap sliver stays SEPARATE hops, the
+        // price of the round-trip contract (that sliver is past the
+        // widest witnessed merge, 0.914 · 2r).
+        let max_span = 2.0 * (STORED_ARC_BAND_TOP_R - 1.0) * jr;
+        let mut chain: Vec<(f64, usize)> = Vec::new();
+        for hop in run {
+            let joins = match (chain.last(), chain.first()) {
+                (Some(&(last, _)), Some(&(first, _))) => {
+                    hop.0 - last < 2.0 * jr && hop.0 - first <= max_span
                 }
-                None => break,
+                _ => true,
+            };
+            if joins {
+                chain.push(hop);
+            } else {
+                emit_chain(&mut out, &jumps, &chain, d0, origin, jr);
+                chain = vec![hop];
             }
         }
-        if t_last > 0.0 {
-            // ONE wider arc over the whole chain: centered on the
-            // crossings' midpoint, half-chord r + span/2 — the
-            // witnessed stored form (A = r + gap/2 at two crossings).
-            cur.at = (
-                origin.0 + d0.0 * t_last / 2.0,
-                origin.1 + d0.1 * t_last / 2.0,
-            );
-            cur.arc = jr + t_last / 2.0;
-            cur.under2 = under2;
-        }
-        out.push(cur);
+        emit_chain(&mut out, &jumps, &chain, d0, origin, jr);
     }
     out
+}
+
+/// Flush one chain: a single crossing passes through unchanged; a
+/// multi-crossing chain becomes ONE wider arc — centered on its
+/// extreme crossings' midpoint, half-chord `jr + span/2`, feet at
+/// first crossing − r and last + r (the witnessed stored form,
+/// `A = r + gap/2`) — the chain's FIRST member's under keeps its own
+/// crossing (`under_at`) and the LAST member's under rides along for
+/// the canvas to repaint at ITS crossing: the extremes are always
+/// covered, the middle of a 3+ chain is the documented unwitnessed
+/// bound.
+fn emit_chain(
+    out: &mut Vec<Jump>,
+    jumps: &[Jump],
+    chain: &[(f64, usize)],
+    d0: (f64, f64),
+    origin: (f64, f64),
+    jr: f64,
+) {
+    let Some(&(first, _)) = chain.first() else {
+        return;
+    };
+    let mut cur = jumps[chain[0].1];
+    if chain.len() > 1 {
+        let (last, last_j) = chain[chain.len() - 1];
+        cur.at = (
+            origin.0 + d0.0 * (first + last) / 2.0,
+            origin.1 + d0.1 * (first + last) / 2.0,
+        );
+        cur.arc = jr + (last - first) / 2.0;
+        cur.under2 = Some(UnderHop {
+            at: jumps[last_j].at,
+            dir: jumps[last_j].under,
+            weight: jumps[last_j].under_weight,
+            color: jumps[last_j].under_color,
+        });
+    }
+    out.push(cur);
 }
 
 /// Parse a `#rrggbb` line-color cell into the overlay's (r, g, b).

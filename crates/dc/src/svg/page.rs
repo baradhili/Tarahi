@@ -135,15 +135,12 @@ fn render_page_full(
     // computes no hops at all.
     let radius = crate::geom::jump_radius_in(doc, page);
     let radius_y = crate::geom::jump_radius_y_in(doc, page);
-    // A curved-route page (#346): every connector without its own
-    // straight override resolves route extension 2 and leaves the
-    // crossing set — no hops compute.
+    // The page's route-extension default (#346) — the crossing set
+    // applies the curved-route exclusion PER CONNECTOR (a straight
+    // override hops even on a curved page), and the per-shape strip
+    // radii below reuse it.
     let page_ext = crate::geom::page_route_ext(doc, page);
-    let jumps = if only.is_none()
-        && page_ext != 2
-        && page.line_jumps_shown()
-        && (radius > 0.0 || radius_y > 0.0)
-    {
+    let jumps = if only.is_none() && page.line_jumps_shown() && (radius > 0.0 || radius_y > 0.0) {
         crate::geom::page_jumps(doc, page, hidden)
     } else {
         Vec::new()
@@ -220,12 +217,29 @@ fn render_page_full(
             // (`only`) renders draw no jump group (#251, #294 review) —
             // but the ink strips with the page's radius either way: a
             // stored arc is stale decoration even in a scoped view.
-            // A CURVED-route page (#346) is the exception: its
-            // connectors are out of the crossing set, so nothing
-            // redraws a stripped arc — their stored arcs are authored
-            // ink to preserve, like a scoped render's.
-            if only.is_none() && page_ext != 2 {
-                crate::geom::jump_radii_in(doc, page)
+            // The exception is PER CONNECTOR (#346): a shape whose
+            // EFFECTIVE route extension is curved (its own
+            // `ConLineRouteExt = 2`, or a curved page without a
+            // straight override) is out of the crossing set — nothing
+            // redraws a stripped arc, so its stored arcs are authored
+            // ink to preserve, like a scoped render's. Selecting by
+            // each connector's effective extension — not the page
+            // blanket — keeps the straight overrides on a curved page
+            // hopping AND stripping (CodeRabbit on the WS-C/B6 round).
+            if only.is_none() {
+                let mut chain = vec![shape];
+                if let Some(root) = shape
+                    .master
+                    .and_then(|mid| doc.master(mid))
+                    .and_then(|m| m.shapes.first())
+                {
+                    chain.push(root);
+                }
+                if crate::geom::connector_route_ext(doc, &chain, shape, page_ext) == 2 {
+                    (0.0, 0.0)
+                } else {
+                    crate::geom::jump_radii_in(doc, page)
+                }
             } else {
                 (0.0, 0.0)
             },
