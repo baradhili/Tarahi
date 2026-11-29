@@ -135,7 +135,15 @@ fn render_page_full(
     // computes no hops at all.
     let radius = crate::geom::jump_radius_in(doc, page);
     let radius_y = crate::geom::jump_radius_y_in(doc, page);
-    let jumps = if only.is_none() && page.line_jumps_shown() && (radius > 0.0 || radius_y > 0.0) {
+    // A curved-route page (#346): every connector without its own
+    // straight override resolves route extension 2 and leaves the
+    // crossing set — no hops compute.
+    let page_ext = crate::geom::page_route_ext(doc, page);
+    let jumps = if only.is_none()
+        && page_ext != 2
+        && page.line_jumps_shown()
+        && (radius > 0.0 || radius_y > 0.0)
+    {
         crate::geom::page_jumps(doc, page, hidden)
     } else {
         Vec::new()
@@ -216,7 +224,11 @@ fn render_page_full(
             // (`only`) renders draw no jump group (#251, #294 review) —
             // but the ink strips with the page's radius either way: a
             // stored arc is stale decoration even in a scoped view.
-            if only.is_none() {
+            // A CURVED-route page (#346) is the exception: its
+            // connectors are out of the crossing set, so nothing
+            // redraws a stripped arc — their stored arcs are authored
+            // ink to preserve, like a scoped render's.
+            if only.is_none() && page_ext != 2 {
                 crate::geom::jump_radii_in(doc, page)
             } else {
                 (0.0, 0.0)

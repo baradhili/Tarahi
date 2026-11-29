@@ -1776,6 +1776,14 @@ fn render_geometry(
                     // never strip even with a resolved radius (#294
                     // review).
                     && crate::geom::is_jump_candidate(doc, chain, s)
+                    // #346: a connector that overrides its route CURVED
+                    // (`ConLineRouteExt = 2`) is out of the crossing
+                    // set — nothing redraws a stripped arc, so its arcs
+                    // are authored ink and preserve. The page-default
+                    // half rides the caller's radii: a curved page
+                    // (`LineRouteExt = 2`) passes (0, 0) and never
+                    // strips at all.
+                    && crate::geom::connector_route_ext(doc, chain, s, 0) != 2
                     && crate::geom::is_stored_jump_arc(
                         h,
                         (x - sx, y - sy),

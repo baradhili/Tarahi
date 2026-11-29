@@ -20,10 +20,10 @@ mod segments;
 pub use connector::{is_connector, is_connector_in};
 pub use hitframe::{hit_frame, HitFrame};
 pub use jumps::{
-    is_jump_candidate, is_stored_jump_arc, is_stored_jump_gap, is_stored_jump_polyline,
-    jump_radii_in, jump_radius_in, jump_radius_y_in, line_jumps, line_jumps_with, page_jump_rules,
-    page_jump_style, page_jumps, page_jumps_stripping, parse_polyline_controls, seg_cross, Jump,
-    JumpLine, JumpRules, JumpStyle,
+    connector_route_ext, is_jump_candidate, is_stored_jump_arc, is_stored_jump_gap,
+    is_stored_jump_polyline, jump_radii_in, jump_radius_in, jump_radius_y_in, line_jumps,
+    line_jumps_with, page_jump_rules, page_jump_style, page_jumps, page_jumps_stripping,
+    page_route_ext, parse_polyline_controls, seg_cross, Jump, JumpLine, JumpRules, JumpStyle,
 };
 pub use rows::{arc_row, cubic_row, row_cell_value, ArcRow, CubicRow};
 pub use segments::{geometry_hit_segments, geometry_hit_segments_straight, MAX_WALK_ROWS};
@@ -1583,6 +1583,83 @@ mod tests {
         // Re-showing the layer restores the hop.
         let js = page_jumps(&doc, &page, &[]);
         assert_eq!(js.len(), 1, "visible again: {js:?}");
+    }
+
+    /// #346: a connector whose resolved route extension is 2 — CURVED,
+    /// its own `ConLineRouteExt` (cell 324) over the page's
+    /// `LineRouteExt` (357) — never hops and is never hopped over,
+    /// even when its stored rows are straight runs (the engine's one
+    /// crossing exclusion, verbatim: doc 09 §9.2, route-kind 2; live
+    /// round on the issue, mk-git 2026-11-25). Value 1 (straight)
+    /// keeps the connector eligible and overrides a curved page.
+    #[test]
+    fn page_jumps_exclude_curved_route_extensions() {
+        let doc = vsdx::Document::default();
+        let mk_page = |page_ext: Option<&str>, h_ext: Option<&str>, v_ext: Option<&str>| {
+            let mut page = vsdx::Page {
+                id: 0,
+                name: "T".into(),
+                ..vsdx::Page::default()
+            };
+            if let Some(e) = page_ext {
+                let mut sheet = vsdx::model::Sheet::default();
+                sheet.set_cell("LineRouteExt", Cell::value(e));
+                page.children.push(vsdx::model::IndexChild::Sheet {
+                    tag: "PageSheet".into(),
+                    sheet,
+                });
+            }
+            let mut h = straight_connector(1, (1.0, 1.0), (5.0, 1.0), None);
+            if let Some(e) = h_ext {
+                h.sheet.set_cell("ConLineRouteExt", Cell::value(e));
+            }
+            let mut v = straight_connector(2, (3.0, 0.0), (3.0, 2.0), None);
+            if let Some(e) = v_ext {
+                v.sheet.set_cell("ConLineRouteExt", Cell::value(e));
+            }
+            page.shapes.push(h);
+            page.shapes.push(v);
+            page
+        };
+        // Control: one hop — code 1, the horizontal hops.
+        assert_eq!(page_jumps(&doc, &mk_page(None, None, None), &[]).len(), 1);
+        // The JUMPER curved: it draws no hop and nothing hops over it.
+        assert_eq!(
+            page_jumps(&doc, &mk_page(None, Some("2"), None), &[]).len(),
+            0,
+            "a curved jumper never hops"
+        );
+        // The UNDER line curved: it is never hopped over.
+        assert_eq!(
+            page_jumps(&doc, &mk_page(None, None, Some("2")), &[]).len(),
+            0,
+            "a curved under line is never crossed"
+        );
+        // A straight override stays eligible.
+        assert_eq!(
+            page_jumps(&doc, &mk_page(None, Some("1"), None), &[]).len(),
+            1
+        );
+        // A curved PAGE excludes every connector without an override…
+        assert_eq!(
+            page_jumps(&doc, &mk_page(Some("2"), None, None), &[]).len(),
+            0,
+            "a curved page excludes the crossing set"
+        );
+        // …even when only one side carries the override (the curved
+        // under line is still never crossed)…
+        assert_eq!(
+            page_jumps(&doc, &mk_page(Some("2"), Some("1"), None), &[]).len(),
+            0,
+            "one override does not cross a still-curved under line"
+        );
+        // …and BOTH overrides cross again: the connector cells beat the
+        // page default.
+        assert_eq!(
+            page_jumps(&doc, &mk_page(Some("2"), Some("1"), Some("1")), &[]).len(),
+            1,
+            "the connector override beats the page default"
+        );
     }
 
     /// #333: a malformed non-ASCII `LineColor` (`#aé000` — six BYTES,

@@ -130,6 +130,38 @@ pub fn page_jump_style(doc: &vsdx::Document, page: &vsdx::Page) -> JumpStyle {
         .unwrap_or(JumpStyle::Arc)
 }
 
+/// The page's own `LineRouteExt` (#346): Page Layout cell 357 (doc 09
+/// §3), style-resolved like the other page-layout cells. 0 absent
+/// (Visio's default), 1 straight, 2 curved (`visLORouteExtNURBS`).
+pub fn page_route_ext(doc: &vsdx::Document, page: &vsdx::Page) -> i64 {
+    doc.resolve_page_layout_cell(page, "LineRouteExt")
+        .and_then(|c| c.numeric())
+        .map_or(0, |v| v.round() as i64)
+}
+
+/// A connector's resolved route extension (#346): its own
+/// `ConLineRouteExt` (Shape Layout cell 324) — 1 straight, 2 curved —
+/// with 0/absent following the page's `LineRouteExt`, the
+/// `ConLineJumpStyle` convention. Value 2 is the crossing comparer's
+/// ONE eligibility exclusion, verbatim in the engine (doc 09 §9.2:
+/// route-kind 2 — curved connectors never hop and are never hopped
+/// over; live-measured by mk-git 2026-11-25 on #346). The
+/// straight-rows gate in [`page_jumps_stripping`] is the geometry
+/// half of "curved"; THIS cell is the route-style half — a connector
+/// marked curved stays out of the crossing set even when its stored
+/// rows happen to be straight runs.
+pub fn connector_route_ext(
+    doc: &vsdx::Document,
+    chain: &[&vsdx::model::Shape],
+    s: &vsdx::model::Shape,
+    page_ext: i64,
+) -> i64 {
+    doc.resolve_cell(s, chain, "ConLineRouteExt")
+        .and_then(|c| c.numeric())
+        .filter(|v| *v != 0.0)
+        .map_or(page_ext, |v| v.round() as i64)
+}
+
 /// The run continues along the chord: the neighboring segment exists,
 /// is collinear with it, and points the same way (Visio writes jumps
 /// MID-RUN — an isolated authored semicircle has no such context and
@@ -902,6 +934,7 @@ pub fn page_jump_rules(doc: &vsdx::Document, page: &vsdx::Page) -> JumpRules {
         .resolve_page_layout_cell(page, "LineJumpCode")
         .and_then(|c| c.numeric())
         .map_or(1, |v| v.round() as i64);
+    let page_ext = page_route_ext(doc, page);
     let mut rules = JumpRules {
         page_code,
         ..JumpRules::default()
@@ -916,6 +949,12 @@ pub fn page_jump_rules(doc: &vsdx::Document, page: &vsdx::Page) -> JumpRules {
             chain.push(root);
         }
         if !is_jump_candidate(doc, &chain, s) {
+            continue;
+        }
+        // #346: a curved-route connector never crosses, so its
+        // `ConLineJumpCode` can never apply — skip it like the walk
+        // does.
+        if connector_route_ext(doc, &chain, s, page_ext) == 2 {
             continue;
         }
         if let Some(code) = doc
@@ -959,6 +998,7 @@ pub fn page_jumps_stripping(
     let radius = jump_radius_in(doc, page);
     let radius_y = jump_radius_y_in(doc, page);
     let (strip_r, strip_ry) = strip.unwrap_or((radius, radius_y));
+    let page_ext = page_route_ext(doc, page);
     let rules = page_jump_rules(doc, page);
     let page_style = page_jump_style(doc, page);
     let mut lines: Vec<JumpLine> = Vec::new();
@@ -994,6 +1034,16 @@ pub fn page_jumps_stripping(
         // crossing set — a plain glued 1D line never hops and is
         // never hopped over (#322's witness).
         if !is_jump_candidate(doc, &chain, s) {
+            continue;
+        }
+        // Curved-route exclusion (#346), the engine's own rule verbatim
+        // (doc 09 §9.2: route-kind 2 — `ConLineRouteExt` 324 over the
+        // page's `LineRouteExt` 357): a connector marked curved never
+        // hops and is never hopped over, even when its stored rows are
+        // straight runs (the row-shape gate below is the geometry half
+        // of "curved"; this cell is the route-style half). Live-
+        // measured: curved routing excludes even a dynamic connector.
+        if connector_route_ext(doc, &chain, s, page_ext) == 2 {
             continue;
         }
         let frame = hit_frame(doc, &chain, s, msize);
