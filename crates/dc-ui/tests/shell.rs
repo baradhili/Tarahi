@@ -113,6 +113,35 @@ fn shell_snapshot_selected_shapesheet() {
     run_shell("dc_ui_shell_shapesheet", app);
 }
 
+/// #212: the Developer tab's DS-014…DS-017 contract surface with no
+/// selection — the reworked Code/Add-ins/Controls/Shape Design/
+/// Stencil/Show/Hide groups, every not-yet-backed command disabled,
+/// the Show ShapeSheet dropdown caret, the checkbox tier and the
+/// trailing divider.
+#[test]
+fn shell_snapshot_developer_tab() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::with_doc(&fixture(tmp.path()));
+    app.set_tab_for_test(dc_ui::ribbon::Tab::Developer);
+    run_shell("dc_ui_shell_developer", app);
+}
+
+/// #212 (FS-044/DS-019): the Drawing Explorer open on the Developer
+/// tab — the left-docked tree with its rotated blue title, the
+/// file-path root, the seven folders, and the footer pin + close.
+/// The path is pinned: the root row shows the file's FULL path and
+/// must not embed this run's random tempdir (the backstage golden's
+/// rule — CodeRabbit local review).
+#[test]
+fn shell_snapshot_developer_explorer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::with_doc(&fixture(tmp.path()));
+    app.set_path_for_test(std::path::PathBuf::from("/golden/shell.vsdx"));
+    app.set_tab_for_test(dc_ui::ribbon::Tab::Developer);
+    app.set_drawing_explorer_for_test(true);
+    run_shell("dc_ui_shell_developer_explorer", app);
+}
+
 #[test]
 fn shell_snapshot_backstage() {
     let tmp = tempfile::tempdir().unwrap();

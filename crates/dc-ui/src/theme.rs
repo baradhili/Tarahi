@@ -157,7 +157,8 @@ pub const LIGHT: ShellTokens = ShellTokens {
     tab_active: TAB_ACTIVE,
     tab_text_active: Color32::from_rgb(30, 30, 30),
     tab_text_inactive: Color32::from_rgb(90, 90, 90),
-    tab_strip_text: Color32::from_rgb(70, 70, 70),
+    // #212 (DS-014): the inactive strip tab text — the spec's #333333.
+    tab_strip_text: Color32::from_rgb(51, 51, 51),
     rail_selected: RAIL_SELECTED,
     rail_disabled: RAIL_DISABLED,
     back_title: BACK_TITLE,
@@ -421,6 +422,21 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
             mono.push((*reg).into());
         }
     }
+    // #212 (DS-019): a REAL semibold family for the chrome that asks
+    // for bold (the Drawing Explorer's rotated title). egui has no
+    // weight axis, so the face gets its own named family with the
+    // same script fallbacks — bold Latin, bold Arabic, then the
+    // regional CJK faces, falling back to the regulars.
+    let mut semi = vec!["opensans-semibold".to_string()];
+    semi.push("vazirmatn-bold".into());
+    semi.push("vazirmatn".into());
+    for (reg, bold) in cjk_family {
+        semi.push((*bold).into());
+        semi.push((*reg).into());
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("dc-semibold".into()), semi);
     ctx.set_fonts(fonts);
     // #257 text-direction coordination: the SAME Vazirmatn drop feeds
     // the canvas stack — wrap metrics (dc::textmetrics) and the raster

@@ -313,6 +313,12 @@ pub struct App {
     /// its own child window; a target appears at most once). #272: a
     /// target is a shape, a page's PageSheet or the DocumentSheet.
     shapesheets: Vec<crate::shapesheet::SheetTarget>,
+    /// #212 (FS-044/DS-019): the Drawing Explorer panel is open
+    /// (Developer ▸ Show/Hide checkbox).
+    drawing_explorer_open: bool,
+    /// #212: the tree's expanded folders (survives close/reopen;
+    /// global, like the other pane toggles).
+    explorer_expanded: std::collections::BTreeSet<explorer::ExplorerFolder>,
     /// #192 spec: the INACTIVE open documents — File > Open ADDS a
     /// document now; the Window switcher activates one.
     docs: Vec<DocSession>,
@@ -1326,6 +1332,7 @@ mod dialogs;
 mod doc;
 mod draw;
 mod editops;
+mod explorer;
 mod files;
 mod find;
 mod format;

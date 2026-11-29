@@ -58,13 +58,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "activex-era-likely-cut-scope-cal",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "add",
         attribute: None,
         vars: &[],
@@ -87,20 +80,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "add-in-hosting-arrives-with-m8",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "add-in-manager",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "add-in-manager-m8",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -509,6 +488,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "background-page-name",
         attribute: None,
         vars: &["name"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "background-pages",
+        attribute: None,
+        vars: &[],
         bool_vars: &[],
         elements: &[],
     },
@@ -1227,13 +1213,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "create-a-stencil-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "create-new-data-graphic",
         attribute: None,
         vars: &[],
@@ -1605,13 +1584,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "document-shapesheet",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "document-sheet-name",
         attribute: None,
         vars: &[],
@@ -1696,7 +1668,21 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "drawing-explorer-planned",
+        message: "drawing-explorer-close-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "drawing-explorer-pin-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "drawing-explorer-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -1767,13 +1753,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "edit-hyperlink",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "edit-stencil",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -2144,9 +2123,30 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "fill-patterns",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "foreground-pages",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "get-help-on",
         attribute: None,
         vars: &["query"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "group-dropdown-planned",
+        attribute: None,
+        vars: &[],
         bool_vars: &[],
         elements: &[],
     },
@@ -2172,6 +2172,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "insert-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "line-ends",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "line-jump-style",
         attribute: None,
         vars: &[],
@@ -2182,6 +2196,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "line-jump-style-set",
         attribute: None,
         vars: &["style"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "line-patterns",
+        attribute: None,
+        vars: &[],
         bool_vars: &[],
         elements: &[],
     },
@@ -2284,7 +2305,112 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "master-explorer",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "master-explorer-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "masters",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "new-stencil-metric",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "new-stencil-metric-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "new-stencil-us-units",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "new-stencil-us-units-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "no-matching-commands",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "pause-recording",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "pause-recording-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "properties",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "properties-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "record-macro",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "record-macro-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "rectangle",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "rectangle-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -2362,27 +2488,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "routing-using-style",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "inspect-the-current-page-cells",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "inspect-the-document-cells",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "page-shapesheet",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3271,13 +3376,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "insert-control",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "insert-page",
         attribute: None,
         vars: &[],
@@ -3293,13 +3391,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "inspect-drawing",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "inspect-the-selected-shape-s-cel",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3789,13 +3880,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "mm-in",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "more-shapes",
         attribute: None,
         vars: &[],
@@ -3909,13 +3993,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "new-page",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "new-stencil",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -5357,20 +5434,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "save-stencil",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "save-the-stencil-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "saved-path",
         attribute: None,
         vars: &["path"],
@@ -5798,6 +5861,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "shape-name",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "shape-name-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "shape-protection-planned",
         attribute: None,
         vars: &[],
@@ -5861,16 +5938,30 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "shapesheet",
+        message: "shapesheet-name",
+        attribute: None,
+        vars: &["name"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "shapesheet-scope-document",
         attribute: None,
         vars: &[],
         bool_vars: &[],
         elements: &[],
     },
     MessageContract {
-        message: "shapesheet-name",
+        message: "shapesheet-scope-page",
         attribute: None,
-        vars: &["name"],
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "shapesheet-scope-shape",
+        attribute: None,
+        vars: &[],
         bool_vars: &[],
         elements: &[],
     },
@@ -5931,13 +6022,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "show-document-stencil",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "show-hide",
         attribute: None,
         vars: &[],
@@ -5981,6 +6065,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "show-shapesheet",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "show-shapesheet-menu-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -6568,28 +6659,7 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "stencil-editing-planned-scope-ca",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "stencil-fallback",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "stencil-settings",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "stencil-settings-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -7030,13 +7100,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "toggle-display-units-model-stays",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "toggle-member-highlight",
         attribute: None,
         vars: &[],
@@ -7415,6 +7478,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "view-code",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "view-code-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "views",
         attribute: None,
         vars: &[],
@@ -7709,13 +7786,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..53715,
-            Self::En => 53715..105587,
-            Self::Es => 105587..162510,
-            Self::Fa => 162510..230311,
-            Self::Ja => 230311..287868,
-            Self::Ko => 287868..340872,
-            Self::ZhHans => 340872..387271,
+            Self::De => 0..54129,
+            Self::En => 54129..106404,
+            Self::Es => 106404..163721,
+            Self::Fa => 163721..232018,
+            Self::Ja => 232018..290143,
+            Self::Ko => 290143..343533,
+            Self::ZhHans => 343533..390322,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -7805,11 +7882,6 @@ impl L10nLanguage {
     pub fn msg_active(&self) -> String {
         self.0.msg("active", None).unwrap()
     }
-    pub fn msg_activex_era_likely_cut_scope_cal(&self) -> String {
-        self.0
-            .msg("activex-era-likely-cut-scope-cal", None)
-            .unwrap()
-    }
     pub fn msg_add(&self) -> String {
         self.0.msg("add", None).unwrap()
     }
@@ -7832,12 +7904,6 @@ impl L10nLanguage {
     }
     pub fn msg_add_in_hosting_arrives_with_m8(&self) -> String {
         self.0.msg("add-in-hosting-arrives-with-m8", None).unwrap()
-    }
-    pub fn msg_add_in_manager(&self) -> String {
-        self.0.msg("add-in-manager", None).unwrap()
-    }
-    pub fn msg_add_in_manager_m8(&self) -> String {
-        self.0.msg("add-in-manager-m8", None).unwrap()
     }
     pub fn msg_add_ins(&self) -> String {
         self.0.msg("add-ins", None).unwrap()
@@ -8025,6 +8091,9 @@ impl L10nLanguage {
         let mut _args = FluentArgs::new();
         _args.set("name", name);
         self.0.msg("background-page-name", Some(_args)).unwrap()
+    }
+    pub fn msg_background_pages(&self) -> String {
+        self.0.msg("background-pages", None).unwrap()
     }
     pub fn msg_backgrounds(&self) -> String {
         self.0.msg("backgrounds", None).unwrap()
@@ -8476,9 +8545,6 @@ impl L10nLanguage {
             .msg("create-a-background-page-planned", None)
             .unwrap()
     }
-    pub fn msg_create_a_stencil_planned(&self) -> String {
-        self.0.msg("create-a-stencil-planned", None).unwrap()
-    }
     pub fn msg_create_new_data_graphic(&self) -> String {
         self.0.msg("create-new-data-graphic", None).unwrap()
     }
@@ -8663,9 +8729,6 @@ impl L10nLanguage {
     pub fn msg_document_recovery(&self) -> String {
         self.0.msg("document-recovery", None).unwrap()
     }
-    pub fn msg_document_shapesheet(&self) -> String {
-        self.0.msg("document-shapesheet", None).unwrap()
-    }
     pub fn msg_document_sheet_name(&self) -> String {
         self.0.msg("document-sheet-name", None).unwrap()
     }
@@ -8702,8 +8765,14 @@ impl L10nLanguage {
     pub fn msg_drawing_explorer(&self) -> String {
         self.0.msg("drawing-explorer", None).unwrap()
     }
-    pub fn msg_drawing_explorer_planned(&self) -> String {
-        self.0.msg("drawing-explorer-planned", None).unwrap()
+    pub fn msg_drawing_explorer_close_tip(&self) -> String {
+        self.0.msg("drawing-explorer-close-tip", None).unwrap()
+    }
+    pub fn msg_drawing_explorer_pin_tip(&self) -> String {
+        self.0.msg("drawing-explorer-pin-tip", None).unwrap()
+    }
+    pub fn msg_drawing_explorer_tip(&self) -> String {
+        self.0.msg("drawing-explorer-tip", None).unwrap()
     }
     /// $n (Number) - untitled document number
     pub fn msg_drawing_n<F0: Into<FluentNumber>>(&self, n: F0) -> String {
@@ -8739,9 +8808,6 @@ impl L10nLanguage {
     }
     pub fn msg_edit_hyperlink(&self) -> String {
         self.0.msg("edit-hyperlink", None).unwrap()
-    }
-    pub fn msg_edit_stencil(&self) -> String {
-        self.0.msg("edit-stencil", None).unwrap()
     }
     pub fn msg_edit_text(&self) -> String {
         self.0.msg("edit-text", None).unwrap()
@@ -8922,11 +8988,20 @@ impl L10nLanguage {
     pub fn msg_field_width(&self) -> String {
         self.0.msg("field-width", None).unwrap()
     }
+    pub fn msg_fill_patterns(&self) -> String {
+        self.0.msg("fill-patterns", None).unwrap()
+    }
+    pub fn msg_foreground_pages(&self) -> String {
+        self.0.msg("foreground-pages", None).unwrap()
+    }
     /// $query (String) - the live Tell Me query
     pub fn msg_get_help_on<F0: AsRef<str>>(&self, query: F0) -> String {
         let mut _args = FluentArgs::new();
         _args.set("query", query.as_ref());
         self.0.msg("get-help-on", Some(_args)).unwrap()
+    }
+    pub fn msg_group_dropdown_planned(&self) -> String {
+        self.0.msg("group-dropdown-planned", None).unwrap()
     }
     pub fn msg_horizontal_size(&self) -> String {
         self.0.msg("horizontal-size", None).unwrap()
@@ -8937,6 +9012,12 @@ impl L10nLanguage {
     pub fn msg_insert_field(&self) -> String {
         self.0.msg("insert-field", None).unwrap()
     }
+    pub fn msg_insert_tip(&self) -> String {
+        self.0.msg("insert-tip", None).unwrap()
+    }
+    pub fn msg_line_ends(&self) -> String {
+        self.0.msg("line-ends", None).unwrap()
+    }
     pub fn msg_line_jump_style(&self) -> String {
         self.0.msg("line-jump-style", None).unwrap()
     }
@@ -8945,6 +9026,9 @@ impl L10nLanguage {
         let mut _args = FluentArgs::new();
         _args.set("style", style.as_ref());
         self.0.msg("line-jump-style-set", Some(_args)).unwrap()
+    }
+    pub fn msg_line_patterns(&self) -> String {
+        self.0.msg("line-patterns", None).unwrap()
     }
     pub fn msg_lj_code_horizontal(&self) -> String {
         self.0.msg("lj-code-horizontal", None).unwrap()
@@ -8988,8 +9072,53 @@ impl L10nLanguage {
     pub fn msg_lj_style_square(&self) -> String {
         self.0.msg("lj-style-square", None).unwrap()
     }
+    pub fn msg_master_explorer(&self) -> String {
+        self.0.msg("master-explorer", None).unwrap()
+    }
+    pub fn msg_master_explorer_tip(&self) -> String {
+        self.0.msg("master-explorer-tip", None).unwrap()
+    }
+    pub fn msg_masters(&self) -> String {
+        self.0.msg("masters", None).unwrap()
+    }
+    pub fn msg_new_stencil_metric(&self) -> String {
+        self.0.msg("new-stencil-metric", None).unwrap()
+    }
+    pub fn msg_new_stencil_metric_tip(&self) -> String {
+        self.0.msg("new-stencil-metric-tip", None).unwrap()
+    }
+    pub fn msg_new_stencil_us_units(&self) -> String {
+        self.0.msg("new-stencil-us-units", None).unwrap()
+    }
+    pub fn msg_new_stencil_us_units_tip(&self) -> String {
+        self.0.msg("new-stencil-us-units-tip", None).unwrap()
+    }
     pub fn msg_no_matching_commands(&self) -> String {
         self.0.msg("no-matching-commands", None).unwrap()
+    }
+    pub fn msg_pause_recording(&self) -> String {
+        self.0.msg("pause-recording", None).unwrap()
+    }
+    pub fn msg_pause_recording_tip(&self) -> String {
+        self.0.msg("pause-recording-tip", None).unwrap()
+    }
+    pub fn msg_properties(&self) -> String {
+        self.0.msg("properties", None).unwrap()
+    }
+    pub fn msg_properties_tip(&self) -> String {
+        self.0.msg("properties-tip", None).unwrap()
+    }
+    pub fn msg_record_macro(&self) -> String {
+        self.0.msg("record-macro", None).unwrap()
+    }
+    pub fn msg_record_macro_tip(&self) -> String {
+        self.0.msg("record-macro-tip", None).unwrap()
+    }
+    pub fn msg_rectangle(&self) -> String {
+        self.0.msg("rectangle", None).unwrap()
+    }
+    pub fn msg_rectangle_tip(&self) -> String {
+        self.0.msg("rectangle-tip", None).unwrap()
     }
     pub fn msg_routing_appearance(&self) -> String {
         self.0.msg("routing-appearance", None).unwrap()
@@ -9023,15 +9152,6 @@ impl L10nLanguage {
     }
     pub fn msg_routing_using_style(&self) -> String {
         self.0.msg("routing-using-style", None).unwrap()
-    }
-    pub fn msg_inspect_the_current_page_cells(&self) -> String {
-        self.0.msg("inspect-the-current-page-cells", None).unwrap()
-    }
-    pub fn msg_inspect_the_document_cells(&self) -> String {
-        self.0.msg("inspect-the-document-cells", None).unwrap()
-    }
-    pub fn msg_page_shapesheet(&self) -> String {
-        self.0.msg("page-shapesheet", None).unwrap()
     }
     pub fn msg_select_a_shape_to_insert_a_field(&self) -> String {
         self.0
@@ -9497,9 +9617,6 @@ impl L10nLanguage {
             .msg("insert-a-png-or-jpeg-picture-fro", None)
             .unwrap()
     }
-    pub fn msg_insert_control(&self) -> String {
-        self.0.msg("insert-control", None).unwrap()
-    }
     pub fn msg_insert_page(&self) -> String {
         self.0.msg("insert-page", None).unwrap()
     }
@@ -9508,11 +9625,6 @@ impl L10nLanguage {
     }
     pub fn msg_inspect_drawing(&self) -> String {
         self.0.msg("inspect-drawing", None).unwrap()
-    }
-    pub fn msg_inspect_the_selected_shape_s_cel(&self) -> String {
-        self.0
-            .msg("inspect-the-selected-shape-s-cel", None)
-            .unwrap()
     }
     pub fn msg_italic(&self) -> String {
         self.0.msg("italic", None).unwrap()
@@ -9788,9 +9900,6 @@ impl L10nLanguage {
     pub fn msg_middle(&self) -> String {
         self.0.msg("middle", None).unwrap()
     }
-    pub fn msg_mm_in(&self) -> String {
-        self.0.msg("mm-in", None).unwrap()
-    }
     pub fn msg_more_shapes(&self) -> String {
         self.0.msg("more-shapes", None).unwrap()
     }
@@ -9863,9 +9972,6 @@ impl L10nLanguage {
     }
     pub fn msg_new_page(&self) -> String {
         self.0.msg("new-page", None).unwrap()
-    }
-    pub fn msg_new_stencil(&self) -> String {
-        self.0.msg("new-stencil", None).unwrap()
     }
     pub fn msg_new_window(&self) -> String {
         self.0.msg("new-window", None).unwrap()
@@ -10658,12 +10764,6 @@ impl L10nLanguage {
     pub fn msg_save_new(&self) -> String {
         self.0.msg("save-new", None).unwrap()
     }
-    pub fn msg_save_stencil(&self) -> String {
-        self.0.msg("save-stencil", None).unwrap()
-    }
-    pub fn msg_save_the_stencil_planned(&self) -> String {
-        self.0.msg("save-the-stencil-planned", None).unwrap()
-    }
     /// $path (String) - file path
     pub fn msg_saved_path<F0: AsRef<str>>(&self, path: F0) -> String {
         let mut _args = FluentArgs::new();
@@ -10918,6 +11018,12 @@ impl L10nLanguage {
     pub fn msg_shape_intersections(&self) -> String {
         self.0.msg("shape-intersections", None).unwrap()
     }
+    pub fn msg_shape_name(&self) -> String {
+        self.0.msg("shape-name", None).unwrap()
+    }
+    pub fn msg_shape_name_tip(&self) -> String {
+        self.0.msg("shape-name-tip", None).unwrap()
+    }
     pub fn msg_shape_protection_planned(&self) -> String {
         self.0.msg("shape-protection-planned", None).unwrap()
     }
@@ -10948,14 +11054,20 @@ impl L10nLanguage {
     pub fn msg_shapes(&self) -> String {
         self.0.msg("shapes", None).unwrap()
     }
-    pub fn msg_shapesheet(&self) -> String {
-        self.0.msg("shapesheet", None).unwrap()
-    }
     /// $name (String) - argument
     pub fn msg_shapesheet_name<F0: AsRef<str>>(&self, name: F0) -> String {
         let mut _args = FluentArgs::new();
         _args.set("name", name.as_ref());
         self.0.msg("shapesheet-name", Some(_args)).unwrap()
+    }
+    pub fn msg_shapesheet_scope_document(&self) -> String {
+        self.0.msg("shapesheet-scope-document", None).unwrap()
+    }
+    pub fn msg_shapesheet_scope_page(&self) -> String {
+        self.0.msg("shapesheet-scope-page", None).unwrap()
+    }
+    pub fn msg_shapesheet_scope_shape(&self) -> String {
+        self.0.msg("shapesheet-scope-shape", None).unwrap()
     }
     pub fn msg_share(&self) -> String {
         self.0.msg("share", None).unwrap()
@@ -10985,9 +11097,6 @@ impl L10nLanguage {
             .msg("show-connection-points-planned-m", None)
             .unwrap()
     }
-    pub fn msg_show_document_stencil(&self) -> String {
-        self.0.msg("show-document-stencil", None).unwrap()
-    }
     pub fn msg_show_hide(&self) -> String {
         self.0.msg("show-hide", None).unwrap()
     }
@@ -11010,6 +11119,9 @@ impl L10nLanguage {
     }
     pub fn msg_show_shapesheet(&self) -> String {
         self.0.msg("show-shapesheet", None).unwrap()
+    }
+    pub fn msg_show_shapesheet_menu_tip(&self) -> String {
+        self.0.msg("show-shapesheet-menu-tip", None).unwrap()
     }
     pub fn msg_size(&self) -> String {
         self.0.msg("size", None).unwrap()
@@ -11297,19 +11409,8 @@ impl L10nLanguage {
     pub fn msg_stencil(&self) -> String {
         self.0.msg("stencil", None).unwrap()
     }
-    pub fn msg_stencil_editing_planned_scope_ca(&self) -> String {
-        self.0
-            .msg("stencil-editing-planned-scope-ca", None)
-            .unwrap()
-    }
     pub fn msg_stencil_fallback(&self) -> String {
         self.0.msg("stencil-fallback", None).unwrap()
-    }
-    pub fn msg_stencil_settings(&self) -> String {
-        self.0.msg("stencil-settings", None).unwrap()
-    }
-    pub fn msg_stencil_settings_planned(&self) -> String {
-        self.0.msg("stencil-settings-planned", None).unwrap()
     }
     /// $stem (String) - argument
     pub fn msg_stencil_stem_is_already_open_exp<F0: AsRef<str>>(&self, stem: F0) -> String {
@@ -11538,11 +11639,6 @@ impl L10nLanguage {
     }
     pub fn msg_to_page(&self) -> String {
         self.0.msg("to-page", None).unwrap()
-    }
-    pub fn msg_toggle_display_units_model_stays(&self) -> String {
-        self.0
-            .msg("toggle-display-units-model-stays", None)
-            .unwrap()
     }
     pub fn msg_toggle_member_highlight(&self) -> String {
         self.0.msg("toggle-member-highlight", None).unwrap()
@@ -11798,6 +11894,12 @@ impl L10nLanguage {
     }
     pub fn msg_view(&self) -> String {
         self.0.msg("view", None).unwrap()
+    }
+    pub fn msg_view_code(&self) -> String {
+        self.0.msg("view-code", None).unwrap()
+    }
+    pub fn msg_view_code_tip(&self) -> String {
+        self.0.msg("view-code-tip", None).unwrap()
     }
     pub fn msg_views(&self) -> String {
         self.0.msg("views", None).unwrap()

@@ -93,6 +93,53 @@ fn icon_paints_pixels_inside_content_row() {
     );
 }
 
+/// #212: every icon the Developer ribbon added actually rasterizes —
+/// the pass-1 wave shipped without `icontex` registry arms, so the
+/// buttons painted the gray fallback chips (CodeRabbit local review:
+/// the byte-identical golden regen was the tell).
+#[test]
+fn developer_wave_icons_rasterize() {
+    let icons = [
+        Icon::CodeTags,
+        Icon::Record,
+        Icon::Pause,
+        Icon::ShieldCheck,
+        Icon::PencilRuler,
+        Icon::TableCog,
+        Icon::CursorClick,
+        Icon::RenameBox,
+        Icon::Pin,
+        Icon::WindowClose,
+    ];
+    for icon in icons {
+        // The texture must actually resolve: the fallback chip also
+        // paints >300 ink px, so the pixel count alone cannot tell a
+        // glyph from a placeholder (CodeRabbit PR round 1).
+        let name = icon.asset().expect("developer icon has an asset");
+        let ctx = egui::Context::default();
+        assert!(
+            dc_ui::icontex::texture(&ctx, name, egui::Color32::WHITE).is_some(),
+            "{icon:?}: texture lookup/rasterization failed"
+        );
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(120.0, 120.0))
+            .build_ui(move |ui| {
+                icon.paint(
+                    ui,
+                    egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(80.0, 80.0)),
+                    true,
+                );
+            });
+        h.run();
+        let img = h.render().unwrap();
+        let n = ink(&img);
+        assert!(
+            n > 300,
+            "{icon:?} painted only {n} px — texture missing, fallback chip"
+        );
+    }
+}
+
 #[test]
 fn icon_paints_in_full_shell() {
     // The whole app over the synthetic fixture, Home tab.

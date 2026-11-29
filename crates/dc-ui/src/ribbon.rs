@@ -54,6 +54,8 @@ pub struct TabCtx {
     pub page_sheet_open: bool,
     /// #272: the DocumentSheet window is open.
     pub doc_sheet_open: bool,
+    /// #212 (FS-044): the Drawing Explorer panel is open.
+    pub explorer_open: bool,
     /// The selection includes at least one group (Ungroup arms).
     pub sel_group: bool,
     /// The selection is a container (Container Tools arms Disband).
@@ -281,6 +283,9 @@ pub enum Action {
     FindDialog,
     /// #115 phase 3: open the Replace dialog (spec 3).
     ReplaceDialog,
+    /// #212 (FS-044): the Show/Hide Drawing Explorer checkbox — the
+    /// left-docked document tree panel.
+    ToggleDrawingExplorer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -442,6 +447,27 @@ pub enum Icon {
     /// #115 phase 4: Home ▸ Paragraph ▸ Text Direction (MDI
     /// format-text-rotation-none).
     TextDirection,
+    /// #212 Developer ribbon wave (spec pair DS-014…DS-018): Visual
+    /// Basic and View Code (MDI code-tags).
+    CodeTags,
+    /// #212: Record Macro (MDI record).
+    Record,
+    /// #212: Pause Recording (MDI pause).
+    Pause,
+    /// #212: Macro Security (MDI shield-check-outline).
+    ShieldCheck,
+    /// #212: Design Mode (MDI pencil-ruler).
+    PencilRuler,
+    /// #212: Properties (MDI table-cog).
+    TableCog,
+    /// #212: the Add-ins Insert dropdown (MDI cursor-default-click-outline).
+    CursorClick,
+    /// #212: Shape Name (MDI rename-box).
+    RenameBox,
+    /// #212 (DS-019): the Drawing Explorer footer's pin.
+    Pin,
+    /// #212 (DS-019): the Drawing Explorer footer's close (X).
+    WindowClose,
 }
 
 impl Icon {
@@ -550,6 +576,16 @@ impl Icon {
             Icon::Layers => "layers",
             Icon::TextCase => "format-letter-case",
             Icon::TextDirection => "format-text-rotation-none",
+            Icon::CodeTags => "code-tags",
+            Icon::Record => "record",
+            Icon::Pause => "pause",
+            Icon::ShieldCheck => "shield-check-outline",
+            Icon::PencilRuler => "pencil-ruler",
+            Icon::TableCog => "table-cog",
+            Icon::CursorClick => "cursor-default-click-outline",
+            Icon::RenameBox => "rename-box",
+            Icon::Pin => "pin",
+            Icon::WindowClose => "window-close",
         };
         Some(a)
     }
@@ -595,6 +631,16 @@ impl Icon {
                 Color32::from_rgb(0x2e, 0x74, 0xb5)
             }
             Icon::Puzzle => Color32::from_rgb(0xe0, 0x7b, 0x1f),
+            // #212: the Developer wave rides the existing families —
+            // code/macro tools in the data blue, the security shield
+            // and recording controls in the green action tone, the
+            // control-insertion cursor in warm.
+            Icon::CodeTags
+            | Icon::TableCog
+            | Icon::RenameBox
+            | Icon::PencilRuler
+            | Icon::CursorClick => Color32::from_rgb(0x2e, 0x74, 0xb5),
+            Icon::Record | Icon::Pause | Icon::ShieldCheck => Color32::from_rgb(0x2e, 0x8b, 0x57),
             Icon::Magnet => Color32::from_rgb(0x2e, 0x75, 0xb6),
             Icon::Connector => Color32::from_rgb(0x2e, 0x75, 0xb6),
             Icon::AlignTop | Icon::AlignMiddle | Icon::AlignBottom | Icon::DistH | Icon::DistV => {
@@ -1676,6 +1722,42 @@ impl Icon {
             Icon::ChangeShape | Icon::Layers | Icon::TextCase | Icon::TextDirection => {
                 p.rect_filled(r.shrink(6.0), 2.0, gray);
             }
+            // Texture-backed placeholders (#212 Developer wave): same
+            // chip fallback rule.
+            Icon::CodeTags
+            | Icon::Record
+            | Icon::Pause
+            | Icon::ShieldCheck
+            | Icon::PencilRuler
+            | Icon::TableCog
+            | Icon::CursorClick
+            | Icon::RenameBox
+            | Icon::Pin
+            | Icon::WindowClose => {
+                p.rect_filled(r.shrink(6.0), 2.0, gray);
+            }
+        }
+    }
+}
+
+/// One entry of a ribbon button's dropdown flyout (#212, DS-018): a
+/// plain label routing to an existing [`Action`]. Enablement is baked
+/// at build time from the same [`TabCtx`] snapshot the layout is a
+/// pure function of (FS-048's context-sensitivity — "Shape" requires
+/// a selection).
+#[derive(Clone, Debug)]
+pub struct MenuEntry {
+    pub label: String,
+    pub enabled: bool,
+    pub action: Action,
+}
+
+impl MenuEntry {
+    pub fn new(label: impl Into<String>, enabled: bool, action: Action) -> Self {
+        MenuEntry {
+            label: label.into(),
+            enabled,
+            action,
         }
     }
 }
@@ -1700,6 +1782,13 @@ pub struct RibbonButton {
     /// compact icon-only tier keeps screen-reader and kittest label
     /// lookups working (e.g. the align buttons paint icons only).
     pub alt: Option<String>,
+    /// #212 (DS-016/DS-018): a non-empty list turns the button into a
+    /// dropdown — the click opens the flyout below it instead of
+    /// firing `action`, and the caret is painted.
+    pub menu: Vec<MenuEntry>,
+    /// #212 (DS-017): render as a checkbox (the Show/Hide tier) — a
+    /// square box ticked by `selected` instead of an icon.
+    pub check: bool,
 }
 
 impl RibbonButton {
@@ -1716,6 +1805,8 @@ impl RibbonButton {
             split: false,
             width: None,
             alt: None,
+            menu: Vec::new(),
+            check: false,
         }
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Self {
@@ -1741,6 +1832,18 @@ impl RibbonButton {
     /// Set the accessible name (#252 compact tier).
     pub fn alt(mut self, a: impl Into<String>) -> Self {
         self.alt = Some(a.into());
+        self
+    }
+    /// Attach a dropdown flyout (#212, DS-018): the click opens the
+    /// menu below the button; `action` stays the nominal command for
+    /// keytips/Tell Me routing.
+    pub fn menu(mut self, entries: Vec<MenuEntry>) -> Self {
+        self.menu = entries;
+        self
+    }
+    /// Render as a checkbox (#212, DS-017 — the Show/Hide tier).
+    pub fn check(mut self) -> Self {
+        self.check = true;
         self
     }
 
@@ -1786,11 +1889,13 @@ impl RibbonButton {
     }
 
     /// Visio "hero" button: large icon above the label. `on_rect`
-    /// observes the laid-out rect (the #184 keytip badge collector).
+    /// observes the laid-out rect (the #184 keytip badge collector);
+    /// `on_action` receives the flyout entry picks (#212).
     pub fn show_big(
         &self,
         ui: &mut Ui,
         on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+        on_action: &mut dyn FnMut(Action),
     ) -> ButtonClick {
         let size = Vec2::new(58.0, 72.0);
         let (r, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -1826,21 +1931,59 @@ impl RibbonButton {
                 ui.painter()
                     .layout_no_wrap(self.label.clone(), font.clone(), self.label_color(ui));
         }
+        // #212: a caption that still overflows the fixed cell at the
+        // 8pt floor (the New Stencil (Metric) tier) wraps to a second
+        // line instead of painting across the neighbor — Visio's own
+        // treatment of the long stencil labels. Captions that fit keep
+        // the single-line galley above (byte-identical goldens).
+        if gal.size().x > 54.0 {
+            gal = ui.painter().layout(self.label.clone(), font, self.label_color(ui), 54.0);
+        }
+        // Single-line galleys keep the exact historic top; a wrapped
+        // block anchors its last line in the same caption strip.
+        let cap_top = if gal.size().y > 16.0 {
+            (r.bottom() - 1.0) - gal.size().y
+        } else {
+            r.bottom() - 15.0
+        };
         ui.painter().galley(
-            Pos2::new(r.center().x - gal.size().x / 2.0, r.bottom() - 15.0),
+            Pos2::new(r.center().x - gal.size().x / 2.0, cap_top),
             gal,
             egui::Color32::WHITE,
         );
-        click_kind(&resp, self.enabled)
+        // #212 (DS-016): a dropdown caret on the big split buttons
+        // (Show ShapeSheet, Rectangle), bottom-right between the icon
+        // and the caption.
+        if self.split || !self.menu.is_empty() {
+            let t = theme::shell_tokens(ui.visuals());
+            let cx = r.right() - 9.0;
+            let cy = r.top() + 47.0;
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(cx - 3.0, cy - 1.5),
+                    Pos2::new(cx + 3.0, cy - 1.5),
+                    Pos2::new(cx, cy + 2.0),
+                ],
+                if self.enabled {
+                    t.tab_text_inactive
+                } else {
+                    Color32::from_gray(185)
+                },
+                Stroke::NONE,
+            ));
+        }
+        self.show_menu(&resp, on_action)
     }
 
     /// Compact button: small icon beside the label (stacked in a
     /// narrow column, Visio small-button style). `on_rect` observes
-    /// the laid-out rect (the #184 keytip badge collector).
+    /// the laid-out rect (the #184 keytip badge collector); a checkbox
+    /// button (#212, DS-017) paints a tick box in the icon slot.
     pub fn show_small(
         &self,
         ui: &mut Ui,
         on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+        on_action: &mut dyn FnMut(Action),
     ) -> ButtonClick {
         let h = 22.0;
         let gal = ui.painter().layout_no_wrap(
@@ -1849,25 +1992,83 @@ impl RibbonButton {
             self.label_color(ui),
         );
         let w = self.width.unwrap_or_else(|| {
-            16.0 + 4.0 + gal.size().x + 8.0 + if self.split { 8.0 } else { 0.0 }
+            16.0 + 4.0 + gal.size().x + 8.0 + if self.split || !self.menu.is_empty() {
+                8.0
+            } else {
+                0.0
+            }
         });
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
         on_rect(self, r);
         // Painted galley caption — name the control (GitHub #56); the
         // compact icon-only tier carries its name in `alt` (#252).
+        // The checkbox tier also PUBLISHES its checked state — a bare
+        // label leaves screen readers guessing (CodeRabbit local
+        // review).
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+            if self.check {
+                egui::WidgetInfo::selected(
+                    egui::Role::CheckBox,
+                    self.enabled,
+                    self.selected,
+                    self.a11y_label(),
+                )
+            } else {
+                egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+            }
         });
         let resp = resp.on_hover_text(&self.tip);
         self.paint_frame(ui, r, &resp);
         let icon_r = Rect::from_min_size(r.left_top() + Vec2::new(1.0, 2.0), Vec2::splat(18.0));
-        self.icon.paint(ui, icon_r, self.enabled);
+        if self.check {
+            // #212 (DS-017): the Show/Hide tier — Office's checkbox:
+            // white box, grey hairline, dark check when selected.
+            let t = theme::shell_tokens(ui.visuals());
+            let box_r = Rect::from_min_size(
+                r.left_top() + Vec2::new(2.0, (h - 13.0) / 2.0),
+                Vec2::splat(13.0),
+            );
+            ui.painter().rect_filled(box_r, 2, egui::Color32::WHITE);
+            ui.painter().rect_stroke(
+                box_r,
+                2,
+                Stroke::new(
+                    1.1,
+                    if self.enabled {
+                        t.ribbon_group
+                    } else {
+                        t.label_disabled
+                    },
+                ),
+                egui::StrokeKind::Middle,
+            );
+            if self.selected {
+                let c = box_r.center();
+                ui.painter().line(
+                    vec![
+                        Pos2::new(c.x - 3.5, c.y + 0.5),
+                        Pos2::new(c.x - 1.0, c.y + 3.0),
+                        Pos2::new(c.x + 3.8, c.y - 3.2),
+                    ],
+                    Stroke::new(
+                        1.6,
+                        if self.enabled {
+                            t.label
+                        } else {
+                            t.label_disabled
+                        },
+                    ),
+                );
+            }
+        } else {
+            self.icon.paint(ui, icon_r, self.enabled);
+        }
         ui.painter().galley(
             Pos2::new(icon_r.right() + 4.0, r.center().y - gal.size().y / 2.0),
             gal,
             egui::Color32::WHITE,
         );
-        if self.split && !self.combo {
+        if (self.split || !self.menu.is_empty()) && !self.combo {
             // #211: a split-button dropdown caret (Visio's Task Panes
             // opens a menu below; the menu itself is app-owned — the
             // action dispatches with the pointer as the anchor).
@@ -1919,7 +2120,39 @@ impl RibbonButton {
                 ui.weak(crate::i18n::strs().msg_text_formatting_arrives_with_a_l());
             });
         }
-        click_kind(&resp, self.enabled)
+        self.show_menu(&resp, on_action)
+    }
+
+    /// The dropdown flyout (#212, DS-018): a button with menu entries
+    /// opens them below itself instead of firing its nominal action —
+    /// egui's menu popup owns the below-left anchor, the light-grey
+    /// hover highlight, and the outside-click/Esc close. Returns
+    /// [`ButtonClick::None`] when a menu is attached (the flyout IS
+    /// the click behavior); the plain click classification otherwise.
+    fn show_menu(
+        &self,
+        resp: &egui::Response,
+        on_action: &mut dyn FnMut(Action),
+    ) -> ButtonClick {
+        if self.menu.is_empty() {
+            return click_kind(resp, self.enabled);
+        }
+        if !self.enabled {
+            return ButtonClick::None;
+        }
+        egui::Popup::menu(resp).show(|ui| {
+            ui.set_min_width(150.0);
+            for e in &self.menu {
+                let b = ui.add_enabled(
+                    e.enabled,
+                    egui::Button::new(egui::RichText::new(&e.label).size(11.5)),
+                );
+                if b.clicked() {
+                    on_action(e.action);
+                }
+            }
+        });
+        ButtonClick::None
     }
 }
 
@@ -1990,6 +2223,9 @@ pub struct Group {
     pub cols: Vec<Col>,
     /// Whether to draw the group dialog launcher (pop-out arrow).
     pub launcher: bool,
+    /// #212 (DS-017): a final vertical divider after this group's
+    /// columns (the Show/Hide group closes the Developer ribbon off).
+    pub tail_divider: bool,
 }
 
 impl Group {
@@ -1998,7 +2234,13 @@ impl Group {
             label: label.into(),
             cols,
             launcher: false,
+            tail_divider: false,
         }
+    }
+    /// Draw a final vertical divider after this group (#212, DS-017).
+    pub fn tail_divider(mut self) -> Self {
+        self.tail_divider = true;
+        self
     }
     /// Mark this group as having a dialog launcher (Visio's Font and
     /// Paragraph groups open Format dialogs from theirs).
@@ -2024,7 +2266,7 @@ fn show_col(
     };
     match col {
         Col::Big(b) => {
-            let c = (*b).show_big(ui, on_rect);
+            let c = (*b).show_big(ui, on_rect, on_action);
             fire(on_action, b, c);
         }
         Col::Stack(v) => {
@@ -2032,7 +2274,7 @@ fn show_col(
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.vertical(|ui| {
                     for b in v {
-                        let c = (*b).show_small(ui, on_rect);
+                        let c = (*b).show_small(ui, on_rect, on_action);
                         fire(on_action, b, c);
                     }
                 });
@@ -2045,7 +2287,7 @@ fn show_col(
                     for row in rows {
                         ui.horizontal(|ui| {
                             for b in row {
-                                let c = (*b).show_small(ui, on_rect);
+                                let c = (*b).show_small(ui, on_rect, on_action);
                                 fire(on_action, b, c);
                             }
                         });
@@ -2110,7 +2352,13 @@ pub fn content_row(
                 });
                 let x1 = ui.next_widget_position().x - ui.spacing().item_spacing.x;
                 spans.push((g.label.clone(), x0, x1, g.launcher));
-                if i + 1 < groups.len() {
+                // #212 (DS-017): the group's own closing divider —
+                // only on the LAST group in processing order: under
+                // RTL the mirrored row already carries the separator
+                // between this group and its neighbor, so the tail
+                // line would double it.
+                let sep = i + 1 < groups.len() || (g.tail_divider && !rtl && i == groups.len() - 1);
+                if sep {
                     // Visio: the separator spans the content row and
                     // stops above the group-label strip.
                     let (sr, _) = ui.allocate_exact_size(Vec2::new(1.0, CONTENT_H), Sense::hover());

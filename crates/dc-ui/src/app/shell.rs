@@ -240,6 +240,9 @@ impl App {
             Action::Macros => {
                 self.status = crate::i18n::strs().msg_macros_arrive_with_m7_vba_vsdm_m()
             }
+            // #212 (FS-044): the Show/Hide Drawing Explorer checkbox —
+            // the panel itself paints from draw.rs like the stencil pane.
+            Action::ToggleDrawingExplorer => self.drawing_explorer_open = !self.drawing_explorer_open,
             Action::FillMenu | Action::LineMenu | Action::TextColorMenu => {
                 self.color_pick = Some(match a {
                     Action::FillMenu => ColorTarget::Fill,
@@ -417,19 +420,56 @@ impl App {
                             continue;
                         }
                         let active = *t == self.tab;
-                        let txt = egui::RichText::new(t_title(*t))
-                            .size(12.0)
-                            .color(if active {
-                                tk.accent_dark
+                        // #212 (DS-014): the active tab is a solid blue
+                        // block with white text; inactive tabs keep a
+                        // transparent background with dark text (the
+                        // token is the spec's #333333 in light).
+                        let title = t_title(*t);
+                        let gal = ui.painter().layout_no_wrap(
+                            title.clone(),
+                            egui::FontId::proportional(12.0),
+                            if active {
+                                Color32::WHITE
                             } else {
                                 tk.tab_strip_text
-                            });
-                        let b = egui::Button::new(txt).small().frame(false);
-                        let resp = ui.add_enabled(true, b);
+                            },
+                        );
+                        let (r, resp) = ui.allocate_exact_size(
+                            Vec2::new(gal.size().x + 14.0, STRIP_H),
+                            Sense::click(),
+                        );
+                        // Painted galley title — name the tab (#56).
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Tab, true, &title)
+                        });
+                        if active {
+                            let bg = if ui.visuals().dark_mode {
+                                theme::lift_for_dark(Color32::from_rgb(0x2A, 0x53, 0xA0))
+                            } else {
+                                Color32::from_rgb(0x2A, 0x53, 0xA0)
+                            };
+                            ui.painter().rect_filled(
+                                r,
+                                egui::CornerRadius {
+                                    nw: 0,
+                                    ne: 0,
+                                    se: 2,
+                                    sw: 2,
+                                },
+                                bg,
+                            );
+                        }
+                        ui.painter().galley(
+                            Pos2::new(
+                                r.center().x - gal.size().x / 2.0,
+                                r.center().y - gal.size().y / 2.0,
+                            ),
+                            gal,
+                            Color32::WHITE,
+                        );
                         if resp.clicked() {
                             self.tab = *t;
                         }
-                        let r = resp.rect;
                         // #184: every strip tab badges its Office
                         // letter while keytips are armed.
                         if let Some(k) = crate::keytips::tab_keytip(*t) {
@@ -439,13 +479,6 @@ impl App {
                                 hit: crate::keytips::Hit::Tab(*t),
                                 anchor: None,
                             });
-                        }
-                        if active {
-                            ui.painter().hline(
-                                r.left() + 2.0..=r.right() - 2.0,
-                                r.bottom(),
-                                Stroke::new(2.0, tk.accent),
-                            );
                         }
                         ui.add_space(6.0);
                     }
@@ -1156,6 +1189,7 @@ impl App {
             doc_sheet_open: self
                 .shapesheets
                 .contains(&crate::shapesheet::SheetTarget::Document),
+            explorer_open: self.drawing_explorer_open,
             sel_group: self.selection_has_group(),
             sel_container: self.sel_is_container(),
             container_highlight: self.container_highlight_on(),

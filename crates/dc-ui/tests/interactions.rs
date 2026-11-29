@@ -10750,13 +10750,22 @@ fn page_and_document_shapesheets_open_from_the_page_and_the_ribbon() {
     );
     h.get_by_label("Developer").click();
     h.run();
-    h.get_by_label("Document ShapeSheet").click();
+    // #212 (FS-048): the big Show ShapeSheet button opens the dropdown
+    // — "Shape" needs a selection, so it is disabled on the empty page,
+    // while "Page" and "Document" route the existing sheet toggles.
+    h.get_by_label("Show ShapeSheet").click();
+    h.run();
+    assert!(h.query_by_label("Page").is_some());
+    assert!(h.query_by_label("Document").is_some());
+    h.get_by_label("Document").click();
     h.run();
     assert_eq!(
         h.state().debug_sheet_targets(),
         vec![SheetTarget::Page(page), SheetTarget::Document]
     );
-    h.get_by_label("Page ShapeSheet").click();
+    h.get_by_label("Show ShapeSheet").click();
+    h.run();
+    h.get_by_label("Page").click();
     h.run();
     assert_eq!(h.state().debug_sheet_targets(), vec![SheetTarget::Document]);
     // Esc on an open page menu dismisses only the menu; the open
@@ -10775,6 +10784,46 @@ fn page_and_document_shapesheets_open_from_the_page_and_the_ribbon() {
     h.run();
     assert!(h.query_by_label_contains("Show ShapeSheet").is_none());
     assert_eq!(h.state().debug_sheet_targets(), vec![SheetTarget::Document]);
+}
+
+/// #212 (FS-044/DS-019): the Drawing Explorer checkbox opens the
+/// left-docked tree; the spec's seven folders render, Foreground
+/// Pages expands to the page list, and the footer close dismisses
+/// the panel. Read-only navigation — no selection sync (out of
+/// contract).
+#[test]
+fn drawing_explorer_panel_lists_folders_and_closes() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    h.run();
+    h.get_by_label("Developer").click();
+    h.run();
+    // No panel yet — the checkbox is unchecked.
+    assert!(h.query_by_label("Foreground Pages").is_none());
+    h.get_by_label("Drawing Explorer").click();
+    h.run();
+    assert!(h.query_by_label("Foreground Pages").is_some());
+    assert!(h.query_by_label("Background Pages").is_some());
+    assert!(h.query_by_label("Masters").is_some());
+    assert!(h.query_by_label("Line Ends").is_some());
+    // The page TAB also says Page-1 — the tree's page row is the
+    // SECOND control by that label once the folder expands.
+    let pages_before = h.query_all_by_label("Page-1").count();
+    h.get_by_label("Foreground Pages").click();
+    h.run();
+    assert_eq!(
+        h.query_all_by_label("Page-1").count(),
+        pages_before + 1,
+        "the expanded folder lists the foreground page"
+    );
+    // The root row names the document (the blank drawing has no file
+    // yet — the Untitled fallback).
+    assert!(h.query_by_label("Untitled").is_some());
+    // The footer close dismisses the panel.
+    h.get_by_label("Close the Drawing Explorer").click();
+    h.run();
+    assert!(h.query_by_label("Foreground Pages").is_none());
 }
 
 /// #210: the Size & Position window edits the primary selection — a

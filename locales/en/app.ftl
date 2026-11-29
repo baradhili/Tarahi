@@ -16,15 +16,12 @@ action-deferred = { $what } deferred: { $why }
 # $what (String) - the action name
 action-display-only = { $what } is display-only
 active = Active
-activex-era-likely-cut-scope-cal = ActiveX-era — likely cut (scope call on #252)
 add = Add
 add-a-comment = Add a comment
 # $next_ix (Number) - argument
 # $hit (Number) - argument
 add-connection-point-next-ix-on = add connection point { $next_ix } on shape { $hit }
 add-in-hosting-arrives-with-m8 = Add-in hosting arrives with M8
-add-in-manager = Add-in Manager
-add-in-manager-m8 = Add-in manager — M8
 add-ins = Add-ins
 add-line-jumps-to = Add line jumps to:
 
@@ -86,6 +83,7 @@ automatically-link = Automatically Link
 background = Background
 background-cleared = background cleared
 background-page-name = background page: { $name }
+background-pages = Background Pages
 backgrounds = Backgrounds
 behavior = Behavior
 blank-drawing = Blank drawing
@@ -146,7 +144,7 @@ color-fill-window = Fill Color
 color-line-window = Line Color
 color-text-window = Text Color
 colors = Colors
-com-add-ins = COM Add-Ins
+com-add-ins = COM Add-ins
 comment-add = Add Comment
 comment-add-inline = add comment
 comment-new = New Comment
@@ -215,7 +213,6 @@ could-not-open-address-e = could not open { $address }: { $e }
 # $e (String) - error text
 could-not-read-path = could not read { $path }: { $e }
 create-a-background-page-planned = Create a background page — planned (Design ▸ Backgrounds assigns today)
-create-a-stencil-planned = Create a stencil — planned
 create-new-data-graphic = Create New Data Graphic
 cross-functional = Cross-functional
 crow-s-foot = Crow's Foot
@@ -273,7 +270,6 @@ document-masters = Document Masters
 document-protection-arrives-with = Document protection arrives with a later milestone
 document-recovery = Document Recovery
 
-document-shapesheet = Document ShapeSheet
 document-sheet-name = Document
 document-stencil = Document Stencil
 document-stencil-planned = Document stencil — planned
@@ -286,7 +282,9 @@ double-tick-dot = Double Tick + Dot
 double-tick-ring = Double Tick + Ring
 drawing-aids = Drawing aids
 drawing-explorer = Drawing Explorer
-drawing-explorer-planned = Drawing explorer — planned
+drawing-explorer-close-tip = Close the Drawing Explorer
+drawing-explorer-pin-tip = Pin the Drawing Explorer — planned
+drawing-explorer-tip = Show or hide the Drawing Explorer
 # $n (Number) - untitled document number
 drawing-n = Drawing{ $n }
 drawing-scale-planned = Drawing scale — planned
@@ -298,7 +296,6 @@ edit = Edit
 edit-comment = Edit comment
 edit-data-graphic = Edit Data Graphic
 edit-hyperlink = edit hyperlink
-edit-stencil = Edit Stencil
 edit-text = Edit Text…
 edit-the-selected-shape-s-hyperl = Edit the selected shape's hyperlinks (Ctrl+K)
 editing = Editing
@@ -355,17 +352,23 @@ field-preview = Preview:
 field-subject = Subject
 field-title = Title
 field-width = Width
+fill-patterns = Fill Patterns
+foreground-pages = Foreground Pages
 # $query (String) - the live Tell Me query
 get-help-on = Get help on "{ $query }"
+group-dropdown-planned = Group — planned (dropdown)
 horizontal-size = Horizontal size:
 
 insert-a-text-field = Insert a text field
 insert-field = Insert Field
+insert-tip = Insert a control onto the page — ActiveX scope call
+line-ends = Line Ends
 line-jump-style = Line jump style:
 
 # $style (String) - the chosen jump style's display name
 line-jump-style-set = line jump style set to { $style }
 
+line-patterns = Line Patterns
 lj-code-horizontal = Horizontal Lines
 
 lj-code-last-displayed = Last Displayed Line
@@ -394,7 +397,22 @@ lj-style-gap = Gap
 
 lj-style-square = Square
 
+master-explorer = Master Explorer
+master-explorer-tip = Master Explorer — planned
+masters = Masters
+new-stencil-metric = New Stencil (Metric)
+new-stencil-metric-tip = Create a new metric stencil — planned
+new-stencil-us-units = New Stencil (US Units)
+new-stencil-us-units-tip = Create a new US-units stencil — planned
 no-matching-commands = No matching commands
+pause-recording = Pause Recording
+pause-recording-tip = Pause the running recording — M7 (VBA)
+properties = Properties
+properties-tip = The control's property sheet — ActiveX scope call
+record-macro = Record Macro
+record-macro-tip = Record a macro — M7 (VBA)
+rectangle = Rectangle
+rectangle-tip = Rectangle, Ellipse, Line, Freeform, Arc, Pencil — planned
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.
@@ -417,9 +435,6 @@ routing-unrelated-lines = Unrelated lines
 
 routing-using-style = Using routing style
 
-inspect-the-current-page-cells = Inspect the current page's cells (PageSheet)
-inspect-the-document-cells = Inspect the document's cells (DocumentSheet)
-page-shapesheet = Page ShapeSheet
 select-a-shape-to-insert-a-field = Select a shape to insert a field.
 
 even-horizontal-spacing-3-shapes = Even horizontal spacing (3+ shapes)
@@ -585,11 +600,9 @@ inherited = inherited
 inherited-from-the-shape-s-maste = Inherited from the shape's master — edit it to override it on this shape
 insert = Insert
 insert-a-png-or-jpeg-picture-fro = Insert a PNG or JPEG picture from a file
-insert-control = Insert Control
 insert-page = Insert Page…
 insert-pages = Pages
 inspect-drawing = Inspect Drawing…
-inspect-the-selected-shape-s-cel = Inspect the selected shape's cells
 italic = Italic
 italic-planned = Italic — planned
 justify = Justify
@@ -682,7 +695,6 @@ member-highlight-on = member highlight on
 membership = Membership
 metric-stencils = Metric Stencils
 middle = Middle
-mm-in = mm/in
 more-shapes = More Shapes
 move-container-and-members = move container and members
 move-down = Move Down
@@ -701,7 +713,6 @@ new-blank-drawing = New blank drawing
 new-blank-drawing-unsaved = new blank drawing (unsaved)
 new-choice = new choice
 new-page = New Page
-new-stencil = New Stencil
 new-window = New Window
 new-window-planned-single-window = New window — planned (single-window today)
 next-comment = Next Comment
@@ -958,8 +969,6 @@ save-ctrl-s = Save (Ctrl+S)
 # $e (String) - error text
 save-failed-e = save failed: { $e }
 save-new = Save & New
-save-stencil = Save Stencil
-save-the-stencil-planned = Save the stencil — planned
 # $path (String) - file path
 saved-path = saved { $path }
 scale = Scale
@@ -1047,6 +1056,8 @@ shape-id-s-handle = shape { $id }'s handle
 # $id (Number) - argument
 shape-id-s-vertex = shape { $id }'s vertex
 shape-intersections = Shape intersections
+shape-name = Shape Name
+shape-name-tip = Rename the selected shape — planned
 shape-protection-planned = Shape protection — planned
 shape-report = Shape Report
 shape-reports-planned = Shape reports — planned
@@ -1057,9 +1068,11 @@ shape-text = Shape text
 shape-type = Shape type
 shape-vertices = Shape vertices
 shapes = Shapes
-shapesheet = ShapeSheet
 # $name (String) - argument
 shapesheet-name = ShapeSheet — { $name }
+shapesheet-scope-document = Document
+shapesheet-scope-page = Page
+shapesheet-scope-shape = Shape
 share = Share
 share-a-copy = Share a Copy…
 share-a-copy-of-the-drawing = Share a copy of the drawing
@@ -1068,7 +1081,6 @@ sharing-arrives-with-m6 = Sharing arrives with M6
 short-dash = Short Dash
 show = Show
 show-connection-points-planned-m = Show connection points — planned (moved from Show; Visio lists it here)
-show-document-stencil = Show Document Stencil
 show-hide = Show/Hide
 show-hide-comments = Show/Hide Comments
 show-hide-comments-planned-view = Show/hide comments — planned (View's toggle is wired today)
@@ -1076,6 +1088,7 @@ show-hide-data-graphics-on-the-p = Show/hide data graphics on the page (M6)
 show-markup = Show Markup
 show-markup-planned = Show markup — planned
 show-shapesheet = Show ShapeSheet
+show-shapesheet-menu-tip = Show the ShapeSheet of the shape, the page, or the document
 size = Size
 size-cell-is-formula-driven-f = { $size_cell } is formula-driven ({ $f })
 size-position = Size & Position
@@ -1163,10 +1176,7 @@ start-an-empty-us-letter-drawing = Start an empty US-Letter drawing (Ctrl+N)
 status = Status
 stealth-dart = Stealth Dart
 stencil = Stencil
-stencil-editing-planned-scope-ca = Stencil editing — planned (scope call on #252)
 stencil-fallback = stencil
-stencil-settings = Stencil Settings
-stencil-settings-planned = Stencil settings — planned
 # $stem (String) - argument
 stencil-stem-is-already-open-exp = stencil { $stem } is already open — expanded
 straight-connector = Straight Connector
@@ -1237,7 +1247,6 @@ tint-the-container-s-members-whi = Tint the container's members while it is sele
 title = Title
 title-planned = Title — planned
 to-page = To Page
-toggle-display-units-model-stays = Toggle display units (model stays inches)
 toggle-member-highlight = toggle member highlight
 tools = Tools
 track-markup = Track Markup
@@ -1340,6 +1349,8 @@ vertex-drag-refused = vertex drag refused: { $cell } is formula-driven — edit 
 vertical-size = Vertical size:
 
 view = View
+view-code = View Code
+view-code-tip = Edit the control's code — M7 (VBA)
 views = Views
 visio-drawing = Visio drawing
 visio-stencil = Visio stencil
