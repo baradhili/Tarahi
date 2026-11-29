@@ -23,6 +23,7 @@ add-to-new-container = 新しいコンテナーに追加
 add-to-quick-shapes = クイック シェイプに追加
 add-to-underlying-container = 下位のコンテナーに追加
 added-to-quick-shapes = クイック シェイプに追加しました
+advanced = 詳細設定
 align-against-the-page-instead-o = 主選択の代わりにページに合わせて整列
 align-bottom = 下
 align-bottom-edges = 下端を整列
@@ -66,6 +67,7 @@ assign-a-background-page-behind = このページの背後に背景ページを�
 auto-layout-planned = 自動レイアウト — 予定
 auto-page-size-planned = ページ サイズの自動設定 — 予定
 auto-size = 自動サイズ
+autoadd-pick = 図形の追加（クイック図形）
 autoconnect = 自動接続
 autoconnect-needs-a-2d-shape = 自動接続には 2D 図形が必要です
 autoconnect-tip = 自動接続のオン/オフを切り替えます。オンのとき、自動接続矢印をクリックするとコピーを作成して接続します。
@@ -115,8 +117,16 @@ cell-is-formula-driven = { $name } は数式で管理されています（{ $f }
 center = 中央
 change-shape = 図形の変更
 
-change-shape-planned = 図形の変更 — 計画中（#131）
+change-shape-done = 図形を変更しました。
+# 引き継げなかった接続の数
+change-shape-done-dropped = { $n ->
+    [one] 図形を変更しました。{ $n } 件の接続を引き継げませんでした
+   *[other] 図形を変更しました。{ $n } 件の接続を引き継げませんでした
+}
+change-shape-pick-a-master = 選択した図形を入れ替えるマスターを選択してください:
+change-shape-pick-a-shape = 先に図形を選択してから図形の変更を実行してください。
 
+change-shape-tip = 図形の変更（マスターを入れ替え、テキストとデータを保持し、対応する接続は引き継がれます）
 chart = チャート
 charts-planned-later-milestone = チャート — 予定（後のマイルストーン）
 checking-the-clipboard-for-a-pic = クリップボードの画像を確認しています…
@@ -972,6 +982,9 @@ snap = スナップ
 snap-conn-points = 接続点
 snap-dynamic-grid = 動的グリッド
 snap-glue = スナップと接着
+snap-glue-page = ページ
+snap-strength = スナップの強さ
+snap-strength-note = 強さは画面ピクセル単位で、スナップ対象ごとに適用されます。図面ではなくこのアプリ用に保存されます。
 snap-to = スナップ先:
 snapglue-note = 設定は図面に保存されます。ガイド対象は #113 で、コネクタの接着は #108 で提供されます。
 solid = 実線

@@ -135,6 +135,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "advanced",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "align-against-the-page-instead-o",
         attribute: None,
         vars: &[],
@@ -423,6 +430,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "auto-size",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "autoadd-pick",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -765,7 +779,35 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "change-shape-planned",
+        message: "change-shape-done",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "change-shape-done-dropped",
+        attribute: None,
+        vars: &["n"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "change-shape-pick-a-master",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "change-shape-pick-a-shape",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "change-shape-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -6253,6 +6295,27 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "snap-glue-page",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "snap-strength",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "snap-strength-note",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "snap-to",
         attribute: None,
         vars: &[],
@@ -7898,13 +7961,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..55136,
-            Self::En => 55136..108517,
-            Self::Es => 108517..166768,
-            Self::Fa => 166768..236320,
-            Self::Ja => 236320..295714,
-            Self::Ko => 295714..350158,
-            Self::ZhHans => 350158..397772,
+            Self::De => 0..55909,
+            Self::En => 55909..109996,
+            Self::Es => 109996..169032,
+            Self::Fa => 169032..239552,
+            Self::Ja => 239552..299877,
+            Self::Ko => 299877..355140,
+            Self::ZhHans => 355140..403379,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8040,6 +8103,9 @@ impl L10nLanguage {
     pub fn msg_added_to_quick_shapes(&self) -> String {
         self.0.msg("added-to-quick-shapes", None).unwrap()
     }
+    pub fn msg_advanced(&self) -> String {
+        self.0.msg("advanced", None).unwrap()
+    }
     pub fn msg_align_against_the_page_instead_o(&self) -> String {
         self.0
             .msg("align-against-the-page-instead-o", None)
@@ -8174,6 +8240,9 @@ impl L10nLanguage {
     }
     pub fn msg_auto_size(&self) -> String {
         self.0.msg("auto-size", None).unwrap()
+    }
+    pub fn msg_autoadd_pick(&self) -> String {
+        self.0.msg("autoadd-pick", None).unwrap()
     }
     pub fn msg_autoconnect(&self) -> String {
         self.0.msg("autoconnect", None).unwrap()
@@ -8353,8 +8422,25 @@ impl L10nLanguage {
     pub fn msg_change_shape(&self) -> String {
         self.0.msg("change-shape", None).unwrap()
     }
-    pub fn msg_change_shape_planned(&self) -> String {
-        self.0.msg("change-shape-planned", None).unwrap()
+    pub fn msg_change_shape_done(&self) -> String {
+        self.0.msg("change-shape-done", None).unwrap()
+    }
+    /// $n (Number) - connections that could not be carried over
+    pub fn msg_change_shape_done_dropped<F0: Into<FluentNumber>>(&self, n: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("n", n.into());
+        self.0
+            .msg("change-shape-done-dropped", Some(_args))
+            .unwrap()
+    }
+    pub fn msg_change_shape_pick_a_master(&self) -> String {
+        self.0.msg("change-shape-pick-a-master", None).unwrap()
+    }
+    pub fn msg_change_shape_pick_a_shape(&self) -> String {
+        self.0.msg("change-shape-pick-a-shape", None).unwrap()
+    }
+    pub fn msg_change_shape_tip(&self) -> String {
+        self.0.msg("change-shape-tip", None).unwrap()
     }
     pub fn msg_chart(&self) -> String {
         self.0.msg("chart", None).unwrap()
@@ -11335,6 +11421,15 @@ impl L10nLanguage {
     }
     pub fn msg_snap_glue(&self) -> String {
         self.0.msg("snap-glue", None).unwrap()
+    }
+    pub fn msg_snap_glue_page(&self) -> String {
+        self.0.msg("snap-glue-page", None).unwrap()
+    }
+    pub fn msg_snap_strength(&self) -> String {
+        self.0.msg("snap-strength", None).unwrap()
+    }
+    pub fn msg_snap_strength_note(&self) -> String {
+        self.0.msg("snap-strength-note", None).unwrap()
     }
     pub fn msg_snap_to(&self) -> String {
         self.0.msg("snap-to", None).unwrap()

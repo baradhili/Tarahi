@@ -605,6 +605,76 @@ impl App {
         }
     }
 
+    /// #131 Change Shape: the master picker — every visible master
+    /// of the document and the open stencils; a pick imports on
+    /// first use (stencil masters) and swaps the selected shape's
+    /// master through `dc_core::ChangeShape` — text, shape data and
+    /// formatting carry over, glue remaps by connection-point name —
+    /// one undo step. A status note names anything dropped.
+    pub(super) fn change_shape_window(&mut self, ctx: &egui::Context) {
+        if !self.changeshape_open {
+            return;
+        }
+        let Some((_page_id, sid)) = self.sel else {
+            self.changeshape_open = false;
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(crate::i18n::strs().msg_change_shape())
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .default_width(280.0)
+            .show(ctx, |ui| {
+                ui.label(crate::i18n::strs().msg_change_shape_pick_a_master());
+                // The document's own visible masters first, then each
+                // open stencil's — the pane's order.
+                let mut pick: Option<(crate::stencil::StencilId, i64, String)> = None;
+                if let Some(ed) = self.ed() {
+                    let mut doc_rows: Vec<(i64, String)> = ed
+                        .doc
+                        .masters
+                        .iter()
+                        .filter(|m| crate::stencil::visible_master(m))
+                        .filter_map(|m| {
+                            m.name_u.clone().map(|n| (m.id, n))
+                        })
+                        .collect();
+                    doc_rows.sort_by(|a, b| a.1.cmp(&b.1));
+                    for (id, name) in doc_rows {
+                        if ui.button(name).clicked() {
+                            pick = Some((crate::stencil::StencilId::Document, id, String::new()));
+                        }
+                    }
+                }
+                for ix in 0..self.stencils.len() {
+                    let Some(st) = self.stencils.get(ix) else {
+                        continue;
+                    };
+                    let mut rows: Vec<(i64, String)> = st
+                        .doc
+                        .masters
+                        .iter()
+                        .filter(|m| crate::stencil::visible_master(m))
+                        .filter_map(|m| m.name_u.clone().map(|n| (m.id, n)))
+                        .collect();
+                    rows.sort_by(|a, b| a.1.cmp(&b.1));
+                    for (id, name) in rows {
+                        if ui.button(name).clicked() {
+                            pick = Some((crate::stencil::StencilId::Open(ix), id, String::new()));
+                        }
+                    }
+                }
+                if let Some((src, master_id, _)) = pick {
+                    self.changeshape_open = false;
+                    self.apply_change_shape(sid, src, master_id);
+                }
+            });
+        if !open {
+            self.changeshape_open = false;
+        }
+    }
+
     /// The Snap & Glue dialog (#109, Visio 2016's View ▸ Visual Aids):
     /// per-target toggles for snap (URS-1100) and glue (URS-1112)
     /// plus the dynamic-grid aid (URS-1088). Every change writes
@@ -622,6 +692,59 @@ impl App {
             .collapsible(false)
             .default_width(400.0)
             .show(ctx, |ui| {
+                // #183: Visio's Snap & Glue dialog carries an Advanced
+                // tab with per-target snap-strength sliders; the
+                // General page is the #109 surface unchanged.
+                let mut strength_tab = self.snap_adv_tab;
+                egui::ComboBox::from_label(crate::i18n::strs().msg_snap_glue_page())
+                    .selected_text(if strength_tab {
+                        crate::i18n::strs().msg_advanced()
+                    } else {
+                        crate::i18n::strs().msg_options_general()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut strength_tab, false, crate::i18n::strs().msg_options_general());
+                        ui.selectable_value(&mut strength_tab, true, crate::i18n::strs().msg_advanced());
+                    });
+                if strength_tab != self.snap_adv_tab {
+                    self.snap_adv_tab = strength_tab;
+                }
+                ui.add_space(4.0);
+                if self.snap_adv_tab {
+                    // The Advanced page: one slider per snap family
+                    // (Visio names them in px). Every drag writes
+                    // through to the persisted store immediately —
+                    // strengths are app state, not document state.
+                    ui.strong(crate::i18n::strs().msg_snap_strength());
+                    let mut st = self.snap_strength_store.get();
+                    let mut wrote = false;
+                    let slider =
+                        |v: &mut f32, label: String, ui: &mut egui::Ui, wrote: &mut bool| {
+                            if ui
+                                .add(
+                                    egui::Slider::new(v, 1.0..=30.0)
+                                        .text(label)
+                                        .fixed_decimals(0),
+                                )
+                                .changed()
+                            {
+                                *wrote = true;
+                            }
+                        };
+                    slider(&mut st.ruler_subdivisions, crate::i18n::strs().msg_ruler_subdivisions(), ui, &mut wrote);
+                    slider(&mut st.grid, crate::i18n::strs().msg_grid(), ui, &mut wrote);
+                    slider(&mut st.guides, crate::i18n::strs().msg_guides(), ui, &mut wrote);
+                    slider(&mut st.alignment_boxes, crate::i18n::strs().msg_alignment_boxes(), ui, &mut wrote);
+                    slider(&mut st.shape_extensions, crate::i18n::strs().msg_shape_extensions(), ui, &mut wrote);
+                    slider(&mut st.shape_intersections, crate::i18n::strs().msg_shape_intersections(), ui, &mut wrote);
+                    slider(&mut st.connection_points, crate::i18n::strs().msg_snap_conn_points(), ui, &mut wrote);
+                    if wrote {
+                        self.snap_strength_store.set(st);
+                    }
+                    ui.add_space(3.0);
+                    ui.weak(crate::i18n::strs().msg_snap_strength_note());
+                    return;
+                }
                 // #257 item 3: the dialog pass mirrors the window; the
                 // two columns swap (Glue column reads first under RTL).
                 ui.with_layout(dialog_dir(), |ui| {

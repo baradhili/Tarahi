@@ -28,6 +28,7 @@ add-to-new-container = Zu neuem Container hinzufügen
 add-to-quick-shapes = Zu Schnellformen hinzufügen
 add-to-underlying-container = Zum zugrunde liegenden Container hinzufügen
 added-to-quick-shapes = zu Schnellformen hinzugefügt
+advanced = Erweitert
 align-against-the-page-instead-o = An der Seite statt an der primären Auswahl ausrichten
 align-bottom = Unten
 align-bottom-edges = Untere Kanten ausrichten
@@ -71,6 +72,7 @@ assign-a-background-page-behind = Eine Hintergrundseite hinter diese legen
 auto-layout-planned = Automatisches Layout — geplant
 auto-page-size-planned = Automatische Seitengröße — geplant
 auto-size = Automatische Größe
+autoadd-pick = Shape hinzufügen (Quick Shapes)
 autoconnect = AutoConnect
 autoconnect-needs-a-2d-shape = AutoConnect benötigt eine 2D-Form
 autoconnect-tip = AutoConnect ein- oder ausschalten. Ein Klick auf einen AutoConnect-Pfeil erstellt und verbindet dann eine Kopie.
@@ -126,8 +128,16 @@ cell-is-formula-driven = { $name } ist formelgetrieben ({ $f })
 center = Mitte
 change-shape = Shape ändern
 
-change-shape-planned = Shape ändern — geplant (#131)
+change-shape-done = Form geändert.
+# Verbindungen, die nicht übernommen werden konnten
+change-shape-done-dropped = { $n ->
+    [one] Form geändert; { $n } Verbindung konnte nicht übernommen werden
+   *[other] Form geändert; { $n } Verbindungen konnten nicht übernommen werden
+}
+change-shape-pick-a-master = Wählen Sie einen Master, um die ausgewählte Form zu tauschen:
+change-shape-pick-a-shape = Wählen Sie zuerst eine Form, dann Shape ändern.
 
+change-shape-tip = Shape ändern (Master tauschen, Text und Daten bleiben; passende Verbindungen werden übernommen)
 chart = Diagramm
 charts-planned-later-milestone = Diagramme — geplant (späterer Meilenstein)
 checking-the-clipboard-for-a-pic = Die Zwischenablage wird auf ein Bild geprüft …
@@ -1042,6 +1052,9 @@ snap = Einrasten
 snap-conn-points = Verbindungspunkte
 snap-dynamic-grid = Dynamisches Raster
 snap-glue = Einrasten & Kleben
+snap-glue-page = Seite
+snap-strength = Fangstärke
+snap-strength-note = Stärken gelten in Bildschirmpixeln und je Fangziel. Sie werden für diese App gespeichert, nicht in der Zeichnung.
 snap-to = Einrasten an:
 snapglue-note = Einstellungen liegen in der Zeichnung. Führungslinien als Ziele kommen mit #113; Konnektor-Klebung mit #108.
 solid = Einfarbig
@@ -1356,6 +1369,7 @@ add-to-new-container = Add to New Container
 add-to-quick-shapes = Add to Quick Shapes
 add-to-underlying-container = Add to Underlying Container
 added-to-quick-shapes = added to Quick Shapes
+advanced = Advanced
 align-against-the-page-instead-o = Align against the page instead of the primary selection
 align-bottom = Bottom
 align-bottom-edges = Align bottom edges
@@ -1400,6 +1414,7 @@ assign-a-background-page-behind = Assign a background page behind this one
 auto-layout-planned = Auto layout — planned
 auto-page-size-planned = Auto page size — planned
 auto-size = Auto Size
+autoadd-pick = Add a shape (Quick Shapes)
 autoconnect = AutoConnect
 autoconnect-needs-a-2d-shape = AutoConnect needs a 2D shape
 autoconnect-tip = Turn AutoConnect on or off. When on, clicking an AutoConnect arrow creates and connects a copy.
@@ -1455,8 +1470,16 @@ cell-is-formula-driven = { $name } is formula-driven ({ $f })
 center = Center
 change-shape = Change Shape
 
-change-shape-planned = Change Shape — planned (#131)
+change-shape-done = Shape changed
+# $n (Number) - connections that could not be carried over
+change-shape-done-dropped = { $n ->
+    [one] Shape changed; { $n } connection could not be carried over
+   *[other] Shape changed; { $n } connections could not be carried over
+}.
+change-shape-pick-a-master = Pick a master to swap the selected shape:
+change-shape-pick-a-shape = Select a shape first, then Change Shape.
 
+change-shape-tip = Change Shape (swap the master, keeping text and data; matching connections carry over)
 chart = Chart
 charts-planned-later-milestone = Charts — planned (later milestone)
 checking-the-clipboard-for-a-pic = checking the clipboard for a picture…
@@ -2443,6 +2466,9 @@ snap = Snap
 snap-conn-points = Connection points
 snap-dynamic-grid = Dynamic grid
 snap-glue = Snap & Glue
+snap-glue-page = Page
+snap-strength = Snap strength
+snap-strength-note = Strengths are in screen pixels and apply per snap target. They are saved for this app, not in the drawing.
 snap-to = Snap to:
 snapglue-note = Settings are stored in the drawing. Guides as targets arrive with #113; connector glue with #108.
 solid = Solid
@@ -2765,6 +2791,7 @@ add-to-new-container = Agregar a un nuevo contenedor
 add-to-quick-shapes = Agregar a Quick Shapes
 add-to-underlying-container = Agregar al contenedor subyacente
 added-to-quick-shapes = agregado a Quick Shapes
+advanced = Opciones avanzadas
 align-against-the-page-instead-o = Alinear contra la página en lugar de la selección principal
 align-bottom = Inferior
 align-bottom-edges = Alinear los bordes inferiores
@@ -2809,6 +2836,7 @@ assign-a-background-page-behind = Asignar una página de fondo detrás de esta
 auto-layout-planned = Diseño automático — planeado
 auto-page-size-planned = Tamaño de página automático — planeado
 auto-size = Tamaño automático
+autoadd-pick = Agregar una forma (formas rápidas)
 autoconnect = Autoconexión
 autoconnect-needs-a-2d-shape = La autoconexión necesita una forma 2D
 autoconnect-tip = Active o desactive la autoconexión. Cuando está activada, hacer clic en una flecha de autoconexión crea y conecta una copia.
@@ -2864,8 +2892,16 @@ cell-is-formula-driven = { $name } está controlado por una fórmula ({ $f })
 center = Centro
 change-shape = Cambiar forma
 
-change-shape-planned = Cambiar forma — previsto (#131)
+change-shape-done = Forma cambiada.
+# conexiones que no se pudieron conservar
+change-shape-done-dropped = { $n ->
+    [one] Forma cambiada; { $n } conexión no se pudo conservar
+   *[other] Forma cambiada; { $n } conexiones no se pudieron conservar
+}
+change-shape-pick-a-master = Elija un patrón para cambiar la forma seleccionada:
+change-shape-pick-a-shape = Seleccione primero una forma y luego Cambiar forma.
 
+change-shape-tip = Cambiar forma (cambia el patrón conservando texto y datos; las conexiones coincidentes se conservan)
 chart = Gráfico
 charts-planned-later-milestone = Gráficos — planeado (hito posterior)
 checking-the-clipboard-for-a-pic = comprobando el portapapeles en busca de una imagen…
@@ -3840,6 +3876,9 @@ snap = Ajustar
 snap-conn-points = Puntos de conexión
 snap-dynamic-grid = Cuadrícula dinámica
 snap-glue = Ajustar y conectar
+snap-glue-page = Página
+snap-strength = Intensidad del ajuste
+snap-strength-note = Las intensidades se expresan en píxeles de pantalla y se aplican a cada destino de ajuste. Se guardan para esta aplicación, no en el dibujo.
 snap-to = Ajustar a:
 snapglue-note = La configuración se guarda en el dibujo. Las guías como destino llegan con #113; la conexión de conectores, con #108.
 solid = Sólido
@@ -4154,6 +4193,7 @@ add-to-new-container = افزودن به ظرف جدید
 add-to-quick-shapes = افزودن به شکل‌های سریع
 add-to-underlying-container = افزودن به ظرف زیرین
 added-to-quick-shapes = به شکل‌های سریع افزوده شد
+advanced = پیشرفته
 align-against-the-page-instead-o = تراز نسبت به صفحه، به‌جای گزینشِ اصلی
 align-bottom = پایین
 align-bottom-edges = تراز لبه‌های پایینی
@@ -4197,6 +4237,7 @@ assign-a-background-page-behind = انتساب یک صفحهٔ پس‌زمینه
 auto-layout-planned = چیدمان خودکار — برنامه‌ریزی شده
 auto-page-size-planned = اندازهٔ خودکار صفحه — برنامه‌ریزی شده
 auto-size = اندازهٔ خودکار
+autoadd-pick = افزودن شکل (اشکال سریع)
 autoconnect = اتصال خودکار
 autoconnect-needs-a-2d-shape = اتصال خودکار به یک شکل دوبعدی نیاز دارد
 autoconnect-tip = اتصال خودکار را روشن یا خاموش کنید. با روشن بودن، کلیک روی پیکان اتصال خودکار یک نسخه می‌سازد و متصل می‌کند.
@@ -4252,8 +4293,16 @@ cell-is-formula-driven = { $name } فرمول‌محور است ({ $f })
 center = وسط
 change-shape = تغییر شکل
 
-change-shape-planned = تغییر شکل — برنامه‌ریزی‌شده (#131)
+change-shape-done = شکل تغییر کرد.
+# اتصالاتی که نتوانستند منتقل شوند
+change-shape-done-dropped = { $n ->
+    [one] شکل تغییر کرد؛ { $n } اتصال قابل انتقال نبود
+   *[other] شکل تغییر کرد؛ { $n } اتصال قابل انتقال نبودند
+}
+change-shape-pick-a-master = یک استاد برای تعویض شکل انتخاب‌شده برگزینید:
+change-shape-pick-a-shape = ابتدا یک شکل انتخاب کنید، سپس تغییر شکل.
 
+change-shape-tip = تغییر شکل (تعویض استاد؛ متن و داده‌ها می‌مانند و اتصالات همتا حفظ می‌شوند)
 chart = نمودار
 charts-planned-later-milestone = نمودارها — برنامه‌ریزی شده (نقطهٔ عطف بعدی)
 checking-the-clipboard-for-a-pic = بررسی کلیپ‌بورد برای تصویر…
@@ -5168,6 +5217,9 @@ snap = جذب
 snap-conn-points = نقاط اتصال
 snap-dynamic-grid = شبکهٔ پویا
 snap-glue = جذب و چسباندن
+snap-glue-page = صفحه
+snap-strength = قدرت جذب
+snap-strength-note = قدرت‌ها بر حسب پیکسل صفحه هستند و برای هر هدف جذب اعمال می‌شوند. برای این برنامه ذخیره می‌شوند، نه در نقشه.
 snap-to = جذب به:
 snapglue-note = تنظیمات در خود نقش ذخیره می‌شوند. راهنماها به‌عنوان هدف با #113 می‌آیند؛ چسبندگی کانکتور با #108.
 solid = ممتد
@@ -5475,6 +5527,7 @@ add-to-new-container = 新しいコンテナーに追加
 add-to-quick-shapes = クイック シェイプに追加
 add-to-underlying-container = 下位のコンテナーに追加
 added-to-quick-shapes = クイック シェイプに追加しました
+advanced = 詳細設定
 align-against-the-page-instead-o = 主選択の代わりにページに合わせて整列
 align-bottom = 下
 align-bottom-edges = 下端を整列
@@ -5518,6 +5571,7 @@ assign-a-background-page-behind = このページの背後に背景ページを�
 auto-layout-planned = 自動レイアウト — 予定
 auto-page-size-planned = ページ サイズの自動設定 — 予定
 auto-size = 自動サイズ
+autoadd-pick = 図形の追加（クイック図形）
 autoconnect = 自動接続
 autoconnect-needs-a-2d-shape = 自動接続には 2D 図形が必要です
 autoconnect-tip = 自動接続のオン/オフを切り替えます。オンのとき、自動接続矢印をクリックするとコピーを作成して接続します。
@@ -5567,8 +5621,16 @@ cell-is-formula-driven = { $name } は数式で管理されています（{ $f }
 center = 中央
 change-shape = 図形の変更
 
-change-shape-planned = 図形の変更 — 計画中（#131）
+change-shape-done = 図形を変更しました。
+# 引き継げなかった接続の数
+change-shape-done-dropped = { $n ->
+    [one] 図形を変更しました。{ $n } 件の接続を引き継げませんでした
+   *[other] 図形を変更しました。{ $n } 件の接続を引き継げませんでした
+}
+change-shape-pick-a-master = 選択した図形を入れ替えるマスターを選択してください:
+change-shape-pick-a-shape = 先に図形を選択してから図形の変更を実行してください。
 
+change-shape-tip = 図形の変更（マスターを入れ替え、テキストとデータを保持し、対応する接続は引き継がれます）
 chart = チャート
 charts-planned-later-milestone = チャート — 予定（後のマイルストーン）
 checking-the-clipboard-for-a-pic = クリップボードの画像を確認しています…
@@ -6424,6 +6486,9 @@ snap = スナップ
 snap-conn-points = 接続点
 snap-dynamic-grid = 動的グリッド
 snap-glue = スナップと接着
+snap-glue-page = ページ
+snap-strength = スナップの強さ
+snap-strength-note = 強さは画面ピクセル単位で、スナップ対象ごとに適用されます。図面ではなくこのアプリ用に保存されます。
 snap-to = スナップ先:
 snapglue-note = 設定は図面に保存されます。ガイド対象は #113 で、コネクタの接着は #108 で提供されます。
 solid = 実線
@@ -6697,6 +6762,7 @@ add-to-new-container = 새 컨테이너에 추가
 add-to-quick-shapes = 빠른 셰이프에 추가
 add-to-underlying-container = 하위 컨테이너에 추가
 added-to-quick-shapes = 빠른 셰이프에 추가했습니다
+advanced = 고급
 align-against-the-page-instead-o = 주 선택 대신 페이지에 맞춰 정렬
 align-bottom = 아래
 align-bottom-edges = 아래쪽 가장자리 정렬
@@ -6740,6 +6806,7 @@ assign-a-background-page-behind = 이 페이지 뒤에 배경 페이지를 할�
 auto-layout-planned = 자동 레이아웃 — 예정
 auto-page-size-planned = 페이지 크기 자동 설정 — 예정
 auto-size = 자동 크기
+autoadd-pick = 도형 추가(빠른 도형)
 autoconnect = 자동 연결
 autoconnect-needs-a-2d-shape = 자동 연결에는 2D 셰이프가 필요합니다
 autoconnect-tip = 자동 연결을 켜거나 끕니다. 켜져 있을 때 자동 연결 화살표를 클릭하면 복사본이 만들어지고 연결됩니다.
@@ -6789,8 +6856,16 @@ cell-is-formula-driven = { $name }은(는) 수식으로 관리됩니다({ $f })
 center = 가운데
 change-shape = 도형 변경
 
-change-shape-planned = 도형 변경 — 계획됨(#131)
+change-shape-done = 도형을 변경했습니다.
+# 유지되지 못한 연결 수
+change-shape-done-dropped = { $n ->
+    [one] 도형을 변경했습니다. 연결 { $n } 개를 유지할 수 없습니다
+   *[other] 도형을 변경했습니다. 연결 { $n } 개를 유지할 수 없습니다
+}
+change-shape-pick-a-master = 선택한 도형을 바꿀 마스터를 고르세요:
+change-shape-pick-a-shape = 먼저 도형을 선택한 다음 도형 변경을 실행하세요.
 
+change-shape-tip = 도형 변경(마스터를 바꾸되 텍스트와 데이터는 유지되고, 일치하는 연결만 유지됩니다)
 chart = 차트
 charts-planned-later-milestone = 차트 — 예정(이후 마일스톤)
 checking-the-clipboard-for-a-pic = 클립보드에서 그림을 확인하는 중…
@@ -7646,6 +7721,9 @@ snap = 스냅
 snap-conn-points = 연결 지점
 snap-dynamic-grid = 동적 눈금선
 snap-glue = 스냅 및 붙이기
+snap-glue-page = 페이지
+snap-strength = 맞춤 강도
+snap-strength-note = 강도는 화면 픽셀 단위이며 맞춤 대상별로 적용됩니다. 도면이 아니라 이 앱에 저장됩니다.
 snap-to = 스냅 대상:
 snapglue-note = 설정은 드로잉에 저장됩니다. 안내선 대상은 #113에서, 커넥터 붙이기는 #108에서 제공됩니다.
 solid = 실선
@@ -7917,6 +7995,7 @@ add-to-new-container = 添加到新容器
 add-to-quick-shapes = 添加到快速形状
 add-to-underlying-container = 添加到基础容器
 added-to-quick-shapes = 已添加到快速形状
+advanced = 高级
 align-against-the-page-instead-o = 相对页面对齐（而非主选定形状）
 align-bottom = 底部
 align-bottom-edges = 底端对齐
@@ -7960,6 +8039,7 @@ assign-a-background-page-behind = 在此页面后面指定一个背景页
 auto-layout-planned = 自动布局 — 计划中
 auto-page-size-planned = 自动页面大小 — 计划中
 auto-size = 自动调整大小
+autoadd-pick = 添加形状（快速形状）
 autoconnect = 自动连接
 autoconnect-needs-a-2d-shape = 自动连接需要一个二维形状
 autoconnect-tip = 打开或关闭自动连接。打开时，单击自动连接箭头将创建并连接一个副本。
@@ -8009,8 +8089,15 @@ cell-is-formula-driven = { $name }由公式驱动（{ $f }）
 center = 居中
 change-shape = 更改形状
 
-change-shape-planned = 更改形状 — 已计划（#131）
+change-shape-done = 已更改形状。
+# 无法保留的连接数
+change-shape-done-dropped = { $n ->
+   *[other] 已更改形状；{ $n } 个连接无法保留
+}
+change-shape-pick-a-master = 选择一个母版来替换所选形状:
+change-shape-pick-a-shape = 请先选择一个形状，再执行“更改形状”。
 
+change-shape-tip = 更改形状（换母版，保留文本和数据；匹配的连接会保留）
 chart = 图表
 charts-planned-later-milestone = 图表 — 计划中（后期里程碑）
 checking-the-clipboard-for-a-pic = 正在检查剪贴板中的图片…
@@ -8872,6 +8959,9 @@ snap = 对齐
 snap-conn-points = 连接点
 snap-dynamic-grid = 动态网格
 snap-glue = 对齐和粘附
+snap-glue-page = 页面
+snap-strength = 吸附强度
+snap-strength-note = 强度以屏幕像素为单位，按各个吸附目标分别生效。强度保存在本应用中，而不是保存在绘图中。
 snap-to = 对齐到：
 snapglue-note = 设置存储在绘图中。参考线目标随 #113 提供；连接符粘附随 #108 提供。
 solid = 实线

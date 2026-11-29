@@ -25,6 +25,7 @@ add-to-new-container = Zu neuem Container hinzufügen
 add-to-quick-shapes = Zu Schnellformen hinzufügen
 add-to-underlying-container = Zum zugrunde liegenden Container hinzufügen
 added-to-quick-shapes = zu Schnellformen hinzugefügt
+advanced = Erweitert
 align-against-the-page-instead-o = An der Seite statt an der primären Auswahl ausrichten
 align-bottom = Unten
 align-bottom-edges = Untere Kanten ausrichten
@@ -68,6 +69,7 @@ assign-a-background-page-behind = Eine Hintergrundseite hinter diese legen
 auto-layout-planned = Automatisches Layout — geplant
 auto-page-size-planned = Automatische Seitengröße — geplant
 auto-size = Automatische Größe
+autoadd-pick = Shape hinzufügen (Quick Shapes)
 autoconnect = AutoConnect
 autoconnect-needs-a-2d-shape = AutoConnect benötigt eine 2D-Form
 autoconnect-tip = AutoConnect ein- oder ausschalten. Ein Klick auf einen AutoConnect-Pfeil erstellt und verbindet dann eine Kopie.
@@ -123,8 +125,16 @@ cell-is-formula-driven = { $name } ist formelgetrieben ({ $f })
 center = Mitte
 change-shape = Shape ändern
 
-change-shape-planned = Shape ändern — geplant (#131)
+change-shape-done = Form geändert.
+# Verbindungen, die nicht übernommen werden konnten
+change-shape-done-dropped = { $n ->
+    [one] Form geändert; { $n } Verbindung konnte nicht übernommen werden
+   *[other] Form geändert; { $n } Verbindungen konnten nicht übernommen werden
+}
+change-shape-pick-a-master = Wählen Sie einen Master, um die ausgewählte Form zu tauschen:
+change-shape-pick-a-shape = Wählen Sie zuerst eine Form, dann Shape ändern.
 
+change-shape-tip = Shape ändern (Master tauschen, Text und Daten bleiben; passende Verbindungen werden übernommen)
 chart = Diagramm
 charts-planned-later-milestone = Diagramme — geplant (späterer Meilenstein)
 checking-the-clipboard-for-a-pic = Die Zwischenablage wird auf ein Bild geprüft …
@@ -1039,6 +1049,9 @@ snap = Einrasten
 snap-conn-points = Verbindungspunkte
 snap-dynamic-grid = Dynamisches Raster
 snap-glue = Einrasten & Kleben
+snap-glue-page = Seite
+snap-strength = Fangstärke
+snap-strength-note = Stärken gelten in Bildschirmpixeln und je Fangziel. Sie werden für diese App gespeichert, nicht in der Zeichnung.
 snap-to = Einrasten an:
 snapglue-note = Einstellungen liegen in der Zeichnung. Führungslinien als Ziele kommen mit #113; Konnektor-Klebung mit #108.
 solid = Einfarbig

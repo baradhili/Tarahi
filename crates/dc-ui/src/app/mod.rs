@@ -332,6 +332,21 @@ pub struct App {
     snap: crate::snap::SnapSettings,
     /// The Snap & Glue dialog is open (View ▸ Visual Aids, #109).
     snap_dlg_open: bool,
+    /// #183: the Snap & Glue dialog's active page (General / Advanced).
+    pub(super) snap_adv_tab: bool,
+    /// #186: the AutoConnect arrow under the pointer — (direction,
+    /// tag center in screen px) — driving the Quick Shapes popup.
+    pub(super) arrow_hover_at: Option<((f64, f64), egui::Pos2)>,
+    /// #186 review: the ACTIVE AutoAdd popup — opening on arrow hover
+    /// but owning its own lifetime, so the pointer can travel from
+    /// the 18px tag into the popup's buttons without it closing.
+    pub(super) autoadd_open: Option<((f64, f64), egui::Pos2)>,
+    /// The popup's last rendered rect (leave-detection).
+    pub(super) autoadd_rect: Option<egui::Rect>,
+    /// The selection the popup opened under (invalidation).
+    pub(super) autoadd_sel: Option<(i64, i64)>,
+    /// #131: the Change Shape master picker open.
+    pub(super) changeshape_open: bool,
     /// The Zoom dialog is open (#209 step 3 — the status-bar % button
     /// and the View ▸ Zoom… button).
     zoom_dlg_open: bool,
@@ -560,6 +575,9 @@ pub struct App {
     /// Per-user Quick Shapes membership (#143) — app-side, persisted
     /// beside the MRU; ephemeral in every headless constructor.
     quick_shapes: crate::quickshapes::QuickShapes,
+    /// #183: the per-family snap strengths (the Advanced tab's
+    /// sliders), persisted app-side like the Quick Shapes set.
+    pub(super) snap_strength_store: crate::snap::SnapStrengthStore,
     /// "Use relative paths for hyperlinks" per document (#71),
     /// app-side keyed by path (Visio keeps the toggle app-level).
     relative_paths: crate::hyperlink::RelativePaths,

@@ -279,6 +279,8 @@ pub enum Action {
     /// dropdown — Find… (and Replace…, phase 3). The anchor is the
     /// dispatch frame's pointer (the Task Panes rule).
     FindMenu,
+    /// #131: Home ▸ Editing ▸ Change Shape — open the master picker.
+    ChangeShape,
     /// #115 phase 2: open the Find dialog (spec 2).
     FindDialog,
     /// #115 phase 3: open the Replace dialog (spec 3).

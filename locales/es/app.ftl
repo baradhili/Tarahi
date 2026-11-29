@@ -29,6 +29,7 @@ add-to-new-container = Agregar a un nuevo contenedor
 add-to-quick-shapes = Agregar a Quick Shapes
 add-to-underlying-container = Agregar al contenedor subyacente
 added-to-quick-shapes = agregado a Quick Shapes
+advanced = Opciones avanzadas
 align-against-the-page-instead-o = Alinear contra la página en lugar de la selección principal
 align-bottom = Inferior
 align-bottom-edges = Alinear los bordes inferiores
@@ -73,6 +74,7 @@ assign-a-background-page-behind = Asignar una página de fondo detrás de esta
 auto-layout-planned = Diseño automático — planeado
 auto-page-size-planned = Tamaño de página automático — planeado
 auto-size = Tamaño automático
+autoadd-pick = Agregar una forma (formas rápidas)
 autoconnect = Autoconexión
 autoconnect-needs-a-2d-shape = La autoconexión necesita una forma 2D
 autoconnect-tip = Active o desactive la autoconexión. Cuando está activada, hacer clic en una flecha de autoconexión crea y conecta una copia.
@@ -128,8 +130,16 @@ cell-is-formula-driven = { $name } está controlado por una fórmula ({ $f })
 center = Centro
 change-shape = Cambiar forma
 
-change-shape-planned = Cambiar forma — previsto (#131)
+change-shape-done = Forma cambiada.
+# conexiones que no se pudieron conservar
+change-shape-done-dropped = { $n ->
+    [one] Forma cambiada; { $n } conexión no se pudo conservar
+   *[other] Forma cambiada; { $n } conexiones no se pudieron conservar
+}
+change-shape-pick-a-master = Elija un patrón para cambiar la forma seleccionada:
+change-shape-pick-a-shape = Seleccione primero una forma y luego Cambiar forma.
 
+change-shape-tip = Cambiar forma (cambia el patrón conservando texto y datos; las conexiones coincidentes se conservan)
 chart = Gráfico
 charts-planned-later-milestone = Gráficos — planeado (hito posterior)
 checking-the-clipboard-for-a-pic = comprobando el portapapeles en busca de una imagen…
@@ -1104,6 +1114,9 @@ snap = Ajustar
 snap-conn-points = Puntos de conexión
 snap-dynamic-grid = Cuadrícula dinámica
 snap-glue = Ajustar y conectar
+snap-glue-page = Página
+snap-strength = Intensidad del ajuste
+snap-strength-note = Las intensidades se expresan en píxeles de pantalla y se aplican a cada destino de ajuste. Se guardan para esta aplicación, no en el dibujo.
 snap-to = Ajustar a:
 snapglue-note = La configuración se guarda en el dibujo. Las guías como destino llegan con #113; la conexión de conectores, con #108.
 solid = Sólido

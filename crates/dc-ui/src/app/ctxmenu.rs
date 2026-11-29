@@ -9,6 +9,96 @@ impl App {
     /// Shapes (a quick cell's key IS its source key). One item whose
     /// label follows live membership; Visio persists membership
     /// app-side and so does this (never the .vsdx, #88's rule).
+    /// #186 AutoAdd: the Quick Shapes popup beside a hovered
+    /// AutoConnect arrow — up to four Quick Shapes in pane order
+    /// (Visio's cap); a pick runs the same autoconnect Macro with the
+    /// chosen master placed (imported on first use) instead of the
+    /// duplicate. The popup owns its lifetime (#186 review): a pick,
+    /// an outside primary click, the pointer leaving BOTH the arrow
+    /// tag and the popup, or a selection change closes it — moving
+    /// from the tag into the buttons keeps it open.
+    pub(super) fn quick_shapes_arrow_popup(&mut self, ctx: &egui::Context) {
+        use crate::stencil::{quick_pick_keys, MasterKey, StencilId};
+        let Some(((dir_x, dir_y), anchor)) = self.autoadd_open else {
+            self.autoadd_rect = None;
+            return;
+        };
+        let Some(ed) = self.ed() else { return };
+        let keys: Vec<MasterKey> = quick_pick_keys(ed, &self.stencils, &self.quick_shapes, 4);
+        if keys.is_empty() {
+            self.autoadd_open = None;
+            self.autoadd_rect = None;
+            return;
+        }
+        // Resolve each key's display name through its source.
+        let name_of = |key: &MasterKey| -> String {
+            match key.0 {
+                StencilId::Document => ed
+                    .doc
+                    .master(key.1)
+                    .and_then(|m| m.name_u.clone())
+                    .unwrap_or_default(),
+                StencilId::Open(ix) => self
+                    .stencils
+                    .get(ix)
+                    .and_then(|st| st.doc.master(key.1))
+                    .and_then(|m| m.name_u.clone())
+                    .unwrap_or_default(),
+            }
+        };
+        let mut picked: Option<MasterKey> = None;
+        let popup = egui::Popup::new(
+            egui::Id::unique("dc-autoadd-popup"),
+            ctx.clone(),
+            anchor,
+            egui::LayerId::background(),
+        )
+        .kind(egui::PopupKind::Menu)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let shown = popup.show(|ui| {
+            ui.set_min_width(180.0);
+            ui.strong(crate::i18n::strs().msg_autoadd_pick());
+            for key in &keys {
+                let name = name_of(key);
+                if name.is_empty() {
+                    continue;
+                }
+                if ui.button(name).clicked() {
+                    picked = Some(*key);
+                }
+            }
+        });
+        self.autoadd_rect = shown.as_ref().map(|ir| ir.response.rect);
+        // Close on an outside PRIMARY click (the shape menu's idiom).
+        let outside_primary = ctx.input(|i| i.pointer.primary_clicked());
+        if let Some(ir) = &shown {
+            if outside_primary
+                && !ir
+                    .response
+                    .rect
+                    .contains(ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default())
+            {
+                self.autoadd_open = None;
+                return;
+            }
+        }
+        // Leaving both the arrow tag and the popup closes it; moving
+        // between them (tag → buttons) keeps it open.
+        let inside_popup = self.autoadd_rect.is_some_and(|r| {
+            ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p))
+        });
+        if self.arrow_hover_at.is_none() && !inside_popup {
+            self.autoadd_open = None;
+            self.autoadd_rect = None;
+            return;
+        }
+        if let Some(key) = picked {
+            self.autoadd_open = None;
+            self.autoadd_rect = None;
+            self.autoadd((dir_x, dir_y), key);
+        }
+    }
+
     pub(super) fn quick_shapes_menu(&mut self, ctx: &egui::Context) {
         let Some(((src_id, master_id), anchor)) = self.quick_menu else {
             return;
@@ -702,8 +792,12 @@ impl App {
                 }
             }
             Act::Delete => self.delete_selection(),
-            Act::Front => self.apply(ReorderShape::new(page_id, shape_id, true)),
-            Act::Back => self.apply(ReorderShape::new(page_id, shape_id, false)),
+            Act::Front => {
+                self.apply(ReorderShape::new(page_id, shape_id, true));
+            }
+            Act::Back => {
+                self.apply(ReorderShape::new(page_id, shape_id, false));
+            }
             Act::Rot(delta) => {
                 let cur = self.selected_cell(shape_id, "Angle").unwrap_or(0.0);
                 self.apply(SetCell::new(
@@ -877,6 +971,11 @@ impl App {
         let Some(page_id) = self.page_id() else {
             return;
         };
+        // The AutoAdd popup does not outlive the edit it overlaps: a
+        // pick during an edit would autoadd against a draft-holding
+        // selection (#186 review).
+        self.autoadd_open = None;
+        self.autoadd_rect = None;
         self.text_edit = Some(crate::textedit::TextEditSession::new(
             page_id, shape_id, draft, &self.view,
         ));

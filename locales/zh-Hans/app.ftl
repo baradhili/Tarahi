@@ -22,6 +22,7 @@ add-to-new-container = 添加到新容器
 add-to-quick-shapes = 添加到快速形状
 add-to-underlying-container = 添加到基础容器
 added-to-quick-shapes = 已添加到快速形状
+advanced = 高级
 align-against-the-page-instead-o = 相对页面对齐（而非主选定形状）
 align-bottom = 底部
 align-bottom-edges = 底端对齐
@@ -65,6 +66,7 @@ assign-a-background-page-behind = 在此页面后面指定一个背景页
 auto-layout-planned = 自动布局 — 计划中
 auto-page-size-planned = 自动页面大小 — 计划中
 auto-size = 自动调整大小
+autoadd-pick = 添加形状（快速形状）
 autoconnect = 自动连接
 autoconnect-needs-a-2d-shape = 自动连接需要一个二维形状
 autoconnect-tip = 打开或关闭自动连接。打开时，单击自动连接箭头将创建并连接一个副本。
@@ -114,8 +116,15 @@ cell-is-formula-driven = { $name }由公式驱动（{ $f }）
 center = 居中
 change-shape = 更改形状
 
-change-shape-planned = 更改形状 — 已计划（#131）
+change-shape-done = 已更改形状。
+# 无法保留的连接数
+change-shape-done-dropped = { $n ->
+   *[other] 已更改形状；{ $n } 个连接无法保留
+}
+change-shape-pick-a-master = 选择一个母版来替换所选形状:
+change-shape-pick-a-shape = 请先选择一个形状，再执行“更改形状”。
 
+change-shape-tip = 更改形状（换母版，保留文本和数据；匹配的连接会保留）
 chart = 图表
 charts-planned-later-milestone = 图表 — 计划中（后期里程碑）
 checking-the-clipboard-for-a-pic = 正在检查剪贴板中的图片…
@@ -977,6 +986,9 @@ snap = 对齐
 snap-conn-points = 连接点
 snap-dynamic-grid = 动态网格
 snap-glue = 对齐和粘附
+snap-glue-page = 页面
+snap-strength = 吸附强度
+snap-strength-note = 强度以屏幕像素为单位，按各个吸附目标分别生效。强度保存在本应用中，而不是保存在绘图中。
 snap-to = 对齐到：
 snapglue-note = 设置存储在绘图中。参考线目标随 #113 提供；连接符粘附随 #108 提供。
 solid = 实线

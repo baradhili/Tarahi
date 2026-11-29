@@ -10,6 +10,39 @@ impl App {
     /// editor's own commit path (one undo step, cache refreshes), so
     /// the dialog walk sees exactly what a user edit produces.
     #[doc(hidden)]
+    /// #186: run the AutoAdd pick (the Quick Shapes popup's choice)
+    /// directly — the kittest harness cannot hover an arrow and read
+    /// the popup in one gesture, so the test drives the same
+    /// app-level entry the popup's click runs.
+    pub fn debug_autoadd_for_test(&mut self, dir: (f64, f64), key: crate::stencil::MasterKey) {
+        self.autoadd(dir, key);
+    }
+
+    /// #131: the shape's resolved master id.
+    pub fn debug_shape_master(&self, shape: i64) -> Option<i64> {
+        let ed = self.ed.as_ref()?;
+        let page = ed.doc.pages.get(self.page_idx)?;
+        let sh = vsdx::model::find_shape_by_id(&page.shapes, shape)?;
+        sh.master
+    }
+
+    /// #131: run the Change Shape pick at the app level (the picker
+    /// popup's click), for the kittest harness.
+    pub fn debug_change_shape_for_test(&mut self, sid: i64, doc_master: i64) {
+        self.apply_change_shape(sid, crate::stencil::StencilId::Document, doc_master);
+    }
+
+    /// #131: the same pick resolved through an OPEN STENCIL (the
+    /// first-use import path), for the kittest harness.
+    pub fn debug_change_shape_stencil_for_test(
+        &mut self,
+        sid: i64,
+        ix: usize,
+        master_id: i64,
+    ) {
+        self.apply_change_shape(sid, crate::stencil::StencilId::Open(ix), master_id);
+    }
+
     pub fn debug_set_shape_text_for_test(&mut self, shape: i64, text: &str) {
         let Some(page) = self.page_id() else {
             return;
@@ -666,6 +699,22 @@ impl App {
     #[doc(hidden)]
     pub fn debug_shape_screen_rect(&self, shape_id: i64) -> Option<egui::Rect> {
         self.shape_screen_rect(shape_id)
+    }
+    /// The AutoConnect arrow the pointer hovered last frame, if any
+    /// (#186: the Quick Shapes popup's trigger).
+    #[doc(hidden)]
+    pub fn debug_arrow_hover(&self) -> Option<((f64, f64), egui::Pos2)> {
+        self.arrow_hover_at
+    }
+    /// The ACTIVE AutoAdd popup state (#186 review: lifetime tests).
+    #[doc(hidden)]
+    pub fn debug_autoadd_open(&self) -> Option<((f64, f64), egui::Pos2)> {
+        self.autoadd_open
+    }
+    /// The AutoAdd popup's last rendered rect (#186 review).
+    #[doc(hidden)]
+    pub fn debug_autoadd_rect(&self) -> Option<egui::Rect> {
+        self.autoadd_rect
     }
     /// Context-menu rect from the last frame; None while closed
     /// (placement tests, issue #49).

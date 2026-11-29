@@ -532,7 +532,10 @@ impl App {
         // before the destructuring borrows below (the closure runs
         // inside `canvas::show`, while `view` is borrowed).
         let conn_cands = self.glue_candidates(&[]);
-        let conn_threshold = SNAP_STRENGTH_PX as f64 / self.view.px_per_in() as f64;
+        // The configured connection-point strength (#183's Advanced
+        // tab), not the flat default, sizes the feedback halo.
+        let conn_threshold =
+            self.snap_strength_store.get().connection_points as f64 / self.view.px_per_in() as f64;
         let conn_snap = self.snap;
         let conn_sel = self.sel;
         // #108: the Connection Point tool's state, precomputed (the
@@ -576,6 +579,13 @@ impl App {
             // SnapCtx::ruler_mirror_x_in).
             crate::i18n::rtl().then(|| self.page_geom().w_in),
         );
+        // #183: the per-family strengths through the same zoom (the
+        // Advanced tab's sliders; `None` = the ephemeral headless
+        // constructors with no persisted set).
+        let family_thr = Some(crate::snap::FamilyThresholds::from_strengths(
+            &self.snap_strength_store.get(),
+            self.view.px_per_in() as f64,
+        ));
         let (t_sel, g_sel, t_all, g_all) = {
             let pid = self.page_id().unwrap_or(-1);
             let sel_id = conn_sel.map(|(_, s)| s).unwrap_or(-1);
@@ -602,6 +612,7 @@ impl App {
                 ruler_step_in: snap_ruler,
                 ruler_mirror_x_in: snap_mirror,
                 threshold_in: snap_thr,
+            family_thresholds_in: family_thr,
             };
             let mut settings = snap_settings;
             if endpoint_drag && sel_is_conn {
@@ -622,6 +633,7 @@ impl App {
                 ruler_step_in: snap_ruler,
                 ruler_mirror_x_in: snap_mirror,
                 threshold_in: snap_thr,
+            family_thresholds_in: family_thr,
             };
             crate::snap::corner_snap(p, &ctx, &snap_settings)
         };
@@ -754,6 +766,22 @@ impl App {
         // canvas's own quad_to_screen mapping), for the #96 contract.
         self.last_drag_ghost_rect = out.drag_ghost_rects.first().copied();
         self.conn_fx_last = conn_fx_seen.into_inner();
+        // #186 AutoAdd: the hovered arrow drives the Quick Shapes
+        // popup (Visio shows the picker on arrow hover); moving off
+        // the arrow closes it.
+        self.arrow_hover_at = out.arrow_hover;
+        // #186 review: the popup's lifetime is its own state — hover
+        // opens (or retargets) it, but leaving the tag does NOT close
+        // it (the pointer travels off the 18px tag into the popup's
+        // buttons); a changed selection invalidates it.
+        if let Some(h) = out.arrow_hover.filter(|_| self.text_edit.is_none()) {
+            self.autoadd_open = Some(h);
+            self.autoadd_sel = self.sel;
+        }
+        if self.autoadd_open.is_some() && self.autoadd_sel != self.sel {
+            self.autoadd_open = None;
+            self.autoadd_rect = None;
+        }
         if self.text_edit.is_some() {
             // Click anywhere on the canvas = click outside the text:
             // end the edit (commit; the editor decided Esc the same
@@ -1122,6 +1150,8 @@ impl App {
         self.shape_context_menu(ui.ctx());
         self.page_context_menu(ui.ctx());
         self.quick_shapes_menu(ui.ctx());
+        self.quick_shapes_arrow_popup(ui.ctx());
+        self.change_shape_window(ui.ctx());
         self.tab_context_menu(ui.ctx());
     }
 }

@@ -372,11 +372,14 @@ impl App {
             .map(|ed| ed.doc.pages[self.page_idx.min(ed.doc.pages.len().saturating_sub(1))].id)
     }
 
-    pub(super) fn apply<C: dc_core::Command + 'static>(&mut self, cmd: C) {
+    /// Whether the command applied (false: no editor, or the command
+    /// failed and its error text is in `status` — callers must not
+    /// overwrite that with a success note).
+    pub(super) fn apply<C: dc_core::Command + 'static>(&mut self, cmd: C) -> bool {
         // Field-disjoint borrows (ed/layers vs status): the #219
         // damage routing needs the editor document alongside the
         // layer store, so this site inlines page_id().
-        let Some(ed) = self.ed.as_mut() else { return };
+        let Some(ed) = self.ed.as_mut() else { return false };
         // #219: capture the edited sub-shapes' PRE-edit ink bounds
         // from the pre-apply document — the old half of each damage
         // rect. A failed apply drops them (nothing routed).
@@ -390,8 +393,12 @@ impl App {
                 self.status = label;
                 self.dirty = true;
                 self.version += 1; // Info thumbnail (whole page)
+                true
             }
-            Err(e) => self.status = format!("{e:#}"),
+            Err(e) => {
+                self.status = format!("{e:#}");
+                false
+            }
         }
     }
 

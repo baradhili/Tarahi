@@ -184,7 +184,106 @@ impl App {
     /// (dynamic glue both ends) — one undo Macro, Visio's
     /// click-the-blue-arrow flow. #209 step 2: gated by the document's
     /// AutoConnect toggle (status-bar Connect chip / View ribbon).
+    /// #131: apply the Change Shape pick — import the stencil master
+    /// on first use, then `dc_core::ChangeShape` swaps the selection's
+    /// master (text/data/format carried, glue remapped by connection
+    /// name) in ONE undo step. A status note reports the swap.
+    pub(super) fn apply_change_shape(
+        &mut self,
+        sid: i64,
+        src: crate::stencil::StencilId,
+        master_id: i64,
+    ) {
+        let Some(page_id) = self.page_id() else {
+            return;
+        };
+        let Some(ed) = self.ed() else { return };
+        // Resolve to a DOCUMENT master id (importing stencil masters
+        // first when needed). #131 review: the first-use import and
+        // the swap submit as ONE Macro — one undo reverts both (the
+        // import rolls back if the swap fails), like first-use
+        // placement already does.
+        let mut import: Option<Box<dyn dc_core::Command>> = None;
+        let doc_master = match src {
+            crate::stencil::StencilId::Document => master_id,
+            crate::stencil::StencilId::Open(ix) => {
+                let Some(stencil_master) = self
+                    .stencils
+                    .get(ix)
+                    .and_then(|st| st.doc.master(master_id))
+                    .cloned()
+                else {
+                    return;
+                };
+                match dc_core::commands::find_imported(&ed.doc, &stencil_master) {
+                    Some(id) => id,
+                    None => {
+                        let id = dc_core::commands::next_master_id(&ed.doc);
+                        import =
+                            Some(Box::new(dc_core::commands::ImportMaster::new(stencil_master)));
+                        id
+                    }
+                }
+            }
+        };
+        // #131 review: reroute after the swap — the remapped endpoint
+        // formulas leave the frame and route stale until the glued
+        // connectors replan (the endpoint-drag path does the same).
+        // `new` takes MOVED SHAPES (the replacement shape is one);
+        // `new_including` would treat sid as an explicit connector id
+        // and discover nothing.
+        let reroute = crate::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![sid]);
+        let mut cmds: Vec<Box<dyn dc_core::Command>> = Vec::new();
+        if let Some(import) = import {
+            cmds.push(import);
+        }
+        cmds.push(Box::new(dc_core::ChangeShape::new(page_id, sid, doc_master)));
+        cmds.push(Box::new(reroute));
+        // #131 review: connections the replacement cannot carry drop
+        // silently inside the command — count them for the status.
+        let glued_before = {
+            use dc_core::connects::ConnectsHost;
+            ed.doc
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .map(|p| p.connects().list.len())
+                .unwrap_or(0)
+        };
+        let applied = self.apply(Macro::new(crate::i18n::strs().msg_change_shape(), cmds));
+        if !applied {
+            return; // the error status stays
+        }
+        let glued_after = {
+            use dc_core::connects::ConnectsHost;
+            self.ed()
+                .and_then(|ed| ed.doc.pages.iter().find(|p| p.id == page_id))
+                .map(|p| p.connects().list.len())
+                .unwrap_or(0)
+        };
+        let dropped = glued_before.saturating_sub(glued_after);
+        self.status = if dropped > 0 {
+            crate::i18n::strs().msg_change_shape_done_dropped(dropped as i32)
+        } else {
+            crate::i18n::strs().msg_change_shape_done()
+        };
+    }
+
     pub(super) fn autoconnect(&mut self, dir: (f64, f64)) {
+        self.autoconnect_with(dir, None);
+    }
+
+    /// #186 AutoAdd: the Quick Shapes popup's pick — the chosen master
+    /// places (importing on first use) instead of the duplicate.
+    pub(super) fn autoadd(&mut self, dir: (f64, f64), key: crate::stencil::MasterKey) {
+        self.autoconnect_with(dir, Some(key));
+    }
+
+    fn autoconnect_with(
+        &mut self,
+        dir: (f64, f64),
+        pick: Option<crate::stencil::MasterKey>,
+    ) {
         if !self.snap.autoconnect {
             return;
         }
@@ -221,8 +320,39 @@ impl App {
         let src_c = (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0);
         let dup_rect = (rect.0 + offset.0, rect.1 + offset.1, rect.2, rect.3);
         let dup_c = (dup_rect.0 + rect.2 / 2.0, dup_rect.1 + rect.3 / 2.0);
+        // #186 review: a picked Quick Shape keeps ITS OWN size — the
+        // placed rect (and so the connector's end attachment) comes
+        // from the master, not the duplicate-sized rectangle; the
+        // placement still centers on the duplicate's center. Visio's
+        // duplicate keeps the selected size, so None keeps dup_rect.
+        let picked_frame = pick.and_then(|key| {
+            let m = match key.0 {
+                crate::stencil::StencilId::Document => ed.doc.master(key.1),
+                crate::stencil::StencilId::Open(ix) => {
+                    let src = self
+                        .stencils
+                        .get(ix)
+                        .and_then(|st| st.doc.master(key.1))?;
+                    // Placement reuses a matching document master
+                    // (find_imported — BaseID/MatchByName); measure
+                    // THAT master so the endpoint matches the placed
+                    // geometry.
+                    dc_core::commands::find_imported(&ed.doc, src)
+                        .and_then(|id| ed.doc.master(id))
+                        .or(Some(src))
+                }
+            }?;
+            let root = m.shapes.first()?;
+            let num = |n: &str| root.sheet.cell(n).and_then(|c| c.numeric());
+            let w = num("Width")?;
+            let h = num("Height")?;
+            let lpx = num("LocPinX").unwrap_or(w / 2.0);
+            let lpy = num("LocPinY").unwrap_or(h / 2.0);
+            Some((dup_c.0 - lpx, dup_c.1 - lpy, w, h, lpx, lpy))
+        });
+        let placed_rect = picked_frame.map_or(dup_rect, |(x, y, w, h, _, _)| (x, y, w, h));
         let beg_attach = attach_point(rect, dup_c);
-        let end_attach = attach_point(dup_rect, src_c);
+        let end_attach = attach_point(placed_rect, src_c);
         let mut conn = connector_shape(conn_id, beg_attach, end_attach);
         let pts = route(ROUTE_RIGHT_ANGLE, beg_attach, end_attach);
         rewrite_route_rows(&mut conn, &route_rows(beg_attach, &pts));
@@ -245,8 +375,44 @@ impl App {
         bake_trigger(&mut conn, End::Begin, sid);
         bake_end(&mut conn, End::End, end_attach, &walkglue_formula(End::End));
         bake_trigger(&mut conn, End::End, dup_id);
+        // #186: a picked Quick Shape places the master (imported on
+        // first use) at the duplicate's pin; None keeps Visio's
+        // duplicate-the-selection flow.
+        let place: Box<dyn dc_core::Command> = match pick {
+            None => Box::new(dc_core::commands::DuplicateShape::new(page_id, sid, offset)),
+            Some(key) => {
+                // Top-left + the master's LocPin: centers the placed
+                // instance on the duplicate's center.
+                let pin = picked_frame
+                    .map(|(x, y, _, _, lpx, lpy)| (x + lpx, y + lpy))
+                    .unwrap_or(dup_c);
+                match key.0 {
+                    crate::stencil::StencilId::Document => Box::new(
+                        dc_core::commands::AddMasterInstance::new(page_id, key.1, pin),
+                    ),
+                    crate::stencil::StencilId::Open(_) => {
+                        // The stencil master imports on first use —
+                        // resolved through the app's placement path so
+                        // the import + instance land as ONE step.
+                        let crate::stencil::StencilId::Open(ix) = key.0 else {
+                            return;
+                        };
+                        let Some(ed) = self.ed() else { return };
+                        let Some(src) = self
+                            .stencils
+                            .get(ix)
+                            .and_then(|st| st.doc.master(key.1))
+                            .cloned()
+                        else {
+                            return;
+                        };
+                        Box::new(dc_core::place_master_from_stencil(&ed.doc, page_id, &src, pin))
+                    }
+                }
+            }
+        };
         let cmds: Vec<Box<dyn dc_core::Command>> = vec![
-            Box::new(dc_core::commands::DuplicateShape::new(page_id, sid, offset)),
+            place,
             Box::new(dc_core::AddShape {
                 page: page_id,
                 parent: None,
@@ -261,13 +427,15 @@ impl App {
                 connect: glue_connect(conn_id, End::End, &end_t),
             }),
         ];
-        self.apply(Macro::new(
+        if self.apply(Macro::new(
             crate::i18n::strs().msg_undo_autoconnect(sid),
             cmds,
-        ));
-        self.set_selection(Some((page_id, dup_id)));
-        self.sel_set = vec![(page_id, dup_id)];
-        self.status = crate::i18n::strs().msg_shape_dup_id_connected_to_sid_au(dup_id, sid);
+        )) {
+            self.set_selection(Some((page_id, dup_id)));
+            self.sel_set = vec![(page_id, dup_id)];
+            self.status = crate::i18n::strs().msg_shape_dup_id_connected_to_sid_au(dup_id, sid);
+        }
+        // A failed macro keeps its error status (nothing placed).
     }
 }
 

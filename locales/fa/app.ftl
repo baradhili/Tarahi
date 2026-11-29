@@ -25,6 +25,7 @@ add-to-new-container = افزودن به ظرف جدید
 add-to-quick-shapes = افزودن به شکل‌های سریع
 add-to-underlying-container = افزودن به ظرف زیرین
 added-to-quick-shapes = به شکل‌های سریع افزوده شد
+advanced = پیشرفته
 align-against-the-page-instead-o = تراز نسبت به صفحه، به‌جای گزینشِ اصلی
 align-bottom = پایین
 align-bottom-edges = تراز لبه‌های پایینی
@@ -68,6 +69,7 @@ assign-a-background-page-behind = انتساب یک صفحهٔ پس‌زمینه
 auto-layout-planned = چیدمان خودکار — برنامه‌ریزی شده
 auto-page-size-planned = اندازهٔ خودکار صفحه — برنامه‌ریزی شده
 auto-size = اندازهٔ خودکار
+autoadd-pick = افزودن شکل (اشکال سریع)
 autoconnect = اتصال خودکار
 autoconnect-needs-a-2d-shape = اتصال خودکار به یک شکل دوبعدی نیاز دارد
 autoconnect-tip = اتصال خودکار را روشن یا خاموش کنید. با روشن بودن، کلیک روی پیکان اتصال خودکار یک نسخه می‌سازد و متصل می‌کند.
@@ -123,8 +125,16 @@ cell-is-formula-driven = { $name } فرمول‌محور است ({ $f })
 center = وسط
 change-shape = تغییر شکل
 
-change-shape-planned = تغییر شکل — برنامه‌ریزی‌شده (#131)
+change-shape-done = شکل تغییر کرد.
+# اتصالاتی که نتوانستند منتقل شوند
+change-shape-done-dropped = { $n ->
+    [one] شکل تغییر کرد؛ { $n } اتصال قابل انتقال نبود
+   *[other] شکل تغییر کرد؛ { $n } اتصال قابل انتقال نبودند
+}
+change-shape-pick-a-master = یک استاد برای تعویض شکل انتخاب‌شده برگزینید:
+change-shape-pick-a-shape = ابتدا یک شکل انتخاب کنید، سپس تغییر شکل.
 
+change-shape-tip = تغییر شکل (تعویض استاد؛ متن و داده‌ها می‌مانند و اتصالات همتا حفظ می‌شوند)
 chart = نمودار
 charts-planned-later-milestone = نمودارها — برنامه‌ریزی شده (نقطهٔ عطف بعدی)
 checking-the-clipboard-for-a-pic = بررسی کلیپ‌بورد برای تصویر…
@@ -1039,6 +1049,9 @@ snap = جذب
 snap-conn-points = نقاط اتصال
 snap-dynamic-grid = شبکهٔ پویا
 snap-glue = جذب و چسباندن
+snap-glue-page = صفحه
+snap-strength = قدرت جذب
+snap-strength-note = قدرت‌ها بر حسب پیکسل صفحه هستند و برای هر هدف جذب اعمال می‌شوند. برای این برنامه ذخیره می‌شوند، نه در نقشه.
 snap-to = جذب به:
 snapglue-note = تنظیمات در خود نقش ذخیره می‌شوند. راهنماها به‌عنوان هدف با #113 می‌آیند؛ چسبندگی کانکتور با #108.
 solid = ممتد

@@ -824,7 +824,7 @@ fn doc_cells<'a>(ed: &'a Editor, q: &str) -> Vec<Cell<'a>> {
 /// app-side — so the default is app-level too: the head masters of
 /// every source, document set first then each open stencil in pane
 /// order, hidden masters excluded.
-fn visible_master(m: &vsdx::Master) -> bool {
+pub fn visible_master(m: &vsdx::Master) -> bool {
     !m.attrs
         .iter()
         .any(|(k, v)| k == "Hidden" && v.trim() != "0")
@@ -866,6 +866,36 @@ pub fn quick_source_id(id: StencilId, set: &StencilSet) -> Option<String> {
 /// masters plus per-user additions (minus removals) in pane order,
 /// each cell addressed by its own source key so placement imports
 /// exactly like dropping from the source entry (#88, #143).
+/// #186: the Quick Shapes PICK list for the AutoConnect arrow popup —
+/// the first `limit` Quick Shapes keys in pane order (document source
+/// first, then open stencils), the same membership `quick_cells`
+/// walks. Visio caps the popup at four.
+pub fn quick_pick_keys(
+    ed: &Editor,
+    set: &StencilSet,
+    membership: &crate::quickshapes::QuickShapes,
+    limit: usize,
+) -> Vec<MasterKey> {
+    quick_cells(ed, set, membership)
+        .into_iter()
+        // Pickable Quick Shapes only: a master must have a NAME (an
+        // unnamed slot would eat one of the four buttons) and be 2-D
+        // (AddMasterInstance places 1-D masters as a fixed one-inch
+        // line, which the AutoAdd attachment math does not model) —
+        // both BEFORE the four-entry limit.
+        .filter(|c| {
+            c.master.name_u.as_deref().is_some_and(|n| !n.is_empty())
+                && !c
+                    .master
+                    .shapes
+                    .first()
+                    .is_some_and(|r| r.sheet.cell("BeginX").is_some() && r.sheet.cell("EndX").is_some())
+        })
+        .take(limit)
+        .map(|c| c.key)
+        .collect()
+}
+
 fn quick_cells<'a>(
     ed: &'a Editor,
     set: &'a StencilSet,

@@ -29,6 +29,7 @@ impl App {
         // touch the user's real config dir).
         app.recent = RecentFiles::open();
         app.quick_shapes = crate::quickshapes::QuickShapes::open();
+        app.snap_strength_store = crate::snap::SnapStrengthStore::open();
         app.relative_paths = crate::hyperlink::RelativePaths::open();
         // #121: the persisted custom dictionary, and local dictionary
         // discovery — the headless ctor pinned it, so production
@@ -188,6 +189,12 @@ impl App {
             tellme_help_epoch: 0,
             snap: crate::snap::SnapSettings::default(),
             snap_dlg_open: false,
+            snap_adv_tab: false,
+            arrow_hover_at: None,
+            autoadd_open: None,
+            autoadd_rect: None,
+            autoadd_sel: None,
+            changeshape_open: false,
             zoom_dlg_open: false,
             zoom_pick: dialogs::ZoomPick::Preset(100),
             chrome_hidden: false,
@@ -261,6 +268,7 @@ impl App {
             color_pick: None,
             recent: RecentFiles::ephemeral(),
             quick_shapes: crate::quickshapes::QuickShapes::ephemeral(),
+            snap_strength_store: crate::snap::SnapStrengthStore::ephemeral(),
             relative_paths: crate::hyperlink::RelativePaths::ephemeral(),
             stencil_prefs: crate::stencil::prefs::StencilPrefs::ephemeral(),
             stencil_disk: false,

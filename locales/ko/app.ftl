@@ -24,6 +24,7 @@ add-to-new-container = 새 컨테이너에 추가
 add-to-quick-shapes = 빠른 셰이프에 추가
 add-to-underlying-container = 하위 컨테이너에 추가
 added-to-quick-shapes = 빠른 셰이프에 추가했습니다
+advanced = 고급
 align-against-the-page-instead-o = 주 선택 대신 페이지에 맞춰 정렬
 align-bottom = 아래
 align-bottom-edges = 아래쪽 가장자리 정렬
@@ -67,6 +68,7 @@ assign-a-background-page-behind = 이 페이지 뒤에 배경 페이지를 할�
 auto-layout-planned = 자동 레이아웃 — 예정
 auto-page-size-planned = 페이지 크기 자동 설정 — 예정
 auto-size = 자동 크기
+autoadd-pick = 도형 추가(빠른 도형)
 autoconnect = 자동 연결
 autoconnect-needs-a-2d-shape = 자동 연결에는 2D 셰이프가 필요합니다
 autoconnect-tip = 자동 연결을 켜거나 끕니다. 켜져 있을 때 자동 연결 화살표를 클릭하면 복사본이 만들어지고 연결됩니다.
@@ -116,8 +118,16 @@ cell-is-formula-driven = { $name }은(는) 수식으로 관리됩니다({ $f })
 center = 가운데
 change-shape = 도형 변경
 
-change-shape-planned = 도형 변경 — 계획됨(#131)
+change-shape-done = 도형을 변경했습니다.
+# 유지되지 못한 연결 수
+change-shape-done-dropped = { $n ->
+    [one] 도형을 변경했습니다. 연결 { $n } 개를 유지할 수 없습니다
+   *[other] 도형을 변경했습니다. 연결 { $n } 개를 유지할 수 없습니다
+}
+change-shape-pick-a-master = 선택한 도형을 바꿀 마스터를 고르세요:
+change-shape-pick-a-shape = 먼저 도형을 선택한 다음 도형 변경을 실행하세요.
 
+change-shape-tip = 도형 변경(마스터를 바꾸되 텍스트와 데이터는 유지되고, 일치하는 연결만 유지됩니다)
 chart = 차트
 charts-planned-later-milestone = 차트 — 예정(이후 마일스톤)
 checking-the-clipboard-for-a-pic = 클립보드에서 그림을 확인하는 중…
@@ -973,6 +983,9 @@ snap = 스냅
 snap-conn-points = 연결 지점
 snap-dynamic-grid = 동적 눈금선
 snap-glue = 스냅 및 붙이기
+snap-glue-page = 페이지
+snap-strength = 맞춤 강도
+snap-strength-note = 강도는 화면 픽셀 단위이며 맞춤 대상별로 적용됩니다. 도면이 아니라 이 앱에 저장됩니다.
 snap-to = 스냅 대상:
 snapglue-note = 설정은 드로잉에 저장됩니다. 안내선 대상은 #113에서, 커넥터 붙이기는 #108에서 제공됩니다.
 solid = 실선

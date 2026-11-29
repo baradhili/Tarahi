@@ -30,6 +30,7 @@ add-to-new-container = Add to New Container
 add-to-quick-shapes = Add to Quick Shapes
 add-to-underlying-container = Add to Underlying Container
 added-to-quick-shapes = added to Quick Shapes
+advanced = Advanced
 align-against-the-page-instead-o = Align against the page instead of the primary selection
 align-bottom = Bottom
 align-bottom-edges = Align bottom edges
@@ -74,6 +75,7 @@ assign-a-background-page-behind = Assign a background page behind this one
 auto-layout-planned = Auto layout — planned
 auto-page-size-planned = Auto page size — planned
 auto-size = Auto Size
+autoadd-pick = Add a shape (Quick Shapes)
 autoconnect = AutoConnect
 autoconnect-needs-a-2d-shape = AutoConnect needs a 2D shape
 autoconnect-tip = Turn AutoConnect on or off. When on, clicking an AutoConnect arrow creates and connects a copy.
@@ -129,8 +131,16 @@ cell-is-formula-driven = { $name } is formula-driven ({ $f })
 center = Center
 change-shape = Change Shape
 
-change-shape-planned = Change Shape — planned (#131)
+change-shape-done = Shape changed
+# $n (Number) - connections that could not be carried over
+change-shape-done-dropped = { $n ->
+    [one] Shape changed; { $n } connection could not be carried over
+   *[other] Shape changed; { $n } connections could not be carried over
+}.
+change-shape-pick-a-master = Pick a master to swap the selected shape:
+change-shape-pick-a-shape = Select a shape first, then Change Shape.
 
+change-shape-tip = Change Shape (swap the master, keeping text and data; matching connections carry over)
 chart = Chart
 charts-planned-later-milestone = Charts — planned (later milestone)
 checking-the-clipboard-for-a-pic = checking the clipboard for a picture…
@@ -1117,6 +1127,9 @@ snap = Snap
 snap-conn-points = Connection points
 snap-dynamic-grid = Dynamic grid
 snap-glue = Snap & Glue
+snap-glue-page = Page
+snap-strength = Snap strength
+snap-strength-note = Strengths are in screen pixels and apply per snap target. They are saved for this app, not in the drawing.
 snap-to = Snap to:
 snapglue-note = Settings are stored in the drawing. Guides as targets arrive with #113; connector glue with #108.
 solid = Solid

@@ -5,7 +5,7 @@
 //! package and parsed back so edits run against a retained source
 //! package — the real editing scenario.
 
-use dc_core::commands::{
+use dc_core::commands::{ChangeShape,
     AddConnect, AddLayer, AddPage, AddShape, DuplicatePage, GroupShapes, MovePage, RemoveConnect,
     RemoveLayer, RemovePage, RemoveShape, RenameLayer, RenamePage, RowSel, SetCell, SetRowCell,
     SetSectionRows, SetText, UngroupShape,
@@ -3479,4 +3479,1266 @@ fn set_section_rows_undo_keeps_the_prestate_when_the_section_is_missing() {
     assert_eq!(geo.rows.len(), 2, "the original two rows are back");
     assert_eq!(geo.rows[0].cell("X").unwrap().v.as_deref(), Some("0"));
     assert_eq!(geo.rows[1].cell("X").unwrap().v.as_deref(), Some("4"));
+}
+
+// ---- #131 Change Shape -----------------------------------------------------
+
+/// Build a master with named connection rows: names at (1: "Top",
+/// 2: "Bottom", 3: "Left").
+fn master_with_connections(id: i64, name: &str, names: &[&str]) -> vsdx::Master {
+    let mut root = vsdx::model::Shape {
+        id: 5,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    let mut sec = vsdx::model::Section {
+        name: "Connection".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    for (i, n) in names.iter().enumerate() {
+        sec.rows.push(vsdx::model::Row {
+            ix: (i + 1) as i64,
+            n: Some(n.to_string()),
+            cells: vec![
+                ("X".to_string(), vsdx::Cell::value("0")),
+                ("Y".to_string(), vsdx::Cell::value("0")),
+            ],
+            ..Default::default()
+        });
+    }
+    root.sheet.children.push(vsdx::model::SheetChild::Section(sec));
+    vsdx::model::Master {
+        id,
+        name_u: Some(name.into()),
+        shapes: vec![root],
+        ..Default::default()
+    }
+}
+
+/// #131: the swap keeps text/data/frame, and the name-keyed remap
+/// moves a glued Connect onto the new master's same-named point;
+/// undo restores everything.
+#[test]
+fn change_shape_swaps_and_remaps_by_name() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    // Old master: (1: "Top", 2: "Bottom"); new: (1: "Bottom", 2: "Top")
+    // — the same names in SWAPPED order.
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top", "Bottom"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Bottom", "Top"]));
+    let mut sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    };
+    sh.sheet.set_cell("PinX", vsdx::Cell::value("2.5"));
+    sh.sheet.set_cell("PinY", vsdx::Cell::value("3.5"));
+    sh.sheet.set_cell("Width", vsdx::Cell::value("1.0"));
+    sh.sheet.set_cell("Height", vsdx::Cell::value("0.8"));
+    let mut prop = vsdx::model::Section {
+        name: "Property".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    prop.rows.push(vsdx::model::Row {
+        ix: 1,
+        n: Some("Cost".into()),
+        cells: vec![("Value".to_string(), vsdx::Cell::value("42"))],
+        ..Default::default()
+    });
+    sh.sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(prop));
+    let mut txt = vsdx::model::Section {
+        name: "Text".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    txt.rows.push(vsdx::model::Row {
+        t: Some("Text".into()),
+        ..Default::default()
+    });
+    sh.sheet.children.push(vsdx::model::SheetChild::Section(txt));
+    ed.doc.pages[0].shapes.push(sh);
+    // A connector statically glued to the OLD row 1 ("Top").
+    {
+        use dc_core::connects::ConnectsHost;
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(
+            2,
+            "EndX",
+            12,
+            1,
+            "Connections.X1",
+            101,
+        ));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(sh.master, Some(11), "the master swapped");
+    assert_eq!(
+        sh.sheet.cell("PinX").and_then(|c| c.numeric()),
+        Some(2.5),
+        "the frame carries over"
+    );
+    assert!(
+        sh.sheet.sections_named("Property").len() == 1,
+        "the shape data carries over"
+    );
+    // The glued "Top" now points at the NEW row 2 (name-keyed, not
+    // the ordinal 1).
+    use dc_core::connects::ConnectsHost;
+    let connects = ed.doc.pages[0].connects();
+    assert_eq!(connects.list.len(), 1, "the record survived");
+    assert_eq!(
+        connects.list[0].to_cell, "Connections.X2",
+        "name-keyed remap: Top is row 2 on the new master"
+    );
+    assert_eq!(connects.list[0].to_part, 102);
+
+    cmd.undo(&mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(sh.master, Some(10), "undo restores the master");
+    let connects = ed.doc.pages[0].connects();
+    assert_eq!(connects.list[0].to_cell, "Connections.X1", "undo restores the glue");
+}
+
+/// #131: a glued point with NO counterpart name drops its record
+/// (the ordinal fallback only fires when the new master HAS that
+/// many rows); the frame still swaps.
+#[test]
+fn change_shape_drops_unmatched_connections() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top", "Extra"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    let mut sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    };
+    sh.sheet.set_cell("PinX", vsdx::Cell::value("1.0"));
+    ed.doc.pages[0].shapes.push(sh);
+    {
+        use dc_core::connects::ConnectsHost;
+        let mut list = ed.doc.pages[0].connects();
+        // Glued to row 2 ("Extra") — the new master has no "Extra"
+        // and only one row, so even the ordinal fallback cannot land.
+        list.list.push(dc_core::Connect::new(2, "EndX", 12, 1, "Connections.X2", 102));
+        ed.doc.pages[0].set_connects(&list);
+    }
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+    use dc_core::connects::ConnectsHost;
+    let connects = ed.doc.pages[0].connects();
+    assert!(connects.list.is_empty(), "the unmatched glue dropped: {:?}", connects.list);
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(sh.master, Some(11), "the swap itself succeeded");
+}
+
+/// #131 review: the swap keeps the sheet's TEXT FIELDS (the label is
+/// sheet state, not a section), the `Character` section (local font /
+/// size / color rows — a top-level `Char.*` cell never exists), and
+/// an INHERITED frame cell's resolved value (an instance without a
+/// local Width keeps the size it showed, not the replacement's); the
+/// stale `MasterShape` and inline children go with the old art.
+#[test]
+fn change_shape_keeps_text_character_and_frozen_frame() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    // The OLD master's frame resolves Width=2; the new master's is 4.
+    for (mid, w) in [(10, "2.0"), (11, "4.0")] {
+        if let Some(m) = ed.doc.masters.iter_mut().find(|m| m.id == mid) {
+            m.shapes[0].sheet.set_cell("Width", vsdx::Cell::value(w));
+        }
+    }
+    let mut sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        master_shape: Some(5), // the old master's root — resolvable
+        ..Default::default()
+    };
+    sh.sheet.set_cell("PinX", vsdx::Cell::value("1.0"));
+    sh.sheet.set_cell("FillForegnd", vsdx::Cell::value("2")); // local formatting
+    sh.sheet.set_cell("LayerMember", vsdx::Cell::value("1")); // layered target
+    let mut ch = vsdx::model::Section {
+        name: "Character".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    ch.rows.push(vsdx::model::Row {
+        ix: 1,
+        cells: vec![
+            ("Font".to_string(), vsdx::Cell::value("2")),
+            ("Size".to_string(), vsdx::Cell::value("0.1666666666666667")),
+        ],
+        ..Default::default()
+    });
+    sh.sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(ch));
+    // An inserted text field (its Field section keeps the formula).
+    let mut fld = vsdx::model::Section {
+        name: "Field".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    fld.rows.push(vsdx::model::Row {
+        ix: 1,
+        cells: vec![(
+            "Value".to_string(),
+            vsdx::Cell {
+                f: Some("=PageNumber".into()),
+                ..Default::default()
+            },
+        )],
+        ..Default::default()
+    });
+    sh.sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(fld));
+    sh.sheet.text = Some("Label".into());
+    sh.sheet.text_raw = Some("Label".into());
+    sh.sub_shapes.push(vsdx::model::Shape {
+        id: 9,
+        ..Default::default()
+    });
+    ed.doc.pages[0].shapes.push(sh);
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(sh.master, Some(11));
+    assert_eq!(sh.master_shape, None, "the stale MasterShape clears");
+    assert!(sh.sub_shapes.is_empty(), "inline children go with the old art");
+    assert_eq!(sh.sheet.text.as_deref(), Some("Label"), "the label carries");
+    assert_eq!(sh.sheet.text_raw.as_deref(), Some("Label"), "raw markup carries");
+    assert_eq!(
+        sh.sheet.sections_named("Character").len(),
+        1,
+        "the Character section carries"
+    );
+    let row = &sh.sheet.sections_named("Character")[0].rows[0];
+    assert_eq!(row.cell("Font").and_then(|c| c.v.clone()), Some("2".into()));
+    assert_eq!(
+        sh.sheet.sections_named("Field").len(),
+        1,
+        "inserted text fields carry"
+    );
+    assert_eq!(
+        sh.sheet.sections_named("Field")[0].rows[0].cell("Value").and_then(|c| c.f.clone()),
+        Some("=PageNumber".into()),
+        "the field formula carries"
+    );
+    assert_eq!(
+        sh.sheet.cell("FillForegnd").and_then(|c| c.v.clone()),
+        Some("2".into()),
+        "local formatting carries"
+    );
+    assert_eq!(
+        sh.sheet.cell("LayerMember").and_then(|c| c.v.clone()),
+        Some("1".into()),
+        "layer membership carries (a layered target stays layered)"
+    );
+    assert_eq!(
+        sh.sheet.cell("Width").and_then(|c| c.numeric()),
+        Some(2.0),
+        "an inherited frame cell freezes at its resolved value, not the new master's 4"
+    );
+}
+
+/// #131 review: glue rows are keyed by the row's IX attribute, not
+/// vector position — a `to_part` of 107 names the row IX=7 even when
+/// it is the first in the section, and `to_part` exactly 100 (an
+/// IX-less row, ix=0) must neither underflow nor mismatch.
+#[test]
+fn change_shape_matches_rows_by_ix() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let rows_with = |mid: i64, name: &str, pairs: &[(i64, Option<&str>)]| {
+        let mut root = vsdx::model::Shape { id: 5, ..Default::default() };
+        let mut sec = vsdx::model::Section {
+            name: "Connection".into(),
+            ix: 0,
+            ..Default::default()
+        };
+        for (ix, n) in pairs {
+            sec.rows.push(vsdx::model::Row {
+                ix: *ix,
+                n: n.map(|s| s.to_string()),
+                cells: vec![
+                    ("X".to_string(), vsdx::Cell::value("0")),
+                    ("Y".to_string(), vsdx::Cell::value("0")),
+                ],
+                ..Default::default()
+            });
+        }
+        root.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(sec));
+        vsdx::model::Master {
+            id: mid,
+            name_u: Some(name.into()),
+            shapes: vec![root],
+            ..Default::default()
+        }
+    };
+    // Old: (7, "Top"), (9, "Bottom") — non-contiguous IX. New:
+    // (3, "Top") plus an IX-less unnamed row (ix=0).
+    ed.doc.masters.push(rows_with(10, "Old", &[(7, Some("Top")), (9, Some("Bottom")), (0, None)]));
+    ed.doc.masters.push(rows_with(11, "New", &[(3, Some("Top")), (0, None)]));
+    let sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    };
+    ed.doc.pages[0].shapes.push(sh);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(
+            2,
+            "EndX",
+            12,
+            1,
+            "Connections.X7",
+            107,
+        ));
+        list.list.push(dc_core::Connect::new(
+            2,
+            "EndX",
+            12,
+            1,
+            "Connections.X0",
+            100,
+        ));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let connects = ed.doc.pages[0].connects();
+    assert_eq!(connects.list.len(), 2, "both records survive: {:?}", connects.list);
+    let top = connects.list.iter().find(|c| c.to_part == 103).unwrap();
+    assert_eq!(top.to_cell, "Connections.X3", "IX=7 matched by NAME onto IX=3");
+    let unnamed = connects.list.iter().find(|c| c.to_part == 100).unwrap();
+    assert_eq!(
+        unnamed.to_cell, "Connections.X0",
+        "to_part=100 (IX-less row) matches the IX-less replacement, no underflow"
+    );
+}
+
+/// #131 review: the connector's static-glue endpoint formula rewrites
+/// WITH the record (the command is the whole undoable operation — no
+/// separate UI repair exists); undo restores it.
+#[test]
+fn change_shape_rewrites_endpoint_formulas() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top", "Bottom"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Bottom", "Top"]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    let old_formula = "PAR(PNT(Sheet.1!Connections.X1,Sheet.1!Connections.Y1))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    for n in ["BeginX", "BeginY"] {
+        conn.sheet.set_cell(
+            n,
+            vsdx::Cell {
+                v: Some("1.0".into()),
+                f: Some(old_formula.into()),
+                ..Default::default()
+            },
+        );
+    }
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 1, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let connects = ed.doc.pages[0].connects();
+    assert_eq!(connects.list[0].to_cell, "Connections.X2");
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.f.clone()),
+        Some("PAR(PNT(Sheet.1!Connections.X2,Sheet.1!Connections.Y2))".into()),
+        "the endpoint formula follows the remapped row"
+    );
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.v.clone()),
+        Some("1.0".into()),
+        "the numeric cache survives the rewrite (resolve_cell does not \
+evaluate formulas — the reroute filter needs a number)"
+    );
+    assert_eq!(
+        conn.sheet.cell("BeginY").and_then(|c| c.f.clone()),
+        Some("PAR(PNT(Sheet.1!Connections.X2,Sheet.1!Connections.Y2))".into()),
+        "the Y cell follows too"
+    );
+
+    cmd.undo(&mut ed.doc).unwrap();
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.f.clone()),
+        Some(old_formula.into()),
+        "undo restores the formula"
+    );
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.v.clone()),
+        Some("1.0".into()),
+        "undo restores the cached value"
+    );
+    assert_eq!(ed.doc.pages[0].connects().list[0].to_part, 101);
+}
+
+/// #131 review: a dropped record RELEASES its static-glue end at the
+/// resolved point (the connector does not move) instead of leaving a
+/// formula aimed at a row that no longer exists.
+#[test]
+fn change_shape_releases_dropped_glue() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    // No connection rows at all: no name, no IX, no ordinal can land.
+    ed.doc.masters.push(master_with_connections(11, "New", &[]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    let old_formula = "PAR(PNT(Sheet.1!Connections.X1,Sheet.1!Connections.Y1))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    conn.sheet.set_cell(
+        "BeginX",
+        vsdx::Cell {
+            v: Some("1.5".into()),
+            f: Some(old_formula.into()),
+            ..Default::default()
+        },
+    );
+    conn.sheet.set_cell(
+        "BeginY",
+        vsdx::Cell {
+            v: Some("2.5".into()),
+            f: Some(old_formula.into()),
+            ..Default::default()
+        },
+    );
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 1, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    assert!(ed.doc.pages[0].connects().list.is_empty(), "the record dropped");
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    let x = conn.sheet.cell("BeginX").unwrap();
+    assert_eq!(x.v.as_deref(), Some("1.500000"), "the end freezes at its resolved X");
+    assert_eq!(x.f, None, "the glue formula is gone");
+    assert_eq!(
+        conn.sheet.cell("BeginY").and_then(|c| c.v.clone()),
+        Some("2.500000".into())
+    );
+
+    cmd.undo(&mut ed.doc).unwrap();
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    let x = conn.sheet.cell("BeginX").unwrap();
+    assert_eq!(x.f.as_deref(), Some(old_formula), "undo restores the glue");
+    assert_eq!(x.v.as_deref(), Some("1.5"));
+}
+
+/// #131 review: undo restores the `<Connects>` ELEMENT — wrapper
+/// attributes and position included (an all-dropped remap deletes the
+/// element; recreating it from defaults would not round-trip).
+#[test]
+fn change_shape_undo_restores_the_connects_element() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top", "Extra"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    // A raw <Connects> with a wrapper attribute, behind another raw
+    // element so POSITION is observable.
+    ed.doc.pages[0].contents_raw.push(vsdx::model::RawEl {
+        name: "Other".into(),
+        attrs: Vec::new(),
+        inner: String::new(),
+    });
+    ed.doc.pages[0].contents_raw.push(vsdx::model::RawEl {
+        name: "Connects".into(),
+        attrs: vec![("Extra".into(), "keep".into())],
+        inner: "<Connect FromSheet=\"2\" FromCell=\"EndX\" FromPart=\"12\" ToSheet=\"1\" ToCell=\"Connections.X2\" ToPart=\"102\"/>".into(),
+    });
+    assert_eq!(ed.doc.pages[0].connects().list.len(), 1, "the raw record parses");
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+    assert!(
+        !ed.doc.pages[0].contents_raw.iter().any(|r| r.name == "Connects"),
+        "the all-dropped remap deletes the element"
+    );
+
+    cmd.undo(&mut ed.doc).unwrap();
+    let raw = &ed.doc.pages[0].contents_raw;
+    assert_eq!(raw[1].name, "Connects", "the element is back at its position");
+    assert!(
+        raw[1].attrs.iter().any(|(k, v)| k == "Extra" && v == "keep"),
+        "the wrapper attributes survive"
+    );
+    assert_eq!(ed.doc.pages[0].connects().list.len(), 1, "the record parses again");
+}
+
+/// #131 review: a NESTED target's damage rolls up to its top-level
+/// ancestor (the canvas layer owns the subtree's ink); a top-level
+/// target stays direct.
+#[test]
+fn change_shape_touched_rolls_up_to_the_top_level_ancestor() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    let group = vsdx::model::Shape {
+        id: 7,
+        type_: Some("Group".into()),
+        sub_shapes: vec![vsdx::model::Shape {
+            id: 1,
+            type_: Some("Shape".into()),
+            master: Some(10),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    ed.doc.pages[0].shapes.push(group);
+
+    let nested = ChangeShape::new(page, 1, 11);
+    let tl = dc_core::Command::touched(&nested, &ed.doc);
+    assert_eq!(tl.shapes.len(), 1);
+    assert_eq!(tl.shapes[0].shape, 7, "the ancestor owns the layer");
+    assert_eq!(tl.shapes[0].sub, Some(1), "the member names the damage");
+
+    let top = ChangeShape::new(page, 7, 11);
+    let tl = dc_core::Command::touched(&top, &ed.doc);
+    assert_eq!(tl.shapes[0].shape, 7);
+    assert_eq!(tl.shapes[0].sub, None, "a top-level target stays direct");
+}
+
+/// #131 review round 3: a connector statically glued to an INLINE
+/// CHILD releases its end when the swap deletes the child's tree
+/// (the record and formula must not dangle); undo restores both.
+#[test]
+fn change_shape_releases_glue_to_removed_children() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    let mut group = vsdx::model::Shape {
+        id: 7,
+        type_: Some("Group".into()),
+        master: Some(10),
+        sub_shapes: vec![vsdx::model::Shape {
+            id: 9,
+            type_: Some("Shape".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    // The child carries its own connection row ("Top", IX 1).
+    let mut sec = vsdx::model::Section {
+        name: "Connection".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    sec.rows.push(vsdx::model::Row {
+        ix: 1,
+        n: Some("Top".into()),
+        cells: vec![
+            ("X".to_string(), vsdx::Cell::value("0")),
+            ("Y".to_string(), vsdx::Cell::value("0")),
+        ],
+        ..Default::default()
+    });
+    group.sub_shapes[0]
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(sec));
+    ed.doc.pages[0].shapes.push(group);
+    let formula = "PAR(PNT(Sheet.9!Connections.X1,Sheet.9!Connections.Y1))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    for n in ["BeginX", "BeginY"] {
+        conn.sheet.set_cell(
+            n,
+            vsdx::Cell {
+                v: Some("3.0".into()),
+                f: Some(formula.into()),
+                ..Default::default()
+            },
+        );
+    }
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 9, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 7, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let group = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 7).unwrap();
+    assert!(group.sub_shapes.is_empty(), "the child tree went with the old art");
+    assert!(
+        ed.doc.pages[0].connects().list.is_empty(),
+        "the record aimed at the deleted child dropped"
+    );
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    let x = conn.sheet.cell("BeginX").unwrap();
+    assert_eq!(x.f, None, "the glue formula released");
+    assert_eq!(x.v.as_deref(), Some("3.000000"), "frozen at the resolved point");
+
+    cmd.undo(&mut ed.doc).unwrap();
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.f.clone()),
+        Some(formula.into()),
+        "undo restores the child glue"
+    );
+    assert_eq!(ed.doc.pages[0].connects().list.len(), 1);
+}
+
+/// #131 review round 3: touched() also invalidates the CONNECTORS
+/// whose endpoint cells the command rewrites — their canvas layers
+/// would otherwise keep the old ink.
+#[test]
+fn change_shape_touched_includes_the_rewritten_connectors() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    });
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "EndX", 12, 1, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+    let cmd = ChangeShape::new(page, 1, 11);
+    let tl = dc_core::Command::touched(&cmd, &ed.doc);
+    assert!(
+        tl.shapes.iter().any(|t| t.shape == 2),
+        "the glued connector's layer is invalidated too: {:?}",
+        tl.shapes
+    );
+    assert!(tl.shapes.iter().any(|t| t.shape == 1));
+}
+
+/// #131 review round 3: a user-authored Y formula keeps the endpoint
+/// pair untouched — the rewrite requires the generated signature on
+/// BOTH cells (the unglue rule).
+#[test]
+fn change_shape_spares_half_authored_endpoints() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    let formula = "PAR(PNT(Sheet.1!Connections.X1,Sheet.1!Connections.Y1))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    conn.sheet.set_cell(
+        "BeginX",
+        vsdx::Cell {
+            v: Some("1.0".into()),
+            f: Some(formula.into()),
+            ..Default::default()
+        },
+    );
+    // BeginY is USER-authored: not the generated signature.
+    conn.sheet.set_cell(
+        "BeginY",
+        vsdx::Cell {
+            v: Some("2.0".into()),
+            f: Some("Height*0.5".into()),
+            ..Default::default()
+        },
+    );
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 1, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.f.clone()),
+        Some(formula.into()),
+        "the half-authored pair survives untouched (X keeps its formula)"
+    );
+    assert_eq!(
+        conn.sheet.cell("BeginY").and_then(|c| c.f.clone()),
+        Some("Height*0.5".into()),
+        "the user-authored Y formula survives"
+    );
+}
+
+/// #131 review round 4: a missing replacement master REFUSES before
+/// any state change (an empty connection table is a legitimate
+/// point-less master, not evidence of absence).
+#[test]
+fn change_shape_rejects_a_missing_master() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    let mut cmd = ChangeShape::new(page, 1, 999);
+    let err = cmd.apply(&mut ed.doc).unwrap_err().to_string();
+    assert!(err.contains("999"), "the error names the master: {err}");
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(sh.master, Some(10), "no state changed");
+}
+
+/// #131 review round 4: EVERY matching carried section copies (a
+/// sheet can hold Property at IX 0 and IX 2) and the `User` rows ride
+/// along as the value source for carried text fields.
+#[test]
+fn change_shape_carries_every_section_and_user_rows() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    let mut sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    };
+    for ix in [0, 2] {
+        let mut prop = vsdx::model::Section {
+            name: "Property".into(),
+            ix,
+            ..Default::default()
+        };
+        prop.rows.push(vsdx::model::Row {
+            ix: 1,
+            n: Some(format!("Cost{ix}")),
+            cells: vec![("Value".to_string(), vsdx::Cell::value("42"))],
+            ..Default::default()
+        });
+        sh.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(prop));
+    }
+    let mut user = vsdx::model::Section {
+        name: "User".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    user.rows.push(vsdx::model::Row {
+        ix: 1,
+        n: Some("Label".into()),
+        cells: vec![("Value".to_string(), vsdx::Cell::value("7"))],
+        ..Default::default()
+    });
+    sh.sheet.children.push(vsdx::model::SheetChild::Section(user));
+    ed.doc.pages[0].shapes.push(sh);
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Property").len(),
+        2,
+        "both Property sections carry"
+    );
+    assert_eq!(
+        sh.sheet.sections_named("User").len(),
+        1,
+        "User rows carry (field value source)"
+    );
+}
+
+/// #131 review round 4: a record whose CONNECTOR is an inline child
+/// drops with the deleted child (its outbound glue cannot outlive it);
+/// a surviving connector pointing INTO the removed subtree still
+/// releases through the normal path.
+#[test]
+fn change_shape_drops_records_of_removed_connectors() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    // A group holding an INLINE connector glued to an outside shape 3.
+    let mut group = vsdx::model::Shape {
+        id: 7,
+        type_: Some("Group".into()),
+        master: Some(10),
+        sub_shapes: vec![vsdx::model::Shape {
+            id: 9,
+            type_: Some("Shape".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let _ = &mut group;
+    ed.doc.pages[0].shapes.push(group);
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 3,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    });
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(9, "EndX", 12, 3, "PinX", 0));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 7, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    assert!(
+        ed.doc.pages[0].connects().list.is_empty(),
+        "the inline connector's record went with it: {:?}",
+        ed.doc.pages[0].connects().list
+    );
+    cmd.undo(&mut ed.doc).unwrap();
+    assert_eq!(ed.doc.pages[0].connects().list.len(), 1, "undo restores it");
+}
+
+/// #131 review round 4: the endpoint rewrite matches the generated
+/// formula for THE RECORD'S target — a formula aimed at Sheet.8 row 1
+/// survives a record for Sheet.1 row 1 untouched.
+#[test]
+fn change_shape_spares_formulas_aimed_at_other_targets() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    // The connector looks glued to Sheet.8's row 1 (another shape),
+    // but a stale record claims Sheet.1 row 1.
+    let other_formula = "PAR(PNT(Sheet.8!Connections.X1,Sheet.8!Connections.Y1))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    for n in ["BeginX", "BeginY"] {
+        conn.sheet.set_cell(
+            n,
+            vsdx::Cell {
+                v: Some("1.0".into()),
+                f: Some(other_formula.into()),
+                ..Default::default()
+            },
+        );
+    }
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 1, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.f.clone()),
+        Some(other_formula.into()),
+        "a formula aimed at another target survives"
+    );
+}
+
+/// #131 review round 4: a NESTED connector's touch rolls up to its
+/// owning group's layer (the connector_touch rule), with `sub` naming
+/// the connector.
+#[test]
+fn change_shape_touched_rolls_nested_connectors_to_their_group() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    ed.doc.masters.push(master_with_connections(11, "New", &["Top"]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    // A group whose INLINE member is a connector glued to shape 1.
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 7,
+        type_: Some("Group".into()),
+        sub_shapes: vec![vsdx::model::Shape {
+            id: 9,
+            type_: Some("Shape".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(9, "EndX", 12, 1, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let cmd = ChangeShape::new(page, 1, 11);
+    let tl = dc_core::Command::touched(&cmd, &ed.doc);
+    let group_touch = tl
+        .shapes
+        .iter()
+        .find(|t| t.shape == 7)
+        .expect("the connector's GROUP layer is invalidated");
+    assert_eq!(group_touch.sub, Some(9), "the nested connector names the damage");
+    assert!(tl.shapes.iter().any(|t| t.shape == 1), "the target too");
+}
+
+/// #131 review round 4: a bare group member (no master of its own,
+/// `MasterShape` into the enclosing master's tree) inherits its
+/// connection rows — the swap resolves them through instance_source
+/// and keeps the glue instead of dropping it.
+#[test]
+fn change_shape_resolves_inherited_connection_rows() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    // The old master: root id 5 plus a SUB-shape id 3 with the points.
+    let mut old = master_with_connections(10, "Old", &[]);
+    old.shapes.push({
+        let mut sub = vsdx::model::Shape {
+            id: 3,
+            type_: Some("Shape".into()),
+            ..Default::default()
+        };
+        let mut sec = vsdx::model::Section {
+            name: "Connection".into(),
+            ix: 0,
+            ..Default::default()
+        };
+        sec.rows.push(vsdx::model::Row {
+            ix: 1,
+            n: Some("Top".into()),
+            cells: vec![
+                ("X".to_string(), vsdx::Cell::value("0")),
+                ("Y".to_string(), vsdx::Cell::value("0")),
+            ],
+            ..Default::default()
+        });
+        sub.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(sec));
+        sub
+    });
+    ed.doc.masters.push(old);
+    // The new master HAS a "Top" row (at IX 2).
+    ed.doc.masters.push(master_with_connections(11, "New", &["Bottom", "Top"]));
+    // A group instance of master 10 whose bare member maps to sub 3.
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 7,
+        type_: Some("Group".into()),
+        master: Some(10),
+        sub_shapes: vec![vsdx::model::Shape {
+            id: 9,
+            type_: Some("Shape".into()),
+            master_shape: Some(3),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "EndX", 12, 9, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    // Swap the CHILD's master (the member keeps no master of its
+    // own); its inherited point resolves through the enclosing
+    // master's sub-shape and follows the name onto the new master.
+    let mut cmd = ChangeShape::new(page, 9, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let connects = ed.doc.pages[0].connects();
+    assert_eq!(connects.list.len(), 1, "the inherited glue survived: {:?}", connects.list);
+    assert_eq!(
+        connects.list[0].to_cell, "Connections.X2",
+        "resolved through the enclosing master's sub-shape onto the named row"
+    );
+}
+
+/// #131 review round 5: inherited SHAPE DATA materializes on the
+/// instance — a row the dialog showed through the old master stays
+/// after the swap even when the replacement does not define it, and a
+/// local override wins.
+#[test]
+fn change_shape_materializes_inherited_shape_data() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let mut old = master_with_connections(10, "Old", &[]);
+    // The old master's shape-data row.
+    let mut prop = vsdx::model::Section {
+        name: "Property".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    prop.rows.push(vsdx::model::Row {
+        ix: 1,
+        n: Some("Cost".into()),
+        cells: vec![("Value".to_string(), vsdx::Cell::value("42"))],
+        ..Default::default()
+    });
+    old.shapes[0]
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(prop));
+    ed.doc.masters.push(old);
+    // The replacement defines NO shape data.
+    ed.doc.masters.push(master_with_connections(11, "New", &[]));
+    // The instance has a LOCAL row overriding one inherited name.
+    let mut sh = vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    };
+    let mut local = vsdx::model::Section {
+        name: "Property".into(),
+        ix: 0,
+        ..Default::default()
+    };
+    local.rows.push(vsdx::model::Row {
+        ix: 1,
+        n: Some("Cost".into()),
+        cells: vec![("Value".to_string(), vsdx::Cell::value("7"))],
+        ..Default::default()
+    });
+    sh.sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(local));
+    ed.doc.pages[0].shapes.push(sh);
+
+    let mut cmd = ChangeShape::new(page, 1, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    let rows = &sh.sheet.sections_named("Property")[0].rows;
+    assert_eq!(rows.len(), 1, "the local override wins, no duplicate");
+    assert_eq!(rows[0].cell("Value").and_then(|c| c.v.clone()), Some("7".into()));
+
+    // And WITHOUT a local override the inherited row materializes
+    // (a fresh instance of the old master, no local rows).
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 3,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    let mut cmd = ChangeShape::new(page, 3, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 3).unwrap();
+    let rows = &sh.sheet.sections_named("Property")[0].rows;
+    assert_eq!(rows.len(), 1, "the inherited row materialized");
+    assert_eq!(rows[0].cell("Value").and_then(|c| c.v.clone()), Some("42".into()));
+}
+
+/// #131 review round 5: dynamic glue (_WALKGLUE) at a REMOVED child
+/// releases — the endpoint freezes at its coordinates and the
+/// obsolete _XFTRIGGER clears; undo restores both.
+#[test]
+fn change_shape_releases_dynamic_glue_to_removed_children() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &[]));
+    ed.doc.masters.push(master_with_connections(11, "New", &[]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 7,
+        type_: Some("Group".into()),
+        master: Some(10),
+        sub_shapes: vec![vsdx::model::Shape {
+            id: 9,
+            type_: Some("Shape".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let walk = "GUARD(_WALKGLUE(BegTrigger,EndTrigger,WalkPreference))";
+    let trigger_f = "GUARD(_XFTRIGGER(Sheet.9!EventXFMod))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    for n in ["BeginX", "BeginY"] {
+        conn.sheet.set_cell(
+            n,
+            vsdx::Cell {
+                v: Some("1.25".into()),
+                f: Some(walk.into()),
+                ..Default::default()
+            },
+        );
+    }
+    conn.sheet.set_cell(
+        "BegTrigger",
+        vsdx::Cell {
+            v: Some("2".into()),
+            f: Some(trigger_f.into()),
+            ..Default::default()
+        },
+    );
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        // Dynamic glue at the child: ToPart=3 (PART_WALKGLUE), PinX.
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 9, "PinX", 3));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let mut cmd = ChangeShape::new(page, 7, 11);
+    cmd.apply(&mut ed.doc).unwrap();
+
+    assert!(ed.doc.pages[0].connects().list.is_empty(), "the record dropped");
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    let x = conn.sheet.cell("BeginX").unwrap();
+    assert_eq!(x.f, None, "the walk formula released");
+    assert_eq!(x.v.as_deref(), Some("1.250000"), "frozen at its coordinates");
+    assert_eq!(
+        conn.sheet.cell("BegTrigger").and_then(|c| c.f.clone()),
+        None,
+        "the obsolete trigger reference cleared"
+    );
+
+    cmd.undo(&mut ed.doc).unwrap();
+    let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 2).unwrap();
+    assert_eq!(
+        conn.sheet.cell("BeginX").and_then(|c| c.f.clone()),
+        Some(walk.into()),
+        "undo restores the walk formula"
+    );
+    assert_eq!(
+        conn.sheet.cell("BegTrigger").and_then(|c| c.f.clone()),
+        Some(trigger_f.into()),
+        "undo restores the trigger"
+    );
+}
+
+/// #131 review round 5: the POST-apply touch list still names a
+/// connector whose record the swap dropped (Editor::apply reads
+/// touched() after apply, when the record is already gone).
+#[test]
+fn change_shape_post_apply_touch_keeps_released_connectors() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    ed.doc.masters.push(master_with_connections(10, "Old", &["Top"]));
+    // No matching point on the replacement → the record drops.
+    ed.doc.masters.push(master_with_connections(11, "New", &[]));
+    ed.doc.pages[0].shapes.push(vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        master: Some(10),
+        ..Default::default()
+    });
+    let formula = "PAR(PNT(Sheet.1!Connections.X1,Sheet.1!Connections.Y1))";
+    let mut conn = vsdx::model::Shape {
+        id: 2,
+        type_: Some("Shape".into()),
+        ..Default::default()
+    };
+    for n in ["BeginX", "BeginY"] {
+        conn.sheet.set_cell(
+            n,
+            vsdx::Cell {
+                v: Some("1.0".into()),
+                f: Some(formula.into()),
+                ..Default::default()
+            },
+        );
+    }
+    ed.doc.pages[0].shapes.push(conn);
+    {
+        let mut list = ed.doc.pages[0].connects();
+        list.list.push(dc_core::Connect::new(2, "BeginX", 3, 1, "Connections.X1", 101));
+        ed.doc.pages[0].set_connects(&list);
+    }
+
+    let (_, touched) = ed
+        .apply(Box::new(ChangeShape::new(page, 1, 11)))
+        .expect("the swap applies");
+    assert!(
+        touched.shapes.iter().any(|t| t.shape == 2),
+        "the released connector's layer is still invalidated post-apply: {:?}",
+        touched.shapes
+    );
 }
