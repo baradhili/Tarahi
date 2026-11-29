@@ -91,7 +91,10 @@ craft-ui = { path = "../../third_party/craft-ui" }
 anyhow.workspace = true
 dc = { version = "0.1.0", path = "../dc" }
 dc-core = { version = "0.1.0", path = "../dc-core" }
-eframe = "0.37.0"
+# glow rides alongside the wgpu default (#422): older graphics
+# drivers (Intel UHD on Windows 10) fail wgpu's D3D12/Vulkan init,
+# and main.rs retries once with the glow (OpenGL) renderer.
+eframe = { version = "0.37.0", features = ["glow"] }
 egui = "0.37"
 resvg = "0.50.0"
 serde_json = "1"

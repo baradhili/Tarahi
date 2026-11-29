@@ -606,6 +606,8 @@ landscape = Landscape
 language = Language
 language-name = English
 language-settings-planned = Language settings — planned
+# $details (String) - raw renderer error text (untranslated diagnostic output)
+launch-renderer-failed = The graphics renderer failed to initialize, so the app cannot start. Details: { $details }
 lasso-select = Lasso Select
 lasso-select-drag-a-freehand-tra = Lasso Select: drag a freehand trail around shapes (Esc to finish)
 lasso-select-off = lasso select off

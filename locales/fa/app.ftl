@@ -569,6 +569,7 @@ landscape = افقی
 language = زبان
 language-name = فارسی
 language-settings-planned = تنظیمات زبان — برنامه‌ریزی شده
+launch-renderer-failed = رندرکنندهٔ گرافیک مقداردهی اولیه نشد و برنامه نمی‌تواند اجرا شود. جزئیات: { $details }
 lasso-select = گزینش با لاسو
 lasso-select-drag-a-freehand-tra = گزینش با لاسو: دور شکل‌ها یک مسیر دست‌آزاد بکشید (Esc برای پایان)
 lasso-select-off = گزینش لاسو خاموش است
