@@ -39,6 +39,18 @@ UninstPage instfiles
 
 Section "${APPNAME} (required)"
   SectionIn RO
+  ; Legacy machine-wide installs (the pre-#423 admin installer) keep
+  ; their HKLM record; this per-user install deliberately leaves that
+  ; copy alone. Warn so the second copy is a choice, not a surprise —
+  ; and so the user knows removing the OLD copy later also removes the
+  ; shortcuts this install writes (both uninstallers delete the same
+  ; current-user .lnk paths). Migrating silently instead would need
+  ; elevation, which is exactly what #423 removes.
+  ClearErrors
+  ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "UninstallString"
+  StrCmp $0 "" legacy_done 0
+  MessageBox MB_ICONINFORMATION|MB_OK "An older all-users Tarahi installation was found. This per-user install does not modify it. Uninstall the old copy separately (its uninstaller asks for administrator rights) if you do not want two copies; note that doing so also removes the shortcuts this install creates."
+  legacy_done:
   SetOutPath "$INSTDIR"
   File "${BINDIR}\tarahi.exe"
   CreateDirectory "$INSTDIR\licenses"
