@@ -711,6 +711,11 @@ impl App {
     pub fn debug_autoadd_open(&self) -> Option<((f64, f64), egui::Pos2)> {
         self.autoadd_open
     }
+    /// Whether the Change Shape master picker is open (#131).
+    #[doc(hidden)]
+    pub fn debug_changeshape_open(&self) -> bool {
+        self.changeshape_open
+    }
     /// The AutoAdd popup's last rendered rect (#186 review).
     #[doc(hidden)]
     pub fn debug_autoadd_rect(&self) -> Option<egui::Rect> {

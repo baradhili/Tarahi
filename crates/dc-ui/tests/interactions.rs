@@ -526,6 +526,44 @@ fn right_click_menu_delete_removes_shape() {
     );
 }
 
+/// #131: the shape context menu carries Change Shape — the issue
+/// spec's second access path beside the Home ribbon entry. Clicking
+/// it opens the master picker.
+#[test]
+fn right_click_menu_change_shape_opens_the_picker() {
+    let mut h = harness_with_blank();
+    h.run();
+    let from = h.state().debug_master_cells()[0].1.center();
+    let to = h.state().debug_canvas_rect().center();
+    click_at(&mut h, from, egui::PointerButton::Primary);
+    click_at(&mut h, to, egui::PointerButton::Primary);
+    assert_eq!(h.state().debug_shape_count(), 1);
+
+    click_at(&mut h, to, egui::PointerButton::Secondary);
+    h.run();
+    assert!(h.state().debug_sel().is_some(), "right-click selects the shape");
+
+    // The picker window is closed before the menu item runs.
+    assert!(
+        !h.state().debug_changeshape_open(),
+        "no picker before the item"
+    );
+    // The menu row sits INSIDE the context menu's rect (the ribbon's
+    // Change Shape button shares the label outside it).
+    let menu = h.state().debug_ctx_menu_rect().expect("the menu is open");
+    let row = h
+        .get_all_by_label_contains("Change Shape")
+        .into_iter()
+        .find(|n| menu.contains(n.rect().center()) && n.rect().height() < 30.0)
+        .expect("Change Shape menu row");
+    row.click();
+    h.run();
+    // The picker window opened (the ribbon entry shares it) and
+    // renders its prompt.
+    assert!(h.state().debug_changeshape_open(), "the picker opened");
+    h.get_by_label_contains("Pick a master");
+}
+
 #[test]
 fn right_click_menu_duplicate_creates_shape() {
     let mut h = harness_with_blank();

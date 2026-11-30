@@ -216,6 +216,9 @@ impl App {
             AddComment,
             ShapeData,
             FormatShape,
+            /// #131: Change Shape — open the master picker (the
+            /// ribbon entry's sibling access path).
+            ChangeShape,
             /// #149 item 2: the mini-toolbar's three Format icons open
             /// the pane focused on their section.
             FormatFill,
@@ -674,6 +677,15 @@ impl App {
             ) {
                 act = Some(Act::FormatShape);
             }
+            if ctx_item(
+                ui,
+                None,
+                &crate::i18n::strs().msg_change_shape(),
+                "",
+                true,
+            ) {
+                act = Some(Act::ChangeShape);
+            }
             ui.separator();
             if ctx_item(ui, None, &crate::i18n::strs().msg_edit_text(), "F2", true) {
                 act = Some(Act::EditText);
@@ -820,6 +832,10 @@ impl App {
                     name,
                     vsdx::Cell::value(if cur != 0.0 { "0" } else { "1" }),
                 ));
+            }
+            Act::ChangeShape => {
+                // The picker window (the ribbon entry shares it).
+                self.changeshape_open = true;
             }
             Act::EditText => {
                 let draft = self.selected_text(shape_id).unwrap_or_default();
