@@ -146,6 +146,7 @@ impl App {
             // the selection's master preserving text, data and glue.
             Action::ChangeShape => {
                 if self.sel.is_some() {
+                    self.changeshape_target = None;
                     self.changeshape_open = true;
                 } else {
                     self.status = crate::i18n::strs().msg_change_shape_pick_a_shape();

@@ -716,6 +716,12 @@ impl App {
     pub fn debug_changeshape_open(&self) -> bool {
         self.changeshape_open
     }
+    /// The shape the picker targets (#131 review: the context-menu
+    /// path passes the right-clicked id).
+    #[doc(hidden)]
+    pub fn debug_changeshape_target(&self) -> Option<i64> {
+        self.changeshape_target
+    }
     /// The AutoAdd popup's last rendered rect (#186 review).
     #[doc(hidden)]
     pub fn debug_autoadd_rect(&self) -> Option<egui::Rect> {

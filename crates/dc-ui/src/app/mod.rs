@@ -347,6 +347,12 @@ pub struct App {
     pub(super) autoadd_sel: Option<(i64, i64)>,
     /// #131: the Change Shape master picker open.
     pub(super) changeshape_open: bool,
+    /// #131 review: the shape the context-menu's Change Shape item
+    /// targets — right-clicking a NON-primary member of a
+    /// multi-selection keeps the selection (#26), so the picker needs
+    /// the clicked id, not the primary. None = the ribbon path (the
+    /// primary selection).
+    pub(super) changeshape_target: Option<i64>,
     /// The Zoom dialog is open (#209 step 3 — the status-bar % button
     /// and the View ▸ Zoom… button).
     zoom_dlg_open: bool,

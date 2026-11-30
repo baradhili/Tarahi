@@ -834,7 +834,11 @@ impl App {
                 ));
             }
             Act::ChangeShape => {
-                // The picker window (the ribbon entry shares it).
+                // The picker window (the ribbon entry shares it) —
+                // aimed at the RIGHT-CLICKED shape: right-clicking a
+                // non-primary member of a multi-selection keeps the
+                // selection (#26), so the primary is not the target.
+                self.changeshape_target = Some(shape_id);
                 self.changeshape_open = true;
             }
             Act::EditText => {

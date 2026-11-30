@@ -526,6 +526,106 @@ fn right_click_menu_delete_removes_shape() {
     );
 }
 
+/// #131 review: the context-menu Change Shape targets the
+/// RIGHT-CLICKED shape — right-clicking a non-primary member of a
+/// multi-selection keeps the selection (#26), so A stays primary and
+/// must NOT be the swap's target.
+#[test]
+fn right_click_menu_change_shape_targets_the_clicked_shape() {
+    let mut h = harness_with_blank();
+    h.run();
+    // Two placed shapes: A at the canvas center, B below it.
+    let (page, a) = place_master(&mut h, 2);
+    let cells = h.state().debug_master_cells();
+    let from = cells[0].1.center();
+    let spot = egui::pos2(
+        h.state().debug_canvas_rect().center().x,
+        h.state().debug_canvas_rect().center().y + 140.0,
+    );
+    click_at(&mut h, from, egui::PointerButton::Primary);
+    click_at(&mut h, spot, egui::PointerButton::Primary);
+    let (_, b) = h.state().debug_sel().expect("B placed");
+    assert_ne!(a, b, "two distinct shapes placed");
+
+    // Multi-select: B selected, then shift-click A (toggle membership;
+    // the pushed entry becomes primary).
+    let rect_a = h.state().debug_shape_screen_rect(a).expect("A on screen");
+    h.hover_at(rect_a.center());
+    // The app reads the input's modifier STATE (a Modifiers event),
+    // not the per-click field.
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: rect_a.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::SHIFT,
+        });
+    }
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run();
+    assert_eq!(h.state().debug_sel(), Some((page, a)), "A is primary");
+    assert_eq!(h.state().debug_sel_set().len(), 2, "A and B selected");
+
+    // Right-click B: the selection KEEPS (A stays primary, #26).
+    let rect_b = h.state().debug_shape_screen_rect(b).expect("B on screen");
+    click_at(&mut h, rect_b.center(), egui::PointerButton::Secondary);
+    h.run();
+    assert_eq!(h.state().debug_sel(), Some((page, a)), "the selection kept");
+
+    // Change Shape from the menu: the picker targets B, not the
+    // primary selection.
+    let menu = h.state().debug_ctx_menu_rect().expect("the menu is open");
+    let row = h
+        .get_all_by_label_contains("Change Shape")
+        .into_iter()
+        .find(|n| menu.contains(n.rect().center()) && n.rect().height() < 30.0)
+        .expect("Change Shape menu row");
+    row.click();
+    h.run();
+    assert!(h.state().debug_changeshape_open(), "the picker opened");
+    assert_eq!(
+        h.state().debug_changeshape_target(),
+        Some(b),
+        "the clicked shape is the target"
+    );
+
+    // Pick the OTHER master through the window's own button: B swaps,
+    // A keeps its master.
+    let (mid, name) = h
+        .state()
+        .debug_doc_masters()
+        .into_iter()
+        .find(|(id, _)| *id != 2)
+        .expect("a second starter master");
+    // The picker's button: inside the window's column (the prompt
+    // label's x-range), BELOW the prompt (the stencil pane and the
+    // ribbon share the label elsewhere).
+    let prompt = h
+        .get_all_by_label_contains("Pick a master")
+        .next()
+        .expect("the picker prompt")
+        .rect();
+    let button = h
+        .get_all_by_label_contains(&name)
+        .into_iter()
+        .find(|n| {
+            n.rect().height() < 30.0
+                && n.rect().top() > prompt.bottom()
+                && n.rect().left() >= prompt.left() - 8.0
+        })
+        .expect("the picker's master button");
+    button.click();
+    h.run();
+    eprintln!(
+        "PROBE name={name} mid={mid} open={} status={:?}",
+        h.state().debug_changeshape_open(),
+        h.state().debug_status()
+    );
+    assert_eq!(h.state().debug_shape_master(b), Some(mid), "B swapped");
+    assert_eq!(h.state().debug_shape_master(a), Some(2), "A untouched");
+}
+
 /// #131: the shape context menu carries Change Shape — the issue
 /// spec's second access path beside the Home ribbon entry. Clicking
 /// it opens the master picker.

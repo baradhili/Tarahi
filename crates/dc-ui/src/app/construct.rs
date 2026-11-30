@@ -195,6 +195,7 @@ impl App {
             autoadd_rect: None,
             autoadd_sel: None,
             changeshape_open: false,
+            changeshape_target: None,
             zoom_dlg_open: false,
             zoom_pick: dialogs::ZoomPick::Preset(100),
             chrome_hidden: false,

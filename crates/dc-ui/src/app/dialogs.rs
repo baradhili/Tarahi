@@ -615,8 +615,9 @@ impl App {
         if !self.changeshape_open {
             return;
         }
-        let Some((_page_id, sid)) = self.sel else {
+        let Some(sid) = self.changeshape_target.or_else(|| self.sel.map(|(_, s)| s)) else {
             self.changeshape_open = false;
+            self.changeshape_target = None;
             return;
         };
         let mut open = true;
@@ -667,11 +668,13 @@ impl App {
                 }
                 if let Some((src, master_id, _)) = pick {
                     self.changeshape_open = false;
+                    self.changeshape_target = None;
                     self.apply_change_shape(sid, src, master_id);
                 }
             });
         if !open {
             self.changeshape_open = false;
+            self.changeshape_target = None;
         }
     }
 
