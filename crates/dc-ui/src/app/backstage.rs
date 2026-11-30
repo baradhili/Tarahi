@@ -398,6 +398,10 @@ impl App {
         self.autoadd_open = None;
         self.autoadd_rect = None;
         self.autoadd_sel = None;
+        // The Change Shape picker's target is likewise an id on the
+        // outgoing document (#131 review).
+        self.changeshape_open = false;
+        self.changeshape_target = None;
         // The Insert Field dialog does not carry across documents
         // (#267, CodeRabbit round 2): it is bound to a shape ID, and
         // IDs collide across documents as well as pages. The

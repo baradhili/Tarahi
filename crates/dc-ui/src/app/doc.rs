@@ -537,10 +537,13 @@ impl App {
         // The Insert Field dialog closes too (#267, CodeRabbit round
         // 1): it is bound to a SHAPE ID, and ids collide across pages
         // — an open dialog must never resolve against a different
-        // page's same-id shape.
+        // page's same-id shape. The Change Shape picker shares the
+        // rule (its changeshape_target is an id on the outgoing page).
         self.fields_open = None;
         self.fields_caret = None;
         self.fields_draft = None;
+        self.changeshape_open = false;
+        self.changeshape_target = None;
         // #121: the spelling pass does not survive a document load
         // (same-ID collision rule).
         self.spell.session = None;

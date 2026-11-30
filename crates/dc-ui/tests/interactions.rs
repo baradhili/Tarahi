@@ -626,6 +626,45 @@ fn right_click_menu_change_shape_targets_the_clicked_shape() {
     assert_eq!(h.state().debug_shape_master(a), Some(2), "A untouched");
 }
 
+/// #131 review: the Change Shape picker closes on a PAGE SWITCH —
+/// its target is a shape id on the outgoing page, and ids collide
+/// across pages (the #267 rule the Insert Field dialog already
+/// follows).
+#[test]
+fn change_shape_picker_closes_on_page_switch() {
+    let mut h = harness_with_blank();
+    h.run();
+    let (_page, a) = place_master(&mut h, 2);
+    // Open the picker through the context menu (target = a).
+    let rect = h.state().debug_shape_screen_rect(a).expect("A on screen");
+    click_at(&mut h, rect.center(), egui::PointerButton::Secondary);
+    h.run();
+    let menu = h.state().debug_ctx_menu_rect().expect("the menu is open");
+    let row = h
+        .get_all_by_label_contains("Change Shape")
+        .into_iter()
+        .find(|n| menu.contains(n.rect().center()) && n.rect().height() < 30.0)
+        .expect("Change Shape menu row");
+    row.click();
+    h.run();
+    assert!(h.state().debug_changeshape_open(), "the picker opened");
+    // A page switch (the page tab's click runs switch_page) closes it
+    // and clears the stale target.
+    let _p2 = h.state_mut().debug_add_page();
+    h.run();
+    h.get_by_label("Page-2").click();
+    h.run();
+    assert!(
+        !h.state().debug_changeshape_open(),
+        "the picker closed on the page switch"
+    );
+    assert_eq!(
+        h.state().debug_changeshape_target(),
+        None,
+        "the outgoing page's target cleared"
+    );
+}
+
 /// #131: the shape context menu carries Change Shape — the issue
 /// spec's second access path beside the Home ribbon entry. Clicking
 /// it opens the master picker.
