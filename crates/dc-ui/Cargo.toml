@@ -155,7 +155,7 @@ fluent-typed = { version = "0.10", features = ["build"] }
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
-egui_kittest = { version = "0.37", features = ["snapshot", "wgpu"] }
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
 regex = "1" 
 tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
