@@ -516,17 +516,13 @@ impl App {
     /// the only decision — the document is already open, repaired in
     /// memory; the original file on disk is never rewritten by an
     /// open (the next save goes through the normal write path).
-    pub(super) fn repair_report_window(&mut self, ctx: &Context) {
-        let Some(report) = self.repair_report.as_ref() else {
-            return;
-        };
-        // Escape dismisses the report like every other dialog
-        // (CodeRabbit round 5: the shortcut guard returns before the
-        // dialog-Esc path, so only Close worked). Consumed here so
-        // the press cannot also reach whatever regains focus after.
-        let mut escape = false;
-        ctx.input(|i| escape = i.key_pressed(egui::Key::Escape));
-        if escape {
+    /// The repair report owns Escape while it shows (CodeRabbit
+    /// round 6): handled and CONSUMED here, BEFORE the confirm
+    /// prompts beneath it — an OS close request during the report
+    /// opens the close prompt behind it, and one press used to
+    /// cancel that prompt AND dismiss the report together.
+    pub(super) fn repair_report_escape(&mut self, ctx: &Context) {
+        if self.repair_report.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             ctx.input_mut(|i| {
                 i.events.retain(|e| {
                     !matches!(
@@ -539,8 +535,15 @@ impl App {
                 });
             });
             self.repair_report = None;
-            return;
         }
+    }
+
+    pub(super) fn repair_report_window(&mut self, ctx: &Context) {
+        let Some(report) = self.repair_report.as_ref() else {
+            return;
+        };
+        // Escape is handled by [`Self::repair_report_escape`] before
+        // the frame's other dialogs (round 6); Close is the button.
         let name = report
             .path
             .file_name()

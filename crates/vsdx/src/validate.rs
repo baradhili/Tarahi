@@ -138,6 +138,11 @@ pub fn validate_bytes(bytes: &[u8]) -> Vec<Diagnostic> {
     package_rules(&parts, &manifest, &mut out);
     xml_rules(&parts, &manifest, &mut out);
     index_rel_rules(&parts, &mut out);
+    // Release this expanded inventory before the model parse builds
+    // its own from the same bytes — both alive peaked at twice the
+    // archive's expanded size on a large drawing (CodeRabbit round
+    // 6); every rule above has finished with `parts` by here.
+    drop(parts);
     // The model rules run whenever the package still parses — a
     // package defect that does not block parsing (an uncovered
     // unreferenced part) must not hide the reference warnings. A
@@ -180,6 +185,7 @@ fn read_parts(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("zip: {e}"))?;
     let mut parts = BTreeMap::new();
+    let mut seen_folds = BTreeSet::new();
     let mut total: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive
@@ -217,18 +223,22 @@ fn read_parts(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
             });
         }
         total += buf.len() as u64;
-        // Two entries normalizing to one part name (`/visio/x.xml`
-        // beside `visio/x.xml`) must not silently discard a payload
-        // — an unrelated repair would then write only the survivor
-        // without reporting the loss (CodeRabbit round 5). The
-        // collision fails the read: the `zip-open` diagnostic owns
-        // it and repair is a no-op.
+        // Two entries folding to one OPC part name (`/visio/x.xml`
+        // beside `visio/x.xml`, or `PAGE1.xml` beside `page1.xml` —
+        // OPC names compare ASCII-case-insensitively) must not
+        // silently discard a payload: the inventory would keep one
+        // while the opener could still select the other through its
+        // exact-first lookup, and an unrelated repair would write
+        // only the survivor without reporting the loss (CodeRabbit
+        // rounds 5 and 6). The collision fails the read: the
+        // `zip-open` diagnostic owns it and repair is a no-op.
         let key = name.trim_start_matches('/').to_string();
-        if parts.insert(key.clone(), buf).is_some() {
+        if !seen_folds.insert(key.to_ascii_lowercase()) {
             return Err(format!(
-                "two entries normalize to the same part name {key:?}"
+                "two entries fold to the same OPC part name {key:?}"
             ));
         }
+        parts.insert(key, buf);
     }
     Ok(parts)
 }
@@ -271,29 +281,66 @@ fn manifest_rebuildable(parts: &BTreeMap<String, Vec<u8>>) -> Option<ContentType
     parse_content_types(&text).ok()
 }
 
-/// Parts whose EFFECTIVE content type is an XML media type
-/// (`+xml`), lowercased part name → type — the additions the
-/// `.xml`/`.rels` suffix cannot see (CodeRabbit round 5): an
-/// index-linked page at `sheet.dat` with a page-XML Override is an
-/// XML part whatever its name.
-fn xml_typed_parts(manifest: &Manifest) -> BTreeMap<String, String> {
-    match manifest {
-        Manifest::Ready((_, overrides)) => overrides
+/// A `.rels` sidecar part — extension case-insensitively
+/// (`PAGE1.xml.RELS` is the same class, CodeRabbit round 6).
+fn is_rels_part(name: &str) -> bool {
+    part_ext(name).is_some_and(|e| e.eq_ignore_ascii_case("rels"))
+}
+
+/// Whether a NAME alone says XML (the fallback when no effective
+/// content type is known — a missing/malformed manifest, or a part
+/// nothing covers).
+fn name_says_xml(name: &str) -> bool {
+    part_ext(name).is_some_and(|e| {
+        let folded = e.to_ascii_lowercase();
+        folded == "xml" || folded == "rels"
+    })
+}
+
+/// The XML-membership verdict for every part under a readable
+/// manifest, lowercased part name → verdict (CodeRabbit rounds 5
+/// and 6): the EFFECTIVE content type — Override first, extension
+/// Default second — decides. `application/xml` and `+xml` types are
+/// XML whatever the name (`sheet.dat` with a page-XML Default is
+/// scanned); an explicit non-XML type keeps a part OUT even with an
+/// XML name (`payload.xml` typed octet-stream is binary). Parts
+/// nothing covers fall back to the name.
+fn xml_membership(
+    parts: &BTreeMap<String, Vec<u8>>,
+    manifest: &Manifest,
+) -> BTreeMap<String, bool> {
+    let mut membership = BTreeMap::new();
+    if let Manifest::Ready((defaults, overrides)) = manifest {
+        let ci_overrides: BTreeMap<String, &String> = overrides
             .iter()
-            .filter(|(_, ct)| ct.ends_with("+xml"))
-            .map(|(pn, ct)| (pn.trim_start_matches('/').to_ascii_lowercase(), ct.clone()))
-            .collect(),
-        _ => BTreeMap::new(),
+            .map(|(pn, ct)| (pn.trim_start_matches('/').to_ascii_lowercase(), ct))
+            .collect();
+        for name in parts.keys() {
+            let declared = ci_overrides
+                .get(&name.to_ascii_lowercase())
+                .map(|t| t.as_str())
+                .or_else(|| {
+                    part_ext(name)
+                        .and_then(|e| defaults.get(&e.to_ascii_lowercase()).map(|t| t.as_str()))
+                });
+            let verdict = match declared {
+                Some(t) => t == "application/xml" || t.ends_with("+xml"),
+                None => name_says_xml(name),
+            };
+            membership.insert(name.to_ascii_lowercase(), verdict);
+        }
     }
+    membership
 }
 
 /// Whether a part belongs in the XML scan (and the repair drop
-/// pass): its NAME says XML (`.xml`/`.rels`) or its effective
-/// content type is an XML media type. Binary parts stay out.
-fn part_is_xml(name: &str, xml_typed: &BTreeMap<String, String>) -> bool {
-    name.ends_with(".xml")
-        || name.ends_with(".rels")
-        || xml_typed.contains_key(&name.to_ascii_lowercase())
+/// pass), by its membership verdict — [`xml_membership`] under a
+/// readable manifest, the name when nothing better is known.
+fn part_is_xml(name: &str, membership: &BTreeMap<String, bool>) -> bool {
+    membership
+        .get(&name.to_ascii_lowercase())
+        .copied()
+        .unwrap_or_else(|| name_says_xml(name))
 }
 
 /// OPC package integrity: `[Content_Types].xml` coverage of every
@@ -362,7 +409,7 @@ fn package_rules(
     // lowercased index (CodeRabbit round 3).
     let ci = ci_index(parts);
     for (name, data) in parts {
-        if !name.ends_with(".rels") {
+        if !is_rels_part(name) {
             continue;
         }
         // Undecodable rels parts are the encoding rule's to report —
@@ -554,7 +601,7 @@ fn relationships_raw(xml: &str) -> Vec<RawRel> {
             Ok(Event::Start(e)) => {
                 if depth == 0 {
                     bindings = ns_bindings(e);
-                    if resolve_ns(e.name().as_ref(), &bindings).as_deref() != Some(OPC_RELS_NS) {
+                    if !is_rels_root(e, &bindings, OPC_RELS_NS) {
                         return out; // not a relationships document we can read
                     }
                 } else if depth == 1 {
@@ -566,12 +613,10 @@ fn relationships_raw(xml: &str) -> Vec<RawRel> {
             }
             Ok(Event::Empty(e)) => {
                 if depth == 0 {
-                    // An empty root: the namespace check only — it has
-                    // no children.
+                    // An empty root: the root check only — it has no
+                    // children.
                     let empty_bindings = ns_bindings(e);
-                    if resolve_ns(e.name().as_ref(), &empty_bindings).as_deref()
-                        != Some(OPC_RELS_NS)
-                    {
+                    if !is_rels_root(e, &empty_bindings, OPC_RELS_NS) {
                         return out;
                     }
                     break;
@@ -589,6 +634,22 @@ fn relationships_raw(xml: &str) -> Vec<RawRel> {
         buf.clear();
     }
     out
+}
+
+/// The rels-root check: the LOCAL name must be `Relationships` AND
+/// the element must sit in the OPC relationships namespace (any
+/// prefix spelling bound to it) — a `NotRelationships` root in the
+/// right namespace is not a relationships stream (CodeRabbit round
+/// 6).
+fn is_rels_root(
+    e: &quick_xml::events::BytesStart,
+    bindings: &[(String, String)],
+    ns: &str,
+) -> bool {
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+    local == "Relationships" && resolve_ns(qname, bindings).as_deref() == Some(ns)
 }
 
 /// The `xmlns`/`xmlns:p` declarations of one element, as (prefix,
@@ -677,9 +738,9 @@ fn rel_from(
 /// and repair could DROP a healthy page, CodeRabbit round 3) get
 /// their own diagnosis and are never touched.
 fn xml_rules(parts: &BTreeMap<String, Vec<u8>>, manifest: &Manifest, out: &mut Vec<Diagnostic>) {
-    let xml_typed = xml_typed_parts(manifest);
+    let membership = xml_membership(parts, manifest);
     for (name, data) in parts {
-        if !part_is_xml(name, &xml_typed) {
+        if !part_is_xml(name, &membership) {
             continue;
         }
         match decode_xml(data) {
@@ -725,6 +786,23 @@ fn decode_xml(data: &[u8]) -> Result<String, String> {
     }
 }
 
+/// Iterate one element's attributes to completion — the pull parse
+/// surfaces forbidden markup (a DUPLICATED attribute, an unquoted
+/// value) only through this iterator, and callers that `flatten()ed`
+/// it away never saw the error (CodeRabbit round 6).
+fn check_attributes(
+    e: &quick_xml::events::BytesStart,
+) -> Result<(), quick_xml::events::attributes::AttrError> {
+    let mut attributes = e.attributes();
+    loop {
+        match attributes.next() {
+            Some(Ok(_)) => continue,
+            Some(Err(e)) => return Err(e),
+            None => return Ok(()),
+        }
+    }
+}
+
 /// A full pull-parse of the document — well-formedness plus the ONE
 /// document element XML requires (quick-xml is not a validating
 /// parser: `<a/><b/>` pulls clean, and a checker that only balances
@@ -748,6 +826,19 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
                     }
                     roots += 1;
                 }
+                // Attribute iteration errors are WELL-FORMEDNESS
+                // errors XML forbids — a duplicated attribute among
+                // them — and the pull parse surfaces them only here,
+                // so a checker that never looked let a
+                // `Target="a" Target="b"` relationship pass (CodeRabbit
+                // round 6).
+                if let Err(ae) = check_attributes(&e) {
+                    return Err(format!(
+                        "{ae} in <{}> at offset {}",
+                        e.name().as_ref(),
+                        r.buffer_position()
+                    ));
+                }
                 stack.push(e.name().as_ref().to_string());
             }
             Ok(Event::Empty(e)) => {
@@ -757,7 +848,13 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
                     }
                     roots += 1;
                 }
-                let _ = e;
+                if let Err(ae) = check_attributes(&e) {
+                    return Err(format!(
+                        "{ae} in <{}> at offset {}",
+                        e.name().as_ref(),
+                        r.buffer_position()
+                    ));
+                }
             }
             Ok(Event::End(e)) => {
                 let name = e.name().as_ref().to_string();
@@ -1115,9 +1212,14 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
             let Some(stored) = ci.get(&target.to_ascii_lowercase()) else {
                 continue;
             };
+            // FIRST existing target wins — the opener's own
+            // `Package::rel_target` takes the first typed
+            // relationship, so protection must land on the index the
+            // opener actually reads, not the last one (CodeRabbit
+            // round 6).
             match suffix {
-                "pages" => out.pages = Some(stored.clone()),
-                "masters" => out.masters = Some(stored.clone()),
+                "pages" if out.pages.is_none() => out.pages = Some(stored.clone()),
+                "masters" if out.masters.is_none() => out.masters = Some(stored.clone()),
                 _ => {}
             }
         }
@@ -1215,26 +1317,28 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     let structural = index_parts(&parts);
     let protected = structural.protected();
     // The manifest, read BEFORE any drop — both the drop filter (what
-    // is an XML part, round 5) and the coverage pass below use it.
+    // is an XML part, rounds 5–6) and the coverage pass below use it.
     let manifest = read_manifest(&parts);
-    let xml_typed = xml_typed_parts(&manifest);
+    let membership = xml_membership(&parts, &manifest);
     let malformed: Vec<(String, String)> = if structural.clean {
         parts
             .iter()
             .filter_map(|(name, data)| {
                 // Droppable: an ordinary XML part outside the structural
-                // indexes. NEVER a `.rels` part — `_rels/.rels` malformed
+                // indexes. NEVER a rels part — `_rels/.rels` malformed
                 // would strand the package-to-document relationship
                 // itself (the error stays reported; repair just cannot
                 // help), and a malformed structural-index rels strands
                 // the index the same way. An encoding the layer cannot
                 // decode is never judged malformed (CodeRabbit round 3:
                 // a UTF-16 page must not be dropped on lossy pseudo-XML).
-                // XML membership includes effective-type XML parts with
-                // non-XML names (round 5: an index-linked `sheet.dat`
-                // page is droppable salvage).
-                if !part_is_xml(name, &xml_typed)
-                    || name.ends_with(".rels")
+                // XML membership follows the EFFECTIVE content type
+                // (rounds 5–6): an index-linked `sheet.dat` page is
+                // droppable salvage, a `payload.xml` typed octet-stream
+                // is binary — and the rels check is case-insensitive
+                // (`pages.xml.RELS` is a sidecar, round 6).
+                if !part_is_xml(name, &membership)
+                    || is_rels_part(name)
                     || name == "[Content_Types].xml"
                     || protected.contains(name)
                 {
@@ -1249,6 +1353,7 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     } else {
         Vec::new()
     };
+    let pre_drop_ci = ci_index(&parts);
     for (name, why) in &malformed {
         applied.push(AppliedRepair {
             rule_id: "xml-malformed",
@@ -1257,8 +1362,16 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
         });
         parts.remove(name);
         // The dropped part's own rels goes with it (its content-type
-        // override is stripped by the unified pass below).
-        parts.remove(&rels_name_for(name));
+        // override is stripped by the unified pass below) — resolved
+        // through the case-folded inventory: a sidecar stored as
+        // `_rels/PAGE1.xml.rels` is the dropped page's sidecar too
+        // (CodeRabbit round 6).
+        let sidecar = rels_name_for(name);
+        let stored_sidecar = pre_drop_ci
+            .get(&sidecar.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or(sidecar);
+        parts.remove(&stored_sidecar);
     }
     // -- content types (one unified pass) ---------------------------------
     // Stale overrides (their part dropped above) and missing coverage
@@ -1326,7 +1439,7 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // -- dangling relationships -------------------------------------------
     for rels_name in parts
         .keys()
-        .filter(|n| n.ends_with(".rels"))
+        .filter(|n| is_rels_part(n))
         .cloned()
         .collect::<Vec<_>>()
     {
@@ -1454,9 +1567,11 @@ fn sniff_content_type(name: &str, structural: &Structural) -> &'static str {
     {
         return "application/vnd.openxmlformats-package.core-properties+xml";
     }
-    match part_ext(name).unwrap_or("") {
-        "rels" => "application/vnd.openxmlformats-package.relationships+xml",
-        "xml" => {
+    // The extension folds to lowercase for the match (round 6):
+    // `image.PNG` gets the PNG type, not octet-stream.
+    match part_ext(name).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("rels") => "application/vnd.openxmlformats-package.relationships+xml",
+        Some("xml") => {
             if name == "visio/document.xml" {
                 "application/vnd.ms-visio.drawing.main+xml"
             } else if name.ends_with("/pages/pages.xml") || name == "pages/pages.xml" {
@@ -1471,10 +1586,10 @@ fn sniff_content_type(name: &str, structural: &Structural) -> &'static str {
                 "application/xml"
             }
         }
-        "png" => "image/png",
-        "jpeg" | "jpg" => "image/jpeg",
-        "gif" => "image/gif",
-        "tif" | "tiff" => "image/tiff",
+        Some("png") => "image/png",
+        Some("jpeg" | "jpg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("tif" | "tiff") => "image/tiff",
         _ => "application/octet-stream",
     }
 }
@@ -1556,7 +1671,7 @@ fn rels_rebuildable(xml: &str) -> bool {
             Ok(Event::Start(e)) => {
                 if depth == 0 {
                     bindings = ns_bindings(&e);
-                    if resolve_ns(e.name().as_ref(), &bindings).as_deref() != Some(OPC_RELS_NS) {
+                    if !is_rels_root(&e, &bindings, OPC_RELS_NS) {
                         return false;
                     }
                     for a in e.attributes().flatten() {
@@ -1578,9 +1693,7 @@ fn rels_rebuildable(xml: &str) -> bool {
                 if depth == 0 {
                     // An empty root: nothing to preserve beyond itself.
                     let empty_bindings = ns_bindings(&e);
-                    if resolve_ns(e.name().as_ref(), &empty_bindings).as_deref()
-                        != Some(OPC_RELS_NS)
-                    {
+                    if !is_rels_root(&e, &empty_bindings, OPC_RELS_NS) {
                         return false;
                     }
                     for a in e.attributes().flatten() {
@@ -1610,7 +1723,10 @@ fn rels_rebuildable(xml: &str) -> bool {
 
 /// One direct child of the rels root is an OPC `Relationship`
 /// (namespace-resolved, any prefix spelling) carrying only the four
-/// attributes the rebuild re-emits (namespace declarations aside).
+/// attributes the rebuild re-emits (namespace declarations aside) —
+/// each ONCE: a duplicated attribute is forbidden markup the
+/// rebuild would silently collapse to one value (CodeRabbit round
+/// 6).
 fn rel_attrs_known(
     e: &quick_xml::events::BytesStart,
     root_bindings: &[(String, String)],
@@ -1629,12 +1745,23 @@ fn rel_attrs_known(
     if local != "Relationship" || resolve_ns(qname, &in_scope).as_deref() != Some(ns) {
         return false;
     }
-    e.attributes().flatten().all(|a| {
+    let mut seen = BTreeSet::new();
+    for a in e.attributes() {
+        let Ok(a) = a else {
+            return false; // the iterator owns the error `flatten` dropped
+        };
         let key = a.key.as_ref();
-        matches!(key, "Id" | "Type" | "Target" | "TargetMode")
+        if !seen.insert(key.to_string()) {
+            return false; // a duplicated attribute
+        }
+        if !(matches!(key, "Id" | "Type" | "Target" | "TargetMode")
             || key == "xmlns"
-            || key.starts_with("xmlns:")
-    })
+            || key.starts_with("xmlns:"))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Rebuild a `.rels` part from its kept entries — the canonical
