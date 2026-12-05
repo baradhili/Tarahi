@@ -322,7 +322,10 @@ fn inspect(path: &Path) -> Result<()> {
 fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
     // ONE read of the input (CodeRabbit round 3): the report and the
     // repair see the same bytes even if the file changes underneath.
-    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    // The read is BOUNDED at 1 GiB on the bytes actually read
+    // (round 4) — an over-limit file is rejected without first
+    // landing whole in memory.
+    let bytes = vsdx::validate::read_package_bytes(path).map_err(std::io::Error::other)?;
     let diags = vsdx::validate::validate_bytes(&bytes);
     let remaining; // post-repair report, when --repair wrote one
     let final_diags;
@@ -342,15 +345,27 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
             }
         };
         if !applied.is_empty() {
-            // Publish only on a complete write (CodeRabbit round 3):
-            // write beside the target, then rename — `fs::write`
-            // would truncate OUT (possibly the input itself) before
-            // the first byte lands.
-            let mut tmp = out.as_os_str().to_owned();
-            tmp.push(".repair.tmp");
-            let tmp = PathBuf::from(tmp);
-            std::fs::write(&tmp, &fixed).with_context(|| format!("writing {}", tmp.display()))?;
-            std::fs::rename(&tmp, out).with_context(|| format!("moving {}", out.display()))?;
+            // Publish only on a complete write (CodeRabbit round 3),
+            // through a PRIVATE staging file (round 4): a fixed
+            // `.repair.tmp` name would collide between two repairs
+            // of the same OUT (one renames it while the other is
+            // still writing) and truncate a pre-existing file.
+            // Exclusive create keeps it this invocation's own; any
+            // failure removes it — OUT is never left beside a
+            // stray or partial copy.
+            let mut staging = out.as_os_str().to_owned();
+            staging.push(format!(".repair.{}.tmp", std::process::id()));
+            let staging = PathBuf::from(staging);
+            let publish = (|| -> std::io::Result<()> {
+                let mut file = std::fs::File::create_new(&staging)?;
+                std::io::Write::write_all(&mut file, &fixed)?;
+                drop(file);
+                std::fs::rename(&staging, out)
+            })();
+            if let Err(e) = publish {
+                let _ = std::fs::remove_file(&staging);
+                return Err(e).with_context(|| format!("publishing {}", out.display()));
+            }
             note(String::new());
             note(format!(
                 "repairs applied ({}), wrote {}:",

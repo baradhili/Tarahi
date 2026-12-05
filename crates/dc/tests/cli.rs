@@ -505,19 +505,26 @@ fn validate_reports_text_and_json_and_exits_one_on_errors() {
         stdout.contains("opc-content-type-missing") && stdout.contains("visio/media/blob.bin"),
         "stdout: {stdout}"
     );
-    // --json emits ONE document — the same findings, one record each.
+    // --json emits ONE document — the same findings, one record
+    // each. PARSED (CodeRabbit round 4): bracket/substring asserts
+    // would pass two concatenated arrays; a client expecting one
+    // JSON document rejects those.
     let out = run(tmp.path(), &["validate", "--json", arg(&broken)]);
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let json = stdout.trim();
-    assert!(json.starts_with('[') && json.ends_with(']'), "json: {json}");
-    let record = concat!(
-        r#"{"rule_id":"opc-content-type-missing","severity":"error","#,
-        r#""part":"visio/media/blob.bin","message":"#
-    );
+    let records: serde_json::Value =
+        serde_json::from_str(json).unwrap_or_else(|e| panic!("one JSON document: {e}: {json}"));
+    let records = records.as_array().expect("the document is an array");
+    let hit = records
+        .iter()
+        .find(|v| v["rule_id"] == "opc-content-type-missing")
+        .unwrap_or_else(|| panic!("the finding is a record: {json}"));
+    assert_eq!(hit["severity"], "error");
+    assert_eq!(hit["part"], "visio/media/blob.bin");
     assert!(
-        json.contains(record),
-        "one record carries rule, severity, and part together: {json}"
+        hit["message"].as_str().is_some_and(|m| !m.is_empty()),
+        "the record carries a message: {json}"
     );
 }
 

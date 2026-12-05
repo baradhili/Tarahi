@@ -86,6 +86,15 @@ impl App {
             self.keytips.disarm();
             return;
         }
+        // The repair report is MODAL — the same Options-dialog tier
+        // (#304): while it shows, the application shortcuts stand
+        // down; a Ctrl+S must not save over the drawing from under
+        // the report (CodeRabbit round 4 on #361 — the keytip gate
+        // alone disarmed only bare Alt).
+        if self.repair_report.is_some() {
+            self.keytips.disarm();
+            return;
+        }
         // #184 keytips own the keyboard FIRST: while Alt-armed (or on
         // an Alt+letter combo) the letter never reaches a widget.
         self.keytip_input(ctx);
