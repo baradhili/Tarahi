@@ -128,8 +128,8 @@ dc-core = { version = "0.1.0", path = "../dc-core" }
 # glow rides alongside the wgpu default (#422): older graphics
 # drivers (Intel UHD on Windows 10) fail wgpu's D3D12/Vulkan init,
 # and main.rs retries once with the glow (OpenGL) renderer.
-eframe = { version = "0.37.0", features = ["glow"] }
-egui = "0.37"
+eframe = { version = "0.38.0", features = ["glow"] }
+egui = "0.38"
 resvg = "0.50.0"
 serde_json = "1"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
@@ -155,7 +155,7 @@ fluent-typed = { version = "0.10", features = ["build"] }
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
-egui_kittest = { version = "0.37", features = ["snapshot", "wgpu"] }
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
 regex = "1" 
 tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }

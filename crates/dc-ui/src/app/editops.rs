@@ -199,10 +199,7 @@ impl App {
         // The ShapeSheet WINDOWS (#190/#192): persistent surfaces like
         // the dialogs — Esc dismisses the most recently opened one
         // after the dialogs.
-        if self.shapesheets.pop().is_some() {
-            return true;
-        }
-        false
+        self.shapesheets.pop().is_some()
     }
 
     /// The resize/lock guard for one axis of a 2D resize (GitHub #59):

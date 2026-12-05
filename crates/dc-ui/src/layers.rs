@@ -677,7 +677,7 @@ impl ShapeLayers {
                             None => (0, 0, None, true),
                         }
                     } else {
-                        let [iw, ih] = image.size;
+                        let [iw, ih] = image.resolution();
                         let bytes = (iw as u64) * (ih as u64) * 4;
                         let tex = {
                             let _s = crate::perf::span(crate::perf::Stage::Upload(
@@ -797,7 +797,7 @@ impl ShapeLayers {
     pub fn tex_size_for_test(&self, id: i64) -> Option<[usize; 2]> {
         self.entries
             .get(&id)
-            .and_then(|e| e.tex.as_ref().map(|t| t.size()))
+            .and_then(|e| e.tex.as_ref().map(|t| t.resolution()))
     }
 
     /// kittest (#124 item 4): total RGBA bytes of the cached textures —
@@ -1198,7 +1198,8 @@ impl ShapeLayers {
                         // shapes lie entirely outside and change no
                         // pixel the patch shows (the full render's own
                         // viewBox clips anything beyond the ink boxes).
-                        let [tex_w, tex_h] = entry.tex.as_ref().expect("checked above").size();
+                        let [tex_w, tex_h] =
+                            entry.tex.as_ref().expect("checked above").resolution();
                         let ppi_tex =
                             (tex_w as f64 / bbox.2.max(1e-9)).min(tex_h as f64 / bbox.3.max(1e-9));
                         let bleed = 0.08 + 4.0 / ppi_tex.max(1e-9);
@@ -1387,7 +1388,7 @@ impl ShapeLayers {
                                 // frame (the kittest goldens depend on it).
                                 match image {
                                     Ok(image) => {
-                                        let [iw, ih] = image.size;
+                                        let [iw, ih] = image.resolution();
                                         let new_bytes = (iw as u64) * (ih as u64) * 4;
                                         let tex = {
                                             let _s = crate::perf::span(crate::perf::Stage::Upload(
@@ -1533,7 +1534,7 @@ fn plan_patch(entry: &Entry, bbox: Rect, damage: Rect) -> Option<PatchPlan> {
     if !same {
         return None;
     }
-    let [tw, th] = tex.size();
+    let [tw, th] = tex.resolution();
     if tw == 0 || th == 0 {
         return None;
     }
@@ -2387,7 +2388,7 @@ mod tests {
         let kind = crate::perf::Kind::Page;
         let tree = crate::svgimg::parse_svg(&svg, kind).unwrap();
         let full = crate::svgimg::render_tree(&tree, width, kind).unwrap();
-        let [tw, th] = full.size;
+        let [tw, th] = full.resolution();
         assert!(
             tw > 32 && th > 32,
             "fixture layer must raster to a real texture"
@@ -2422,8 +2423,8 @@ mod tests {
         // Byte-exact: patch(i, j) == full(x0 + i, y0 + j).
         for j in 0..ph as usize {
             for i in 0..pw as usize {
-                let a = patch.pixels[j * (pw as usize) + i];
-                let b = full.pixels[(j + y0 as usize) * tw + (i + x0 as usize)];
+                let a = patch.pixels()[j * (pw as usize) + i];
+                let b = full.pixels()[(j + y0 as usize) * tw + (i + x0 as usize)];
                 assert_eq!(a, b, "patch pixel ({i}, {j}) diverges from the full render");
             }
         }
@@ -2473,7 +2474,7 @@ mod tests {
         .unwrap();
         let full_tree = crate::svgimg::parse_svg(&full_svg, kind).unwrap();
         let full = crate::svgimg::render_tree(&full_tree, width, kind).unwrap();
-        let [tw, th] = full.size;
+        let [tw, th] = full.resolution();
         assert!(
             tw > 32 && th > 32,
             "fixture layer must raster to a real texture"
@@ -2543,8 +2544,8 @@ mod tests {
         // Byte-exact: the culled patch equals the full render's region.
         for j in 0..ph as usize {
             for i in 0..pw as usize {
-                let a = patch.pixels[j * (pw as usize) + i];
-                let b = full.pixels[(j + y0 as usize) * tw + (i + x0 as usize)];
+                let a = patch.pixels()[j * (pw as usize) + i];
+                let b = full.pixels()[(j + y0 as usize) * tw + (i + x0 as usize)];
                 assert_eq!(
                     a, b,
                     "culled patch pixel ({i}, {j}) diverges from the full render"

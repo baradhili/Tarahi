@@ -902,7 +902,7 @@ fn underlay_chain_reserves_its_bytes_against_the_store_budget() {
     assert_eq!(out.len(), 1, "the chain's one background still lands");
     // A healthy budget keeps full density: 8.5 in at 96 ppi ≈ 816 px
     // (the early return never touches the ppi).
-    let [w, h] = app.bg_underlays[0].3.size();
+    let [w, h] = app.bg_underlays[0].3.resolution();
     assert!(w > 700 && h > 900, "full-density underlay: {w}×{h}");
     // The chain's landed bytes are re-reserved for the foreground's
     // next degradation decision — the store sees exactly what the
@@ -917,7 +917,7 @@ fn underlay_chain_reserves_its_bytes_against_the_store_budget() {
     // reservation idempotent.
     let out = app.build_bg_underlays(&ctx);
     assert_eq!(out.len(), 1);
-    assert_eq!(app.bg_underlays[0].3.size(), [w, h]);
+    assert_eq!(app.bg_underlays[0].3.resolution(), [w, h]);
     assert_eq!(app.layers.reserved_bytes_for_test(), held);
     // Dropping the background (attrs change) empties the chain, and
     // the reservation follows it to zero — a stale reservation would

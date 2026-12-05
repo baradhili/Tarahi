@@ -1088,9 +1088,9 @@ fn ctx_item(
 }
 
 fn write_png(path: &std::path::Path, img: &egui::ColorImage) -> anyhow::Result<()> {
-    let [w, h] = img.size;
+    let [w, h] = img.resolution();
     let mut rgba = Vec::with_capacity(w * h * 4);
-    for p in &img.pixels {
+    for p in img.pixels() {
         rgba.extend_from_slice(p.to_srgba_unmultiplied().as_slice());
     }
     let pm = resvg::tiny_skia::Pixmap::from_vec(

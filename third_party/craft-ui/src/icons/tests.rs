@@ -126,8 +126,8 @@ fn egui_svg_loader_rasterizes_both_styles_at_multiple_pixel_sizes() -> TestResul
             let egui::load::ImagePoll::Ready { image } = result else {
                 return Err("embedded SVG did not load synchronously".into());
             };
-            assert_eq!(image.size, [size as usize, size as usize]);
-            assert!(image.pixels.iter().any(|pixel| pixel.a() != 0));
+            assert_eq!(image.resolution(), [size as usize, size as usize]);
+            assert!(image.pixels().iter().any(|pixel| pixel.a() != 0));
         }
     }
     Ok(())

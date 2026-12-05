@@ -387,7 +387,7 @@ mod tests {
         let done = drain_until(&mut pool, 1).remove(0);
         assert_eq!(done.key, key);
         let img = done.image.unwrap();
-        assert_eq!(img.size, [100, 100]);
+        assert_eq!(img.resolution(), [100, 100]);
         assert!(
             done.tree.is_some(),
             "a Parse job returns the tree for #91 reuse"
@@ -399,7 +399,7 @@ mod tests {
             _ => panic!("expected Queued"),
         }
         let done = drain_until(&mut pool, 1).remove(0);
-        assert_eq!(done.image.unwrap().size, [50, 50]);
+        assert_eq!(done.image.unwrap().resolution(), [50, 50]);
         assert!(done.tree.is_none(), "Render jobs do not re-return the tree");
     }
 
@@ -472,7 +472,7 @@ mod tests {
             },
         ) {
             Posted::Sync(image, tree) => {
-                assert_eq!(image.unwrap().size, [64, 64]);
+                assert_eq!(image.unwrap().resolution(), [64, 64]);
                 assert!(tree.is_some());
             }
             _ => panic!("expected Sync"),
