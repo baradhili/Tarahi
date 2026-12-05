@@ -200,8 +200,8 @@ impl SplineData {
                 // Non-decreasing after the clamp pass, so the run's
                 // maximum is its last member.
                 let hi = self.knots[j];
-                for k in i..=j {
-                    self.knots[k] = hi;
+                for knot in &mut self.knots[i..=j] {
+                    *knot = hi;
                 }
             }
             i = j + 1;
