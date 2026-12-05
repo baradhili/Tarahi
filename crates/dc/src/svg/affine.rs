@@ -225,4 +225,3 @@ pub fn parent_local_point_to_page(
     let (sx, sy) = m.apply(p.0, iy);
     (sx, page_h - sy)
 }
-

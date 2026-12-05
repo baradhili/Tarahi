@@ -2,8 +2,8 @@ use std::sync::OnceLock;
 
 use super::db::{is_generic, metrics, style_rank, MetricsDb};
 use super::grid::{quantize18, round18, UNCOVERED_EM};
-use super::split_runs;
 use super::shaping::{shape_glyph_advances_em, shape_width_em, shaped_face};
+use super::split_runs;
 
 /// One resolved measurement face. Cheap to construct (an id into the
 /// process-wide database); measure through [`Self::width_in`].

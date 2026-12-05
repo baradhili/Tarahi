@@ -817,13 +817,13 @@ pub fn show(
     guides: &[GuideFx],       // #113: guide overlay, above ink
     jumps: &[JumpFx],         // #108: line-jump hops, above ink
     underlays: &[crate::layers::ShapeQuad], // #113: background pages, beneath ink
-    connector_tool: bool, // #108: the Connector Tool is active
+    connector_tool: bool,     // #108: the Connector Tool is active
     // #209 step 2: the document's AutoConnect toggle — off hides the
     // selection's AutoConnect arrows entirely (Visio hides the tags).
     autoconnect: bool,
-    lasso_tool: bool, // #110: the Lasso Select tool is active
-    freeform_tool: bool,      // #132: the Freeform tool is active
-    pan_tool: bool,           // #283: the Pan tool is active (hand cursor, drag pans)
+    lasso_tool: bool,    // #110: the Lasso Select tool is active
+    freeform_tool: bool, // #132: the Freeform tool is active
+    pan_tool: bool,      // #283: the Pan tool is active (hand cursor, drag pans)
     stencil_hover: bool,
     // #202: the selected 1D shape's geometry carries a curve row —
     // the selection layer then skips its begin→end chord stroke (the
@@ -1031,19 +1031,19 @@ pub fn show(
             .find(|(r, _)| r.contains(pos))
             .map(|(_, d)| *d)
     };
-    let arrow_hover = ui
-        .input(|i| i.pointer.hover_pos())
-        .and_then(|p| {
-            arrow_at(p).map(|dir| {
-                let center = autoc_arrows
-                    .as_ref()
-                    .and_then(|tags| {
-                        tags.iter().find(|(r, _)| r.contains(p)).map(|(r, _)| r.center())
-                    })
-                    .unwrap_or(p);
-                (dir, center)
-            })
-        });
+    let arrow_hover = ui.input(|i| i.pointer.hover_pos()).and_then(|p| {
+        arrow_at(p).map(|dir| {
+            let center = autoc_arrows
+                .as_ref()
+                .and_then(|tags| {
+                    tags.iter()
+                        .find(|(r, _)| r.contains(p))
+                        .map(|(r, _)| r.center())
+                })
+                .unwrap_or(p);
+            (dir, center)
+        })
+    });
     out.arrow_hover = arrow_hover;
     let hover_in_sel = resp
         .hover_pos()
@@ -2069,12 +2069,15 @@ pub fn show(
         if let Some(u2) = j.under2 {
             let u2at = page_to_screen(u2.at.0, u2.at.1, view, page);
             let u2d = Vec2::new(u2.dir.0, -u2.dir.1); // y flip
-            // The weight arrives in INCHES — convert like the first
-            // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
-            // WS-C/B6 round).
+                                                      // The weight arrives in INCHES — convert like the first
+                                                      // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
+                                                      // WS-C/B6 round).
             let uw2 = (u2.weight as f64 * ppi as f64) as f32;
             let e2 = r + uw2 + 1.0;
-            p.line_segment([u2at - u2d * e2, u2at + u2d * e2], Stroke::new(uw2, u2.color));
+            p.line_segment(
+                [u2at - u2d * e2, u2at + u2d * e2],
+                Stroke::new(uw2, u2.color),
+            );
         }
         // 3. the hop arc — the export's own direction rule (a
         // horizontal-class jumper bulges up on screen, a
@@ -3033,9 +3036,17 @@ mod tests {
     fn raster_ppi_includes_the_device_scale() {
         let mut v = View::default(); // zoom 1.0 → 96 logical px/in
         assert_eq!(v.raster_px_per_in(1.0), 96.0, "a 1× display keeps 96");
-        assert_eq!(v.raster_px_per_in(2.0), 192.0, "a 2× display doubles density");
+        assert_eq!(
+            v.raster_px_per_in(2.0),
+            192.0,
+            "a 2× display doubles density"
+        );
         v.zoom = 0.5;
-        assert_eq!(v.raster_px_per_in(2.0), 96.0, "zoom halves before the scale folds");
+        assert_eq!(
+            v.raster_px_per_in(2.0),
+            96.0,
+            "zoom halves before the scale folds"
+        );
         v.zoom = 2.0;
         assert_eq!(v.raster_px_per_in(1.5), 288.0, "96 × 2 × 1.5");
         // The DOCUMENT/placement density is untouched by the device.

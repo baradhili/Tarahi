@@ -85,7 +85,8 @@ impl App {
         // Leaving both the arrow tag and the popup closes it; moving
         // between them (tag → buttons) keeps it open.
         let inside_popup = self.autoadd_rect.is_some_and(|r| {
-            ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p))
+            ctx.input(|i| i.pointer.hover_pos())
+                .is_some_and(|p| r.contains(p))
         });
         if self.arrow_hover_at.is_none() && !inside_popup {
             self.autoadd_open = None;

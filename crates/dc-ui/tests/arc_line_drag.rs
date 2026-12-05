@@ -51,9 +51,7 @@ fn resolved(ed: &dc_core::Editor, id: i64, name: &str) -> f64 {
 }
 
 fn geom_row(ed: &dc_core::Editor, id: i64, ix: i64) -> vsdx::model::Row {
-    conn(ed, id)
-        .sheet
-        .sections_named("Geometry")[0]
+    conn(ed, id).sheet.sections_named("Geometry")[0]
         .rows
         .iter()
         .find(|r| r.ix == ix)
@@ -72,8 +70,14 @@ fn arc_page_end(ed: &dc_core::Editor, id: i64) -> (f64, f64) {
         .and_then(|m| m.shapes.first())
         .map(|r| {
             (
-                ed.doc.resolve_cell(r, &[r], "Width").and_then(|c| c.numeric()).unwrap_or(1.0),
-                ed.doc.resolve_cell(r, &[r], "Height").and_then(|c| c.numeric()).unwrap_or(1.0),
+                ed.doc
+                    .resolve_cell(r, &[r], "Width")
+                    .and_then(|c| c.numeric())
+                    .unwrap_or(1.0),
+                ed.doc
+                    .resolve_cell(r, &[r], "Height")
+                    .and_then(|c| c.numeric())
+                    .unwrap_or(1.0),
             )
         })
         .unwrap_or((1.0, 1.0));
@@ -94,7 +98,9 @@ fn release_commit_lands_the_arc_end_on_the_drop_point() {
     let pre_begin_f = conn(&ed, ARC).sheet.cell("BeginX").unwrap().f.clone();
     let pre_bulge = geom_row(&ed, ARC, 2).cell("A").unwrap().numeric().unwrap();
     assert!(
-        pre_begin_f.as_deref().is_some_and(|f| f.contains("PAR(PNT")),
+        pre_begin_f
+            .as_deref()
+            .is_some_and(|f| f.contains("PAR(PNT")),
         "the fixture begin is static-glued"
     );
 
@@ -112,7 +118,11 @@ fn release_commit_lands_the_arc_end_on_the_drop_point() {
     ] {
         // The anchored end keeps its formula (the glue engine updates
         // the cache behind it); the dragged end goes literal.
-        let f = if n.starts_with("Begin") { pre_begin_f.clone() } else { None };
+        let f = if n.starts_with("Begin") {
+            pre_begin_f.clone()
+        } else {
+            None
+        };
         dc_core::SetGluedCell::new(
             scope.clone(),
             n,
@@ -127,7 +137,13 @@ fn release_commit_lands_the_arc_end_on_the_drop_point() {
     }
     {
         use dc_core::connects::ConnectsHost;
-        let list = ed.doc.pages.iter().find(|p| p.id == page_id).unwrap().connects();
+        let list = ed
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == page_id)
+            .unwrap()
+            .connects();
         let idx = list
             .list
             .iter()
@@ -159,7 +175,11 @@ fn release_commit_lands_the_arc_end_on_the_drop_point() {
     let chord =
         (drop.0 - resolved(&ed, ARC, "BeginX")).hypot(drop.1 - resolved(&ed, ARC, "BeginY"));
     let width = conn(&ed, ARC).sheet.cell("Width").unwrap();
-    assert!((width.numeric().unwrap() - chord).abs() < 1e-6, "Width {}", width.v.clone().unwrap());
+    assert!(
+        (width.numeric().unwrap() - chord).abs() < 1e-6,
+        "Width {}",
+        width.v.clone().unwrap()
+    );
     let angle = conn(&ed, ARC).sheet.cell("Angle").unwrap();
     assert_eq!(angle.f.as_deref(), Some("Inh"), "the Inh marker survives");
     // The anchored end's glue formula survived the drag.
@@ -191,8 +211,12 @@ fn moving_the_target_drags_the_glued_arc() {
         (pin.0 + 1.0, pin.1 - 0.5),
     ))
     .unwrap();
-    ed.apply(dc_ui::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![TARGET]))
-        .unwrap();
+    ed.apply(dc_ui::cmd::RerouteConnectors::new(
+        &ed.doc,
+        page_id,
+        vec![TARGET],
+    ))
+    .unwrap();
 
     let post_begin = (resolved(&ed, ARC, "BeginX"), resolved(&ed, ARC, "BeginY"));
     assert!(
@@ -236,17 +260,19 @@ fn preview_planner_matches_the_commit_reroute() {
             shape: ARC,
         };
         for (n, v) in [("EndX", drop.0), ("EndY", drop.1)] {
-            dc_core::SetGluedCell::new(
-                scope.clone(),
-                n,
-                vsdx::Cell::value(format!("{v:.6}")),
-            )
-            .apply(&mut e.doc)
-            .unwrap();
+            dc_core::SetGluedCell::new(scope.clone(), n, vsdx::Cell::value(format!("{v:.6}")))
+                .apply(&mut e.doc)
+                .unwrap();
         }
         {
             use dc_core::connects::ConnectsHost;
-            let list = e.doc.pages.iter().find(|p| p.id == page_id).unwrap().connects();
+            let list = e
+                .doc
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .unwrap()
+                .connects();
             if let Some(idx) = list
                 .list
                 .iter()
@@ -290,7 +316,12 @@ fn preview_planner_matches_the_commit_reroute() {
     };
     {
         use dc_core::commands::{set_row_cell, RowSel};
-        let page = preview_ed.doc.pages.iter_mut().find(|p| p.id == page_id).unwrap();
+        let page = preview_ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .unwrap();
         let sh = vsdx::model::find_shape_by_id_mut(&mut page.shapes, ARC).unwrap();
         for (n, v) in [("EndX", drop.0), ("EndY", drop.1)] {
             sh.sheet.set_cell(n, vsdx::Cell::value(format!("{v:.6}")));

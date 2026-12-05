@@ -51,10 +51,7 @@ impl App {
         let (origin, content) = canvas::content_area(self.canvas_rect, self.view.show_rulers);
         let ppi = self.view.px_per_in() as f64;
         let center = origin + content / 2.0;
-        self.view.pan = Vec2::new(
-            center.x - (c.0 * ppi) as f32,
-            center.y - (c.1 * ppi) as f32,
-        );
+        self.view.pan = Vec2::new(center.x - (c.0 * ppi) as f32, center.y - (c.1 * ppi) as f32);
         self.view.fit_mode = false;
     }
 
@@ -148,9 +145,7 @@ impl App {
             .show(ctx, |ui| {
                 // --- the thumbnail ---
                 let (box_r, resp) = ui.allocate_exact_size(THUMB_BOX, Sense::click_and_drag());
-                resp.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, &tip)
-                });
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
                 let resp = resp.on_hover_text(&tip);
                 let paper = Rect::from_center_size(
                     box_r.center(),
@@ -175,10 +170,8 @@ impl App {
                 // The live viewport rectangle, clamped to the paper for
                 // drawing (the view may sit partly off it).
                 let vp = self.panzoom_viewport(&geom);
-                let to_x =
-                    |v: f64| paper.left() + (v as f32).clamp(0.0, page_w) * scale;
-                let to_y =
-                    |v: f64| paper.top() + (v as f32).clamp(0.0, page_h) * scale;
+                let to_x = |v: f64| paper.left() + (v as f32).clamp(0.0, page_w) * scale;
+                let to_y = |v: f64| paper.top() + (v as f32).clamp(0.0, page_h) * scale;
                 let vr = Rect::from_min_max(
                     Pos2::new(to_x(vp.0), to_y(vp.1)),
                     Pos2::new(to_x(vp.2), to_y(vp.3)),
@@ -200,11 +193,7 @@ impl App {
                 // before the gesture section below can write the view
                 // — those in-frame writes are exactly what the
                 // end-of-frame check in `draw` must see).
-                self.panzoom_view_drawn = Some((
-                    self.view.zoom,
-                    self.view.pan.x,
-                    self.view.pan.y,
-                ));
+                self.panzoom_view_drawn = Some((self.view.zoom, self.view.pan.x, self.view.pan.y));
                 // --- the gesture ---
                 // Arm on the PRESS frame (the canvas's #59 lesson:
                 // egui's click-vs-drag disambiguation reports late, so
@@ -236,10 +225,9 @@ impl App {
                     }
                 }
                 if resp.dragged() {
-                    if let (Some(g), Some(p)) = (
-                        self.panzoom_grab,
-                        ui.input(|i| i.pointer.interact_pos()),
-                    ) {
+                    if let (Some(g), Some(p)) =
+                        (self.panzoom_grab, ui.input(|i| i.pointer.interact_pos()))
+                    {
                         let pp = page_of(p);
                         self.panzoom_center_view((pp.0 + g.0, pp.1 + g.1));
                     }

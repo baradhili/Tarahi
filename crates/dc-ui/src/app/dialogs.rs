@@ -636,9 +636,7 @@ impl App {
                         .masters
                         .iter()
                         .filter(|m| crate::stencil::visible_master(m))
-                        .filter_map(|m| {
-                            m.name_u.clone().map(|n| (m.id, n))
-                        })
+                        .filter_map(|m| m.name_u.clone().map(|n| (m.id, n)))
                         .collect();
                     doc_rows.sort_by(|a, b| a.1.cmp(&b.1));
                     for (id, name) in doc_rows {
@@ -703,8 +701,16 @@ impl App {
                         crate::i18n::strs().msg_options_general()
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut strength_tab, false, crate::i18n::strs().msg_options_general());
-                        ui.selectable_value(&mut strength_tab, true, crate::i18n::strs().msg_advanced());
+                        ui.selectable_value(
+                            &mut strength_tab,
+                            false,
+                            crate::i18n::strs().msg_options_general(),
+                        );
+                        ui.selectable_value(
+                            &mut strength_tab,
+                            true,
+                            crate::i18n::strs().msg_advanced(),
+                        );
                     });
                 if strength_tab != self.snap_adv_tab {
                     self.snap_adv_tab = strength_tab;
@@ -731,13 +737,43 @@ impl App {
                                 *wrote = true;
                             }
                         };
-                    slider(&mut st.ruler_subdivisions, crate::i18n::strs().msg_ruler_subdivisions(), ui, &mut wrote);
+                    slider(
+                        &mut st.ruler_subdivisions,
+                        crate::i18n::strs().msg_ruler_subdivisions(),
+                        ui,
+                        &mut wrote,
+                    );
                     slider(&mut st.grid, crate::i18n::strs().msg_grid(), ui, &mut wrote);
-                    slider(&mut st.guides, crate::i18n::strs().msg_guides(), ui, &mut wrote);
-                    slider(&mut st.alignment_boxes, crate::i18n::strs().msg_alignment_boxes(), ui, &mut wrote);
-                    slider(&mut st.shape_extensions, crate::i18n::strs().msg_shape_extensions(), ui, &mut wrote);
-                    slider(&mut st.shape_intersections, crate::i18n::strs().msg_shape_intersections(), ui, &mut wrote);
-                    slider(&mut st.connection_points, crate::i18n::strs().msg_snap_conn_points(), ui, &mut wrote);
+                    slider(
+                        &mut st.guides,
+                        crate::i18n::strs().msg_guides(),
+                        ui,
+                        &mut wrote,
+                    );
+                    slider(
+                        &mut st.alignment_boxes,
+                        crate::i18n::strs().msg_alignment_boxes(),
+                        ui,
+                        &mut wrote,
+                    );
+                    slider(
+                        &mut st.shape_extensions,
+                        crate::i18n::strs().msg_shape_extensions(),
+                        ui,
+                        &mut wrote,
+                    );
+                    slider(
+                        &mut st.shape_intersections,
+                        crate::i18n::strs().msg_shape_intersections(),
+                        ui,
+                        &mut wrote,
+                    );
+                    slider(
+                        &mut st.connection_points,
+                        crate::i18n::strs().msg_snap_conn_points(),
+                        ui,
+                        &mut wrote,
+                    );
                     if wrote {
                         self.snap_strength_store.set(st);
                     }
@@ -1086,8 +1122,7 @@ impl App {
         // the page/shape that received the field; an append (`End`)
         // keeps whatever caret the shape last had.
         if let Some(caret) = caret_used {
-            self.last_edit_caret =
-                Some((page_id, shape_id, caret + preview.chars().count()));
+            self.last_edit_caret = Some((page_id, shape_id, caret + preview.chars().count()));
         }
         if preview.is_empty() {
             self.status = crate::i18n::strs().msg_field_inserted_no_preview();
@@ -1842,11 +1877,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(crate::i18n::strs().msg_zoom_percent());
                         if ui
-                            .add(
-                                egui::DragValue::new(&mut pct)
-                                    .range(10..=800)
-                                    .suffix("%"),
-                            )
+                            .add(egui::DragValue::new(&mut pct).range(10..=800).suffix("%"))
                             .changed()
                         {
                             pick = dialogs::ZoomPick::Preset(pct);

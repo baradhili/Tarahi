@@ -117,12 +117,7 @@ impl ExportPane {
 
     /// The pane's body — [`Self::show`]'s layout half, direct on the
     /// pane ui (LTR) or wrapped in the RTL right-aligning layout.
-    fn show_body(
-        &mut self,
-        ui: &mut Ui,
-        page_count: usize,
-        action: &mut PaneAction,
-    ) {
+    fn show_body(&mut self, ui: &mut Ui, page_count: usize, action: &mut PaneAction) {
         ui.add_space(4.0);
         ui.strong(crate::i18n::strs().msg_select_a_format());
         ui.add_space(4.0);
@@ -174,7 +169,10 @@ impl ExportPane {
         // back to LTR (PR #269 review).
         let mut pages = vec![(false, crate::i18n::strs().msg_current_page())];
         if page_count > 1 {
-            pages.push((true, crate::i18n::strs().msg_all_pages_page_count(page_count)));
+            pages.push((
+                true,
+                crate::i18n::strs().msg_all_pages_page_count(page_count),
+            ));
         }
         ui.horizontal(|ui| {
             // A single-page document has only "Current page" — show it
@@ -201,7 +199,10 @@ impl ExportPane {
             ui.add_space(8.0);
             ui.strong(crate::i18n::strs().msg_options());
             ui.add_space(4.0);
-            ui.checkbox(&mut self.transparent, crate::i18n::strs().msg_transparent_background());
+            ui.checkbox(
+                &mut self.transparent,
+                crate::i18n::strs().msg_transparent_background(),
+            );
             if self.format == Format::Png {
                 // #257: `ui::horizontal` under the RTL right-aligning
                 // parent mirrors the pair itself (see the pages row) —
@@ -258,7 +259,8 @@ impl ExportPane {
         let enabled = !self.path.trim().is_empty() && !busy;
         let export = ui.add_enabled(
             enabled,
-            egui::Button::new(crate::i18n::strs().msg_export_start()).min_size(Vec2::new(90.0, 26.0)),
+            egui::Button::new(crate::i18n::strs().msg_export_start())
+                .min_size(Vec2::new(90.0, 26.0)),
         );
         if busy {
             ui.weak(crate::i18n::strs().msg_exporting());

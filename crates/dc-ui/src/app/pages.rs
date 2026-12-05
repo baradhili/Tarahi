@@ -223,13 +223,7 @@ impl App {
         let rects: Vec<(i64, crate::layers::Rect)> = chain
             .iter()
             .filter_map(|id| {
-                let bg = self
-                    .ed
-                    .as_ref()?
-                    .doc
-                    .pages
-                    .iter()
-                    .find(|p| p.id == *id)?;
+                let bg = self.ed.as_ref()?.doc.pages.iter().find(|p| p.id == *id)?;
                 let w = bg
                     .sheet()
                     .and_then(|s| s.cell("PageWidth"))
@@ -288,11 +282,9 @@ impl App {
             let Ok(tree) = crate::svgimg::parse_svg(&svg, crate::perf::Kind::Thumb) else {
                 continue;
             };
-            let Ok(img) = crate::svgimg::render_tree(
-                &tree,
-                w as f32 * raster_ppi,
-                crate::perf::Kind::Thumb,
-            ) else {
+            let Ok(img) =
+                crate::svgimg::render_tree(&tree, w as f32 * raster_ppi, crate::perf::Kind::Thumb)
+            else {
                 continue;
             };
             let tex = ctx.load_texture(format!("dc-bg-{id}"), img, egui::TextureOptions::default());
@@ -991,7 +983,11 @@ mod tests {
         assert!(starved < 20.0, "the starved chain degrades: {starved}");
         assert!(starved >= 1.0, "content is never lost, however soft");
         // And a single page starved the same way also stays alive.
-        let one = underlay_ppi(96.0, &[letter], crate::layers::TEXTURE_BUDGET_BYTES - 8 * 1024);
+        let one = underlay_ppi(
+            96.0,
+            &[letter],
+            crate::layers::TEXTURE_BUDGET_BYTES - 8 * 1024,
+        );
         assert!(one < 20.0, "one starved page degrades: {one}");
         assert!(one >= 1.0, "one starved page keeps its content");
     }

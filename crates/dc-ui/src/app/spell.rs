@@ -165,20 +165,12 @@ impl App {
                 // captured span — the replacement only fires when the
                 // SAME word still occupies the SAME plain span. A stale
                 // token restarts the shape's scan instead of splicing.
-                let fresh = ed
-                    .doc
-                    .pages
-                    .iter()
-                    .any(|p| p.id == page)
-                    && dc::spellcheck::effective_raw(&ed.doc, page, shape).is_some_and(
-                        |raw| {
-                            dc::spellcheck::words(&raw).iter().any(|t| {
-                                t.start == token.start
-                                    && t.end == token.end
-                                    && t.word == token.word
-                            })
-                        },
-                    );
+                let fresh = ed.doc.pages.iter().any(|p| p.id == page)
+                    && dc::spellcheck::effective_raw(&ed.doc, page, shape).is_some_and(|raw| {
+                        dc::spellcheck::words(&raw).iter().any(|t| {
+                            t.start == token.start && t.end == token.end && t.word == token.word
+                        })
+                    });
                 if !fresh {
                     if let Some(session) = self.spell.session.as_mut() {
                         session.cursor = 0;
@@ -186,8 +178,7 @@ impl App {
                     self.spell_advance();
                     return;
                 }
-                let built =
-                    crate::spellcheck::replace_macro(&ed.doc, page, shape, &token, &to);
+                let built = crate::spellcheck::replace_macro(&ed.doc, page, shape, &token, &to);
                 match built {
                     Some((mac, cursor)) => {
                         self.apply(mac);

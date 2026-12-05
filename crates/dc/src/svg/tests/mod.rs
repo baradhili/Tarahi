@@ -253,11 +253,7 @@ fn shape_with_pinned_text(txt_angle_deg: f64) -> Shape {
     s
 }
 
-fn text_wrapper_transform(
-    sx: f64,
-    sy: f64,
-    txt_angle_deg: f64,
-) -> Option<(String, (f64, f64))> {
+fn text_wrapper_transform(sx: f64, sy: f64, txt_angle_deg: f64) -> Option<(String, (f64, f64))> {
     let doc = Document::default();
     let s = shape_with_pinned_text(txt_angle_deg);
     let chain = [&s];
@@ -390,10 +386,7 @@ fn push_geo(s: &mut Shape, rows: Vec<Row>) {
 const PAD: f64 = 0.08;
 
 /// A master PolylineTo row and an instance row at the same IX.
-fn polyline_master_and_instance(
-    inst_row: vsdx::Row,
-    master_text: &str,
-) -> (Document, vsdx::Page) {
+fn polyline_master_and_instance(inst_row: vsdx::Row, master_text: &str) -> (Document, vsdx::Page) {
     let mut a = geo_row(2, "PolylineTo", &[("X", 2.0), ("Y", 0.0)]);
     a.cells.push((
         "A".into(),

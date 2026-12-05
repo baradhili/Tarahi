@@ -195,15 +195,9 @@ impl App {
     /// startup behavior.
     pub(super) fn apply_theme_choice(&self, ctx: &egui::Context) {
         match self.options_store.theme {
-            crate::options::ThemeChoice::FollowOs => {
-                ctx.set_theme(crate::os_theme::detect())
-            }
-            crate::options::ThemeChoice::Light => {
-                ctx.set_theme(egui::ThemePreference::Light)
-            }
-            crate::options::ThemeChoice::Dark => {
-                ctx.set_theme(egui::ThemePreference::Dark)
-            }
+            crate::options::ThemeChoice::FollowOs => ctx.set_theme(crate::os_theme::detect()),
+            crate::options::ThemeChoice::Light => ctx.set_theme(egui::ThemePreference::Light),
+            crate::options::ThemeChoice::Dark => ctx.set_theme(egui::ThemePreference::Dark),
         }
     }
 

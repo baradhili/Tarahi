@@ -1944,7 +1944,9 @@ impl RibbonButton {
         // treatment of the long stencil labels. Captions that fit keep
         // the single-line galley above (byte-identical goldens).
         if gal.size().x > 54.0 {
-            gal = ui.painter().layout(self.label.clone(), font, self.label_color(ui), 54.0);
+            gal = ui
+                .painter()
+                .layout(self.label.clone(), font, self.label_color(ui), 54.0);
         }
         // Single-line galleys keep the exact historic top; a wrapped
         // block anchors its last line in the same caption strip.
@@ -1999,11 +2001,14 @@ impl RibbonButton {
             self.label_color(ui),
         );
         let w = self.width.unwrap_or_else(|| {
-            16.0 + 4.0 + gal.size().x + 8.0 + if self.split || !self.menu.is_empty() {
-                8.0
-            } else {
-                0.0
-            }
+            16.0 + 4.0
+                + gal.size().x
+                + 8.0
+                + if self.split || !self.menu.is_empty() {
+                    8.0
+                } else {
+                    0.0
+                }
         });
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
         on_rect(self, r);
@@ -2136,11 +2141,7 @@ impl RibbonButton {
     /// hover highlight, and the outside-click/Esc close. Returns
     /// [`ButtonClick::None`] when a menu is attached (the flyout IS
     /// the click behavior); the plain click classification otherwise.
-    fn show_menu(
-        &self,
-        resp: &egui::Response,
-        on_action: &mut dyn FnMut(Action),
-    ) -> ButtonClick {
+    fn show_menu(&self, resp: &egui::Response, on_action: &mut dyn FnMut(Action)) -> ButtonClick {
         if self.menu.is_empty() {
             return click_kind(resp, self.enabled);
         }

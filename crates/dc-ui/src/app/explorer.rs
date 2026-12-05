@@ -48,9 +48,7 @@ impl ExplorerFolder {
 /// The row list under one folder (page names, style names, …) —
 /// computed per frame from the document; the pane owns no cache.
 fn folder_children(doc: &vsdx::model::Document, f: ExplorerFolder) -> Vec<String> {
-    let is_bg = |p: &vsdx::model::Page| {
-        p.attrs.iter().any(|(k, v)| k == "Background" && v == "1")
-    };
+    let is_bg = |p: &vsdx::model::Page| p.attrs.iter().any(|(k, v)| k == "Background" && v == "1");
     match f {
         ExplorerFolder::ForegroundPages => doc
             .pages
@@ -202,42 +200,25 @@ impl App {
                         ui.vertical(|ui| {
                             // The root: the document's file path with a
                             // document glyph.
-                            let root = self
-                                .path
-                                .to_string_lossy()
-                                .into_owned();
+                            let root = self.path.to_string_lossy().into_owned();
                             let root = if root.is_empty() {
                                 strs.msg_untitled()
                             } else {
                                 root
                             };
                             let row_w = row_width(ui, &root, 20.0, true);
-                            let (rr, rresp) = ui.allocate_exact_size(
-                                egui::vec2(row_w, 20.0),
-                                egui::Sense::hover(),
-                            );
+                            let (rr, rresp) = ui
+                                .allocate_exact_size(egui::vec2(row_w, 20.0), egui::Sense::hover());
                             rresp.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::Label,
-                                    true,
-                                    root.as_str(),
-                                )
+                                egui::WidgetInfo::labeled(egui::Role::Label, true, root.as_str())
                             });
                             explorer_doc_glyph(ui, glyph_at(rr, 2.0, 16.0, 2.0));
-                            explorer_text(
-                                ui,
-                                rr,
-                                &root,
-                                20.0,
-                                t.label,
-                                true,
-                            );
+                            explorer_text(ui, rr, &root, 20.0, t.label, true);
                             // The folders.
                             let mut toggles: Vec<ExplorerFolder> = Vec::new();
                             if let Some(ed) = ed {
                                 for f in ExplorerFolder::ALL {
-                                    let open =
-                                        self.explorer_expanded.contains(&f);
+                                    let open = self.explorer_expanded.contains(&f);
                                     let label = f.label(strs);
                                     // Measured for the STRONG face the row can paint (hovered/open) —
                                     // the width is allocation-time state, before hover exists.
@@ -257,24 +238,11 @@ impl App {
                                         toggles.push(f);
                                     }
                                     let hot = fresp.hovered();
-                                    explorer_toggle(
-                                        ui,
-                                        glyph_at(fr, 4.0, 10.0, 5.0),
-                                        open,
-                                    );
+                                    explorer_toggle(ui, glyph_at(fr, 4.0, 10.0, 5.0), open);
                                     explorer_folder(ui, glyph_at(fr, 18.0, 15.0, 2.0));
-                                    explorer_text(
-                                        ui,
-                                        fr,
-                                        &label,
-                                        36.0,
-                                        t.label,
-                                        hot || open,
-                                    );
+                                    explorer_text(ui, fr, &label, 36.0, t.label, hot || open);
                                     if open {
-                                        for child in
-                                            folder_children(&ed.doc, f)
-                                        {
+                                        for child in folder_children(&ed.doc, f) {
                                             let row_w = row_width(ui, &child, 38.0, false);
                                             let (cr, cresp) = ui.allocate_exact_size(
                                                 egui::vec2(row_w, 18.0),
@@ -288,14 +256,7 @@ impl App {
                                                 )
                                             });
                                             explorer_leaf(ui, glyph_at(cr, 22.0, 11.0, 3.0));
-                                            explorer_text(
-                                                ui,
-                                                cr,
-                                                &child,
-                                                38.0,
-                                                t.label,
-                                                false,
-                                            );
+                                            explorer_text(ui, cr, &child, 38.0, t.label, false);
                                         }
                                     }
                                 }
@@ -317,30 +278,18 @@ impl App {
                 };
                 ui.with_layout(foot_dir, |ui| {
                     let pin_tip = strs.msg_drawing_explorer_pin_tip();
-                    let (pr, presp) = ui.allocate_exact_size(
-                        egui::vec2(18.0, 16.0),
-                        egui::Sense::click(),
-                    );
+                    let (pr, presp) =
+                        ui.allocate_exact_size(egui::vec2(18.0, 16.0), egui::Sense::click());
                     presp.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            false,
-                            pin_tip.as_str(),
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::Button, false, pin_tip.as_str())
                     });
                     let _ = presp.clone().on_hover_text(pin_tip);
                     crate::ribbon::Icon::Pin.paint(ui, pr.shrink(2.0), false);
                     let close_tip = strs.msg_drawing_explorer_close_tip();
-                    let (xr, xresp) = ui.allocate_exact_size(
-                        egui::vec2(18.0, 16.0),
-                        egui::Sense::click(),
-                    );
+                    let (xr, xresp) =
+                        ui.allocate_exact_size(egui::vec2(18.0, 16.0), egui::Sense::click());
                     xresp.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            true,
-                            close_tip.as_str(),
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, close_tip.as_str())
                     });
                     let xresp = xresp.on_hover_text(close_tip);
                     if xresp.hovered() {
@@ -455,18 +404,12 @@ fn explorer_toggle(ui: &mut Ui, at: egui::Pos2, open: bool) {
     );
     let c = r.center();
     p.line(
-        vec![
-            egui::pos2(c.x - 2.6, c.y),
-            egui::pos2(c.x + 2.6, c.y),
-        ],
+        vec![egui::pos2(c.x - 2.6, c.y), egui::pos2(c.x + 2.6, c.y)],
         egui::Stroke::new(1.1, egui::Color32::from_rgb(0x50, 0x50, 0x50)),
     );
     if !open {
         p.line(
-            vec![
-                egui::pos2(c.x, c.y - 2.6),
-                egui::pos2(c.x, c.y + 2.6),
-            ],
+            vec![egui::pos2(c.x, c.y - 2.6), egui::pos2(c.x, c.y + 2.6)],
             egui::Stroke::new(1.1, egui::Color32::from_rgb(0x50, 0x50, 0x50)),
         );
     }
@@ -515,10 +458,20 @@ fn glyph_at(row: egui::Rect, indent: f32, w: f32, y: f32) -> egui::Pos2 {
 
 /// One tree row's text — painted galley, named for screen readers by
 /// the callers (#56).
-fn explorer_text(ui: &mut Ui, row: egui::Rect, text: &str, x_off: f32, color: egui::Color32, strong: bool) {
-    let gal = ui
-        .painter()
-        .layout(text.to_string(), explorer_font(strong), color, f32::INFINITY);
+fn explorer_text(
+    ui: &mut Ui,
+    row: egui::Rect,
+    text: &str,
+    x_off: f32,
+    color: egui::Color32,
+    strong: bool,
+) {
+    let gal = ui.painter().layout(
+        text.to_string(),
+        explorer_font(strong),
+        color,
+        f32::INFINITY,
+    );
     let rtl = crate::i18n::rtl();
     let x = if rtl {
         row.right() - x_off - gal.size().x

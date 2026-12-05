@@ -2017,7 +2017,11 @@ fn esc_restoring_presentation_chrome_does_not_abandon_the_text_edit() {
     // No-dialog Esc: reaches the editor and abandons, as always.
     h.key_press(egui::Key::Escape);
     h.run();
-    assert_eq!(h.state().debug_text_edit(), None, "second Esc abandoned the edit");
+    assert_eq!(
+        h.state().debug_text_edit(),
+        None,
+        "second Esc abandoned the edit"
+    );
     assert_eq!(
         h.state().debug_shape_text(sid),
         None,
@@ -6616,8 +6620,6 @@ fn autoconnect_arrow_duplicates_and_connects() {
     assert_eq!(h.state().debug_shape_count(), n0, "one undo, both gone");
 }
 
-
-
 /// #131 Change Shape: the Home ▸ Editing command opens the master
 /// picker; picking the document's OTHER master swaps the selection's
 /// master while keeping PinX (the frame carries), and one undo
@@ -6722,7 +6724,10 @@ fn autoadd_arrow_hover_reaches_the_app() {
     let mut h = harness_with_blank();
     h.run();
     let (_page, a) = place_master(&mut h, 2);
-    let rect = h.state().debug_shape_screen_rect(a).expect("shape on screen");
+    let rect = h
+        .state()
+        .debug_shape_screen_rect(a)
+        .expect("shape on screen");
     // The right-edge tag: 9px beyond the selection's right edge
     // (canvas.rs's arrow geometry), 18px hit box.
     let tag = egui::pos2(rect.right() + 9.0, rect.center().y);
@@ -6747,11 +6752,17 @@ fn autoadd_popup_survives_leaving_the_tag() {
     let mut h = harness_with_blank();
     h.run();
     let (_page, a) = place_master(&mut h, 2);
-    let rect = h.state().debug_shape_screen_rect(a).expect("shape on screen");
+    let rect = h
+        .state()
+        .debug_shape_screen_rect(a)
+        .expect("shape on screen");
     let tag = egui::pos2(rect.right() + 9.0, rect.center().y);
     h.hover_at(tag);
     h.run();
-    assert!(h.state().debug_autoadd_open().is_some(), "tag hover opens the popup");
+    assert!(
+        h.state().debug_autoadd_open().is_some(),
+        "tag hover opens the popup"
+    );
     // Into the popup's own rect: stays open (the pick is reachable).
     let prect = h.state().debug_autoadd_rect().expect("the popup rendered");
     h.hover_at(prect.center());
@@ -6763,7 +6774,10 @@ fn autoadd_popup_survives_leaving_the_tag() {
     // Off both the tag and the popup: closes.
     h.hover_at(egui::pos2(640.0, 60.0));
     h.run();
-    assert!(h.state().debug_autoadd_open().is_none(), "leaving both closes it");
+    assert!(
+        h.state().debug_autoadd_open().is_none(),
+        "leaving both closes it"
+    );
     // A selection change invalidates an open popup.
     h.hover_at(tag);
     h.run();
@@ -6771,7 +6785,10 @@ fn autoadd_popup_survives_leaving_the_tag() {
     let canvas = h.state().debug_canvas_rect();
     let empty = egui::pos2(canvas.left() + 24.0, canvas.top() + 24.0);
     click_at(&mut h, empty, egui::PointerButton::Primary);
-    assert!(h.state().debug_sel().is_none(), "empty click cleared the selection");
+    assert!(
+        h.state().debug_sel().is_none(),
+        "empty click cleared the selection"
+    );
     assert!(
         h.state().debug_autoadd_open().is_none(),
         "the selection change closed the popup"
@@ -6800,10 +6817,18 @@ fn change_shape_first_use_import_rolls_back_in_one_undo() {
         .find(|(_, name)| name == "Square")
         .map(|(id, _)| id)
         .expect("imported on first use");
-    assert_eq!(h.state().debug_shape_master(a), Some(imported), "the swap landed");
+    assert_eq!(
+        h.state().debug_shape_master(a),
+        Some(imported),
+        "the swap landed"
+    );
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
     h.run();
-    assert_eq!(h.state().debug_shape_master(a), Some(2), "undo restores the master");
+    assert_eq!(
+        h.state().debug_shape_master(a),
+        Some(2),
+        "undo restores the master"
+    );
     assert_eq!(
         h.state().debug_doc_masters().len(),
         m0,
@@ -6826,16 +6851,23 @@ fn autoadd_attachment_uses_the_picked_master_bounds() {
     h.state_mut().open_stencil_for_test(&src);
     h.run();
     let (page, _a) = place_master(&mut h, 2);
-    h.state_mut().debug_autoadd_for_test((1.0, 0.0), (StencilId::Open(0), 1));
+    h.state_mut()
+        .debug_autoadd_for_test((1.0, 0.0), (StencilId::Open(0), 1));
     h.run();
-    let (page2, placed) = h.state().debug_sel().expect("the pick selected the placed shape");
+    let (page2, placed) = h
+        .state()
+        .debug_sel()
+        .expect("the pick selected the placed shape");
     assert_eq!(page, page2);
     let w = h
         .state()
         .debug_cell(page, placed, "Width")
         .map(|(v, _)| v.parse::<f64>().unwrap())
         .expect("placed Width");
-    assert!((w - 2.0).abs() < 1e-9, "the picked master kept its own size: {w}");
+    assert!(
+        (w - 2.0).abs() < 1e-9,
+        "the picked master kept its own size: {w}"
+    );
     let pin_x = h
         .state()
         .debug_cell(page, placed, "PinX")
@@ -10417,7 +10449,10 @@ fn options_dialog_categories_load_without_closing() {
         ("Proofing", "corrected as you work"),
         ("Advanced", "editing, drawing, and display"),
         ("Customize Ribbon", "tabs and commands"),
-        ("Quick Access Toolbar", "commands on the Quick Access Toolbar"),
+        (
+            "Quick Access Toolbar",
+            "commands on the Quick Access Toolbar",
+        ),
         ("Add-ins", "installed add-ins"),
     ] {
         options_nav(&mut h, nav);
@@ -10697,10 +10732,7 @@ fn theme_harness_with_blank() -> Harness<'static, App> {
         .build_ui_state(
             move |ui, app: &mut App| {
                 if std::mem::take(&mut first_frame) {
-                    dc_ui::theme::install_for(
-                        ui.ctx(),
-                        egui::ThemePreference::Light,
-                    );
+                    dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
                 }
                 app.draw(ui);
             },
@@ -10720,10 +10752,7 @@ fn options_theme_choice_switches_the_shell_live() {
     h.get_by_label("OK").click();
     h.run();
     h.run(); // one more pass: the flip lands on the next frame
-    assert!(
-        !h.state().debug_options_open(),
-        "OK closed the dialog"
-    );
+    assert!(!h.state().debug_options_open(), "OK closed the dialog");
     assert_eq!(
         h.state().debug_options().theme,
         dc_ui::options::ThemeChoice::Dark
@@ -10751,11 +10780,7 @@ fn options_theme_cancel_discards_the_flip() {
         h.state().debug_options().theme,
         dc_ui::options::ThemeChoice::FollowOs
     );
-    assert_eq!(
-        h.ctx.theme(),
-        egui::Theme::Light,
-        "the shell stayed light"
-    );
+    assert_eq!(h.ctx.theme(), egui::Theme::Light, "the shell stayed light");
 }
 
 /// #300: the choice survives a restart — session 1 commits Dark
@@ -10768,9 +10793,8 @@ fn options_theme_choice_survives_a_restart() {
     let path = dir.path().join("options.json");
     // Session 1: commit Dark through the real dialog path.
     let mut h = theme_harness_with_blank();
-    h.state_mut().set_options_store_for_test(
-        dc_ui::options::Options::persisting_for_test(path.clone()),
-    );
+    h.state_mut()
+        .set_options_store_for_test(dc_ui::options::Options::persisting_for_test(path.clone()));
     open_options(&mut h);
     h.get_by_label("Dark").click();
     h.run();
@@ -10783,17 +10807,14 @@ fn options_theme_choice_survives_a_restart() {
         "the additive key rides options.json: {text}"
     );
     // Session 2: the ctor's store read + the startup mapping.
-    let reopened =
-        dc_ui::options::Options::parse_for_test(&text).expect("round-trips");
+    let reopened = dc_ui::options::Options::parse_for_test(&text).expect("round-trips");
     assert_eq!(reopened.theme, dc_ui::options::ThemeChoice::Dark);
     assert_eq!(
         reopened.theme.startup_pref(),
         Some(egui::ThemePreference::Dark)
     );
-    let legacy = dc_ui::options::Options::parse_for_test(
-        r#"{"version":1,"user_name":"x"}"#,
-    )
-    .unwrap();
+    let legacy =
+        dc_ui::options::Options::parse_for_test(r#"{"version":1,"user_name":"x"}"#).unwrap();
     assert_eq!(legacy.theme.startup_pref(), None);
 }
 
@@ -10807,9 +10828,10 @@ fn options_theme_flips_live_even_when_the_save_fails() {
     let blocker = dir.path().join("blocker");
     std::fs::write(&blocker, b"x").unwrap();
     let mut h = theme_harness_with_blank();
-    h.state_mut().set_options_store_for_test(
-        dc_ui::options::Options::persisting_for_test(blocker.join("options.json")),
-    );
+    h.state_mut()
+        .set_options_store_for_test(dc_ui::options::Options::persisting_for_test(
+            blocker.join("options.json"),
+        ));
     open_options(&mut h);
     h.get_by_label("Dark").click();
     h.run();
@@ -10831,7 +10853,6 @@ fn options_theme_flips_live_even_when_the_save_fails() {
         "the session flipped dark regardless of the write"
     );
 }
-
 
 /// #304: the comment-avatar initials FIT the 16pt circle — a long
 /// configured string truncates until its laid-out width clears it.
@@ -11472,18 +11493,10 @@ fn find_dialog_selection_scope_cycles_all_selected_shapes() {
         .debug_set_shape_text_for_test(second, "beta token");
     h.run();
     // Multi-select both: click the first, shift-click the second.
-    let fc = h
-        .state()
-        .debug_shape_screen_rect(first)
-        .unwrap()
-        .center();
+    let fc = h.state().debug_shape_screen_rect(first).unwrap().center();
     click_at(&mut h, fc, egui::PointerButton::Primary);
     h.run();
-    let sc = h
-        .state()
-        .debug_shape_screen_rect(second)
-        .unwrap()
-        .center();
+    let sc = h.state().debug_shape_screen_rect(second).unwrap().center();
     let shift = egui::Modifiers {
         shift: true,
         ..Default::default()
@@ -11647,7 +11660,11 @@ fn replace_all_sweeps_every_match_in_one_undo_step() {
     );
     // The sweep's count reports on the status bar (spec 3 has no
     // dialog status area).
-    assert!(h.state().debug_status().contains("3"), "{}", h.state().debug_status());
+    assert!(
+        h.state().debug_status().contains("3"),
+        "{}",
+        h.state().debug_status()
+    );
 
     // ONE undo restores the exact prior state of every shape.
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
@@ -11684,7 +11701,8 @@ fn replace_dialog_stale_current_and_forward_resume() {
     click_at(&mut h, from, egui::PointerButton::Primary);
     click_at(&mut h, to2, egui::PointerButton::Primary);
     let (_, c) = h.state().debug_sel().expect("placed shape selected");
-    h.state_mut().debug_set_shape_text_for_test(c, "gamma token");
+    h.state_mut()
+        .debug_set_shape_text_for_test(c, "gamma token");
     h.run();
 
     open_replace_dialog(&mut h);

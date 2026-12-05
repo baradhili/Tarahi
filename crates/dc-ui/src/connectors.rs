@@ -696,7 +696,6 @@ impl RouteCtx {
             snap: 0.1,
         }
     }
-
 }
 
 /// Does the closed rect contain the point (inclusive)?
@@ -709,7 +708,12 @@ fn seg_hits_rect(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool 
     let (x0, y0, x1, y1) = r;
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
-    for (p, q) in [(-dx, a.0 - x0), (dx, x1 - a.0), (-dy, a.1 - y0), (dy, y1 - a.1)] {
+    for (p, q) in [
+        (-dx, a.0 - x0),
+        (dx, x1 - a.0),
+        (-dy, a.1 - y0),
+        (dy, y1 - a.1),
+    ] {
         if p == 0.0 {
             if q < 0.0 {
                 return false;
@@ -735,7 +739,6 @@ fn seg_hits_rect(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool 
     }
     true
 }
-
 
 /// The page's routing context (#225): every top-level PLACEABLE
 /// (ObjType 1) shape as an obstacle — permeable when both
@@ -795,19 +798,11 @@ pub const ENTRY_STUB_IN: f64 = 0.1875;
 /// reach of) a non-permeable obstacle: a 0.1875 in perpendicular run
 /// outward through the nearest face (`horizontal` names the run's
 /// class — the stub takes the other axis).
-fn stub_exit(
-    p: (f64, f64),
-    obs: &[RouteObstacle],
-    horizontal: bool,
-) -> Option<(f64, f64)> {
+fn stub_exit(p: (f64, f64), obs: &[RouteObstacle], horizontal: bool) -> Option<(f64, f64)> {
     let o = obs
         .iter()
         .find(|o| {
-            !o.permeable
-                && p.0 >= o.rect.0
-                && p.0 <= o.rect.2
-                && p.1 >= o.rect.1
-                && p.1 <= o.rect.3
+            !o.permeable && p.0 >= o.rect.0 && p.0 <= o.rect.2 && p.1 >= o.rect.1 && p.1 <= o.rect.3
         })
         .or_else(|| {
             // A glued end ON the border counts too (within the stub's
@@ -834,7 +829,11 @@ fn stub_exit(
     let d_right = (p.0 - rx1).abs();
     let dv = d_top.min(d_bottom);
     let dh = d_left.min(d_right);
-    let vertical = if (dv - dh).abs() < 1e-9 { !horizontal } else { dv < dh };
+    let vertical = if (dv - dh).abs() < 1e-9 {
+        !horizontal
+    } else {
+        dv < dh
+    };
     if vertical {
         if d_top <= d_bottom {
             Some((p.0, ry1 + ENTRY_STUB_IN))
@@ -926,7 +925,11 @@ pub fn route_obstacle(
                 let r = p.0;
                 // The PERPENDICULAR extent: x for a vertical line,
                 // y for a horizontal one.
-                let (lo, hi) = if dx.abs() < 1e-6 { (r.0, r.2) } else { (r.1, r.3) };
+                let (lo, hi) = if dx.abs() < 1e-6 {
+                    (r.0, r.2)
+                } else {
+                    (r.1, r.3)
+                };
                 need = need.max((hi - line).abs()).max((line - lo).abs());
             }
             // The offset LADDER: the snapped far-side need first,
@@ -1005,7 +1008,10 @@ pub fn route_obstacle(
         // the kreuzung witness) IS the entry, not an extra bend.
         let mut collapsed: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
         for p in pts {
-            if let (Some(a), Some(&b)) = (collapsed.len().checked_sub(2).map(|i| collapsed[i]), collapsed.last()) {
+            if let (Some(a), Some(&b)) = (
+                collapsed.len().checked_sub(2).map(|i| collapsed[i]),
+                collapsed.last(),
+            ) {
                 let (d1, d2) = ((b.0 - a.0, b.1 - a.1), (p.0 - b.0, p.1 - b.1));
                 let (l1, l2) = (d1.0.hypot(d1.1), d2.0.hypot(d2.1));
                 let collinear = l1 <= 1e-9
@@ -1031,29 +1037,26 @@ pub fn route_obstacle(
     // inside its target is the endpoint-inside case.
     let clears = |jog: f64, rects: &[(f64, f64, f64, f64)]| -> bool {
         let pts = build(jog);
-        pts.windows(2)
-            .enumerate()
-            .all(|(i, w)| {
-                // An endpoint-adjacent segment (a stub) is exempt
-                // ONLY against the rects containing that endpoint —
-                // its own target's contact. Every ordinary leg, and
-                // every OTHER rect, must clear (CodeRabbit on the
-                // WS-D round: the blanket first/last exemption let an
-                // unrelated obstacle sit on the first leg).
-                let endpoint = if i == 0 {
-                    Some(pts[0])
-                } else if i + 2 == pts.len() {
-                    Some(*pts.last().unwrap())
-                } else {
-                    None
-                };
-                rects.iter().all(|r| {
-                    let exempt = endpoint.is_some_and(|p| {
-                        p.0 >= r.0 && p.0 <= r.2 && p.1 >= r.1 && p.1 <= r.3
-                    });
-                    exempt || !seg_hits_rect(w[0], w[1], *r)
-                })
+        pts.windows(2).enumerate().all(|(i, w)| {
+            // An endpoint-adjacent segment (a stub) is exempt
+            // ONLY against the rects containing that endpoint —
+            // its own target's contact. Every ordinary leg, and
+            // every OTHER rect, must clear (CodeRabbit on the
+            // WS-D round: the blanket first/last exemption let an
+            // unrelated obstacle sit on the first leg).
+            let endpoint = if i == 0 {
+                Some(pts[0])
+            } else if i + 2 == pts.len() {
+                Some(*pts.last().unwrap())
+            } else {
+                None
+            };
+            rects.iter().all(|r| {
+                let exempt =
+                    endpoint.is_some_and(|p| p.0 >= r.0 && p.0 <= r.2 && p.1 >= r.1 && p.1 <= r.3);
+                exempt || !seg_hits_rect(w[0], w[1], *r)
             })
+        })
     };
 
     // The jog candidates: the natural mid-line first, then
@@ -1080,11 +1083,7 @@ pub fn route_obstacle(
     for r in &natural_rects {
         // The gap from the mid-line to the obstacle's far side, in the
         // jog axis.
-        let (near, far) = if horizontal {
-            (r.0, r.2)
-        } else {
-            (r.1, r.3)
-        };
+        let (near, far) = if horizontal { (r.0, r.2) } else { (r.1, r.3) };
         if mid > near && mid < far {
             // The line crosses: the offset must clear the FAR side.
             max_need = max_need.max((far - mid).abs().max((near - mid).abs()));
@@ -1873,7 +1872,6 @@ mod tests {
         assert!(near(sites[1], (1.0, 1.0)), "dynamic site on the endpoint");
     }
 
-
     /// #225: the obstacle router clears a placeable by the MEASURED
     /// clearance (1.5 × LineToLineX = 0.1875 in at the defaults),
     /// placing the jog by the engine's clearance-multiple arithmetic
@@ -1975,7 +1973,6 @@ mod tests {
         assert!(near(*pts.last().unwrap(), (6.0, 5.5)));
     }
 
-
     /// CodeRabbit on the WS-D round: the stub exemption is PER-TARGET —
     /// an unrelated obstacle sitting on the first LEG blocks the route
     /// even though that leg is endpoint-adjacent.
@@ -2055,8 +2052,7 @@ mod tests {
             ("Angle", "1.5707963267948966"),
             ("ObjType", "1"),
         ] {
-            rect.sheet
-                .set_cell(n, vsdx::Cell::value(v));
+            rect.sheet.set_cell(n, vsdx::Cell::value(v));
         }
         ed.doc.pages[0].shapes.push(rect);
         let page = &ed.doc.pages[0];

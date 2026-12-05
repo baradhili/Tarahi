@@ -722,8 +722,7 @@ impl App {
         // when it is the frontmost chrome window (the chrome epochs;
         // ties go to Help, which paints above About).
         if let Some(query) = self.tellme_help.clone() {
-            let help_is_frontmost =
-                !self.about_open || self.tellme_help_epoch >= self.about_epoch;
+            let help_is_frontmost = !self.about_open || self.tellme_help_epoch >= self.about_epoch;
             if help_is_frontmost && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.tellme_help = None;
                 return;

@@ -372,8 +372,10 @@ impl App {
         // initials for the configured user, derived from the name
         // otherwise) — computed before the window closure so the
         // render loop doesn't borrow self.
-        let initials: Vec<String> =
-            thread.iter().map(|(_, a, _, _)| self.author_initials(a)).collect();
+        let initials: Vec<String> = thread
+            .iter()
+            .map(|(_, a, _, _)| self.author_initials(a))
+            .collect();
         let mut body = std::mem::take(&mut self.comment_body);
         let mut edit = self.comment_edit.take();
         let mut close = false;
@@ -387,9 +389,7 @@ impl App {
                     if thread.is_empty() {
                         ui.weak(crate::i18n::strs().msg_no_comments_on_this_shape_yet());
                     }
-                    for ((ann_id, author, date, cbody), initial) in
-                        thread.iter().zip(&initials)
-                    {
+                    for ((ann_id, author, date, cbody), initial) in thread.iter().zip(&initials) {
                         let card = egui::Frame::new()
                             .inner_margin(egui::Margin::same(6))
                             .stroke(egui::Stroke::new(
@@ -415,8 +415,7 @@ impl App {
                                     // #304: the initials FIT the avatar
                                     // (the full author name stays in
                                     // the header beside it).
-                                    let (fitted, size) =
-                                        fit_initials_to_avatar(ui.ctx(), initial);
+                                    let (fitted, size) = fit_initials_to_avatar(ui.ctx(), initial);
                                     ui.painter().text(
                                         c.center(),
                                         egui::Align2::CENTER_CENTER,

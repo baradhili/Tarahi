@@ -82,8 +82,7 @@ fn hash64(key: &str) -> String {
 /// (`report.vsdx` → `report`). Untitled documents never reach this
 /// (they never autosave).
 pub(crate) fn stem_of(path: &Path) -> Option<String> {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
+    path.file_stem().map(|s| s.to_string_lossy().into_owned())
 }
 
 /// The snapshot + sidecar paths for one document inside `dir`.
@@ -170,7 +169,11 @@ struct PublishState {
 static PUBLISH: OnceLock<Mutex<PublishState>> = OnceLock::new();
 
 fn publish_state() -> &'static Mutex<PublishState> {
-    PUBLISH.get_or_init(|| Mutex::new(PublishState { gens: HashMap::new() }))
+    PUBLISH.get_or_init(|| {
+        Mutex::new(PublishState {
+            gens: HashMap::new(),
+        })
+    })
 }
 
 /// The write gate: snapshot publishes are serialized, so a slow write
@@ -250,7 +253,12 @@ pub fn write_snapshot_for_test(doc: vsdx::Document, original: PathBuf, dir: Path
     };
     let (snapshot, sidecar) = paths_for_key(&dir, &stem, &key);
     let _ = std::fs::create_dir_all(&dir);
-    let staged = dir.join(format!("{}-{}.autorecover.{}.staging", stem, hash64(&key), gen));
+    let staged = dir.join(format!(
+        "{}-{}.autorecover.{}.staging",
+        stem,
+        hash64(&key),
+        gen
+    ));
     if vsdx::write::save(&doc, &staged).is_err() {
         return false;
     }
@@ -602,9 +610,9 @@ pub(crate) fn recovery_window(
                         crate::app::row(ui, |ui| {
                             ui.vertical(|ui| {
                                 ui.label(entry.name());
-                                ui.weak(strs.msg_recovery_recovered_at(
-                                    utc_timestamp_string(entry.recovered),
-                                ));
+                                ui.weak(strs.msg_recovery_recovered_at(utc_timestamp_string(
+                                    entry.recovered,
+                                )));
                             });
                             if ui.button(strs.msg_recovery_restore()).clicked() {
                                 result.actions.push((ix, EntryAction::Restore));
@@ -774,7 +782,11 @@ mod tests {
     /// write path; returns the pair's paths.
     fn plant(dir: &Path, original: &Path, write_original_too: bool) -> (PathBuf, PathBuf) {
         let doc = dc_core::Editor::new_blank().doc;
-        assert!(write_snapshot_for_test(doc, original.to_path_buf(), dir.to_path_buf()));
+        assert!(write_snapshot_for_test(
+            doc,
+            original.to_path_buf(),
+            dir.to_path_buf()
+        ));
         if write_original_too {
             dc_core::Editor::new_blank().save_as(original).unwrap();
         }
@@ -974,7 +986,11 @@ mod tests {
         let dir = tmp.path();
         let original = tmp.path().join("async.vsdx");
         let (snap, side) = recovery_paths_for_test(dir, &original);
-        dispatch_snapshot(dc_core::Editor::new_blank().doc, original.clone(), dir.to_path_buf());
+        dispatch_snapshot(
+            dc_core::Editor::new_blank().doc,
+            original.clone(),
+            dir.to_path_buf(),
+        );
         wait_for(|| snap.is_file() && side.is_file());
         assert!(vsdx::parse::parse(&snap).is_ok());
     }
@@ -990,7 +1006,11 @@ mod tests {
         // Dispatch FIRST (its worker stages, then publishes), then
         // clear on the same identity: the generation bumps and the
         // worker's publish is rejected.
-        dispatch_snapshot(dc_core::Editor::new_blank().doc, original.clone(), dir.to_path_buf());
+        dispatch_snapshot(
+            dc_core::Editor::new_blank().doc,
+            original.clone(),
+            dir.to_path_buf(),
+        );
         clear_original(&original, &[dir.to_path_buf()]);
         // Well past any staging write: nothing may land.
         std::thread::sleep(Duration::from_millis(600));

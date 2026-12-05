@@ -98,8 +98,8 @@ impl Options {
     /// unknown-version file falls back to the defaults without
     /// overwriting it.
     pub fn open() -> Options {
-        let Some(path) = crate::recent::config_base()
-            .map(|b| b.join("diagramcraft").join("options.json"))
+        let Some(path) =
+            crate::recent::config_base().map(|b| b.join("diagramcraft").join("options.json"))
         else {
             return Options::ephemeral();
         };
@@ -118,8 +118,7 @@ impl Options {
         if v.get("version")?.as_i64()? != 1 {
             return None;
         }
-        let get_str =
-            |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let get_str = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
         Some(Options {
             user_name: get_str("user_name"),
             user_initials: get_str("user_initials"),
@@ -335,9 +334,7 @@ impl Page {
             Page::Language => i18n::strs().msg_options_page_desc_language(),
             Page::Advanced => i18n::strs().msg_options_page_desc_advanced(),
             Page::CustomizeRibbon => i18n::strs().msg_options_page_desc_customize_ribbon(),
-            Page::QuickAccessToolbar => {
-                i18n::strs().msg_options_page_desc_quick_access_toolbar()
-            }
+            Page::QuickAccessToolbar => i18n::strs().msg_options_page_desc_quick_access_toolbar(),
             Page::AddIns => i18n::strs().msg_options_page_desc_addins(),
         }
     }
@@ -480,7 +477,10 @@ pub(crate) fn window(
             // say so IN the dialog (a status note behind the modal is
             // invisible); the next OK retries.
             for (failed, text) in [
-                (draft.lang_persist_failed, i18n::strs().msg_options_language_save_failed()),
+                (
+                    draft.lang_persist_failed,
+                    i18n::strs().msg_options_language_save_failed(),
+                ),
                 (
                     draft.settings_persist_failed,
                     i18n::strs().msg_options_settings_save_failed(),
@@ -566,9 +566,7 @@ fn title_bar(ui: &mut egui::Ui, outcome: &mut Outcome) {
             let close_clicked = r.clicked();
             // The glyph is the button's face; "Close" is its name
             // (screen readers and kittest read the label, not the ✕).
-            r.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, &close_tip)
-            });
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &close_tip));
             r.on_hover_text(close_tip);
             if close_clicked {
                 *outcome = Outcome::Cancel;
@@ -583,9 +581,7 @@ fn title_bar(ui: &mut egui::Ui, outcome: &mut Outcome) {
             // The painted glyph carries no text of its own — the
             // accessible name is the command's (#252's icon-only
             // rule); the disabled tint rides the paint call.
-            r.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, false, &help_tip)
-            });
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, &help_tip));
             r.on_disabled_hover_text(help_tip);
             crate::ribbon::Icon::Help.paint(ui, help_rect, false);
         });
@@ -658,23 +654,20 @@ fn nav(ui: &mut egui::Ui, draft: &mut Draft) {
 fn general_page(ui: &mut egui::Ui, draft: &mut Draft) {
     let name_label = i18n::strs().msg_options_user_name();
     ui.label(&name_label);
-    let r = ui.add(
-        egui::TextEdit::singleline(&mut draft.user_name).desired_width(240.0),
-    );
+    let r = ui.add(egui::TextEdit::singleline(&mut draft.user_name).desired_width(240.0));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &name_label));
     ui.add_space(6.0);
     let initials_label = i18n::strs().msg_options_initials();
     ui.label(&initials_label);
-    let r = ui.add(
-        egui::TextEdit::singleline(&mut draft.user_initials).desired_width(80.0),
-    );
-    r.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::TextInput, true, &initials_label)
-    });
+    let r = ui.add(egui::TextEdit::singleline(&mut draft.user_initials).desired_width(80.0));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &initials_label));
     ui.add_space(10.0);
     ui.strong(i18n::strs().msg_options_theme());
     for (choice, label) in [
-        (ThemeChoice::FollowOs, i18n::strs().msg_options_theme_follow_os()),
+        (
+            ThemeChoice::FollowOs,
+            i18n::strs().msg_options_theme_follow_os(),
+        ),
         (ThemeChoice::Light, i18n::strs().msg_options_theme_light()),
         (ThemeChoice::Dark, i18n::strs().msg_options_theme_dark()),
     ] {
@@ -690,19 +683,15 @@ fn save_page(ui: &mut egui::Ui, draft: &mut Draft) {
     let every = i18n::strs().msg_options_save_autorecover();
     crate::app::row(ui, |ui| {
         ui.checkbox(&mut draft.autorecover, &every);
-        let r = ui.add(
-            egui::TextEdit::singleline(&mut draft.autorecover_minutes)
-                .desired_width(40.0),
-        );
+        let r =
+            ui.add(egui::TextEdit::singleline(&mut draft.autorecover_minutes).desired_width(40.0));
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &every));
         ui.label(i18n::strs().msg_options_minutes());
     });
     ui.add_space(10.0);
     let loc = i18n::strs().msg_options_autorecover_location();
     ui.label(&loc);
-    let r = ui.add(
-        egui::TextEdit::singleline(&mut draft.autorecover_dir).desired_width(300.0),
-    );
+    let r = ui.add(egui::TextEdit::singleline(&mut draft.autorecover_dir).desired_width(300.0));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &loc));
     ui.weak(i18n::strs().msg_options_autorecover_location_hint());
 }
@@ -779,8 +768,7 @@ mod tests {
         o.theme = ThemeChoice::Dark;
         assert!(o.persist_to_for_test(&path));
         let loaded =
-            Options::parse_for_test(&std::fs::read_to_string(&path).unwrap())
-                .expect("round-trips");
+            Options::parse_for_test(&std::fs::read_to_string(&path).unwrap()).expect("round-trips");
         assert_eq!(loaded.user_name, "Bret");
         assert_eq!(loaded.user_initials, "BW");
         assert!(!loaded.autorecover);
@@ -800,13 +788,11 @@ mod tests {
         );
         assert_eq!(ThemeChoice::from_persisted("light"), ThemeChoice::Light);
         assert_eq!(ThemeChoice::from_persisted("dark"), ThemeChoice::Dark);
-        let pre = Options::parse_for_test(r#"{"version":1,"user_name":"x"}"#)
-            .expect("old file parses");
+        let pre =
+            Options::parse_for_test(r#"{"version":1,"user_name":"x"}"#).expect("old file parses");
         assert_eq!(pre.theme, ThemeChoice::FollowOs);
-        let future = Options::parse_for_test(
-            r#"{"version":1,"theme":"solarized"}"#,
-        )
-        .expect("future file parses");
+        let future = Options::parse_for_test(r#"{"version":1,"theme":"solarized"}"#)
+            .expect("future file parses");
         assert_eq!(future.theme, ThemeChoice::FollowOs);
     }
 

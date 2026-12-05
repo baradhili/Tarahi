@@ -246,7 +246,11 @@ fn set_user_autoconnect(doc: &mut Document, on: bool) {
     }
     // OFF: ensure a DocumentSheet item exists (corpus position: after
     // DocumentSettings, else first), then append the row.
-    if !doc.items.iter().any(|it| matches!(it, DocItem::DocumentSheet)) {
+    if !doc
+        .items
+        .iter()
+        .any(|it| matches!(it, DocItem::DocumentSheet))
+    {
         let at = doc
             .items
             .iter()

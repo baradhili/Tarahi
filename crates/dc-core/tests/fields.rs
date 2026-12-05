@@ -150,10 +150,7 @@ fn replace_plain_boundaries_stay_outside_existing_fields() {
                 name: "Field".into(),
                 rows: vec![vsdx::model::Row {
                     ix: 0,
-                    cells: vec![(
-                        "Value".to_string(),
-                        vsdx::model::Cell::value("X"),
-                    )],
+                    cells: vec![("Value".to_string(), vsdx::model::Cell::value("X"))],
                     ..vsdx::model::Row::default()
                 }],
                 ..vsdx::model::Section::default()
@@ -253,10 +250,7 @@ fn nested_markup_display_end_maps_past_the_marker() {
                 name: "Field".into(),
                 rows: vec![vsdx::model::Row {
                     ix: 0,
-                    cells: vec![(
-                        "Value".to_string(),
-                        vsdx::model::Cell::value("X"),
-                    )],
+                    cells: vec![("Value".to_string(), vsdx::model::Cell::value("X"))],
                     ..vsdx::model::Row::default()
                 }],
                 ..vsdx::model::Section::default()

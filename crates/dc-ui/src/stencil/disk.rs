@@ -457,7 +457,11 @@ mod tests {
         std::fs::write(root.join(".cache").join("h.vssx"), b"synthetic").unwrap();
         // Deeper nesting is NOT walked (one submenu level only).
         std::fs::create_dir_all(root.join("community").join("nested")).unwrap();
-        std::fs::write(root.join("community").join("nested").join("deep.vssx"), b"x").unwrap();
+        std::fs::write(
+            root.join("community").join("nested").join("deep.vssx"),
+            b"x",
+        )
+        .unwrap();
 
         let scan = scan_my_shapes(Some(root));
         let stems = |files: &[PathBuf]| {

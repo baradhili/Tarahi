@@ -377,26 +377,20 @@ mod tests {
         );
         // Korean: no intra-word opportunities — 한글 measures as one
         // space-driven word.
-        assert_eq!(toks("한글 문서"), vec![
-            ("".into(), "한글".into()),
-            (" ".into(), "문서".into()),
-        ]);
+        assert_eq!(
+            toks("한글 문서"),
+            vec![("".into(), "한글".into()), (" ".into(), "문서".into()),]
+        );
         // Decomposed halfwidth kana wrap like their precomposed
         // twins: ｶﾞ stays one unit and the break before ｸ survives
         // (CodeRabbit round 2 on #282).
         assert_eq!(
             toks("ｶ\u{FF9E}ｸ"),
-            vec![
-                ("".into(), "ｶ\u{FF9E}".into()),
-                ("".into(), "ｸ".into()),
-            ]
+            vec![("".into(), "ｶ\u{FF9E}".into()), ("".into(), "ｸ".into()),]
         );
         assert_eq!(
             toks("ﾊ\u{FF9F}ｲ"),
-            vec![
-                ("".into(), "ﾊ\u{FF9F}".into()),
-                ("".into(), "ｲ".into()),
-            ]
+            vec![("".into(), "ﾊ\u{FF9F}".into()), ("".into(), "ｲ".into()),]
         );
     }
 

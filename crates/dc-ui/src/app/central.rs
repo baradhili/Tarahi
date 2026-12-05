@@ -612,7 +612,7 @@ impl App {
                 ruler_step_in: snap_ruler,
                 ruler_mirror_x_in: snap_mirror,
                 threshold_in: snap_thr,
-            family_thresholds_in: family_thr,
+                family_thresholds_in: family_thr,
             };
             let mut settings = snap_settings;
             if endpoint_drag && sel_is_conn {
@@ -633,7 +633,7 @@ impl App {
                 ruler_step_in: snap_ruler,
                 ruler_mirror_x_in: snap_mirror,
                 threshold_in: snap_thr,
-            family_thresholds_in: family_thr,
+                family_thresholds_in: family_thr,
             };
             crate::snap::corner_snap(p, &ctx, &snap_settings)
         };

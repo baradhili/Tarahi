@@ -9,7 +9,12 @@ impl App {
     /// frame is the page); a group member maps its parent-local rect
     /// through the renderer's XForm chain, so frames and hit boxes
     /// land on the drawn pixels even under rotated/flipped groups.
-    pub(super) fn shape_rect(&self, doc: &Document, page_id: i64, s: &Shape) -> Option<(f64, f64, f64, f64)> {
+    pub(super) fn shape_rect(
+        &self,
+        doc: &Document,
+        page_id: i64,
+        s: &Shape,
+    ) -> Option<(f64, f64, f64, f64)> {
         let Ok(chain) = shape_chain(doc, page_id, s.id) else {
             return Self::shape_rect_static(doc, page_id, s);
         };
@@ -31,7 +36,11 @@ impl App {
     /// Normalized: the corpus connector model carries SIGNED
     /// Width/Height (`GUARD(EndX-BeginX)`), so the origin is min-corner
     /// and the extents absolute (#108).
-    pub(super) fn shape_rect_static(doc: &Document, page_id: i64, s: &Shape) -> Option<(f64, f64, f64, f64)> {
+    pub(super) fn shape_rect_static(
+        doc: &Document,
+        page_id: i64,
+        s: &Shape,
+    ) -> Option<(f64, f64, f64, f64)> {
         let chain = shape_chain(doc, page_id, s.id).ok()?;
         let get = |n: &str| doc.resolve_cell(s, &chain, n).and_then(|c| c.numeric());
         let (pin_x, pin_y) = (get("PinX")?, get("PinY")?);
@@ -123,13 +132,14 @@ impl App {
                         // 2, its own cell or the page default) keeps its
                         // arcs in the ink — the hit walk preserves them
                         // too, or the arc stops being clickable.
-                        let strip_jumps = crate::connectors::is_connector_in(&ed.doc, &chain, shape)
-                            && crate::connectors::connector_route_ext(
-                                &ed.doc,
-                                &chain,
-                                shape,
-                                crate::connectors::page_route_ext(&ed.doc, page),
-                            ) != 2;
+                        let strip_jumps =
+                            crate::connectors::is_connector_in(&ed.doc, &chain, shape)
+                                && crate::connectors::connector_route_ext(
+                                    &ed.doc,
+                                    &chain,
+                                    shape,
+                                    crate::connectors::page_route_ext(&ed.doc, page),
+                                ) != 2;
                         let radius = crate::connectors::jump_radii_in(&ed.doc, page);
                         let segs = crate::connectors::geometry_hit_segments(
                             shape,

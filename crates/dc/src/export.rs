@@ -97,9 +97,7 @@ pub fn page_bytes(
                 let tree = raster::parse_svg(&page_svg, &db)?;
                 let (pixmap, effective) = raster::render_dpi(&tree, opts.png_dpi)?;
                 note = (effective + 0.5 < opts.png_dpi).then(|| {
-                    format!(
-                        "PNG density capped at {effective:.0} dpi by the 64 Mpx memory limit"
-                    )
+                    format!("PNG density capped at {effective:.0} dpi by the 64 Mpx memory limit")
                 });
                 raster::png_bytes(&pixmap)?
             }
@@ -132,10 +130,7 @@ pub fn write_document(
         return Ok((vec![out.to_path_buf()], Vec::new()));
     }
     let rendered = page_bytes(doc, pages, format, opts)?;
-    let notes: Vec<String> = rendered
-        .iter()
-        .filter_map(|p| p.note.clone())
-        .collect();
+    let notes: Vec<String> = rendered.iter().filter_map(|p| p.note.clone()).collect();
     let numbered = rendered.len() > 1;
     let mut written = Vec::with_capacity(rendered.len());
     for page in rendered {
@@ -304,12 +299,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let doc = fixture_doc(2);
         let out = tmp.path().join("out.svg");
-        let (written, _) = write_document(&doc, &out, &[], Format::Svg, &Options::default()).unwrap();
+        let (written, _) =
+            write_document(&doc, &out, &[], Format::Svg, &Options::default()).unwrap();
         assert_eq!(written.len(), 2);
         assert!(written[0].ends_with("out-1.svg"), "{:?}", written[0]);
         assert!(written[1].ends_with("out-2.svg"), "{:?}", written[1]);
         // A single-page export keeps the plain name.
-        let (written, _) = write_document(&doc, &out, &[1], Format::Svg, &Options::default()).unwrap();
+        let (written, _) =
+            write_document(&doc, &out, &[1], Format::Svg, &Options::default()).unwrap();
         assert_eq!(written.len(), 1);
         assert!(written[0].ends_with("out.svg"));
     }

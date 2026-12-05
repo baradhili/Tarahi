@@ -1,8 +1,8 @@
 //! Master contact-sheet rendering: the stencil rendering path
 //! (`.vssx` pages are empty, so a stencil renders its masters on a
 //! grid) and single-master renders.
-use std::fmt::Write as _;
 use super::*;
+use std::fmt::Write as _;
 /// Contact sheet of every master's shape tree, laid out on a grid — the
 /// rendering path for stencils (`.vssx`), whose pages are empty.
 pub fn render_masters(doc: &Document) -> anyhow::Result<String> {
@@ -209,4 +209,3 @@ pub fn render_master(doc: &Document, m: &vsdx::Master) -> anyhow::Result<String>
     let _ = writeln!(svg, "</svg>");
     Ok(svg)
 }
-

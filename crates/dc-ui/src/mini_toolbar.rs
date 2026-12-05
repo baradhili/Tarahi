@@ -114,9 +114,21 @@ pub(crate) fn show(ui: &mut Ui, can_group: bool) -> Option<Act> {
                             &chrome,
                             vec![
                                 Item::plain(Icon::TextBox, strs().msg_edit_text(), Act::EditText),
-                                Item::plain(Icon::Bucket, strs().msg_format_shape_fill(), Act::FormatFill),
-                                Item::plain(Icon::Pen, strs().msg_format_shape_line(), Act::FormatLine),
-                                Item::plain(Icon::FontA, strs().msg_format_shape_text(), Act::FormatText),
+                                Item::plain(
+                                    Icon::Bucket,
+                                    strs().msg_format_shape_fill(),
+                                    Act::FormatFill,
+                                ),
+                                Item::plain(
+                                    Icon::Pen,
+                                    strs().msg_format_shape_line(),
+                                    Act::FormatLine,
+                                ),
+                                Item::plain(
+                                    Icon::FontA,
+                                    strs().msg_format_shape_text(),
+                                    Act::FormatText,
+                                ),
                             ],
                             Some(1),
                             act,
@@ -126,8 +138,16 @@ pub(crate) fn show(ui: &mut Ui, can_group: bool) -> Option<Act> {
                             ui,
                             &chrome,
                             vec![
-                                Item::plain(Icon::BringFront, strs().msg_bring_to_front(), Act::Front),
-                                Item::plain(Icon::Rotate, strs().msg_rotate_right_90(), Act::RotateRight),
+                                Item::plain(
+                                    Icon::BringFront,
+                                    strs().msg_bring_to_front(),
+                                    Act::Front,
+                                ),
+                                Item::plain(
+                                    Icon::Rotate,
+                                    strs().msg_rotate_right_90(),
+                                    Act::RotateRight,
+                                ),
                                 Item::flip(),
                                 Item::plain(Icon::Group, strs().msg_group(), Act::Group)
                                     .enabled(can_group),
@@ -201,7 +221,13 @@ impl Item {
 
 /// One row of slots, with an optional group separator drawn after the
 /// given index (the screenshot splits each row into groups).
-fn row(ui: &mut Ui, chrome: &Chrome, mut items: Vec<Item>, sep_after: Option<usize>, act: &mut Option<Act>) {
+fn row(
+    ui: &mut Ui,
+    chrome: &Chrome,
+    mut items: Vec<Item>,
+    sep_after: Option<usize>,
+    act: &mut Option<Act>,
+) {
     if crate::i18n::rtl() {
         items.reverse();
     }
@@ -210,11 +236,8 @@ fn row(ui: &mut Ui, chrome: &Chrome, mut items: Vec<Item>, sep_after: Option<usi
             bar_button(ui, chrome, it, act);
             if sep_after == Some(i) && i + 1 < items.len() {
                 let (sr, _) = ui.allocate_exact_size(Vec2::new(9.0, BTN), Sense::hover());
-                ui.painter().vline(
-                    sr.center().x,
-                    sr.y_range(),
-                    Stroke::new(1.0, chrome.sep),
-                );
+                ui.painter()
+                    .vline(sr.center().x, sr.y_range(), Stroke::new(1.0, chrome.sep));
             }
         }
     });
@@ -261,8 +284,11 @@ fn bar_button(ui: &mut Ui, chrome: &Chrome, it: &Item, act: &mut Option<Act>) {
     } else {
         Rect::from_center_size(r.center(), Vec2::splat(glyph))
     };
-    it.icon
-        .paint_tinted(ui, ir, chrome.tokens.icon_tint(it.icon.office_color(), it.enabled));
+    it.icon.paint_tinted(
+        ui,
+        ir,
+        chrome.tokens.icon_tint(it.icon.office_color(), it.enabled),
+    );
     if dropdown {
         // The ▾ cue at the cell's trailing edge (the ribbon combo
         // idiom); #257: mirrors with the chrome.
@@ -318,22 +344,29 @@ fn styles_tile(ui: &mut Ui, chrome: &Chrome, act: &mut Option<Act>) {
     let label = strs().msg_styles();
     let size = Vec2::new(58.0, 2.0 * ROW_H);
     let resp = ui.add_enabled(true, egui::Button::new("").min_size(size));
-    resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone())
-    });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
     let resp = resp.on_hover_text(label.clone());
     let r = resp.rect;
     let p = ui.painter();
     if resp.hovered() {
         p.rect_filled(r, 3.0, chrome.tokens.hover_fill);
     }
-    p.rect_stroke(r, 3.0, Stroke::new(1.0, chrome.sep), egui::StrokeKind::Middle);
+    p.rect_stroke(
+        r,
+        3.0,
+        Stroke::new(1.0, chrome.sep),
+        egui::StrokeKind::Middle,
+    );
     let glyph = 24.0;
     let gr = Rect::from_min_size(
         Pos2::new(r.center().x - glyph / 2.0, r.top() + 4.0),
         Vec2::splat(glyph),
     );
-    Icon::Theme.paint_tinted(ui, gr, chrome.tokens.icon_tint(Icon::Theme.office_color(), true));
+    Icon::Theme.paint_tinted(
+        ui,
+        gr,
+        chrome.tokens.icon_tint(Icon::Theme.office_color(), true),
+    );
     p.text(
         Pos2::new(r.center().x, r.bottom() - 10.0),
         egui::Align2::CENTER_CENTER,

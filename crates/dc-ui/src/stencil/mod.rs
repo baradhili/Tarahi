@@ -246,7 +246,10 @@ impl Stencil {
                     // preference — the shipped U/M stencil pairs differ
                     // in master geometry only and carry no units marker.
                     if ui
-                        .checkbox(&mut self.metric_units, crate::i18n::strs().msg_metric_stencils())
+                        .checkbox(
+                            &mut self.metric_units,
+                            crate::i18n::strs().msg_metric_stencils(),
+                        )
                         .changed()
                     {
                         ui.close();
@@ -299,10 +302,10 @@ impl Stencil {
                     // so kittest never reads the real folder.
                     let mine = crate::stencil::disk::scan_my_shapes(my_shapes);
                     if !mine.is_empty() {
-                        let submenu = ui.menu_button(
-                            crate::i18n::strs().msg_my_shapes(),
-                            |ui| {
-                                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        let submenu = ui.menu_button(crate::i18n::strs().msg_my_shapes(), |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(420.0)
+                                .show(ui, |ui| {
                                     my_shapes_files(ui, set, &mut self.request, &mine.root);
                                     for folder in &mine.folders {
                                         ui.menu_button(folder.name.as_str(), |ui| {
@@ -312,34 +315,40 @@ impl Stencil {
                                             // contents of this separate popup — a
                                             // deep folder would run past the screen
                                             // with its tail unreachable.
-                                            egui::ScrollArea::vertical()
-                                                .max_height(420.0)
-                                                .show(ui, |ui| {
+                                            egui::ScrollArea::vertical().max_height(420.0).show(
+                                                ui,
+                                                |ui| {
                                                     my_shapes_files(
                                                         ui,
                                                         set,
                                                         &mut self.request,
                                                         &folder.files,
                                                     );
-                                                });
+                                                },
+                                            );
                                         });
                                     }
                                 });
-                            },
-                        );
+                        });
                         submenu
                             .response
                             .on_hover_text(crate::i18n::strs().msg_my_shapes_tip());
                     }
                     ui.separator();
-                    if ui.button(crate::i18n::strs().msg_open_existing_stencil()).clicked() {
+                    if ui
+                        .button(crate::i18n::strs().msg_open_existing_stencil())
+                        .clicked()
+                    {
                         self.request = Some(Request::OpenStencilDialog);
                         ui.close();
                     }
                     // Visio parity (#102): the document stencil is an
                     // opt-in pane entry, not a pinned one.
                     if ui
-                        .checkbox(&mut self.doc_stencil_visible, crate::i18n::strs().msg_document_stencil())
+                        .checkbox(
+                            &mut self.doc_stencil_visible,
+                            crate::i18n::strs().msg_document_stencil(),
+                        )
                         .changed()
                     {
                         ui.close();
@@ -428,7 +437,12 @@ impl Stencil {
                 // contributions.
                 let quick = quick_cells(ed, set, quick_membership);
                 self.quick_keys = quick.iter().map(|c| c.key).collect();
-                let resp = stencil_list_entry(ui, t, &crate::i18n::strs().msg_quick_shapes(), self.quick_expanded);
+                let resp = stencil_list_entry(
+                    ui,
+                    t,
+                    &crate::i18n::strs().msg_quick_shapes(),
+                    self.quick_expanded,
+                );
                 self.quick_rect = Some(resp.rect);
                 if resp.clicked() {
                     self.quick_expanded = !self.quick_expanded;
@@ -793,9 +807,9 @@ fn my_shapes_files(
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let resp = ui.checkbox(&mut open, label).on_hover_text(
-            path.to_string_lossy().into_owned(),
-        );
+        let resp = ui
+            .checkbox(&mut open, label)
+            .on_hover_text(path.to_string_lossy().into_owned());
         if resp.changed() {
             *request = Some(Request::MyShapes(path.clone()));
             ui.close();
@@ -885,11 +899,9 @@ pub fn quick_pick_keys(
         // both BEFORE the four-entry limit.
         .filter(|c| {
             c.master.name_u.as_deref().is_some_and(|n| !n.is_empty())
-                && !c
-                    .master
-                    .shapes
-                    .first()
-                    .is_some_and(|r| r.sheet.cell("BeginX").is_some() && r.sheet.cell("EndX").is_some())
+                && !c.master.shapes.first().is_some_and(|r| {
+                    r.sheet.cell("BeginX").is_some() && r.sheet.cell("EndX").is_some()
+                })
         })
         .take(limit)
         .map(|c| c.key)

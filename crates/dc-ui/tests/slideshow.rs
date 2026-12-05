@@ -307,7 +307,8 @@ fn show_owns_the_keyboard() {
     h.run();
     h.run();
     // A flagged typo opens the spelling pass before the show.
-    h.state_mut().debug_set_shape_text_for_test(2, "a tset word");
+    h.state_mut()
+        .debug_set_shape_text_for_test(2, "a tset word");
     h.run();
     h.key_press(egui::Key::F7);
     h.run();
@@ -451,10 +452,7 @@ fn background_ink_composes_and_clips_in_the_show() {
     // sheet's EMPTY bottom half — with the opaque-paper bug it was
     // white; composing shows the red bar.
     let probe = |x_in: f64, y_in: f64| {
-        let p = egui::pos2(
-            r.left() + x_in as f32 * ppi,
-            r.bottom() - y_in as f32 * ppi,
-        );
+        let p = egui::pos2(r.left() + x_in as f32 * ppi, r.bottom() - y_in as f32 * ppi);
         img.get_pixel(p.x as u32, p.y as u32)
     };
     let px = probe(4.25, 3.0);
@@ -466,9 +464,15 @@ fn background_ink_composes_and_clips_in_the_show() {
     // 17in-wide page at the fg ppi): where it crosses the sheet's
     // right edge it must be CLIPPED — the letterbox stays black.
     let lb = probe(11.0, 3.0);
-    assert!(lb[0] < 12 && lb[1] < 12 && lb[2] < 12, "letterbox inked: {lb:?}");
+    assert!(
+        lb[0] < 12 && lb[1] < 12 && lb[2] < 12,
+        "letterbox inked: {lb:?}"
+    );
     let lb2 = img.get_pixel(60, 400);
-    assert!(lb2[0] < 12 && lb2[1] < 12 && lb2[2] < 12, "letterbox inked: {lb2:?}");
+    assert!(
+        lb2[0] < 12 && lb2[1] < 12 && lb2[2] < 12,
+        "letterbox inked: {lb2:?}"
+    );
     // The foreground page's own ink still draws (its shape is at
     // (3.25..5.25, 7.5..8.5) — the bar below does not cover it).
     let fgpx = probe(4.25, 8.0);

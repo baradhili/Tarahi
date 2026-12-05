@@ -10,7 +10,12 @@ use super::paint::{set_alpha, set_fill_paint, set_stroke_paint, transform_matrix
 use super::resources::register_image;
 
 /// One path node: q / cm(abs) / state / path / op / Q.
-pub(super) fn emit_path(chunk: &mut Chunk, ctx: &mut PdfContext, content: &mut Content, p: &usvg::Path) {
+pub(super) fn emit_path(
+    chunk: &mut Chunk,
+    ctx: &mut PdfContext,
+    content: &mut Content,
+    p: &usvg::Path,
+) {
     if !p.is_visible() {
         return;
     }
@@ -105,7 +110,12 @@ pub(super) fn write_path_data(content: &mut Content, path: &tiny_skia_path::Path
 /// One image node: q / cm(abs ∘ bitmap scale) / Do / Q. The parser
 /// bakes the SVG x/y/width/height into the absolute transform; the
 /// drawing space is the bitmap's own pixel size.
-pub(super) fn emit_image(chunk: &mut Chunk, ctx: &mut PdfContext, content: &mut Content, img: &usvg::Image) {
+pub(super) fn emit_image(
+    chunk: &mut Chunk,
+    ctx: &mut PdfContext,
+    content: &mut Content,
+    img: &usvg::Image,
+) {
     if !img.is_visible() {
         return;
     }
@@ -189,10 +199,7 @@ mod tests {
             .lines()
             .find(|l| l.ends_with(" cm"))
             .expect("the image emitted a cm");
-        let m: Vec<f32> = cm
-            .split(' ')
-            .filter_map(|t| t.parse().ok())
-            .collect();
+        let m: Vec<f32> = cm.split(' ').filter_map(|t| t.parse().ok()).collect();
         assert_eq!(m.len(), 6, "a cm matrix: {cm:?}");
         assert!(
             m[0] > 0.0 && m[1] == 0.0 && m[2] == 0.0,

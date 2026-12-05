@@ -254,7 +254,10 @@ pub fn no_pages_package(dir: &std::path::Path, file_name: &str) -> std::path::Pa
         ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
         ("visio/pages/pages.xml".into(), pages.into()),
         ("visio/masters/masters.xml".into(), masters.into()),
-        ("visio/masters/_rels/masters.xml.rels".into(), master_rels.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            master_rels.into(),
+        ),
         ("visio/masters/master1.xml".into(), master1.into()),
     ];
     for (name, data) in &parts {
@@ -275,10 +278,7 @@ pub fn shell_fixture_pages(dir: &std::path::Path, names: &[&str]) -> std::path::
 /// FIRST page — shape 1 (page center) carries a SubAddress GOTOPAGE
 /// hyperlink to the LAST page; shape 2 (lower left) carries an
 /// address-only URL row. The remaining pages keep the plain body.
-pub fn shell_fixture_pages_hyperlink(
-    dir: &std::path::Path,
-    names: &[&str],
-) -> std::path::PathBuf {
+pub fn shell_fixture_pages_hyperlink(dir: &std::path::Path, names: &[&str]) -> std::path::PathBuf {
     let shape = |id: usize, pin_x: f64, pin_y: f64, link: &str| {
         format!(
             "<Shape ID='{id}' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>\n\

@@ -25,8 +25,8 @@
 
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Mutex;
 
 pub use crate::l10n::{L10n, L10nLanguage};
 use crate::recent::config_base;
@@ -219,9 +219,8 @@ fn write_language_file(path: &std::path::Path, lang: Option<L10n>) -> std::io::R
 }
 
 fn persist(lang: L10n) -> std::io::Result<()> {
-    let path = store_path().ok_or_else(|| {
-        std::io::Error::other("no writable config location for language.json")
-    })?;
+    let path = store_path()
+        .ok_or_else(|| std::io::Error::other("no writable config location for language.json"))?;
     write_language_file(&path, Some(lang))
 }
 
@@ -229,9 +228,8 @@ fn persist(lang: L10n) -> std::io::Result<()> {
 /// WITHOUT a language key — the schema version stays, the choice reads
 /// back as [`Persisted::System`].
 fn persist_system() -> std::io::Result<()> {
-    let path = store_path().ok_or_else(|| {
-        std::io::Error::other("no writable config location for language.json")
-    })?;
+    let path = store_path()
+        .ok_or_else(|| std::io::Error::other("no writable config location for language.json"))?;
     write_language_file(&path, None)
 }
 
@@ -324,7 +322,10 @@ fn parse_locale(value: &str) -> Option<L10n> {
     if code == "zh" {
         return L10n::from_str("zh-Hans").ok();
     }
-    if let Some(rest) = code.strip_prefix("zh_").or_else(|| code.strip_prefix("zh-")) {
+    if let Some(rest) = code
+        .strip_prefix("zh_")
+        .or_else(|| code.strip_prefix("zh-"))
+    {
         // The script subtag decides when present; the POSIX
         // territories map by convention (CN/SG simplified,
         // TW/HK/MO traditional).
@@ -416,7 +417,10 @@ mod tests {
     /// pre-#268 first-run behavior.
     #[test]
     fn keyless_form_parses_as_system_match() {
-        assert!(matches!(parse_persisted(r#"{"version":1}"#), Persisted::System));
+        assert!(matches!(
+            parse_persisted(r#"{"version":1}"#),
+            Persisted::System
+        ));
         assert!(matches!(
             parse_persisted(r#"{"version":1,"language":null}"#),
             Persisted::System
@@ -464,9 +468,7 @@ mod tests {
     /// U+2066–U+2069 and nothing else, for every shipped catalog.
     #[test]
     fn native_surface_strips_bidi_isolation_marks() {
-        let isolates = |s: &str| {
-            s.chars().any(|c| ('\u{2066}'..='\u{2069}').contains(&c))
-        };
+        let isolates = |s: &str| s.chars().any(|c| ('\u{2066}'..='\u{2069}').contains(&c));
         // The source really carries the marks — the fresh-document
         // name is the witnessed tofu case.
         let drawing1 = strs_for(L10n::En).msg_drawing_n(1);
@@ -543,7 +545,10 @@ mod tests {
     }
 
     fn persist_system_to(path: &std::path::Path) {
-        let _ = std::fs::write(path, serde_json::json!({ "version": SCHEMA_VERSION }).to_string());
+        let _ = std::fs::write(
+            path,
+            serde_json::json!({ "version": SCHEMA_VERSION }).to_string(),
+        );
     }
 
     fn parse_from(path: &std::path::Path) -> Option<L10n> {

@@ -16,7 +16,10 @@ pub(super) fn transform_matrix(t: tiny_skia_path::Transform) -> [f32; 6] {
 }
 
 /// A ∘ B: B maps a point first, then A (PDF cm / usvg convention).
-pub(super) fn compose(a: tiny_skia_path::Transform, b: tiny_skia_path::Transform) -> tiny_skia_path::Transform {
+pub(super) fn compose(
+    a: tiny_skia_path::Transform,
+    b: tiny_skia_path::Transform,
+) -> tiny_skia_path::Transform {
     tiny_skia_path::Transform::from_row(
         a.sx * b.sx + a.kx * b.ky,
         a.ky * b.sx + a.sy * b.ky,

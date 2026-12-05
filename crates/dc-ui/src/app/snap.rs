@@ -31,7 +31,11 @@ impl App {
     /// vertices, and connection points — the shape's own rows first,
     /// the master's for instances (Visio stencils define them on the
     /// master, like the #137 geometry inheritance note).
-    pub(super) fn snap_targets(&self, page_id: i64, excluded: &[i64]) -> Vec<crate::snap::SnapTarget> {
+    pub(super) fn snap_targets(
+        &self,
+        page_id: i64,
+        excluded: &[i64],
+    ) -> Vec<crate::snap::SnapTarget> {
         let Some(ed) = self.ed() else {
             return Vec::new();
         };

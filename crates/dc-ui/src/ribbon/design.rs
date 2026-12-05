@@ -5,14 +5,14 @@
 //! Insert ▸ Diagram Parts; Re-layout Page arrives from the removed
 //! Process tab.
 
-use super::{Action, Group, Icon, RibbonButton, TabCtx, big, grid, stack};
+use super::{big, grid, stack, Action, Group, Icon, RibbonButton, TabCtx};
 
 pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<Group> {
     vec![
         Group::new(s.msg_page_setup(), page_setup_grid(s, ctx)),
-        Group::new(s.msg_themes(), themes_cols(s, )),
-        Group::new(s.msg_variants(), variants_cols(s, )),
-        Group::new(s.msg_layout(), layout_cols(s, )),
+        Group::new(s.msg_themes(), themes_cols(s)),
+        Group::new(s.msg_variants(), variants_cols(s)),
+        Group::new(s.msg_layout(), layout_cols(s)),
         // Real Visio 2016 Design carries a Backgrounds gallery; ours
         // stays the #113 dialog (placeholder per the disposition).
         Group::new(s.msg_backgrounds(), vec![backgrounds_col(s, ctx)]),
@@ -22,8 +22,12 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
 fn page_setup_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
     vec![grid(vec![
         vec![
-            RibbonButton::new(Icon::Orientation, s.msg_orientation(), Action::PageOrientation)
-                .tip(s.msg_swap_portrait_landscape_swaps_wi()),
+            RibbonButton::new(
+                Icon::Orientation,
+                s.msg_orientation(),
+                Action::PageOrientation,
+            )
+            .tip(s.msg_swap_portrait_landscape_swaps_wi()),
             RibbonButton::new(Icon::NewPage, s.msg_size(), Action::PageSizeDialog)
                 .selected(ctx.pagesetup_open)
                 .tip(s.msg_page_size_iso_ansi_presets_or_cu()),
@@ -40,13 +44,13 @@ fn page_setup_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<s
 }
 
 fn themes_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
-    vec![
-        big(
-            RibbonButton::new(Icon::Theme, s.msg_themes(), Action::Macros)
-                .enabled(false)
-                .tip(s.msg_themes_planned_gallery_folds_bro()),
-        ),
-    ]
+    vec![big(RibbonButton::new(
+        Icon::Theme,
+        s.msg_themes(),
+        Action::Macros,
+    )
+    .enabled(false)
+    .tip(s.msg_themes_planned_gallery_folds_bro()))]
 }
 
 fn variants_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {

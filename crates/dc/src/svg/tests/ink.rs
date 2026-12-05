@@ -248,7 +248,7 @@ fn ink_bounds_cover_outdented_bullets_rotated() {
             && ((bx + bw) - (hull_x.1 + PAD)).abs() < 1e-9
             && (by - (hull_y.0 - PAD)).abs() < 1e-9
             && ((by + bh) - (hull_y.1 + PAD)).abs() < 1e-9,
-            "the bounds are the exact rotated hull + PAD: got \
+        "the bounds are the exact rotated hull + PAD: got \
              [{bx:.4},{by:.4} {bw:.4}×{bh:.4}], want [{:.4},{:.4} \
          {:.4}×{:.4}] (e={e:.4})",
         hull_x.0 - PAD,
@@ -263,13 +263,13 @@ fn ink_bounds_cover_outdented_bullets_rotated() {
     let old_reach = 6.0 + (2.0 + e) / 2.0;
     assert!(
         far > old_reach,
-            "fixture: the far corner {far:.3} escapes the old square's \
+        "fixture: the far corner {far:.3} escapes the old square's \
          reach {old_reach:.3}"
     );
     // …and a wrong-order hull would tower over the tight one.
     assert!(
         bh < 6.0,
-            "fixture: the tight hull is a few inches, not a giant \
+        "fixture: the tight hull is a few inches, not a giant \
          wrong-order hull (h={bh:.3})"
     );
 }

@@ -397,7 +397,7 @@ mod tests {
         // with r 0.0328 → A 0.0428). It strips like a classic jump so
         // the connector stays in the crossing set.
         assert!(is_stored_jump_arc(
-            -0.051_666_7, // r + gap/2 = 0.0416667 + 0.01
+            -0.051_666_7,       // r + gap/2 = 0.0416667 + 0.01
             (0.103_333_3, 0.0), // chord = 2r + gap
             Some((1.0, 0.0)),
             Some((1.0, 0.0)),

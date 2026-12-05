@@ -139,6 +139,10 @@ pub(super) fn shape_glyph_advances_em(
     Some(out)
 }
 
-pub(super) fn shape_width_em(face: &ShapedFace, text: &str, fallback: &dyn Fn(char) -> f64) -> Option<f64> {
+pub(super) fn shape_width_em(
+    face: &ShapedFace,
+    text: &str,
+    fallback: &dyn Fn(char) -> f64,
+) -> Option<f64> {
     shape_glyph_advances_em(face, text, fallback).map(|a| a.into_iter().sum())
 }

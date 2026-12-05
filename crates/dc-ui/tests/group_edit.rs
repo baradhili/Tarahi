@@ -532,9 +532,7 @@ fn open_group_edit_flow() {
         "breadcrumb Close control"
     );
     assert!(
-        h.get_all_by_label_contains("Panel.9")
-            .next()
-            .is_some(),
+        h.get_all_by_label_contains("Panel.9").next().is_some(),
         "breadcrumb path"
     );
 

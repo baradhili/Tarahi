@@ -479,7 +479,10 @@ mod page_range_tests {
 
     #[test]
     fn selects_comma_and_range_parts() {
-        assert_eq!(parse_page_ranges(Some("1,3-5"), 6).unwrap(), vec![0, 2, 3, 4]);
+        assert_eq!(
+            parse_page_ranges(Some("1,3-5"), 6).unwrap(),
+            vec![0, 2, 3, 4]
+        );
     }
 
     #[test]

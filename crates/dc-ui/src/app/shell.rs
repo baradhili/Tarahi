@@ -252,7 +252,9 @@ impl App {
             }
             // #212 (FS-044): the Show/Hide Drawing Explorer checkbox —
             // the panel itself paints from draw.rs like the stencil pane.
-            Action::ToggleDrawingExplorer => self.drawing_explorer_open = !self.drawing_explorer_open,
+            Action::ToggleDrawingExplorer => {
+                self.drawing_explorer_open = !self.drawing_explorer_open
+            }
             Action::FillMenu | Action::LineMenu | Action::TextColorMenu => {
                 self.color_pick = Some(match a {
                     Action::FillMenu => ColorTarget::Fill,

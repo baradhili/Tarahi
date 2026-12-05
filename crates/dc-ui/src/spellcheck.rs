@@ -287,12 +287,8 @@ pub(crate) fn replace_macro(
     // so the caches measure exactly what will render (the end_text_edit
     // convention).
     let mut probe = doc.clone();
-    let mut cmd = dc_core::ReplaceTextRange::new(
-        scope.clone(),
-        token.start,
-        token.end - token.start,
-        to,
-    );
+    let mut cmd =
+        dc_core::ReplaceTextRange::new(scope.clone(), token.start, token.end - token.start, to);
     cmd.apply(&mut probe).ok()?;
     let display = probe_display(&probe, page, shape);
     let mut cmds: Vec<Box<dyn dc_core::Command>> = vec![Box::new(cmd)];
@@ -346,12 +342,8 @@ pub(crate) fn change_all_macro(
                 page,
                 shape: *shape,
             };
-            let mut cmd = dc_core::ReplaceTextRange::new(
-                scope.clone(),
-                tok.start,
-                tok.end - tok.start,
-                to,
-            );
+            let mut cmd =
+                dc_core::ReplaceTextRange::new(scope.clone(), tok.start, tok.end - tok.start, to);
             if cmd.apply(&mut probe).is_ok() {
                 cmds.push(Box::new(cmd));
                 if !touched.contains(shape) {
@@ -388,9 +380,12 @@ fn probe_display(probe: &Document, page: i64, shape: i64) -> String {
         return String::new();
     };
     if let Ok(chain) = dc_core::scope::shape_chain(probe, page, shape) {
-        if let Some(sub) =
-            dc::fields::substituted_text(probe, sh, &chain, Some(&dc::fields::FieldsCtx::for_page(probe, p)))
-        {
+        if let Some(sub) = dc::fields::substituted_text(
+            probe,
+            sh,
+            &chain,
+            Some(&dc::fields::FieldsCtx::for_page(probe, p)),
+        ) {
             return sub;
         }
     }
@@ -549,9 +544,13 @@ pub(crate) enum SpellOutcome {
     /// Skip every remaining occurrence of the word this pass.
     IgnoreAll,
     /// Replace this occurrence with the selected suggestion.
-    Change { to: String },
+    Change {
+        to: String,
+    },
     /// Replace every remaining occurrence of the word on the page.
-    ChangeAll { to: String },
+    ChangeAll {
+        to: String,
+    },
     /// Add the word to the app-level custom dictionary.
     Add,
     /// The language dropdown changed — restart the pass.
@@ -624,11 +623,7 @@ pub(crate) fn window(ctx: &Context, open: &mut bool, state: &mut SpellState) -> 
                     .unwrap_or_else(|| state.lang.clone());
                 let r = ui.button(format!("{current}  ›"));
                 r.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::Role::ComboBox,
-                        true,
-                        s.msg_language().as_str(),
-                    )
+                    egui::WidgetInfo::labeled(egui::Role::ComboBox, true, s.msg_language().as_str())
                 });
                 egui::Popup::menu(&r)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
@@ -678,10 +673,7 @@ pub(crate) fn window(ctx: &Context, open: &mut bool, state: &mut SpellState) -> 
             });
             // The shape counter ("shape 3 of 12").
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.weak(s.msg_spell_shape_counter(
-                    (session.idx + 1) as i64,
-                    session.total as i64,
-                ));
+                ui.weak(s.msg_spell_shape_counter((session.idx + 1) as i64, session.total as i64));
             });
         });
     // Enter = the default button (Change; with no suggestions it

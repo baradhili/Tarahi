@@ -34,12 +34,7 @@ impl App {
 
     /// #131: the same pick resolved through an OPEN STENCIL (the
     /// first-use import path), for the kittest harness.
-    pub fn debug_change_shape_stencil_for_test(
-        &mut self,
-        sid: i64,
-        ix: usize,
-        master_id: i64,
-    ) {
+    pub fn debug_change_shape_stencil_for_test(&mut self, sid: i64, ix: usize, master_id: i64) {
         self.apply_change_shape(sid, crate::stencil::StencilId::Open(ix), master_id);
     }
 
@@ -640,10 +635,7 @@ impl App {
     /// #115 phase 2: the Find dialog reported no match for the query.
     #[doc(hidden)]
     pub fn debug_find_not_found(&self) -> bool {
-        matches!(
-            self.find.status,
-            crate::find_dlg::FindStatus::NotFound
-        )
+        matches!(self.find.status, crate::find_dlg::FindStatus::NotFound)
     }
 
     pub fn debug_sel(&self) -> Option<(i64, i64)> {

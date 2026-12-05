@@ -12,7 +12,12 @@ use super::shape::{emit_image, emit_path, write_path_data};
 
 /// Depth-first emission in document order — the z-order the SVG
 /// raster paints, preserved exactly.
-pub(super) fn walk_group(chunk: &mut Chunk, ctx: &mut PdfContext, content: &mut Content, group: &usvg::Group) {
+pub(super) fn walk_group(
+    chunk: &mut Chunk,
+    ctx: &mut PdfContext,
+    content: &mut Content,
+    group: &usvg::Group,
+) {
     // Group opacity multiplies into every leaf's constant alpha — exact
     // for Tarahi's non-overlapping per-shape groups, an approximation
     // of a true transparency group otherwise.

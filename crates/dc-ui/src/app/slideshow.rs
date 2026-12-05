@@ -83,10 +83,8 @@ impl App {
             // The show takes the keys bare — a modified press (Ctrl+
             // Home and friends) belongs to no slide command and is
             // ignored, not repurposed.
-            let plain = !i.modifiers.ctrl
-                && !i.modifiers.shift
-                && !i.modifiers.alt
-                && !i.modifiers.command;
+            let plain =
+                !i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.alt && !i.modifiers.command;
             if i.key_pressed(egui::Key::Escape) {
                 exit = true;
             } else if plain
@@ -175,8 +173,7 @@ impl App {
         // Aspect-fit: the largest centered rect that fits the screen,
         // aspect preserved — the ppi of the fitted page drives the
         // raster width (the cache's bucket quantizes it).
-        let scale =
-            (screen.width() as f64 / geom.w_in).min(screen.height() as f64 / geom.h_in);
+        let scale = (screen.width() as f64 / geom.w_in).min(screen.height() as f64 / geom.h_in);
         let size = egui::vec2((geom.w_in * scale) as f32, (geom.h_in * scale) as f32);
         let rect = Rect::from_center_size(screen.center(), size);
         let ppi = (rect.width() / geom.w_in as f32).max(1.0);
@@ -205,12 +202,11 @@ impl App {
             });
         }
         for id in chain.iter().rev() {
-            let Some(bg) = self.ed.as_ref().and_then(|ed| {
-                ed.doc
-                    .pages
-                    .iter()
-                    .find(|p| p.id == *id)
-            }) else {
+            let Some(bg) = self
+                .ed
+                .as_ref()
+                .and_then(|ed| ed.doc.pages.iter().find(|p| p.id == *id))
+            else {
                 continue;
             };
             let (bw, bh) = (
@@ -235,11 +231,9 @@ impl App {
             self.slideshow_page_texture(ui, &part, Some(pid), bw, ppi, brect, rect);
         }
         let part = self.ed.as_ref().map(|ed| {
-            ed.doc.pages[self
-                .page_idx
-                .min(ed.doc.pages.len().saturating_sub(1))]
-            .part
-            .clone()
+            ed.doc.pages[self.page_idx.min(ed.doc.pages.len().saturating_sub(1))]
+                .part
+                .clone()
         });
         if let Some(part) = part {
             self.slideshow_page_texture(ui, &part, None, geom.w_in, ppi, rect, rect);
@@ -306,29 +300,18 @@ impl App {
         let key = format!("show-{}", part.replace('/', "_"));
         let version = self.version;
         let page_idx = self.page_idx;
-        let got = self.tex.get(
-            ui.ctx(),
-            &mut self.pool,
-            w_in,
-            &key,
-            version,
-            ppi,
-            || {
+        let got = self
+            .tex
+            .get(ui.ctx(), &mut self.pool, w_in, &key, version, ppi, || {
                 let ed = self.ed.as_ref().unwrap();
                 let page = match page_id {
-                    Some(id) => ed
-                        .doc
-                        .pages
-                        .iter()
-                        .find(|p| p.id == id)
-                        .unwrap_or(&ed.doc.pages
-                            [page_idx.min(ed.doc.pages.len().saturating_sub(1))]),
-                    None => &ed.doc.pages
-                        [page_idx.min(ed.doc.pages.len().saturating_sub(1))],
+                    Some(id) => ed.doc.pages.iter().find(|p| p.id == id).unwrap_or(
+                        &ed.doc.pages[page_idx.min(ed.doc.pages.len().saturating_sub(1))],
+                    ),
+                    None => &ed.doc.pages[page_idx.min(ed.doc.pages.len().saturating_sub(1))],
                 };
                 dc::svg::render_page_export(&ed.doc, page, true)
-            },
-        );
+            });
         if let Ok(Some(tex)) = got {
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
             ui.painter()

@@ -9,7 +9,7 @@
 //! selection. The Drawing Explorer checkbox opens the FS-044/DS-019
 //! panel (app/explorer.rs).
 
-use super::{Action, Group, Icon, MenuEntry, RibbonButton, TabCtx, big, stack};
+use super::{big, stack, Action, Group, Icon, MenuEntry, RibbonButton, TabCtx};
 
 pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<Group> {
     vec![
@@ -94,27 +94,29 @@ fn controls_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
 /// contract.
 fn shape_design_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
     vec![
-        big(
-            RibbonButton::new(Icon::ShapeSheet, s.msg_show_shapesheet(), Action::ShowShapeSheet)
-                .menu(vec![
-                    MenuEntry::new(
-                        s.msg_shapesheet_scope_shape(),
-                        ctx.has_sel,
-                        Action::ShowShapeSheet,
-                    ),
-                    MenuEntry::new(
-                        s.msg_shapesheet_scope_page(),
-                        ctx.has_doc,
-                        Action::ShowPageSheet,
-                    ),
-                    MenuEntry::new(
-                        s.msg_shapesheet_scope_document(),
-                        ctx.has_doc,
-                        Action::ShowDocumentSheet,
-                    ),
-                ])
-                .tip(s.msg_show_shapesheet_menu_tip()),
-        ),
+        big(RibbonButton::new(
+            Icon::ShapeSheet,
+            s.msg_show_shapesheet(),
+            Action::ShowShapeSheet,
+        )
+        .menu(vec![
+            MenuEntry::new(
+                s.msg_shapesheet_scope_shape(),
+                ctx.has_sel,
+                Action::ShowShapeSheet,
+            ),
+            MenuEntry::new(
+                s.msg_shapesheet_scope_page(),
+                ctx.has_doc,
+                Action::ShowPageSheet,
+            ),
+            MenuEntry::new(
+                s.msg_shapesheet_scope_document(),
+                ctx.has_doc,
+                Action::ShowDocumentSheet,
+            ),
+        ])
+        .tip(s.msg_show_shapesheet_menu_tip())),
         big(
             RibbonButton::new(Icon::RectTool, s.msg_rectangle(), Action::Macros)
                 .split()

@@ -727,8 +727,7 @@ fn pan_zoom_rectangle_tracks_the_live_view() {
     h.run();
     let vp3 = h.state().debug_panzoom_vp();
     assert!(
-        (vp3.width() - vp_fit.width()).abs() < 1.0
-            && (vp3.height() - vp_fit.height()).abs() < 1.0,
+        (vp3.width() - vp_fit.width()).abs() < 1.0 && (vp3.height() - vp_fit.height()).abs() < 1.0,
         "the rectangle tracks the fit: {vp3:?} vs {vp_fit:?}"
     );
 }

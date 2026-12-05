@@ -902,7 +902,11 @@ pub fn line_jumps_with(
                     // The hop's own slot fits inside its emitting run
                     // (#421's pairing gate): the JUMPER's window is w1
                     // when it hops, w2 otherwise.
-                    let (w0, w1) = if i_jumps { (w1[0], w1[1]) } else { (w2[0], w2[1]) };
+                    let (w0, w1) = if i_jumps {
+                        (w1[0], w1[1])
+                    } else {
+                        (w2[0], w2[1])
+                    };
                     let jr_hop = if d.0.abs() >= d.1.abs() {
                         radius
                     } else {

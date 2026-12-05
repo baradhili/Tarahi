@@ -5,7 +5,7 @@
 //! is placeholder (Switch Windows maps to the strip's #192 switcher
 //! eventually).
 
-use super::{Action, Group, Icon, RibbonButton, ShowFrom, TabCtx, big, grid, stack};
+use super::{big, grid, stack, Action, Group, Icon, RibbonButton, ShowFrom, TabCtx};
 
 pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<Group> {
     vec![
@@ -13,10 +13,14 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
         Group::new(s.msg_show(), show_grid(s, ctx)),
         Group::new(s.msg_visual_aids(), visual_aids_cols(s, ctx)),
         Group::new(s.msg_zoom(), zoom_cols(s, ctx)),
-        Group::new(s.msg_window(), window_cols(s, )),
+        Group::new(s.msg_window(), window_cols(s)),
         Group::new(
             s.msg_macros(),
-            vec![big(RibbonButton::new(Icon::Macro, s.msg_macros(), Action::Macros))],
+            vec![big(RibbonButton::new(
+                Icon::Macro,
+                s.msg_macros(),
+                Action::Macros,
+            ))],
         ),
     ]
 }
@@ -40,15 +44,13 @@ fn views_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super:
         // #130: Slide Show — the read-only, page-at-a-time
         // presentation (full screen, keyboard advance, hyperlink
         // jumps); the button runs it from the first page, F5's rule.
-        big(
-            RibbonButton::new(
-                Icon::Play,
-                s.msg_slide_show(),
-                Action::Slideshow(ShowFrom::First),
-            )
-            .enabled(ctx.has_doc)
-            .tip(s.msg_slide_show_f5()),
-        ),
+        big(RibbonButton::new(
+            Icon::Play,
+            s.msg_slide_show(),
+            Action::Slideshow(ShowFrom::First),
+        )
+        .enabled(ctx.has_doc)
+        .tip(s.msg_slide_show_f5())),
     ]
 }
 
@@ -57,8 +59,7 @@ fn show_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::
         vec![
             RibbonButton::new(Icon::Rulers, s.msg_rulers(), Action::ToggleRulers)
                 .selected(ctx.show_rulers),
-            RibbonButton::new(Icon::Grid, s.msg_grid(), Action::ToggleGrid)
-                .selected(ctx.show_grid),
+            RibbonButton::new(Icon::Grid, s.msg_grid(), Action::ToggleGrid).selected(ctx.show_grid),
         ],
         vec![
             RibbonButton::new(Icon::Shapes, s.msg_guides(), Action::Macros)
@@ -102,10 +103,14 @@ fn visual_aids_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<
             // #209 step 2: the AutoConnect toggle is real — the same
             // document bit the status-bar Connect chip drives (the
             // stale "planned" tip retires with the feature).
-            RibbonButton::new(Icon::Connector, s.msg_autoconnect(), Action::ToggleAutoConnect)
-                .enabled(ctx.has_doc)
-                .selected(ctx.autoconnect)
-                .tip(s.msg_autoconnect_tip()),
+            RibbonButton::new(
+                Icon::Connector,
+                s.msg_autoconnect(),
+                Action::ToggleAutoConnect,
+            )
+            .enabled(ctx.has_doc)
+            .selected(ctx.autoconnect)
+            .tip(s.msg_autoconnect_tip()),
         ]),
     ]
 }
@@ -142,8 +147,12 @@ fn zoom_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::
         ]),
         stack(vec![
             // Q5 default: kept (Shift+Z exists).
-            RibbonButton::new(Icon::ZoomSelection, s.msg_selection(), Action::ZoomSelection)
-                .tip(s.msg_zoom_to_selection_shift_z()),
+            RibbonButton::new(
+                Icon::ZoomSelection,
+                s.msg_selection(),
+                Action::ZoomSelection,
+            )
+            .tip(s.msg_zoom_to_selection_shift_z()),
         ]),
     ]
 }
