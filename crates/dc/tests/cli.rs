@@ -422,3 +422,123 @@ fn info_and_inspect_read_packages_and_report_missing_files() {
     let stderr = fails(&out);
     assert!(stderr.contains("nope.vsdx"), "stderr: {stderr}");
 }
+
+// ---------------------------------------------------------------------------
+// validate (#361): the Open-and-Repair diagnosis — text and JSON
+// reports, the exit code, and --repair writing a clean package.
+// ---------------------------------------------------------------------------
+
+/// `clean_package` plus one part no content type covers — the
+/// missing content-type corruption, synthesized by adding an
+/// unreferenced binary part to a healthy package (the parse itself
+/// still succeeds; the validator is what names the defect).
+fn uncovered_part_package(dir: &Path, name: &str) -> PathBuf {
+    let src = clean_package(dir, "src.vsdx");
+    let bytes = std::fs::read(&src).unwrap();
+    let mut r = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let path = dir.join(name);
+    let mut w = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    for i in 0..r.len() {
+        let mut entry = r.by_index(i).unwrap();
+        let name = entry.name().map(|n| n.into_owned()).unwrap_or_default();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
+        let method = entry.compression();
+        drop(entry);
+        w.start_file(name.as_str(), opts.compression_method(method))
+            .unwrap();
+        std::io::Write::write_all(&mut w, &data).unwrap();
+    }
+    // `.bin` is covered by no Default and no Override in a written
+    // package (the writer emits Default rels/xml only) — exactly the
+    // uncovered-part corruption.
+    w.start_file("visio/media/blob.bin", opts).unwrap();
+    std::io::Write::write_all(&mut w, b"\x00binary\x00").unwrap();
+    w.finish().unwrap();
+    path
+}
+
+/// `blank_doc` minus the template's known spurious rels part (#468 —
+/// the #361 validator exposed it): the clean base these tests need.
+/// Tolerant of #468 landing — stripping a part that no longer exists
+/// is a no-op.
+fn clean_package(dir: &Path, name: &str) -> PathBuf {
+    let src = blank_doc(dir, "src.vsdx");
+    let bytes = std::fs::read(&src).unwrap();
+    let mut r = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let path = dir.join(name);
+    let mut w = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    for i in 0..r.len() {
+        let mut entry = r.by_index(i).unwrap();
+        let name = entry.name().map(|n| n.into_owned()).unwrap_or_default();
+        if name == "docProps/_rels/core.xml.rels" {
+            continue; // #468: the template's mis-targeted rels part
+        }
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
+        let method = entry.compression();
+        drop(entry);
+        w.start_file(name.as_str(), opts.compression_method(method))
+            .unwrap();
+        std::io::Write::write_all(&mut w, &data).unwrap();
+    }
+    w.finish().unwrap();
+    path
+}
+
+#[test]
+fn validate_reports_text_and_json_and_exits_one_on_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A healthy package: clean report, exit 0.
+    let doc = clean_package(tmp.path(), "blank.vsdx");
+    let out = run(tmp.path(), &["validate", arg(&doc)]);
+    let stdout = ok(&out);
+    assert!(stdout.contains("clean"), "stdout: {stdout}");
+    // The corrupted one: the rule names the uncovered part, exit 1.
+    let broken = uncovered_part_package(tmp.path(), "broken.vsdx");
+    let out = run(tmp.path(), &["validate", arg(&broken)]);
+    assert!(!out.status.success(), "an error package exits nonzero");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("opc-content-type-missing") && stdout.contains("visio/media/blob.bin"),
+        "stdout: {stdout}"
+    );
+    // --json emits the machine-readable report of the same findings.
+    let out = run(tmp.path(), &["validate", "--json", arg(&broken)]);
+    assert!(!out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(r#""rule_id":"opc-content-type-missing""#)
+            && stdout.contains(r#""severity":"error""#),
+        "json: {stdout}"
+    );
+}
+
+#[test]
+fn validate_repair_writes_a_clean_reopening_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let broken = uncovered_part_package(tmp.path(), "broken.vsdx");
+    let out = tmp.path().join("repaired.vsdx");
+    let result = run(
+        tmp.path(),
+        &["validate", arg(&broken), "--repair", arg(&out)],
+    );
+    let stdout = ok(&result);
+    assert!(
+        stdout.contains("repairs applied") && stdout.contains("opc-content-type-missing"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("remaining after repair: 0 error"),
+        "stdout: {stdout}"
+    );
+    // The repaired package validates clean on its own and reopens.
+    let check = run(tmp.path(), &["validate", arg(&out)]);
+    let stdout = ok(&check);
+    assert!(stdout.contains("clean"), "stdout: {stdout}");
+    let inspect = run(tmp.path(), &["inspect", arg(&out)]);
+    let stdout = ok(&inspect);
+    assert!(stdout.contains("document:"), "reopens: {stdout}");
+}

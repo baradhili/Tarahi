@@ -284,6 +284,7 @@ impl App {
             recovery_dismissed: false,
             restore_landing: None,
             restored: None,
+            repair_report: None,
         };
         if let Some(p) = path {
             // Headless: no frame loop to pump the poll — land the
@@ -410,6 +411,43 @@ impl App {
     pub fn debug_load_sync_for_test(&mut self, path: &std::path::Path) {
         let result = vsdx::parse::parse(path).map_err(|e| format!("{e:#}"));
         let _ = self.finish_load(path.to_path_buf(), result, None);
+    }
+
+    /// #361 tests: the synchronous Open-and-Repair landing — the
+    /// worker's exact repair fallback (plain parse, then repair +
+    /// re-parse on failure) without the flight, and the report
+    /// landing poll_loading performs.
+    #[doc(hidden)]
+    pub fn debug_load_repair_sync_for_test(&mut self, path: &std::path::Path) {
+        let result = vsdx::parse::parse(path).map_err(|e| format!("{e:#}"));
+        let (result, repairs) = if result.is_err() {
+            let salvaged = std::fs::read(path).ok().and_then(|bytes| {
+                let (fixed, applied) = vsdx::validate::repair_package(&bytes);
+                (!applied.is_empty()).then_some((fixed, applied))
+            });
+            match salvaged {
+                Some((fixed, applied)) => (
+                    vsdx::parse::parse_bytes(&fixed).map_err(|e| format!("{e:#}")),
+                    applied,
+                ),
+                None => (result, Vec::new()),
+            }
+        } else {
+            (result, Vec::new())
+        };
+        let loaded = self.finish_load(path.to_path_buf(), result, None);
+        if loaded && !repairs.is_empty() {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            self.status =
+                crate::i18n::strs().msg_opened_file_with_repairs(name, repairs.len() as i32);
+            self.repair_report = Some(RepairReport {
+                path: path.to_path_buf(),
+                applied: repairs,
+            });
+        }
     }
 
     /// #263 tests: the production CLI dispatch exactly as `App::new`
@@ -546,6 +584,20 @@ impl App {
     #[doc(hidden)]
     pub fn debug_doc_open(&self) -> bool {
         self.ed.is_some()
+    }
+    /// #361 tests: the pending repair report's parts, in order (one
+    /// row per applied repair; empty when no report is armed).
+    #[doc(hidden)]
+    pub fn debug_repair_report_for_test(&self) -> Vec<String> {
+        self.repair_report
+            .as_ref()
+            .map(|r| r.applied.iter().map(|a| a.part.clone()).collect())
+            .unwrap_or_default()
+    }
+    /// #361 tests: the open document's page count.
+    #[doc(hidden)]
+    pub fn debug_page_count_for_test(&self) -> usize {
+        self.ed.as_ref().map(|e| e.doc.pages.len()).unwrap_or(0)
     }
     #[doc(hidden)]
     pub fn debug_dirty(&self) -> bool {

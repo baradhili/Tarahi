@@ -632,6 +632,17 @@ pub struct App {
     /// saved or dropped, and the decision sites delete them exactly
     /// (the identity clear only reaches currently-configured dirs).
     restored: Option<crate::autorecover::RestoredCopy>,
+    /// #361: an Open-and-Repair flight landed — the report dialog's
+    /// content (the opened file and the repairs the worker applied)
+    /// until the user closes it.
+    repair_report: Option<RepairReport>,
+}
+
+/// #361: what an Open-and-Repair flight fixed — the rows of the
+/// repair report dialog (`rule_id` + the part + the human sentence).
+struct RepairReport {
+    path: PathBuf,
+    applied: Vec<vsdx::validate::AppliedRepair>,
 }
 
 /// Which cell a ribbon palette click targets.
@@ -650,12 +661,19 @@ enum ColorTarget {
 /// parse-result channel. `new_name` (#111) reroutes the landing: the
 /// parse lands as a NEW untitled drawing (New-from-template) instead
 /// of an open, carrying the template's display name for the status
-/// note.
+/// note. `repairs` (#361) carries an Open-and-Repair flight's applied
+/// repairs for the report dialog when the landing succeeds.
 struct InflightLoad {
     path: PathBuf,
     started: std::time::Instant,
-    rx: mpsc::Receiver<Result<vsdx::Document, String>>,
+    rx: mpsc::Receiver<(
+        Result<vsdx::Document, String>,
+        Vec<vsdx::validate::AppliedRepair>,
+    )>,
     result: Option<Result<vsdx::Document, String>>,
+    /// #361: the repairs the worker applied on this flight (empty for
+    /// a plain open, or one that never got that far).
+    repairs: Vec<vsdx::validate::AppliedRepair>,
     /// #111: the template display name when this flight is a
     /// New-from-template (None = a plain open).
     new_name: Option<String>,
@@ -664,6 +682,10 @@ struct InflightLoad {
 enum PendingDialog {
     Open(Receiver<Option<PathBuf>>),
     SaveAs(Receiver<Option<PathBuf>>),
+    /// "Open and Repair…" (#361): the picked file opens through the
+    /// repair flight — plain parse first, then diagnose + repair +
+    /// reopen on failure.
+    OpenRepair(Receiver<Option<PathBuf>>),
     /// "Open Existing Stencil…" (.vssx into the Shapes pane, #83).
     OpenStencil(Receiver<Option<PathBuf>>),
     /// Insert ▸ Pictures (#113): a picked PNG/JPEG.
@@ -679,6 +701,9 @@ enum PendingDialog {
 enum PendingKind {
     Open,
     SaveAs,
+    /// "Open and Repair…" (#361): the picker Visio shows beside the
+    /// Open button — the picked file rides the repair flight.
+    OpenRepair,
     /// "Open Existing Stencil…" from the Shapes pane (#83).
     OpenStencil,
     /// Insert ▸ Pictures (#113, URS-1012): a PNG/JPEG file picked to

@@ -276,6 +276,7 @@ impl App {
             self.slideshow_view(ui);
             self.confirm_new_window(&ctx);
             self.confirm_close_window(&ctx);
+            self.repair_report_window(&ctx);
             return;
         }
         if self.backstage {
@@ -287,6 +288,7 @@ impl App {
             self.options_window(&ctx);
             self.confirm_new_window(&ctx);
             self.confirm_close_window(&ctx);
+            self.repair_report_window(&ctx);
             return;
         }
 
@@ -608,6 +610,7 @@ impl App {
         }
         self.confirm_new_window(&ctx);
         self.confirm_close_window(&ctx);
+        self.repair_report_window(&ctx);
 
         // #224 overlays, painted above everything: the modal loading
         // scrim while a document parse is in flight (the poll that

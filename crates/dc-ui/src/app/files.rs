@@ -17,6 +17,14 @@ impl App {
         self.begin_dialog(PendingKind::Open);
     }
 
+    /// #361: Visio's Open-and-Repair entry — the same picker, but the
+    /// picked file rides the repair flight (plain parse first; on
+    /// failure the validator diagnoses, the safe repairs apply, and
+    /// the repaired package reopens with a report).
+    pub(super) fn do_open_and_repair(&mut self) {
+        self.begin_dialog(PendingKind::OpenRepair);
+    }
+
     /// Open a `.vssx` into the Shapes pane (#83): dedupes by source
     /// path (re-opening expands and focuses the existing entry),
     /// reveals the entry, and notes the status. Parse failures surface
@@ -322,7 +330,7 @@ impl App {
             let picked = match preset {
                 Some(p) => p,
                 None => match kind {
-                    PendingKind::Open => rfd::FileDialog::new()
+                    PendingKind::Open | PendingKind::OpenRepair => rfd::FileDialog::new()
                         .add_filter(
                             crate::i18n::strs().msg_visio_vsdx_family(),
                             &["vsdx", "vstx", "vssx"],
@@ -374,6 +382,7 @@ impl App {
         });
         self.dialog = Some(match kind {
             PendingKind::Open => PendingDialog::Open(rx),
+            PendingKind::OpenRepair => PendingDialog::OpenRepair(rx),
             PendingKind::OpenStencil => PendingDialog::OpenStencil(rx),
             PendingKind::SaveAs => PendingDialog::SaveAs(rx),
             PendingKind::OpenPicture => PendingDialog::OpenPicture(rx),
@@ -423,6 +432,7 @@ impl App {
         };
         let (path, again) = match &dialog {
             PendingDialog::Open(rx)
+            | PendingDialog::OpenRepair(rx)
             | PendingDialog::SaveAs(rx)
             | PendingDialog::OpenStencil(rx)
             | PendingDialog::OpenPicture(rx)
@@ -453,6 +463,9 @@ impl App {
             // a stencil still lands in the Shapes pane synchronously
             // (#83, the routing inside load()).
             PendingDialog::Open(_) => self.load(path),
+            // #361: the repair flight — same routing for a stencil,
+            // the document open carries the repair fallback.
+            PendingDialog::OpenRepair(_) => self.load_with_repair(path),
             PendingDialog::OpenStencil(_) => self.open_stencil(path),
             PendingDialog::OpenPicture(_) => self.insert_picture_file(&path),
             // The picked export target lands in the pane's path field
