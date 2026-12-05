@@ -27,12 +27,15 @@ fn main() -> anyhow::Result<()> {
         std::fs::write(outdir.join(format!("{stem}.svg")), &svg)?;
         let img = dc_ui::svgimg::rasterize(&svg, 128.0, dc_ui::perf::Kind::Thumb)?;
         let png = resvg::tiny_skia::Pixmap::from_vec(
-            img.pixels
+            img.pixels()
                 .iter()
                 .flat_map(|p| p.to_array().to_vec())
                 .collect(),
-            resvg::tiny_skia::IntSize::from_wh(img.size[0] as u32, img.size[1] as u32)
-                .ok_or_else(|| anyhow::anyhow!("bad pixmap size"))?,
+            resvg::tiny_skia::IntSize::from_wh(
+                img.resolution()[0] as u32,
+                img.resolution()[1] as u32,
+            )
+            .ok_or_else(|| anyhow::anyhow!("bad pixmap size"))?,
         )
         .ok_or_else(|| anyhow::anyhow!("pixmap from vec failed"))?;
         std::fs::write(outdir.join(format!("{stem}.png")), png.encode_png()?)?;

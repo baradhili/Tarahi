@@ -305,7 +305,7 @@ impl App {
             .bg_underlays
             .iter()
             .map(|(_, _, _, t)| {
-                let [w, h] = t.size();
+                let [w, h] = t.resolution();
                 (w * h * 4) as u64
             })
             .sum();

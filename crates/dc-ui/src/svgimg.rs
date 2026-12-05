@@ -371,7 +371,7 @@ mod tests {
     fn transparent_fills_keep_their_color() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000" fill-opacity="0.5"/></svg>"##;
         let img = rasterize(svg, 10.0, crate::perf::Kind::Icon).unwrap();
-        let px = img.pixels[55];
+        let px = img.pixels()[55];
         assert!((px.a() as i32 - 128).abs() <= 1, "{px:?}");
         assert!((px.r() as i32 - 128).abs() <= 1, "{px:?}");
         let [r, g, b, _] = px.to_srgba_unmultiplied();
@@ -400,18 +400,20 @@ mod tests {
         let b = rasterize(&explicit_carlito, 200.0, crate::perf::Kind::Page).unwrap();
         let d = rasterize(&calibri_chain, 200.0, crate::perf::Kind::Page).unwrap();
         let c = rasterize(&bare, 200.0, crate::perf::Kind::Page).unwrap();
-        assert_eq!(a.size, l.size);
+        assert_eq!(a.resolution(), l.resolution());
         assert_eq!(
-            a.pixels, l.pixels,
+            a.pixels(),
+            l.pixels(),
             "Arial chain == vendored Liberation Sans"
         );
         assert_ne!(
-            a.pixels, b.pixels,
+            a.pixels(),
+            b.pixels(),
             "Liberation and Carlito are different faces — the chain must not silently fall to Carlito"
         );
-        assert_eq!(d.pixels, b.pixels, "default-family chain == Carlito");
+        assert_eq!(d.pixels(), b.pixels(), "default-family chain == Carlito");
         // The no-family default is Carlito (`Options::font_family`).
-        assert_eq!(c.pixels, b.pixels, "no-family default == Carlito");
+        assert_eq!(c.pixels(), b.pixels(), "no-family default == Carlito");
     }
 
     /// Machine-dependent by design (GitHub #17's requirement: honor
@@ -551,7 +553,7 @@ mod tests {
                 .get(&ctx, &mut pool, 4.0, "page1", 7, ppi, build)
                 .unwrap()
                 .unwrap()
-                .size()[0]
+                .resolution()[0]
         };
         assert_eq!(width(96.0, &mut build), 384);
         assert_eq!(width(192.0, &mut build), 768);
@@ -577,7 +579,7 @@ mod tests {
         assert_eq!(
             render_tree(&tree, 9000.0, crate::perf::Kind::Icon)
                 .unwrap()
-                .size[0],
+                .resolution()[0],
             2048
         );
         // A big GPU report caps at the documented 8192 default.
@@ -586,7 +588,7 @@ mod tests {
         assert_eq!(
             render_tree(&tree, 9000.0, crate::perf::Kind::Icon)
                 .unwrap()
-                .size[0],
+                .resolution()[0],
             8192
         );
         // A mid-size report is honored as-is.
@@ -595,7 +597,7 @@ mod tests {
         assert_eq!(
             render_tree(&tree, 9000.0, crate::perf::Kind::Icon)
                 .unwrap()
-                .size[0],
+                .resolution()[0],
             4096
         );
         // Restore the headless floor for any later test in this binary.
