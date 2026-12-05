@@ -334,8 +334,26 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
     // repair see the same bytes even if the file changes underneath.
     // The read is BOUNDED at 1 GiB on the bytes actually read
     // (round 4) — an over-limit file is rejected without first
-    // landing whole in memory.
-    let bytes = vsdx::validate::read_package_bytes(path).map_err(std::io::Error::other)?;
+    // landing whole in memory. An unreadable input is a DIAGNOSTIC,
+    // not a bare error (round 5): --json callers get their one
+    // document, and no repair is attempted.
+    let bytes = match vsdx::validate::read_package_bytes(path) {
+        Ok(bytes) => bytes,
+        Err(message) => {
+            let diags = vec![vsdx::validate::Diagnostic {
+                rule_id: "io-read",
+                severity: vsdx::validate::Severity::Error,
+                part: String::new(),
+                message,
+            }];
+            if json {
+                print_validate_json(&diags);
+            } else {
+                print_validate_report(path, &diags);
+            }
+            std::process::exit(1);
+        }
+    };
     let diags = vsdx::validate::validate_bytes(&bytes);
     let remaining; // post-repair report, when --repair wrote one
     let final_diags;
@@ -368,12 +386,22 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
             let staging = PathBuf::from(staging);
             let publish = (|| -> std::io::Result<()> {
                 let mut file = std::fs::File::create_new(&staging)?;
-                std::io::Write::write_all(&mut file, &fixed)?;
-                drop(file);
-                std::fs::rename(&staging, out)
+                // Exclusively created — ours from here (CodeRabbit
+                // round 5): cleanup is armed only NOW, so a create
+                // failure (a concurrent invocation's staging file)
+                // never removes a file this invocation did not
+                // create.
+                let written = (|| -> std::io::Result<()> {
+                    std::io::Write::write_all(&mut file, &fixed)?;
+                    drop(file);
+                    std::fs::rename(&staging, out)
+                })();
+                if written.is_err() {
+                    let _ = std::fs::remove_file(&staging);
+                }
+                written
             })();
             if let Err(e) = publish {
-                let _ = std::fs::remove_file(&staging);
                 return Err(e).with_context(|| format!("publishing {}", out.display()));
             }
             note(String::new());

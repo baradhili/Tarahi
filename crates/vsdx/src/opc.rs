@@ -66,9 +66,20 @@ impl Package {
         v
     }
 
+    /// A part's bytes. OPC part names compare ASCII-case-
+    /// insensitively (round 5 on #361): a rel targeting `PAGE1.xml`
+    /// reads the stored `page1.xml` — the exact hit stays first so
+    /// the common path never scans.
     pub fn part(&self, name: &str) -> Option<&[u8]> {
+        let name = name.trim_start_matches('/');
         self.parts
-            .get(name.trim_start_matches('/'))
+            .get(name)
+            .or_else(|| {
+                self.parts
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v)
+            })
             .map(Vec::as_slice)
     }
 

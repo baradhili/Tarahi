@@ -520,6 +520,27 @@ impl App {
         let Some(report) = self.repair_report.as_ref() else {
             return;
         };
+        // Escape dismisses the report like every other dialog
+        // (CodeRabbit round 5: the shortcut guard returns before the
+        // dialog-Esc path, so only Close worked). Consumed here so
+        // the press cannot also reach whatever regains focus after.
+        let mut escape = false;
+        ctx.input(|i| escape = i.key_pressed(egui::Key::Escape));
+        if escape {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key {
+                            key: egui::Key::Escape,
+                            ..
+                        }
+                    )
+                });
+            });
+            self.repair_report = None;
+            return;
+        }
         let name = report
             .path
             .file_name()
