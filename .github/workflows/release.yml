@@ -240,12 +240,27 @@ jobs:
         # (window never arrives by the deadline).
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+        # Container steps default to sh (dash), which has no SECONDS
+        # timer — the deadline loop below needs bash (PR #462 review).
+        shell: bash
         run: |
           set -eu
           APP="Tarahi_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.AppImage"
           Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp &
           XVFB_PID=$!
           export DISPLAY=:99
+          # Wait for the display to accept connections before the
+          # launch — Xvfb's socket otherwise races the app's first
+          # XOpenDisplay (PR #462 review).
+          for _ in $(seq 1 50); do
+            xdotool getdisplaygeometry >/dev/null 2>&1 && break
+            sleep 0.2
+          done
+          if ! xdotool getdisplaygeometry >/dev/null 2>&1; then
+            echo "::error::Xvfb never came up on :99"
+            kill "$XVFB_PID" 2>/dev/null || true
+            exit 1
+          fi
           "./$APP" &
           APP_PID=$!
           # The viewport pins app_id "Tarahi" (WM_CLASS), so the
