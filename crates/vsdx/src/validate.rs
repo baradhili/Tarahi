@@ -545,17 +545,27 @@ fn rels_name_for(part: &str) -> String {
     }
 }
 
-/// The parts a repair must never drop: the main document part and
+/// The parts a repair must never drop, beside whether the discovery
+/// itself was CLEAN (every rels part it consulted parsed — a
+/// malformed root rels yields an unreliable set, and the caller must
+/// not drop anything on it). Protected: the main document part and
 /// the pages/masters indexes it points at — dropping one of those
 /// leaves no document to reopen (everything else — a malformed page
 /// or master part — opens empty in its absence, the stencil-page
 /// semantics `parse` already carries).
-fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
+fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> (BTreeSet<String>, bool) {
     let mut keep = BTreeSet::new();
     let Some(root_rels) = parts.get("_rels/.rels") else {
-        return keep;
+        return (keep, false); // no root rels: nothing discoverable
     };
-    for rel in relationships_raw(&String::from_utf8_lossy(root_rels)) {
+    let root_text = String::from_utf8_lossy(root_rels).into_owned();
+    // A malformed root rels parses only a prefix — the protected set
+    // would be arbitrarily incomplete.
+    if check_well_formed(&root_text).is_err() {
+        return (keep, false);
+    }
+    let mut clean = true;
+    for rel in relationships_raw(&root_text) {
         // The main part: the `/document` relationship of the package
         // root (how `parse::find_main_part` locates it).
         if rel.external || rel.ty.rsplit('/').next() != Some("document") {
@@ -568,7 +578,14 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
         keep.insert(doc.clone());
         let doc_rels = rels_name_for(&doc);
         if let Some(raw) = parts.get(&doc_rels) {
-            for rel in relationships_raw(&String::from_utf8_lossy(raw)) {
+            let doc_text = String::from_utf8_lossy(raw).into_owned();
+            // Same rule one level down: a malformed doc rels cannot
+            // be trusted to name the indexes.
+            if check_well_formed(&doc_text).is_err() {
+                clean = false;
+                continue;
+            }
+            for rel in relationships_raw(&doc_text) {
                 if rel.external {
                     continue;
                 }
@@ -582,7 +599,7 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
             }
         }
     }
-    keep
+    (keep, clean)
 }
 
 // ---------------------------------------------------------------------------
@@ -618,25 +635,35 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // come back identical (every mutation records itself in
     // `applied`, so empty means unchanged).
     // -- malformed parts --------------------------------------------------
-    let protected = index_parts(&parts);
-    let malformed: Vec<(String, String)> = parts
-        .iter()
-        .filter_map(|(name, data)| {
-            // Droppable: an ordinary XML part outside the structural
-            // indexes. NEVER a `.rels` part — `_rels/.rels` malformed
-            // would strand the package-to-document relationship
-            // itself (the error stays reported; repair just cannot
-            // help), and a malformed structural-index rels strands
-            // the index the same way.
-            if !name.ends_with(".xml") || name == "[Content_Types].xml" || protected.contains(name)
-            {
-                return None;
-            }
-            check_well_formed(&String::from_utf8_lossy(data))
-                .err()
-                .map(|message| (name.clone(), message))
-        })
-        .collect();
+    // Drops run ONLY on a clean structural discovery: a malformed
+    // `_rels/.rels` (or the document part's own rels) makes the
+    // protected set unreliable, and an unreliable set could name the
+    // main document part as droppable (CodeRabbit round 2).
+    let (protected, discovery_ok) = index_parts(&parts);
+    let malformed: Vec<(String, String)> = if discovery_ok {
+        parts
+            .iter()
+            .filter_map(|(name, data)| {
+                // Droppable: an ordinary XML part outside the structural
+                // indexes. NEVER a `.rels` part — `_rels/.rels` malformed
+                // would strand the package-to-document relationship
+                // itself (the error stays reported; repair just cannot
+                // help), and a malformed structural-index rels strands
+                // the index the same way.
+                if !name.ends_with(".xml")
+                    || name == "[Content_Types].xml"
+                    || protected.contains(name)
+                {
+                    return None;
+                }
+                check_well_formed(&String::from_utf8_lossy(data))
+                    .err()
+                    .map(|message| (name.clone(), message))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     for (name, why) in &malformed {
         applied.push(AppliedRepair {
             rule_id: "xml-malformed",
@@ -644,41 +671,35 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
             message: format!("dropped the part ({why})"),
         });
         parts.remove(name);
-        // The dropped part's own rels and content-type override go
-        // with it — a leftover override names a part that no longer
-        // exists.
+        // The dropped part's own rels goes with it (its content-type
+        // override is stripped by the unified pass below).
         parts.remove(&rels_name_for(name));
     }
-    if !malformed.is_empty() {
-        if let Some(ct) = parts.get("[Content_Types].xml") {
-            let text = String::from_utf8_lossy(ct).into_owned();
-            if let Ok((_, overrides)) = parse_content_types(&text) {
-                // A leftover Override names a part that no longer
-                // exists — strip its element, keeping every other
-                // entry byte-identical in order.
-                let stale: Vec<String> = overrides
-                    .keys()
-                    .filter(|pn| !parts.contains_key(pn.as_str()))
-                    .cloned()
-                    .collect();
-                let mut fixed = text;
-                for pn in &stale {
-                    if let Some(i) = fixed.find(&format!(r#"PartName="/{pn}""#)) {
-                        let start = fixed[..i].rfind("<Override");
-                        let end_rel = fixed[i..].find("/>");
-                        if let (Some(start), Some(end_rel)) = (start, end_rel) {
-                            fixed.replace_range(start..i + end_rel + 2, "");
-                        }
-                    }
-                }
-                parts.insert("[Content_Types].xml".to_string(), fixed.into_bytes());
-            }
-        }
-    }
-    // -- content-type coverage -------------------------------------------
+    // -- content types (one unified pass) ---------------------------------
+    // Stale overrides (their part dropped above) and missing coverage
+    // are fixed by REBUILDING the part from its parsed entries — no
+    // string surgery on the original bytes (a paired-spelling
+    // `<Override></Override>` or a trailing comment used to defeat
+    // the substring edits, CodeRabbit round 2). The rebuilt document
+    // carries the canonical content-types namespace, so additions are
+    // real OPC declarations whatever prefix the source used.
     if let Some(ct) = parts.get("[Content_Types].xml") {
         let text = String::from_utf8_lossy(ct).into_owned();
         if let Ok((defaults, overrides)) = parse_content_types(&text) {
+            let mut overrides = overrides;
+            let mut changed = false;
+            // A leftover Override names a part that no longer exists.
+            let stale: Vec<String> = overrides
+                .keys()
+                .filter(|pn| !parts.contains_key(pn.as_str()))
+                .cloned()
+                .collect();
+            for pn in &stale {
+                overrides.remove(pn);
+                changed = true;
+            }
+            // Parts iterate sorted, so the additions land in the same
+            // order a fresh package would carry.
             let missing: Vec<String> = parts
                 .keys()
                 .filter(|name| {
@@ -691,40 +712,19 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
                 })
                 .cloned()
                 .collect();
-            if !missing.is_empty() {
-                // Insert before the LAST closing tag — any prefix
-                // spelling (`</Types>` or `</ct:Types>`): the
-                // content-types root is the document's only top-level
-                // element, so its end tag is the last one written.
-                // Repairs record only when the insert actually
-                // happened (no closing tag: the malformed-content-
-                // types error above owns the report, nothing claimed).
-                if let Some(close) = text.rfind("</") {
-                    // Parts iterate sorted, so the additions land in
-                    // the same order a fresh package would carry.
-                    let mut additions = String::new();
-                    for name in &missing {
-                        let ct = sniff_content_type(name);
-                        let _ = write!(
-                            additions,
-                            r#"<Override PartName="/{}" ContentType="{ct}"/>"#,
-                            xml_attr_escape(name)
-                        );
-                    }
-                    let mut fixed = String::with_capacity(text.len() + additions.len());
-                    fixed.push_str(&text[..close]);
-                    fixed.push_str(&additions);
-                    fixed.push_str(&text[close..]);
-                    parts.insert("[Content_Types].xml".to_string(), fixed.into_bytes());
-                    for name in &missing {
-                        let ct = sniff_content_type(name);
-                        applied.push(AppliedRepair {
-                            rule_id: "opc-content-type-missing",
-                            part: (*name).clone(),
-                            message: format!("added a content-type override ({ct})"),
-                        });
-                    }
-                }
+            for name in &missing {
+                let ct = sniff_content_type(name);
+                overrides.insert(name.clone(), ct.to_string());
+                changed = true;
+                applied.push(AppliedRepair {
+                    rule_id: "opc-content-type-missing",
+                    part: name.clone(),
+                    message: format!("added a content-type override ({ct})"),
+                });
+            }
+            if changed {
+                let rebuilt = rebuild_content_types(&defaults, &overrides);
+                parts.insert("[Content_Types].xml".to_string(), rebuilt.into_bytes());
             }
         }
     }
@@ -736,6 +736,14 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
         .collect::<Vec<_>>()
     {
         let text = String::from_utf8_lossy(&parts[&rels_name]).into_owned();
+        // A MALFORMED rels part is never rebuilt: the raw reader
+        // returns only the prefix that parsed, and rebuilding from
+        // that would silently discard the unparsed tail — a repair
+        // beyond what the evidence supports (CodeRabbit round 2).
+        // Its diagnostic stands; only well-formed parts get pruned.
+        if check_well_formed(&text).is_err() {
+            continue;
+        }
         let base = rels_base_dir(&rels_name);
         let all = relationships_raw(&text);
         let keep: Vec<&RawRel> = all
@@ -818,6 +826,36 @@ fn sniff_content_type(name: &str) -> &'static str {
         "tif" | "tiff" => "image/tiff",
         _ => "application/octet-stream",
     }
+}
+
+/// Rebuild `[Content_Types].xml` from its parsed entries — the
+/// canonical content-types namespace (so added overrides are real OPC
+/// declarations whatever prefix the source document used, CodeRabbit
+/// round 2), entries sorted, attribute values escaped.
+fn rebuild_content_types(
+    defaults: &BTreeMap<String, String>,
+    overrides: &BTreeMap<String, String>,
+) -> String {
+    let mut out = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);
+    out.push_str(r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#);
+    for (ext, ct) in defaults {
+        let _ = write!(
+            out,
+            r#"<Default Extension="{}" ContentType="{}"/>"#,
+            xml_attr_escape(ext),
+            xml_attr_escape(ct)
+        );
+    }
+    for (pn, ct) in overrides {
+        let _ = write!(
+            out,
+            r#"<Override PartName="/{}" ContentType="{}"/>"#,
+            xml_attr_escape(pn),
+            xml_attr_escape(ct)
+        );
+    }
+    out.push_str("</Types>");
+    out
 }
 
 /// Escape a string for an XML attribute value — repair re-serializes

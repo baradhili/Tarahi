@@ -501,3 +501,162 @@ fn a_parse_failure_with_clean_package_rules_is_not_clean() {
     let bytes = w.finish().unwrap().into_inner();
     assert_eq!(rules(&validate_bytes(&bytes)), ["parse-failed"]);
 }
+
+#[test]
+fn paired_spelling_overrides_and_comments_survive_the_stale_strip() {
+    // The stale-override strip rebuilds from parsed entries (round 2:
+    // substring surgery on `<Override ...></Override>` used to eat
+    // the NEXT entry too, and a trailing comment could swallow the
+    // additions).
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">
+<ct:Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<ct:Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"></ct:Override>
+<ct:Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"></ct:Override>
+<!-- a trailing comment mentioning </Types> -->
+</ct:Types>"#;
+    let pkg = Pkg {
+        page1: MALFORMED_PAGE1,
+        ..Pkg::default()
+    };
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        (
+            "_rels/.rels".into(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#
+                .into(),
+        ),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), pages_rels(false)),
+        ("visio/pages/page1.xml".into(), pkg.page1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    let (fixed, applied) = repair_package(&bytes);
+    // The drop + the dangling page rel pruned; the document part's
+    // override SURVIVES the stale strip, and the rebuilt
+    // content-types carries the canonical namespace.
+    assert!(
+        applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "got: {applied:?}"
+    );
+    let ct = extract_part(&fixed, "[Content_Types].xml");
+    assert!(
+        ct.contains(r#"PartName="/visio/document.xml""#),
+        "the sibling override survived: {ct}"
+    );
+    assert!(
+        !ct.contains("page1.xml"),
+        "the stale override is gone: {ct}"
+    );
+    assert!(
+        ct.contains(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#
+        ),
+        "the canonical namespace: {ct}"
+    );
+    assert!(
+        validate_bytes(&fixed).is_empty(),
+        "{:?}",
+        validate_bytes(&fixed)
+    );
+}
+
+/// One part's bytes out of a package, for repair-output assertions.
+fn extract_part(bytes: &[u8], name: &str) -> String {
+    let mut r = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    for i in 0..r.len() {
+        let mut entry = r.by_index(i).unwrap();
+        if entry.name().map(|n| n == name).unwrap_or(false) {
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut buf).unwrap();
+            return String::from_utf8_lossy(&buf).into_owned();
+        }
+    }
+    panic!("part {name} not present");
+}
+
+#[test]
+fn an_unreliable_structural_discovery_disables_drops() {
+    // The root rels truncated BEFORE any relationship: the protected
+    // set is empty and unreliable, so a malformed document part must
+    // NOT be dropped (round 2: it used to pass the selector).
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types(false)),
+        ("_rels/.rels".into(), r#"<Relationships xmlns="#.into()),
+        // Malformed, and structural — but discovery cannot know that.
+        ("visio/document.xml".into(), "<VisioDocument".into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), pages_rels(false)),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "no repair without discovery: {applied:?}"
+    );
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn a_malformed_rels_part_is_pruned_never_rebuilt() {
+    // The rels part itself truncated: its parsed PREFIX has a
+    // dangling entry, but rebuilding from the prefix would discard
+    // the unparsed tail (round 2 question, confirmed) — the part is
+    // left alone and its malformed diagnostic stands.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="missing.xml"/>
+<Relationship Id="rId3" Type="http://schemas.microsoft.com/visio"#;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types(false)),
+        (
+            "_rels/.rels".into(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#
+                .into(),
+        ),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    assert!(rules(&validate_bytes(&bytes)).contains(&"xml-malformed"));
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the malformed rels is not pruned from: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "the malformed part is byte-identical"
+    );
+}
