@@ -625,7 +625,7 @@ fn seed_sheet_strings(doc: &Document, s: &Shape, chain: &[&Shape], strs: &mut fo
     // (Greptile round 6).
     if let Some(src) = doc.instance_source(s, chain) {
         seed_rows(&src.sheet, "User", "User", strs);
-        seed_rows(&src.sheet, "Prop", "Prop", strs);
+        seed_prop_rows(&src.sheet, "Prop", strs);
     }
     seed_shape_strings(s, strs);
 }
@@ -694,9 +694,9 @@ pub(crate) fn master_scope(doc: &Document, s: &Shape, chain: &[&Shape]) -> Optio
     // bare `User.`/`Prop.` rows layer as in the page scope.
     let mut env = formula::StrEnv::new();
     seed_rows(&src.sheet, "User", "User", &mut env);
-    seed_rows(&src.sheet, "Prop", "Prop", &mut env);
+    seed_prop_rows(&src.sheet, "Prop", &mut env);
     seed_rows(&s.sheet, "User", "User", &mut env);
-    seed_rows(&s.sheet, "Prop", "Prop", &mut env);
+    seed_prop_rows(&s.sheet, "Prop", &mut env);
     fn walk(ms: &Shape, pairs: &[(*const Shape, &Shape)], env: &mut formula::StrEnv) {
         seed_sheet_rows_under(&ms.sheet, ms.id, env);
         if let Some((_, inst)) = pairs.iter().find(|(p, _)| std::ptr::eq(*p, ms)) {
@@ -715,7 +715,7 @@ pub(crate) fn master_scope(doc: &Document, s: &Shape, chain: &[&Shape]) -> Optio
 /// A shape's User/Prop rows: bare names plus `Sheet.ID!` qualified.
 fn seed_shape_strings(s: &Shape, strs: &mut formula::StrEnv) {
     seed_rows(&s.sheet, "User", "User", strs);
-    seed_rows(&s.sheet, "Prop", "Prop", strs);
+    seed_prop_rows(&s.sheet, "Prop", strs);
     seed_sheet_rows_under(&s.sheet, s.id, strs);
 }
 
@@ -723,12 +723,23 @@ fn seed_shape_strings(s: &Shape, strs: &mut formula::StrEnv) {
 fn seed_sheet_rows_under(sheet: &Sheet, id: i64, strs: &mut formula::StrEnv) {
     let q = format!("Sheet.{id}!");
     seed_rows(sheet, "User", &format!("{q}User"), strs);
-    seed_rows(sheet, "Prop", &format!("{q}Prop"), strs);
+    seed_prop_rows(sheet, &format!("{q}Prop"), strs);
 }
 
 /// Qualified-only variant (a sibling's or master's rows).
 fn seed_shape_strings_prefixed(s: &Shape, strs: &mut formula::StrEnv) {
     seed_sheet_rows_under(&s.sheet, s.id, strs);
+}
+
+/// Seed a sheet's shape-data rows under the `Prop.` formula prefix
+/// (#433): the corpus spells the section `Property`, the dialog's
+/// legacy spelling is `Prop` — the legacy spelling seeds FIRST so the
+/// canonical one wins a name collision (map inserts are
+/// last-write-wins).
+fn seed_prop_rows(sheet: &Sheet, prefix: &str, strs: &mut formula::StrEnv) {
+    for name in vsdx::model::SHAPE_DATA_SECTIONS.iter().rev() {
+        seed_rows(sheet, name, prefix, strs);
+    }
 }
 
 /// Seed `Prefix.Name` from a section's named rows' Value cells —
@@ -1027,13 +1038,14 @@ mod tests {
         );
     }
 
-    /// A Prop row `N='Label'` with a string Value on a sheet.
-    fn prop_label_sheet(v: &str) -> vsdx::model::Sheet {
+    /// A shape-data row `N='Label'` with a string Value on a sheet,
+    /// under the given section spelling.
+    fn label_sheet_in(section: &str, v: &str) -> vsdx::model::Sheet {
         let mut sheet = vsdx::model::Sheet::default();
         sheet
             .children
             .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
-                name: "Prop".into(),
+                name: section.into(),
                 rows: vec![vsdx::model::Row {
                     n: Some("Label".into()),
                     cells: vec![(
@@ -1048,6 +1060,11 @@ mod tests {
                 ..vsdx::model::Section::default()
             }));
         sheet
+    }
+
+    /// A `Prop`-spelled (legacy, #433) Label row.
+    fn prop_label_sheet(v: &str) -> vsdx::model::Sheet {
+        label_sheet_in("Prop", v)
     }
 
     /// A shape whose field row reads the given formula.
@@ -1071,6 +1088,69 @@ mod tests {
     /// ID never captures a page shape's ref, a freshly placed
     /// instance's INHERITED rows resolve under its page ID, and a
     /// local override still wins (Greptile round 6).
+    /// #433: the corpus spells the shape-data section `Property` — a
+    /// `Prop.X` reference resolves against it exactly as against the
+    /// legacy `Prop` spelling the Shape Data dialog once wrote, and
+    /// the canonical spelling wins a sheet that carries both.
+    #[test]
+    fn property_spelled_rows_seed_prop_refs() {
+        let mut doc = Document::default();
+        let mut page = Page {
+            id: 1,
+            name: "P".to_string(),
+            ..Page::default()
+        };
+        // Shape 1: corpus spelling only.
+        page.shapes.push(Shape {
+            id: 1,
+            sheet: label_sheet_in("Property", "corpus-value"),
+            ..Shape::default()
+        });
+        // Shape 2: both spellings, different values — canonical wins.
+        let mut both = label_sheet_in("Property", "canonical");
+        both.children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Prop".into(),
+                rows: vec![vsdx::model::Row {
+                    n: Some("Label".into()),
+                    cells: vec![(
+                        "Value".to_string(),
+                        vsdx::model::Cell {
+                            v: Some("legacy".to_string()),
+                            ..vsdx::model::Cell::default()
+                        },
+                    )],
+                    ..vsdx::model::Row::default()
+                }],
+                ..vsdx::model::Section::default()
+            }));
+        page.shapes.push(Shape {
+            id: 2,
+            sheet: both,
+            ..Shape::default()
+        });
+        doc.pages.push(page);
+        let fctx = FieldsCtx::for_page(&doc, &doc.pages[0]);
+
+        // Reader shapes: one field per spelling under test, each
+        // resolving shape 1's row through the page's shared qualified
+        // layer (the qualified_refs_stay_page_scoped mechanism).
+        let f1 = field_reading("Sheet.1!Prop.Label");
+        assert_eq!(
+            substituted_text(&doc, &f1, &[&f1], Some(&fctx)).as_deref(),
+            Some("corpus-value"),
+            "the corpus spelling seeds the Prop. namespace"
+        );
+        // A reader of shape 2 (both spellings on one sheet) sees the
+        // canonical row's value.
+        let f2 = field_reading("Sheet.2!Prop.Label");
+        assert_eq!(
+            substituted_text(&doc, &f2, &[&f2], Some(&fctx)).as_deref(),
+            Some("canonical"),
+            "the canonical spelling wins a both-spelled sheet"
+        );
+    }
+
     #[test]
     fn qualified_refs_stay_page_scoped() {
         let mut doc = Document::default();

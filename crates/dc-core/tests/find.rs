@@ -894,6 +894,61 @@ fn replace_command_writes_cell_values_through_set_row_cell() {
     );
 }
 
+/// #433: the corpus spelling `Property` finds and replaces exactly
+/// like the legacy `Prop` the older fixtures carry — and both the
+/// single replace and the Replace All sweep write back into the
+/// canonical section.
+#[test]
+fn find_and_replace_reads_the_corpus_property_spelling() {
+    let mut shape = rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]);
+    for child in shape.sheet.children.iter_mut() {
+        if let vsdx::model::SheetChild::Section(sec) = child {
+            if sec.name == "Prop" {
+                sec.name = "Property".into();
+            }
+        }
+    }
+    let mut ed = ed_with_shapes(vec![shape]);
+    let opts = FindOptions {
+        targets: FindTargets::all(),
+        ..FindOptions::default()
+    };
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts);
+    assert_eq!(matches.len(), 1, "the Property spelling is searched");
+    let cmd = replace_command(&ed.doc, &matches[0], "miss").expect("cell command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Property")[0]
+            .named_row("Owner")
+            .unwrap()
+            .cell("Value")
+            .unwrap()
+            .v,
+        Some("Ada miss".to_string()),
+        "the single replace writes the canonical section"
+    );
+    // The Replace All sweep resolves and writes the same way.
+    let matches = find_matches(&ed.doc, "miss", FindScope::AllPages, &opts);
+    assert_eq!(matches.len(), 1);
+    let (mac, count) = replace_all_command(&ed.doc, &matches, "HIT");
+    assert_eq!(count, 1);
+    ed.history
+        .apply(Box::new(mac.unwrap()), &mut ed.doc)
+        .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Property")[0]
+            .named_row("Owner")
+            .unwrap()
+            .cell("Value")
+            .unwrap()
+            .v,
+        Some("Ada HIT".to_string()),
+        "the sweep writes the canonical section"
+    );
+}
+
 #[test]
 fn replace_all_is_one_undo_across_shapes_and_spans() {
     let mut ed = ed_with_shapes(vec![

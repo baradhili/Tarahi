@@ -811,14 +811,16 @@ impl crate::Command for SetRowCell {
                     },
                     None => crate::TouchList::page(*page),
                 };
-                // #267 live re-evaluation: a User/Prop row edit feeds
-                // field formulas — every field-bearing shape on the
-                // page whose (own or master) Field rows reference the
-                // edited row re-renders. A substring walk over the
+                // #267 live re-evaluation: a User/shape-data row edit
+                // feeds field formulas — every field-bearing shape on
+                // the page whose (own or master) Field rows reference
+                // the edited row re-renders. A substring walk over the
                 // page's shapes; the corpus's `Sheet.5!Prop.*` refs
                 // make a full dependency graph unnecessary (issue
-                // ruling).
-                if matches!(self.section.as_str(), "User" | "Prop") {
+                // ruling). Both shape-data spellings trigger (#433):
+                // the dialog writes the canonical `Property`, the
+                // legacy `Prop` sections stay editable.
+                if matches!(self.section.as_str(), "User" | "Prop" | "Property") {
                     // An IX-selected edit changes the same row a named
                     // edit would — resolve the row's name (including
                     // the inherited row a first edit materializes
@@ -2376,9 +2378,10 @@ impl crate::Command for ChangeShape {
                 })
                 .collect()
         };
-        // "Prop" rides along until #433 unifies the two authoring
-        // spellings (the dialog/debug path writes Prop, the corpus and
-        // the CLI cell router write Property). "User" rows are the
+        // Both shape-data spellings carry (#433): `Property` is the
+        // corpus and CLI-router name the dialog now writes too;
+        // `Prop` is the legacy spelling dialog-authored documents
+        // carry from before the unification. "User" rows are the
         // value source for carried text fields (User.Label). EVERY
         // matching section copies — a sheet can carry e.g. Property
         // at IX 0 and IX 2.

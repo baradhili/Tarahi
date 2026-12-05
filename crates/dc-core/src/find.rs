@@ -285,9 +285,14 @@ fn shape_matches(
         }
     }
     if opts.targets.shape_data {
-        for (section, row, start, len) in
-            row_value_matches(doc, shape, ancestors, "Prop", needle, opts)
-        {
+        for (section, row, start, len) in row_value_matches(
+            doc,
+            shape,
+            ancestors,
+            &vsdx::model::SHAPE_DATA_SECTIONS,
+            needle,
+            opts,
+        ) {
             out.push(FindMatch {
                 page,
                 shape: shape.id,
@@ -313,7 +318,7 @@ fn shape_matches(
     }
     if opts.targets.user_cell {
         for (section, row, start, len) in
-            row_value_matches(doc, shape, ancestors, "User", needle, opts)
+            row_value_matches(doc, shape, ancestors, &["User"], needle, opts)
         {
             out.push(FindMatch {
                 page,
@@ -362,33 +367,73 @@ fn row_value_matches(
     doc: &Document,
     shape: &Shape,
     ancestors: &[&Shape],
-    section: &str,
+    sections: &[&str],
     needle: &str,
     opts: &FindOptions,
 ) -> Vec<(i64, String, usize, usize)> {
     let mut out = Vec::new();
     let mut shadowed: HashSet<(i64, String)> = HashSet::new();
-    scan_rows(
-        &shape.sheet,
-        section,
-        needle,
-        opts,
-        true,
-        &mut shadowed,
-        &mut out,
-    );
-    if let Some(src) = doc.instance_source(shape, ancestors) {
+    // Every spelling scans the instance before any scans the master —
+    // local rows (either spelling) shadow inherited ones — and the
+    // caller orders the spellings canonical-first so a `Property` row
+    // shadows a same-name legacy `Prop` row (#433).
+    for section in sections {
         scan_rows(
-            &src.sheet,
+            &shape.sheet,
             section,
             needle,
             opts,
-            false,
+            true,
             &mut shadowed,
             &mut out,
         );
     }
+    if let Some(src) = doc.instance_source(shape, ancestors) {
+        for section in sections {
+            scan_rows(
+                &src.sheet,
+                section,
+                needle,
+                opts,
+                false,
+                &mut shadowed,
+                &mut out,
+            );
+        }
+    }
     out
+}
+
+/// Resolve a shape-data row across both spellings (#433) — canonical
+/// `Property` first, the match order — and pick the section a write to
+/// it targets: the shape's existing shape-data section (canonical
+/// spelling preferred, a legacy `Prop` section edited in place), else
+/// the canonical name for the section the write materializes. Returns
+/// `(write_section, value, cell)`; `None` when neither spelling
+/// resolves the row.
+fn resolve_shape_data_row(
+    doc: &Document,
+    page: i64,
+    shape: i64,
+    ix: i64,
+    row: &str,
+) -> Option<(&'static str, (i64, String, vsdx::model::Cell))> {
+    let mut hit = None;
+    for section in vsdx::model::SHAPE_DATA_SECTIONS {
+        if let Some(found) = resolve_cell(doc, page, shape, section, ix, row) {
+            hit = Some(found);
+            break;
+        }
+    }
+    let hit = hit?;
+    let write = doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .and_then(|p| vsdx::model::find_shape_by_id(&p.shapes, shape))
+        .map(|sh| sh.sheet.shape_data_section_for_write())
+        .unwrap_or(vsdx::model::SHAPE_DATA_SECTIONS[0]);
+    Some((write, hit))
 }
 
 /// One sheet's rows of a named section, in section-IX then row order.
@@ -710,11 +755,18 @@ pub fn replace_command(
             start,
             len,
         } => {
-            let section = match m.target.class() {
-                FindTargetClass::ShapeData => "Prop",
-                _ => "User",
+            // Shape data resolves across both spellings and the write
+            // follows the shape's existing section (#433); User rows
+            // are single-spelled.
+            let (section, (_, value, cell)) = match m.target.class() {
+                FindTargetClass::ShapeData => {
+                    resolve_shape_data_row(doc, m.page, m.shape, *ix, row)?
+                }
+                _ => (
+                    "User",
+                    resolve_cell(doc, m.page, m.shape, "User", *ix, row)?,
+                ),
             };
-            let (_, value, cell) = resolve_cell(doc, m.page, m.shape, section, *ix, row)?;
             let new = splice(&value, *start, *len, &replacement);
             Some(Box::new(crate::SetRowCell::new(
                 scope,
@@ -789,13 +841,30 @@ pub fn replace_all_command(
                     start,
                     len,
                 } => {
-                    bucket_cell(
-                        doc,
-                        &mut cells,
-                        (page, shape, "Prop", *ix, row),
-                        *start,
-                        *len,
-                    );
+                    // The sweep's shape-data buckets follow the same
+                    // rule as the single replace (#433): resolve across
+                    // both spellings, write where the shape's shape
+                    // data already lives. Unresolvable rows (should
+                    // not happen — the match came from somewhere) are
+                    // skipped, as `bucket_cell` skips them.
+                    if let Some((section, (_, value, cell))) =
+                        resolve_shape_data_row(doc, page, shape, *ix, row)
+                    {
+                        match cells
+                            .iter_mut()
+                            .find(|c| c.row == *row && c.section == section && c.ix == *ix)
+                        {
+                            Some(bucket) => bucket.spans.push((*start, *len)),
+                            None => cells.push(CellRow {
+                                row: row.clone(),
+                                section,
+                                ix: *ix,
+                                value,
+                                cell,
+                                spans: vec![(*start, *len)],
+                            }),
+                        }
+                    }
                 }
                 FindTarget::UserCell {
                     section: ix,

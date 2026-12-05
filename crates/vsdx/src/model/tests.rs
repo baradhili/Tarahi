@@ -557,3 +557,44 @@ fn patching_expands_a_self_closing_child() {
     let inner = set_settings_child("<SnapSettings/>x", "SnapSettings", "295");
     assert_eq!(inner, "<SnapSettings>295</SnapSettings>x");
 }
+// ---------------------------------------------------------------------------
+// #433: the two shape-data section spellings, one concept
+// ---------------------------------------------------------------------------
+
+fn sheet_with_sections(names: &[&str]) -> Sheet {
+    let mut sheet = Sheet::default();
+    for (i, name) in names.iter().enumerate() {
+        sheet
+            .children
+            .push(super::SheetChild::Section(super::Section {
+                name: (*name).to_string(),
+                ix: i as i64,
+                ..Default::default()
+            }));
+    }
+    sheet
+}
+
+/// Both spellings read (canonical first); writes follow the sheet's
+/// existing section and default to the canonical `Property` (#433).
+#[test]
+fn shape_data_sections_read_both_spellings_canonical_first() {
+    let sheet = sheet_with_sections(&["User", "Prop", "Property"]);
+    let names: Vec<&str> = sheet
+        .shape_data_sections()
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["Property", "Prop"], "canonical spelling first");
+    // Writes: the sheet's canonical section wins; a legacy-only sheet
+    // is edited in place; a bare sheet materializes `Property`.
+    assert_eq!(sheet.shape_data_section_for_write(), "Property");
+    assert_eq!(
+        sheet_with_sections(&["Prop"]).shape_data_section_for_write(),
+        "Prop"
+    );
+    assert_eq!(
+        sheet_with_sections(&["User"]).shape_data_section_for_write(),
+        "Property"
+    );
+}
