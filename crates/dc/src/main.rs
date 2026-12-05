@@ -357,19 +357,28 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
     if let Some(out) = repair {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (fixed, applied) = vsdx::validate::repair_package(&bytes);
+        // --json keeps stdout ONE parseable document (the report
+        // array): the repair chatter goes to stderr beside it.
+        let note = |message: String| {
+            if json {
+                eprintln!("{message}");
+            } else {
+                println!("{message}");
+            }
+        };
         if !applied.is_empty() {
             std::fs::write(out, &fixed).with_context(|| format!("writing {}", out.display()))?;
-            println!();
-            println!(
+            note(String::new());
+            note(format!(
                 "repairs applied ({}), wrote {}:",
                 applied.len(),
                 out.display()
-            );
+            ));
             for r in &applied {
-                println!("  [{}] {}: {}", r.rule_id, r.part, r.message);
+                note(format!("  [{}] {}: {}", r.rule_id, r.part, r.message));
             }
             remaining = vsdx::validate::validate_bytes(&fixed);
-            println!(
+            note(format!(
                 "remaining after repair: {} error(s), {} warning(s)",
                 remaining
                     .iter()
@@ -379,11 +388,14 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
                     .iter()
                     .filter(|d| d.severity == vsdx::validate::Severity::Warning)
                     .count()
-            );
+            ));
             final_diags = &remaining;
         } else {
-            println!();
-            println!("no safe repairs apply; {} left unwritten", out.display());
+            note(String::new());
+            note(format!(
+                "no safe repairs apply; {} left unwritten",
+                out.display()
+            ));
             final_diags = &diags;
         }
     } else {

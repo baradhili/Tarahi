@@ -13,22 +13,21 @@ use vsdx::validate::{repair_package, validate_bytes, validate_path, Severity};
 struct Pkg {
     /// Drop the page1 content-type override.
     no_page1_content_type: bool,
-    /// A relationship in the pages rels pointing at a part the
-    /// package does not carry.
-    dangling_page_rel: bool,
     /// The page1 part's bytes (malformed XML in the corrupt variants).
     page1: &'static str,
     /// The pages index (BackPage / duplicate-ID variants).
     pages: &'static str,
+    /// The pages rels (dangling/root-relative variants).
+    pages_rels: String,
 }
 
 impl Default for Pkg {
     fn default() -> Self {
         Pkg {
             no_page1_content_type: false,
-            dangling_page_rel: false,
             page1: PAGE1,
             pages: PAGES,
+            pages_rels: pages_rels(false),
         }
     }
 }
@@ -37,7 +36,7 @@ fn content_types(no_page1: bool) -> String {
     let page1_override = if no_page1 {
         ""
     } else {
-        r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#
+        r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#
     };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -119,7 +118,7 @@ fn pkg_bytes(pkg: &Pkg) -> Vec<u8> {
         ("visio/pages/pages.xml".into(), pkg.pages.into()),
         (
             "visio/pages/_rels/pages.xml.rels".into(),
-            pages_rels(pkg.dangling_page_rel),
+            pkg.pages_rels.clone(),
         ),
         ("visio/pages/page1.xml".into(), pkg.page1.into()),
     ];
@@ -193,7 +192,7 @@ fn missing_content_type_override_is_an_error_and_repairs() {
 #[test]
 fn dangling_relationship_is_an_error_and_prunes() {
     let pkg = Pkg {
-        dangling_page_rel: true,
+        pages_rels: pages_rels(true),
         ..Pkg::default()
     };
     let bytes = pkg_bytes(&pkg);
@@ -361,10 +360,16 @@ fn prefixed_relationship_parts_read_like_canonical_ones() {
         w.write_all(data.as_bytes()).unwrap();
     }
     let bytes = w.finish().unwrap().into_inner();
+    // The validator's own rels layer reads the prefixed spelling
+    // (#434 diagnosed the package layer's miss, fixed there): no
+    // dangling-rel false positive here. Whether the whole package
+    // parses is the package layer's question — before #434's fix it
+    // does not (and reports parse-failed), after it the same
+    // assertion still holds, so only the rels claim is pinned.
+    let diags = validate_bytes(&bytes);
     assert!(
-        validate_bytes(&bytes).is_empty(),
-        "got: {:?}",
-        validate_bytes(&bytes)
+        !diags.iter().any(|d| d.rule_id == "opc-dangling-rel"),
+        "got: {diags:?}"
     );
 }
 
@@ -419,4 +424,80 @@ fn validate_path_reads_and_reports() {
     };
     let path = write_pkg(dir.path(), "broken.vsdx", &pkg);
     assert_eq!(rules(&validate_path(&path)), ["opc-content-type-missing"]);
+}
+
+#[test]
+fn root_relative_relationship_targets_resolve_from_the_package_root() {
+    // OPC: a Target beginning with `/` is package-root-relative — the
+    // owning part's directory must not be applied (CodeRabbit: such a
+    // target in the pages rels used to double-resolve and read as
+    // dangling).
+    let pkg = Pkg {
+        pages_rels: pages_rels(false).replace(
+            r#"Target="page1.xml""#,
+            r#"Target="/visio/pages/page1.xml""#,
+        ),
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    assert!(
+        !diags.iter().any(|d| d.rule_id == "opc-dangling-rel"),
+        "got: {diags:?}"
+    );
+}
+
+#[test]
+fn a_structural_rels_part_is_never_dropped_by_repair() {
+    // A malformed `_rels/.rels` stays a reported error — dropping it
+    // would strand the package-to-document relationship entirely
+    // (CodeRabbit: only the index PARTS were protected).
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types(false)),
+        // Truncated mid-attribute.
+        ("_rels/.rels".into(), r#"<Relationships xmlns="#.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), pages_rels(false)),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    assert!(rules(&validate_bytes(&bytes)).contains(&"xml-malformed"));
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "rels parts are never dropped: {applied:?}"
+    );
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn multi_root_fragments_are_malformed() {
+    // quick-xml pulls `<a/><b/>` clean; XML allows exactly one
+    // document element (CodeRabbit question, confirmed).
+    let pkg = Pkg {
+        page1: "<PageContents xmlns='urn:x'><Shapes/></PageContents><Extra/>",
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    assert!(rules(&validate_bytes(&bytes)).contains(&"xml-malformed"));
+}
+
+#[test]
+fn a_parse_failure_with_clean_package_rules_is_not_clean() {
+    // A structurally fine zip whose model still refuses to open (here:
+    // nothing but a content-types part) must surface its own error,
+    // never an empty report (CodeRabbit question, confirmed).
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    w.start_file("[Content_Types].xml", opts).unwrap();
+    w.write_all(content_types(false).as_bytes()).unwrap();
+    let bytes = w.finish().unwrap().into_inner();
+    assert_eq!(rules(&validate_bytes(&bytes)), ["parse-failed"]);
 }

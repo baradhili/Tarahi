@@ -443,6 +443,9 @@ impl App {
                 .unwrap_or_else(|| path.display().to_string());
             self.status =
                 crate::i18n::strs().msg_opened_file_with_repairs(name, repairs.len() as i32);
+            // The repairs live only in memory — the document lands
+            // dirty like the async flight's landing (CodeRabbit).
+            self.dirty = true;
             self.repair_report = Some(RepairReport {
                 path: path.to_path_buf(),
                 applied: repairs,
