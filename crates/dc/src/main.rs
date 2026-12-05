@@ -392,7 +392,24 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
                 written
             })();
             if let Err(e) = publish {
-                return Err(e).with_context(|| format!("publishing {}", out.display()));
+                // A publication failure still reports in the SELECTED
+                // format (round 6): the original diagnostics plus an
+                // output-error diagnostic — `--json` callers get
+                // their one document instead of empty stdout beside
+                // a stderr error.
+                let mut report = diags.clone();
+                report.push(vsdx::validate::Diagnostic {
+                    rule_id: "output-write",
+                    severity: vsdx::validate::Severity::Error,
+                    part: out.display().to_string(),
+                    message: format!("cannot publish the repaired package: {e}"),
+                });
+                if json {
+                    print_validate_json(&report);
+                } else {
+                    print_validate_report(path, &report);
+                }
+                std::process::exit(1);
             }
             note(String::new());
             note(format!(
@@ -415,6 +432,12 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
                     .filter(|d| d.severity == vsdx::validate::Severity::Warning)
                     .count()
             ));
+            // List WHAT remains (round 6): a dropped page leaves the
+            // index's rId unresolved, and a count alone cannot name
+            // the new warning.
+            for d in &remaining {
+                note(validate_diag_line(d));
+            }
             final_diags = &remaining;
         } else {
             note(String::new());
@@ -484,19 +507,25 @@ fn print_validate_report(path: &Path, diags: &[vsdx::validate::Diagnostic]) {
         path.display()
     );
     for d in diags {
-        let part = if d.part.is_empty() {
-            "(package)"
-        } else {
-            &d.part
-        };
-        println!(
-            "{:<7} [{}] {}: {}",
-            d.severity.as_str(),
-            d.rule_id,
-            part,
-            d.message
-        );
+        println!("{}", validate_diag_line(d));
     }
+}
+
+/// One diagnostic as a text line — severity, rule, part, message
+/// (shared by the report and the post-repair listing, round 6).
+fn validate_diag_line(d: &vsdx::validate::Diagnostic) -> String {
+    let part = if d.part.is_empty() {
+        "(package)"
+    } else {
+        &d.part
+    };
+    format!(
+        "{:<7} [{}] {}: {}",
+        d.severity.as_str(),
+        d.rule_id,
+        part,
+        d.message
+    )
 }
 
 /// Escape a string for a JSON string literal (the CLI's `--json`

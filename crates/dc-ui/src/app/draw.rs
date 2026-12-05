@@ -274,6 +274,9 @@ impl App {
         // document must still ask).
         if self.slideshow.is_some() {
             self.slideshow_view(ui);
+            // The repair report owns Escape before the confirm prompts
+            // beneath it (round 6) — one press must not dismiss both.
+            self.repair_report_escape(&ctx);
             self.confirm_new_window(&ctx);
             self.confirm_close_window(&ctx);
             self.repair_report_window(&ctx);
@@ -286,6 +289,7 @@ impl App {
             // returns), before the confirm modals so their layering
             // wins.
             self.options_window(&ctx);
+            self.repair_report_escape(&ctx);
             self.confirm_new_window(&ctx);
             self.confirm_close_window(&ctx);
             self.repair_report_window(&ctx);
@@ -608,6 +612,7 @@ impl App {
                 });
             }
         }
+        self.repair_report_escape(&ctx);
         self.confirm_new_window(&ctx);
         self.confirm_close_window(&ctx);
         self.repair_report_window(&ctx);
