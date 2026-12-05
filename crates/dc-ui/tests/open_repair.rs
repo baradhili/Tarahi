@@ -126,12 +126,14 @@ fn open_and_repair_lands_the_document_and_arms_the_report() {
         app.debug_status()
     );
     let report = app.debug_repair_report_for_test();
-    // Two repairs: the malformed part dropped, then the page rel that
-    // pointed at it pruned.
-    assert_eq!(report.len(), 2, "applied repairs: {report:?}");
+    // Three repairs: the malformed part dropped, its stale content-
+    // type override removed, then the page rel that pointed at it
+    // pruned.
+    assert_eq!(report.len(), 3, "applied repairs: {report:?}");
     assert_eq!(report[0], "visio/pages/page1.xml", "the dropped part");
+    assert_eq!(report[1], "visio/pages/page1.xml", "the stale override");
     assert_eq!(
-        report[1], "visio/pages/_rels/pages.xml.rels",
+        report[2], "visio/pages/_rels/pages.xml.rels",
         "the pruned rel"
     );
     // The shell frames with the report modal up — the report renders

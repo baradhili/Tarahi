@@ -540,6 +540,7 @@ impl App {
             || self.tab_rename.is_some()
             || self.confirm_new
             || self.confirm_close.is_some()
+            || self.repair_report.is_some()
             || self.text_edit.is_some()
     }
 

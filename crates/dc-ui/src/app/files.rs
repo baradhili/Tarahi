@@ -330,10 +330,20 @@ impl App {
             let picked = match preset {
                 Some(p) => p,
                 None => match kind {
-                    PendingKind::Open | PendingKind::OpenRepair => rfd::FileDialog::new()
+                    PendingKind::Open => rfd::FileDialog::new()
                         .add_filter(
                             crate::i18n::strs().msg_visio_vsdx_family(),
                             &["vsdx", "vstx", "vssx"],
+                        )
+                        .pick_file(),
+                    // #361: drawings only — the repair flight repairs a
+                    // DOCUMENT open; a stencil still lands in the Shapes
+                    // pane through the plain path, so the repair picker
+                    // does not offer it (CodeRabbit round 3).
+                    PendingKind::OpenRepair => rfd::FileDialog::new()
+                        .add_filter(
+                            crate::i18n::strs().msg_visio_vsdx_family(),
+                            &["vsdx", "vstx"],
                         )
                         .pick_file(),
                     PendingKind::OpenStencil => {

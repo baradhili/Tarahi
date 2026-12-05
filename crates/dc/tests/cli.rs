@@ -607,20 +607,25 @@ fn validate_reports_text_and_json_and_exits_one_on_errors() {
     // The corrupted one: the rule names the uncovered part, exit 1.
     let broken = uncovered_part_package(tmp.path(), "broken.vsdx");
     let out = run(tmp.path(), &["validate", arg(&broken)]);
-    assert!(!out.status.success(), "an error package exits nonzero");
+    assert_eq!(out.status.code(), Some(1), "an error package exits 1");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("opc-content-type-missing") && stdout.contains("visio/media/blob.bin"),
         "stdout: {stdout}"
     );
-    // --json emits the machine-readable report of the same findings.
+    // --json emits ONE document — the same findings, one record each.
     let out = run(tmp.path(), &["validate", "--json", arg(&broken)]);
-    assert!(!out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let json = stdout.trim();
+    assert!(json.starts_with('[') && json.ends_with(']'), "json: {json}");
+    let record = concat!(
+        r#"{"rule_id":"opc-content-type-missing","severity":"error","#,
+        r#""part":"visio/media/blob.bin","message":"#
+    );
     assert!(
-        stdout.contains(r#""rule_id":"opc-content-type-missing""#)
-            && stdout.contains(r#""severity":"error""#),
-        "json: {stdout}"
+        json.contains(record),
+        "one record carries rule, severity, and part together: {json}"
     );
 }
 

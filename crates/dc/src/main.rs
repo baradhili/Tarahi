@@ -330,35 +330,20 @@ fn inspect(path: &Path) -> Result<()> {
 /// 1 when error-severity diagnostics remain in whatever report the
 /// command ends on (the repaired one when `--repair` wrote a file).
 fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
-    let diags = vsdx::validate::validate_path(path);
+    // ONE read of the input (CodeRabbit round 3): the report and the
+    // repair see the same bytes even if the file changes underneath.
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let diags = vsdx::validate::validate_bytes(&bytes);
     let remaining; // post-repair report, when --repair wrote one
     let final_diags;
-    if json {
-        use std::fmt::Write as _;
-        let mut out = String::from("[");
-        for (i, d) in diags.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            let _ = write!(
-                out,
-                r#"{{"rule_id":"{}","severity":"{}","part":"{}","message":"{}"}}"#,
-                json_escape(d.rule_id),
-                d.severity.as_str(),
-                json_escape(&d.part),
-                json_escape(&d.message)
-            );
-        }
-        out.push(']');
-        println!("{out}");
-    } else {
+    if !json {
         print_validate_report(path, &diags);
     }
     if let Some(out) = repair {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (fixed, applied) = vsdx::validate::repair_package(&bytes);
-        // --json keeps stdout ONE parseable document (the report
-        // array): the repair chatter goes to stderr beside it.
+        // --json keeps stdout ONE parseable document (the FINAL
+        // report array, printed below): the repair chatter goes to
+        // stderr beside it.
         let note = |message: String| {
             if json {
                 eprintln!("{message}");
@@ -367,7 +352,15 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
             }
         };
         if !applied.is_empty() {
-            std::fs::write(out, &fixed).with_context(|| format!("writing {}", out.display()))?;
+            // Publish only on a complete write (CodeRabbit round 3):
+            // write beside the target, then rename — `fs::write`
+            // would truncate OUT (possibly the input itself) before
+            // the first byte lands.
+            let mut tmp = out.as_os_str().to_owned();
+            tmp.push(".repair.tmp");
+            let tmp = PathBuf::from(tmp);
+            std::fs::write(&tmp, &fixed).with_context(|| format!("writing {}", tmp.display()))?;
+            std::fs::rename(&tmp, out).with_context(|| format!("moving {}", out.display()))?;
             note(String::new());
             note(format!(
                 "repairs applied ({}), wrote {}:",
@@ -401,6 +394,9 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
     } else {
         final_diags = &diags;
     }
+    if json {
+        print_validate_json(final_diags);
+    }
     if final_diags
         .iter()
         .any(|d| d.severity == vsdx::validate::Severity::Error)
@@ -408,6 +404,28 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The JSON report: one array of the diagnostics that decide the
+/// exit code (post-repair when `--repair` wrote a file).
+fn print_validate_json(diags: &[vsdx::validate::Diagnostic]) {
+    use std::fmt::Write as _;
+    let mut out = String::from("[");
+    for (i, d) in diags.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            r#"{{"rule_id":"{}","severity":"{}","part":"{}","message":"{}"}}"#,
+            json_escape(d.rule_id),
+            d.severity.as_str(),
+            json_escape(&d.part),
+            json_escape(&d.message)
+        );
+    }
+    out.push(']');
+    println!("{out}");
 }
 
 /// The text report: a one-line summary, then one line per
@@ -422,7 +440,10 @@ fn print_validate_report(path: &Path, diags: &[vsdx::validate::Diagnostic]) {
         .filter(|d| d.severity == vsdx::validate::Severity::Warning)
         .count();
     if diags.is_empty() {
-        println!("package: {} — clean", path.display());
+        println!(
+            "package: {} — clean (OPC package, XML well-formedness, model references)",
+            path.display()
+        );
         return;
     }
     println!(
