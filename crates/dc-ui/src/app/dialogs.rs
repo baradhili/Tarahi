@@ -57,22 +57,38 @@ impl App {
     /// legacy `Prop` section a dialog-authored document already
     /// carries, so edits land where the rows live (#433).
     pub(super) fn shape_data_window(&mut self, ctx: &egui::Context) {
-        fn write_value(app: &mut App, page_id: i64, shape_id: i64, name: &str, val: &str) {
-            let section = app
-                .ed()
+        // The write target of one shape-data row: its OWN (section,
+        // IX) when the shape carries it (#433 CodeRabbit round — a
+        // `Property` section at a nonzero IX used to be edited through
+        // IX 0, forking a second row), else the section where the
+        // sheet's shape data lives / materializes.
+        fn shape_data_write_target(
+            app: &App,
+            page_id: i64,
+            shape_id: i64,
+            name: &str,
+        ) -> (String, i64) {
+            app.ed()
                 .and_then(|ed| {
                     let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
                     let sh = vsdx::model::find_shape_by_id(&page.shapes, shape_id)?;
-                    Some(sh.sheet.shape_data_section_for_write())
+                    Some(
+                        sh.sheet
+                            .shape_data_row_origin(name)
+                            .unwrap_or_else(|| (sh.sheet.shape_data_section_for_write().into(), 0)),
+                    )
                 })
-                .unwrap_or(vsdx::model::SHAPE_DATA_SECTIONS[0]);
+                .unwrap_or((vsdx::model::SHAPE_DATA_SECTIONS[0].into(), 0))
+        }
+        fn write_value(app: &mut App, page_id: i64, shape_id: i64, name: &str, val: &str) {
+            let (section, ix) = shape_data_write_target(app, page_id, shape_id, name);
             app.apply(dc_core::SetRowCell::new(
                 Scope::Shape {
                     page: page_id,
                     shape: shape_id,
                 },
                 section,
-                0,
+                ix,
                 dc_core::commands::RowSel::Named(name.to_string()),
                 "Value",
                 vsdx::model::Cell::value(val.to_string()),
@@ -340,31 +356,17 @@ impl App {
                                                             page: page_id,
                                                             shape: shape_id,
                                                         };
-                                                        // The same write
-                                                        // section `write_value`
-                                                        // picks (#433):
-                                                        // legacy `Prop`
-                                                        // sections are
-                                                        // edited in place.
-                                                        let section = self
-                                                            .ed()
-                                                            .and_then(|ed| {
-                                                                let page = ed
-                                                                    .doc
-                                                                    .pages
-                                                                    .iter()
-                                                                    .find(|p| p.id
-                                                                        == page_id)?;
-                                                                let sh =
-                                                                    vsdx::model::find_shape_by_id(
-                                                                        &page.shapes,
-                                                                        shape_id,
-                                                                    )?;
-                                                                Some(sh.sheet.shape_data_section_for_write())
-                                                            })
-                                                            .unwrap_or(
-                                                                vsdx::model::SHAPE_DATA_SECTIONS[0],
-                                                            );
+                                                        // The same
+                                                        // (section, IX)
+                                                        // `write_value`
+                                                        // targets (#433):
+                                                        // the row's own
+                                                        // section, legacy
+                                                        // or nonzero-IX
+                                                        // alike.
+                                                        let (section, ix) = shape_data_write_target(
+                                                            self, page_id, shape_id, name,
+                                                        );
                                                         let row_sel =
                                                             dc_core::commands::RowSel::Named(
                                                                 name.clone(),
@@ -378,16 +380,16 @@ impl App {
                                                             vec![
                                                                 Box::new(dc_core::SetRowCell::new(
                                                                     scope.clone(),
-                                                                    section,
-                                                                    0,
+                                                                    section.clone(),
+                                                                    ix,
                                                                     row_sel.clone(),
                                                                     "Value",
                                                                     vsdx::model::Cell::value(v),
                                                                 )),
                                                                 Box::new(dc_core::SetRowCell::new(
                                                                     scope,
-                                                                    section,
-                                                                    0,
+                                                                    section.clone(),
+                                                                    ix,
                                                                     row_sel,
                                                                     "Format",
                                                                     vsdx::model::Cell::value(

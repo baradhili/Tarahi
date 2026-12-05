@@ -575,6 +575,49 @@ fn sheet_with_sections(names: &[&str]) -> Sheet {
     sheet
 }
 
+/// The (section, IX) an edit of one shape-data row targets (#433
+/// CodeRabbit round): the row's own section whatever its IX, legacy
+/// spelling included — `None` when only the master carries the row.
+#[test]
+fn shape_data_row_origin_finds_the_rows_own_section() {
+    let row = |n: &str| super::Row {
+        n: Some(n.to_string()),
+        ..Default::default()
+    };
+    let section = |name: &str, ix: i64, rows: Vec<super::Row>| super::Section {
+        name: name.to_string(),
+        ix,
+        rows,
+        ..Default::default()
+    };
+    let mut sheet = Sheet::default();
+    sheet.children.push(super::SheetChild::Section(section(
+        "Property",
+        2,
+        vec![row("Other")],
+    )));
+    sheet.children.push(super::SheetChild::Section(section(
+        "Prop",
+        0,
+        vec![row("State")],
+    )));
+    assert_eq!(
+        sheet.shape_data_row_origin("Other"),
+        Some(("Property".to_string(), 2)),
+        "a canonical row at a nonzero IX targets its own section"
+    );
+    assert_eq!(
+        sheet.shape_data_row_origin("State"),
+        Some(("Prop".to_string(), 0)),
+        "a legacy row is edited in place"
+    );
+    assert_eq!(
+        sheet.shape_data_row_origin("Missing"),
+        None,
+        "an inherited row materializes instead"
+    );
+}
+
 /// Both spellings read (canonical first); writes follow the sheet's
 /// existing section and default to the canonical `Property` (#433).
 #[test]
@@ -630,4 +673,3 @@ fn visio_page_order_lists_foregrounds_first() {
     assert_eq!(doc.page_by_id(4).map(|p| p.id), Some(4));
     assert!(doc.page_by_id(9).is_none());
 }
-

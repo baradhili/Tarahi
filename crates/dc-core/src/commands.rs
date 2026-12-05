@@ -860,7 +860,17 @@ impl crate::Command for SetRowCell {
                         })(),
                     };
                     if let Some(name) = row_name {
-                        let refs = format!("{}.{}", self.section, name);
+                        // Formulas reference shape data through the
+                        // `Prop.` prefix whatever the XML section is
+                        // spelled (#433 CodeRabbit round: a
+                        // `Property`-section edit used to search
+                        // `Property.Name` and miss every dependent).
+                        let prefix = if matches!(self.section.as_str(), "Prop" | "Property") {
+                            "Prop"
+                        } else {
+                            self.section.as_str()
+                        };
+                        let refs = format!("{prefix}.{name}");
                         for t in field_dependents(doc, *page, *shape, &refs) {
                             list.merge(t);
                         }

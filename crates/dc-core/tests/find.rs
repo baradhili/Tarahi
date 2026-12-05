@@ -894,6 +894,172 @@ fn replace_command_writes_cell_values_through_set_row_cell() {
     );
 }
 
+/// #433 CodeRabbit round: a LOCAL legacy `Prop` row shadows the
+/// master's canonical `Property` row of the same name in the matches
+/// AND in the replace's resolution — the splice must edit the value
+/// that matched, and the write lands in the local row's own section.
+#[test]
+fn local_legacy_row_shadows_master_property_in_match_and_replace() {
+    let mut ed = ed_with_shapes(vec![
+        rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]),
+        instance(2, 7),
+    ]);
+    // The master's row is canonical-spelled and would be found if the
+    // resolver preferred the inherited canonical section over the
+    // local legacy one.
+    let mut master_row = rich_shape(
+        5,
+        None,
+        None,
+        vec![value_row("Owner", "master hit value")],
+        vec![],
+    );
+    for child in master_row.sheet.children.iter_mut() {
+        if let vsdx::model::SheetChild::Section(sec) = child {
+            if sec.name == "Prop" {
+                sec.name = "Property".into();
+            }
+        }
+    }
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![master_row],
+        ..vsdx::model::Master::default()
+    });
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
+    let shape_data: Vec<_> = matches
+        .iter()
+        .filter(|m| m.target.class() == FindTargetClass::ShapeData)
+        .collect();
+    assert_eq!(shape_data.len(), 2, "one row per shape: {matches:?}");
+    // Shape 1's match is its LOCAL legacy row; shape 2's is the
+    // master's inherited canonical row.
+    let cmd = replace_command(&ed.doc, &matches[0], "miss").expect("cell command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Prop")[0]
+            .named_row("Owner")
+            .unwrap()
+            .cell("Value")
+            .unwrap()
+            .v,
+        Some("Ada miss".to_string()),
+        "the LOCAL legacy row is spliced"
+    );
+    assert!(
+        sh.sheet.sections_named("Property").is_empty(),
+        "no canonical fork materializes"
+    );
+}
+
+/// #433 CodeRabbit round: one row name under BOTH spellings on one
+/// sheet matches ONCE — the canonical row — and Replace All splices
+/// one bucket once.
+#[test]
+fn both_spellings_of_one_row_match_once() {
+    let mut shape = rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]);
+    // Re-spell to canonical, then add a legacy twin carrying the
+    // needle too — a sheet authored under both spellings.
+    let mut legacy = value_row("Owner", "Zoe hit");
+    legacy.ix = 0;
+    for child in shape.sheet.children.iter_mut() {
+        if let vsdx::model::SheetChild::Section(sec) = child {
+            if sec.name == "Prop" {
+                sec.name = "Property".into();
+                sec.rows.push(legacy.clone());
+            }
+        }
+    }
+    let mut ed = ed_with_shapes(vec![shape]);
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
+    assert_eq!(
+        matches.len(),
+        1,
+        "the canonical row claims the name: {matches:?}"
+    );
+    let (mac, count) = replace_all_command(&ed.doc, &matches, "HIT");
+    assert_eq!(count, 1, "one span, spliced once");
+    ed.history
+        .apply(Box::new(mac.unwrap()), &mut ed.doc)
+        .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Property")[0]
+            .named_row("Owner")
+            .unwrap()
+            .cell("Value")
+            .unwrap()
+            .v,
+        Some("Ada HIT".to_string()),
+        "the canonical row is the one spliced"
+    );
+}
+
+/// #433 CodeRabbit round: a legacy row edited beside canonical
+/// sections stays in its own section — its Type/Format cells ride
+/// along, and no bare Value-only fork appears under `Property`.
+#[test]
+fn replace_edits_a_legacy_row_in_place_beside_canonical_sections() {
+    let mut sheet = vsdx::model::Sheet::default();
+    // Canonical section at a NONZERO IX (a sheet can carry Property
+    // at IX 0 and IX 2) with an unrelated row.
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 2,
+            rows: vec![value_row("Other", "unrelated")],
+            ..vsdx::model::Section::default()
+        }));
+    // The legacy row carries metadata a fork would strand.
+    let mut state = value_row("State", "A hit");
+    state
+        .cells
+        .push(("Type".into(), vsdx::model::Cell::value("4")));
+    state
+        .cells
+        .push(("Format".into(), vsdx::model::Cell::value("A;B")));
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![state],
+            ..vsdx::model::Section::default()
+        }));
+    let mut ed = ed_with_shapes(vec![vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        sheet,
+        ..vsdx::model::Shape::default()
+    }]);
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
+    assert_eq!(matches.len(), 1);
+    let cmd = replace_command(&ed.doc, &matches[0], "X").expect("cell command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    let prop = &sh.sheet.sections_named("Prop")[0];
+    let row = prop.named_row("State").unwrap();
+    assert_eq!(
+        row.cell("Value").unwrap().v,
+        Some("A X".to_string()),
+        "the legacy row is spliced in place"
+    );
+    assert_eq!(
+        row.cell("Type").and_then(|c| c.v.clone()),
+        Some("4".to_string()),
+        "the row's metadata rides along"
+    );
+    assert!(
+        sh.sheet
+            .sections_named("Property")
+            .iter()
+            .all(|sec| sec.named_row("State").is_none()),
+        "no Value-only Property.State fork"
+    );
+}
+
 /// #433: the corpus spelling `Property` finds and replaces exactly
 /// like the legacy `Prop` the older fixtures carry — and both the
 /// single replace and the Replace All sweep write back into the

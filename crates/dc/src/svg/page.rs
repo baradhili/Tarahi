@@ -115,7 +115,7 @@ fn render_page_full(
     if only.is_none() {
         paint_backgrounds(doc, page, hidden, w, h, &mut svg);
     }
-    paint_page_shapes(doc, page, hidden, only, skip_text, &mut svg);
+    paint_page_shapes(doc, page, hidden, only, skip_text, "", &mut svg);
     let _ = writeln!(svg, "</svg>");
     Ok(svg)
 }
@@ -159,7 +159,13 @@ fn paint_backgrounds(
             svg,
             r#"<svg viewBox="0 0 {bw} {bh}" width="{w}" height="{h}">"#
         );
-        paint_page_shapes(doc, bg, hidden, None, None, svg);
+        // Composed pages share ONE SVG document: the jump-clip ids
+        // must not collide between the foreground and a background
+        // carrying a jumping connector of the same shape ID, so every
+        // background qualifies its clip ids with its page ID
+        // (#435 CodeRabbit round; the direct page render keeps the
+        // historical unqualified ids).
+        paint_page_shapes(doc, bg, hidden, None, None, &format!("p{}-", bg.id), svg);
         let _ = writeln!(svg, "</svg>");
     }
 }
@@ -173,6 +179,7 @@ fn paint_page_shapes(
     hidden: &[i64],
     only: Option<i64>,
     skip_text: Option<i64>,
+    clip_qualifier: &str,
     svg: &mut String,
 ) {
     let w = num(page.sheet().and_then(|s| s.cell("PageWidth"))).unwrap_or(8.5);
@@ -239,9 +246,9 @@ fn paint_page_shapes(
         let cuts: Vec<&crate::geom::Jump> = jumps.iter().filter(|j| j.jumper == shape.id).collect();
         for (k, j) in cuts.iter().enumerate() {
             let id = if k == 0 {
-                format!("dc-jumpcut{}", shape.id)
+                format!("dc-jumpcut{clip_qualifier}{}", shape.id)
             } else {
-                format!("dc-jumpcut{}-{}", shape.id, k)
+                format!("dc-jumpcut{clip_qualifier}{}-{k}", shape.id)
             };
             // The slot sizes with the hop's own half-chord (the axis
             // radius the ENGINE picked — the more-horizontal line may
