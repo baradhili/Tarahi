@@ -772,6 +772,8 @@ online-pictures-planned = Online pictures — planned
 only-png-and-jpeg-pictures-are-s = only PNG and JPEG pictures are supported
 open-2-prong = Open 2-Prong
 open-a-visio-file = Open a Visio file…
+open-and-repair = Open and Repair
+open-and-repair-desc = Open a damaged drawing: diagnose the package and repair what is safe
 open-barbed = Open Barbed
 open-circle = Open Circle
 open-diamond = Open Diamond
@@ -804,6 +806,12 @@ opened-address = opened { $address }
 opened-builtin-metric = opened { $title } (metric)
 # $title (String) - stencil title
 opened-builtin-myshapes = opened { $title } (My Shapes)
+# $file (String) - the opened file's display name
+# $count (Number) - the repairs the open applied
+opened-file-with-repairs = opened { $file } with { $count ->
+    [one] { $count } repair
+   *[other] { $count } repairs
+  }
 # $name (String) - group name
 opened-group = Opened group { $name } — Esc or Close Group to return
 # $path (String) - file path
@@ -926,6 +934,8 @@ recovery-description = The following documents were recovered. Restore one to ke
 # $ts (String) - the snapshot's recovery timestamp (UTC, YYYY-MM-DD HH:MM)
 recovery-recovered-at = Recovered { $ts }
 recovery-restore = Restore
+# $file (String) - the opened file's display name
+repair-report-heading = { $file } was opened with repairs:
 
 rectangle-tool = Rectangle Tool
 rectangle-tool-planned = Rectangle tool — planned

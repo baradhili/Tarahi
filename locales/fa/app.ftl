@@ -724,6 +724,8 @@ online-pictures-planned = تصاویر برخط — برنامه‌ریزی شد
 only-png-and-jpeg-pictures-are-s = فقط تصاویر PNG و JPEG پشتیبانی می‌شوند
 open-2-prong = دوشاخهٔ باز
 open-a-visio-file = بازکردن یک پروندهٔ Visio…
+open-and-repair = بازکردن و تعمیر
+open-and-repair-desc = بازکردن طراحی آسیب‌دیده: تشخیص بسته و تعمیر بخش‌های ایمن
 open-barbed = خاردار باز
 open-circle = دایرهٔ باز
 open-diamond = لوزی باز
@@ -753,6 +755,7 @@ opened-address = { $address } گشوده شد
 opened-builtin-metric = { $title } گشوده شد (متریک)
 # $title - عنوان شابلون
 opened-builtin-myshapes = { $title } گشوده شد (My Shapes)
+opened-file-with-repairs = { $file } با { $count } تعمیر گشوده شد
 # $name - نام گروه
 opened-group = گروه { $name } گشوده شد — برای بازگشت Esc یا «بستن گروه»
 # $path - مسیر پرونده
@@ -863,6 +866,7 @@ recovery-discard = نادیده‌گرفتن
 recovery-description = سندهای زیر بازیابی شدند. برای ادامهٔ کار روی یکی از آن‌ها آن را بازیابی کنید، یا برای حذف نسخهٔ بازیابی‌شده آن را نادیده بگیرید.
 recovery-recovered-at = بازیابی‌شده: { $ts }
 recovery-restore = بازیابی
+repair-report-heading = { $file } با تعمیر گشوده شد:
 
 rectangle-tool = ابزار مستطیل
 rectangle-tool-planned = ابزار مستطیل — برنامه‌ریزی شده

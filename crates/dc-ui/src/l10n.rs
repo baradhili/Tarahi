@@ -4349,6 +4349,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "open-and-repair",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "open-and-repair-desc",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "open-barbed",
         attribute: None,
         vars: &[],
@@ -4520,6 +4534,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "opened-builtin-myshapes",
         attribute: None,
         vars: &["title"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "opened-file-with-repairs",
+        attribute: None,
+        vars: &["file", "count"],
         bool_vars: &[],
         elements: &[],
     },
@@ -5178,6 +5199,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "recovery-restore",
         attribute: None,
         vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "repair-report-heading",
+        attribute: None,
+        vars: &["file"],
         bool_vars: &[],
         elements: &[],
     },
@@ -7961,13 +7989,13 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..55909,
-            Self::En => 55909..109996,
-            Self::Es => 109996..169032,
-            Self::Fa => 169032..239552,
-            Self::Ja => 239552..299877,
-            Self::Ko => 299877..355140,
-            Self::ZhHans => 355140..403379,
+            Self::De => 0..56272,
+            Self::En => 56272..110817,
+            Self::Es => 110817..170246,
+            Self::Fa => 170246..241089,
+            Self::Ja => 241089..301737,
+            Self::Ko => 301737..357319,
+            Self::ZhHans => 357319..405812,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10328,6 +10356,12 @@ impl L10nLanguage {
     pub fn msg_open_a_visio_file(&self) -> String {
         self.0.msg("open-a-visio-file", None).unwrap()
     }
+    pub fn msg_open_and_repair(&self) -> String {
+        self.0.msg("open-and-repair", None).unwrap()
+    }
+    pub fn msg_open_and_repair_desc(&self) -> String {
+        self.0.msg("open-and-repair-desc", None).unwrap()
+    }
     pub fn msg_open_barbed(&self) -> String {
         self.0.msg("open-barbed", None).unwrap()
     }
@@ -10425,6 +10459,18 @@ impl L10nLanguage {
         let mut _args = FluentArgs::new();
         _args.set("title", title.as_ref());
         self.0.msg("opened-builtin-myshapes", Some(_args)).unwrap()
+    }
+    /// $file (String) - the opened file's display name
+    /// $count (Number) - the repairs the open applied
+    pub fn msg_opened_file_with_repairs<F0: AsRef<str>, F1: Into<FluentNumber>>(
+        &self,
+        file: F0,
+        count: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("file", file.as_ref());
+        _args.set("count", count.into());
+        self.0.msg("opened-file-with-repairs", Some(_args)).unwrap()
     }
     /// $name (String) - group name
     pub fn msg_opened_group<F0: AsRef<str>>(&self, name: F0) -> String {
@@ -10823,6 +10869,12 @@ impl L10nLanguage {
     }
     pub fn msg_recovery_restore(&self) -> String {
         self.0.msg("recovery-restore", None).unwrap()
+    }
+    /// $file (String) - the opened file's display name
+    pub fn msg_repair_report_heading<F0: AsRef<str>>(&self, file: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("file", file.as_ref());
+        self.0.msg("repair-report-heading", Some(_args)).unwrap()
     }
     pub fn msg_rectangle_tool(&self) -> String {
         self.0.msg("rectangle-tool", None).unwrap()

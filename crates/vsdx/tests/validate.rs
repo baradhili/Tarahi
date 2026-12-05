@@ -1,0 +1,3261 @@
+//! Integration tests for #361: the Open-and-Repair validator and the
+//! safe-repair pass. Every corrupted variant is built in code from
+//! the same committed synthetic package (deterministic, no Microsoft
+//! content); a broken builder fails the test, never skips it.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use vsdx::validate::{repair_package, validate_bytes, validate_path, Severity};
+
+/// The knobs of the synthetic package: every corruption the suite
+/// diagnoses is one of these fields at a non-default value.
+struct Pkg {
+    /// Drop the page1 content-type override.
+    no_page1_content_type: bool,
+    /// The page1 part's bytes (malformed XML in the corrupt variants).
+    page1: &'static str,
+    /// The pages index (BackPage / duplicate-ID variants).
+    pages: &'static str,
+    /// The pages rels (dangling/root-relative variants).
+    pages_rels: String,
+}
+
+impl Default for Pkg {
+    fn default() -> Self {
+        Pkg {
+            no_page1_content_type: false,
+            page1: PAGE1,
+            pages: PAGES,
+            pages_rels: pages_rels(false),
+        }
+    }
+}
+
+fn content_types(no_page1: bool) -> String {
+    let page1_override = if no_page1 {
+        ""
+    } else {
+        r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+{page1_override}
+</Types>"#
+    )
+}
+
+const DOCUMENT: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<StyleSheets><StyleSheet ID='0' NameU='No Style'>
+  <Cell N='LineWeight' V='0.01041666666666667'/>
+</StyleSheet></StyleSheets>
+</VisioDocument>"#;
+
+const DOC_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>"#;
+
+const PAGES: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+</Pages>"#;
+
+fn pages_rels(dangling: bool) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>{extra}
+</Relationships>"#,
+        extra = if dangling {
+            r#"<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page9.xml"/>"#
+        } else {
+            ""
+        }
+    )
+}
+
+const PAGE1: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+</Shape>
+</Shapes>
+</PageContents>"#;
+
+/// Build the package's bytes with the given knobs.
+fn pkg_bytes(pkg: &Pkg) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(pkg.no_page1_content_type),
+        ),
+        (
+            "_rels/.rels".into(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#
+                .into(),
+        ),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), pkg.pages.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pkg.pages_rels.clone(),
+        ),
+        ("visio/pages/page1.xml".into(), pkg.page1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+fn write_pkg(dir: &Path, name: &str, pkg: &Pkg) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, pkg_bytes(pkg)).unwrap();
+    path
+}
+
+fn rules(diags: &[vsdx::validate::Diagnostic]) -> Vec<&'static str> {
+    diags.iter().map(|d| d.rule_id).collect()
+}
+
+#[test]
+fn healthy_package_validates_clean() {
+    let diags = validate_bytes(&pkg_bytes(&Pkg::default()));
+    assert!(diags.is_empty(), "got: {diags:?}");
+}
+
+#[test]
+fn missing_file_reports_io_read() {
+    // An unwritten path inside a FRESH temp dir (round 6): a fixed
+    // /nonexistent path depends on the host's filesystem.
+    let dir = tempfile::tempdir().unwrap();
+    let diags = validate_path(&dir.path().join("drawing.vsdx"));
+    assert_eq!(rules(&diags), ["io-read"]);
+    assert_eq!(diags[0].severity, Severity::Error);
+}
+
+#[test]
+fn truncated_zip_is_diagnosed_and_never_repaired() {
+    let bytes = pkg_bytes(&Pkg::default());
+    let broken = bytes[..bytes.len() - 30].to_vec();
+    assert_eq!(rules(&validate_bytes(&broken)), ["zip-open"]);
+    // Nothing safe applies to a broken archive — the bytes come back
+    // untouched and no repair is claimed.
+    let (fixed, applied) = repair_package(&broken);
+    assert!(applied.is_empty());
+    assert_eq!(fixed, broken);
+}
+
+#[test]
+fn missing_content_type_override_is_an_error_and_repairs() {
+    let pkg = Pkg {
+        no_page1_content_type: true,
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(rules(&diags), ["opc-content-type-missing"]);
+    assert_eq!(diags[0].part, "visio/pages/page1.xml");
+    assert_eq!(diags[0].severity, Severity::Error);
+
+    let (fixed, applied) = repair_package(&bytes);
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0].rule_id, "opc-content-type-missing");
+    assert!(applied[0].message.contains("override"), "{:?}", applied[0]);
+    assert!(
+        validate_bytes(&fixed).is_empty(),
+        "repaired package validates clean"
+    );
+    // The repaired package still parses to the same page.
+    let doc = vsdx::parse::parse_bytes(&fixed).unwrap();
+    assert_eq!(doc.pages.len(), 1);
+}
+
+#[test]
+fn dangling_relationship_is_an_error_and_prunes() {
+    let pkg = Pkg {
+        pages_rels: pages_rels(true),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(rules(&diags), ["opc-dangling-rel"]);
+    assert!(diags[0].message.contains("page9.xml"), "{:?}", diags[0]);
+
+    let (fixed, applied) = repair_package(&bytes);
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0].rule_id, "opc-dangling-rel");
+    assert!(applied[0].message.contains("rId2"), "{:?}", applied[0]);
+    assert!(validate_bytes(&fixed).is_empty());
+    // The surviving page rel still opens the page.
+    let doc = vsdx::parse::parse_bytes(&fixed).unwrap();
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(doc.pages[0].shapes.len(), 1);
+}
+
+const MALFORMED_PAGE1: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<Shapes>
+<Shape ID='1'></Shapes>"#;
+
+#[test]
+fn malformed_page_part_is_dropped_by_repair_and_opens_empty() {
+    let pkg = Pkg {
+        page1: MALFORMED_PAGE1,
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    // The malformed part fails the parse (the whole open, on main)
+    // and the validator names it.
+    assert!(vsdx::parse::parse_bytes(&bytes).is_err());
+    let diags = validate_bytes(&bytes);
+    assert!(rules(&diags).contains(&"xml-malformed"), "got: {diags:?}");
+    assert!(
+        diags.iter().any(|d| d.part == "visio/pages/page1.xml"),
+        "got: {diags:?}"
+    );
+
+    let (fixed, applied) = repair_package(&bytes);
+    // THREE repairs: the part dropped, its stale override removed,
+    // then the page rel that pointed at it pruned (the drop dangles
+    // it).
+    assert_eq!(applied.len(), 3, "got: {applied:?}");
+    assert_eq!(applied[0].rule_id, "xml-malformed");
+    assert!(applied[0].message.contains("dropped"), "{:?}", applied[0]);
+    assert_eq!(applied[1].rule_id, "opc-content-type-stale");
+    assert_eq!(applied[2].rule_id, "opc-dangling-rel");
+    // The repaired package carries no ERRORS and OPENS — the page
+    // survives with an empty shape tree (the stencil-page
+    // semantics). The one WARNING is the index's now-unresolved rId
+    // (the #434 class): the writer's page reconciliation
+    // re-materializes the part on the next save, which clears it.
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining.iter().all(|d| d.severity != Severity::Error),
+        "got: {remaining:?}"
+    );
+    assert_eq!(rules(&remaining), ["opc-index-rel-unresolved"]);
+    let doc = vsdx::parse::parse_bytes(&fixed).unwrap();
+    assert_eq!(doc.pages.len(), 1);
+    assert!(doc.pages[0].shapes.is_empty());
+}
+
+#[test]
+fn malformed_pages_index_is_never_dropped() {
+    // The pages INDEX is structural: its corruption stays a reported
+    // error — dropping it would leave no document to reopen.
+    let pkg = Pkg {
+        pages: "<Pages xmlns='…'><Page", // truncated mid-tag
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    assert!(rules(&validate_bytes(&bytes)).contains(&"xml-malformed"));
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "structural parts are protected: {applied:?}"
+    );
+    assert_eq!(fixed, bytes, "nothing changed");
+}
+
+#[test]
+fn model_reference_rules_report_on_a_parsed_document() {
+    // Duplicate sibling shape IDs + a master reference nothing
+    // defines + a BackPage no page carries — all warnings over a
+    // package that still parses and opens.
+    let pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1' BackPage='7'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+</Pages>"#;
+    let page1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' Master='99' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+</Shape>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2.25'/><Cell N='PinY' V='2.5'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='0.5'/><Cell N='LocPinY' V='0.5'/>
+</Shape>
+</Shapes>
+</PageContents>"#;
+    let pkg = Pkg {
+        pages,
+        page1,
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    let mut got = rules(&diags);
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            "ref-backpage-missing",
+            "ref-duplicate-shape-id",
+            "ref-master-missing"
+        ],
+        "got: {diags:?}"
+    );
+    assert!(diags.iter().all(|d| d.severity == Severity::Warning));
+    // The duplicate reports ONCE for the pair, not once per shape.
+    assert_eq!(
+        diags
+            .iter()
+            .filter(|d| d.rule_id == "ref-duplicate-shape-id")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn prefixed_relationship_parts_read_like_canonical_ones() {
+    // The #434 spelling: a namespace-prefixed <ns0:Relationship>
+    // element. The validator reads local names, so the package
+    // validates clean — the diagnosis layer never false-positives on
+    // a package the writer may emit.
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        (
+            "_rels/.rels".into(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ns0:Relationships xmlns:ns0="http://schemas.openxmlformats.org/package/2006/relationships">
+<ns0:Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</ns0:Relationships>"#
+                .into(),
+        ),
+        ("[Content_Types].xml".into(), content_types(false)),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ns0:Relationships xmlns:ns0="http://schemas.openxmlformats.org/package/2006/relationships">
+<ns0:Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<ns0:Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page9.xml"/>
+</ns0:Relationships>"#
+                .into(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    // The validator's own rels layer READS the prefixed spelling
+    // (#434 diagnosed the package layer's miss, fixed there): the
+    // valid target resolves AND a prefixed entry to a MISSING part
+    // still dangles — a reader that ignored prefixed entries
+    // entirely would fail the second half. Whether the whole package
+    // parses is the package layer's question (parse-failed before
+    // #434's fix lands, clean after), so only the rels claims are
+    // pinned.
+    let diags = validate_bytes(&bytes);
+    let dangling: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "opc-dangling-rel")
+        .collect();
+    assert_eq!(dangling.len(), 1, "got: {diags:?}");
+    assert!(
+        dangling[0].message.contains("page9.xml"),
+        "{:?}",
+        dangling[0]
+    );
+}
+
+#[test]
+fn external_relationships_are_not_dangling() {
+    // A hyperlink relationship with TargetMode="External" points at
+    // the web, not a package part — never a dangling-rel finding and
+    // never pruned by repair.
+    let pages_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/drawing" TargetMode="External"/>
+</Relationships>"#;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types(false)),
+        (
+            "_rels/.rels".into(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#
+                .into(),
+        ),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), pages_rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    assert!(validate_bytes(&bytes).is_empty());
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty());
+    assert_eq!(fixed, bytes);
+}
+
+// -- path-level smoke -----------------------------------------------------
+
+#[test]
+fn validate_path_reads_and_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_pkg(dir.path(), "broken.vsdx", &Pkg::default());
+    assert!(validate_path(&path).is_empty());
+    let pkg = Pkg {
+        no_page1_content_type: true,
+        ..Pkg::default()
+    };
+    let path = write_pkg(dir.path(), "broken.vsdx", &pkg);
+    assert_eq!(rules(&validate_path(&path)), ["opc-content-type-missing"]);
+}
+
+#[test]
+fn root_relative_relationship_targets_resolve_from_the_package_root() {
+    // OPC: a Target beginning with `/` is package-root-relative — the
+    // owning part's directory must not be applied (CodeRabbit: such a
+    // target in the pages rels used to double-resolve and read as
+    // dangling). The OPENER agrees (round 4): `parse_bytes` resolves
+    // the same way, and the page opens with its shape — a validator
+    // that accepted a target the opener could not read would be
+    // worse than useless here.
+    let pkg = Pkg {
+        pages_rels: pages_rels(false).replace(
+            r#"Target="page1.xml""#,
+            r#"Target="/visio/pages/page1.xml""#,
+        ),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        !diags.iter().any(|d| d.rule_id == "opc-dangling-rel"),
+        "got: {diags:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("the opener resolves the same target: {e:#}"));
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(
+        doc.pages[0].shapes.len(),
+        1,
+        "the page's shape survived the round trip through the rel"
+    );
+}
+
+#[test]
+fn a_structural_rels_part_is_never_dropped_by_repair() {
+    // A malformed `_rels/.rels` stays a reported error — dropping it
+    // would strand the package-to-document relationship entirely
+    // (CodeRabbit: only the index PARTS were protected).
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types(false)),
+        // Truncated mid-attribute.
+        ("_rels/.rels".into(), r#"<Relationships xmlns="#.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), pages_rels(false)),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    assert!(rules(&validate_bytes(&bytes)).contains(&"xml-malformed"));
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "rels parts are never dropped: {applied:?}"
+    );
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn multi_root_fragments_are_malformed() {
+    // quick-xml pulls `<a/><b/>` clean; XML allows exactly one
+    // document element (CodeRabbit question, confirmed).
+    let pkg = Pkg {
+        page1: "<PageContents xmlns='urn:x'><Shapes/></PageContents><Extra/>",
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    assert!(rules(&validate_bytes(&bytes)).contains(&"xml-malformed"));
+}
+
+#[test]
+fn a_parse_failure_with_clean_package_rules_is_not_clean() {
+    // A structurally fine zip whose model still refuses to open (here:
+    // nothing but a content-types part) must surface its own error,
+    // never an empty report (CodeRabbit question, confirmed).
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    w.start_file("[Content_Types].xml", opts).unwrap();
+    w.write_all(content_types(false).as_bytes()).unwrap();
+    let bytes = w.finish().unwrap().into_inner();
+    assert_eq!(rules(&validate_bytes(&bytes)), ["parse-failed"]);
+}
+
+/// The shared parts of the paired-manifest regression family: a
+/// package whose page1 is MALFORMED (so repair drops it, leaving a
+/// stale page Override) with the manifest passed in — the variants
+/// differ only in whether the serializer could re-emit it.
+fn paired_manifest_parts(ct: &str) -> Vec<u8> {
+    let pkg = Pkg {
+        page1: MALFORMED_PAGE1,
+        ..Pkg::default()
+    };
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        (
+            "_rels/.rels".into(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#
+                .into(),
+        ),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false),
+        ),
+        ("visio/pages/page1.xml".into(), pkg.page1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+#[test]
+fn sibling_overrides_survive_the_rebuild_amid_paired_tags() {
+    // The stale-override strip rebuilds from parsed entries (round 2:
+    // substring surgery on `<Override ...></Override>` used to eat
+    // the NEXT entry too). What survives is the SIBLING OVERRIDE —
+    // the paired spelling is the input to the regression; the
+    // rebuilt canonical part drops it (round 4). Round 5 puts the
+    // STALE page Override FIRST: with the surviving main Override
+    // before it, a parser that missed everything after the first
+    // paired tag would still pass — the exact bug round 5 fixed in
+    // `parse_content_types`. Round 6 types the survivor
+    // `application/xml`, DELIBERATELY unlike the `drawing.main+xml`
+    // a reconstruction from the document relationship would guess —
+    // the exact-value assert now distinguishes retention from
+    // reconstruction. Round 8 splits the trailing comment out into
+    // its own test: a comment makes the manifest non-rebuildable.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">
+<ct:Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<ct:Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"></ct:Override>
+<ct:Override PartName="/visio/document.xml" ContentType="application/xml"></ct:Override>
+</ct:Types>"#;
+    let bytes = paired_manifest_parts(ct);
+    let (fixed, applied) = repair_package(&bytes);
+    // The drop + the dangling page rel pruned; the document part's
+    // override SURVIVES the stale strip, and the rebuilt
+    // content-types carries the canonical namespace.
+    assert!(
+        applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "got: {applied:?}"
+    );
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "opc-content-type-stale" && r.part == "visio/pages/page1.xml"),
+        "the stale override was stripped: {applied:?}"
+    );
+    let ct = extract_part(&fixed, "[Content_Types].xml");
+    assert!(
+        ct.contains(r#"<Override PartName="/visio/document.xml" ContentType="application/xml"/>"#),
+        "the sibling override survived with its exact media type (round 5): {ct}"
+    );
+    assert!(
+        !ct.contains("page1.xml"),
+        "the stale override is gone: {ct}"
+    );
+    assert!(
+        ct.contains(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#
+        ),
+        "the canonical namespace: {ct}"
+    );
+    // No ERRORS remain; the pruned page rel leaves the index's rId
+    // unresolved (a warning the next save clears).
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining.iter().all(|d| d.severity != Severity::Error),
+        "got: {remaining:?}"
+    );
+}
+
+#[test]
+fn a_manifest_the_serializer_cannot_reemit_is_left_alone() {
+    // Round 8 `ct_rebuildable`: a trailing comment (or any markup
+    // `rebuild_content_types` cannot re-emit) makes the manifest
+    // non-rebuildable, and BOTH manifest repairs decline — the stale
+    // strip (page1's override would name a dropped part) and the
+    // coverage additions (pages.xml has no Override and no Default
+    // for its extension). The part keeps its ORIGINAL bytes — the
+    // comment survives — and the uncovered index stays an ERROR the
+    // operator sees, instead of a "repair" that silently deletes
+    // documentation the package author wrote.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">
+<ct:Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<ct:Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"></ct:Override>
+<ct:Override PartName="/visio/document.xml" ContentType="application/xml"></ct:Override>
+<!-- a trailing comment mentioning </Types> -->
+</ct:Types>"#;
+    let bytes = paired_manifest_parts(ct);
+    let (fixed, applied) = repair_package(&bytes);
+    // The malformed page still DROPS (its own rule), but no manifest
+    // repair touched the part.
+    assert!(
+        applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "got: {applied:?}"
+    );
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id.starts_with("opc-content-type")),
+        "no manifest repair fires on a non-rebuildable part: {applied:?}"
+    );
+    let rebuilt = extract_part(&fixed, "[Content_Types].xml");
+    assert_eq!(
+        rebuilt, ct,
+        "the manifest keeps its original bytes, comment and stale override intact"
+    );
+    // The uncovered pages index remains an ERROR — the honest report
+    // for a manifest repair declined.
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining
+            .iter()
+            .any(|d| d.rule_id == "opc-content-type-missing" && d.part == "visio/pages/pages.xml"),
+        "the coverage error stands: {remaining:?}"
+    );
+}
+
+/// One part's bytes out of a package, for repair-output assertions.
+fn extract_part(bytes: &[u8], name: &str) -> String {
+    let mut r = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    for i in 0..r.len() {
+        let mut entry = r.by_index(i).unwrap();
+        if entry.name().map(|n| n == name).unwrap_or(false) {
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut buf).unwrap();
+            return String::from_utf8_lossy(&buf).into_owned();
+        }
+    }
+    panic!("part {name} not present");
+}
+
+#[test]
+fn an_unreliable_structural_discovery_disables_drops() {
+    // The root rels truncated BEFORE any relationship: the protected
+    // set is empty and unreliable, so a malformed document part must
+    // NOT be dropped (round 2: it used to pass the selector).
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types(false)),
+        ("_rels/.rels".into(), r#"<Relationships xmlns="#.into()),
+        // Malformed, and structural — but discovery cannot know that.
+        ("visio/document.xml".into(), "<VisioDocument".into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), pages_rels(false)),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "no repair without discovery: {applied:?}"
+    );
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn a_malformed_rels_part_is_pruned_never_rebuilt() {
+    // The rels part itself truncated: its parsed PREFIX has a
+    // dangling entry, but rebuilding from the prefix would discard
+    // the unparsed tail (round 2 question, confirmed) — the part is
+    // left alone and its malformed diagnostic stands.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="missing.xml"/>
+<Relationship Id="rId3" Type="http://schemas.microsoft.com/visio"#;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types(false)),
+        (
+            "_rels/.rels".into(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#
+                .into(),
+        ),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    assert!(rules(&validate_bytes(&bytes)).contains(&"xml-malformed"));
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the malformed rels is not pruned from: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "the malformed part is byte-identical"
+    );
+}
+
+#[test]
+fn three_same_id_siblings_report_one_duplicate() {
+    let page1 = r#"<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='1'/><Cell N='PinY' V='1'/><Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='0.5'/><Cell N='LocPinY' V='0.5'/>
+</Shape>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2'/><Cell N='PinY' V='1'/><Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='0.5'/><Cell N='LocPinY' V='0.5'/>
+</Shape>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='3'/><Cell N='PinY' V='1'/><Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='0.5'/><Cell N='LocPinY' V='0.5'/>
+</Shape>
+</Shapes>
+</PageContents>"#;
+    let pkg = Pkg {
+        page1,
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    assert_eq!(
+        diags
+            .iter()
+            .filter(|d| d.rule_id == "ref-duplicate-shape-id")
+            .count(),
+        1,
+        "one report per duplicated ID: {diags:?}"
+    );
+}
+
+/// The shared root rels of the hand-built packages below.
+const ROOT_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#;
+
+fn build_pkg(parts: Vec<(String, Vec<u8>)>) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+#[test]
+fn an_extensionless_part_needs_an_override_even_with_an_xml_default() {
+    // A part literally named `xml` has no extension — `Default
+    // Extension="xml"` must not cover it (round 3). The Default is
+    // PRESENT (round 4): with it absent, a `part_ext` regression
+    // returning Some("xml") would still leave the part uncovered and
+    // the test would pass either way. `docProps/app.xml` is the
+    // control the Default genuinely covers.
+    let ct = content_types(false).replace(
+        r#"<Default Extension="rels""#,
+        concat!(
+            r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+            "\n",
+            r#"<Default Extension="rels""#
+        ),
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("docProps/app.xml".into(), b"<Properties/>".to_vec()),
+        ("xml".into(), b"<a/>".to_vec()),
+    ]);
+    let hits: Vec<_> = validate_bytes(&bytes)
+        .into_iter()
+        .filter(|d| d.rule_id == "opc-content-type-missing")
+        .collect();
+    assert_eq!(hits.len(), 1, "only the extensionless part: {hits:?}");
+    assert_eq!(hits[0].part, "xml");
+}
+
+#[test]
+fn part_names_compare_case_insensitively() {
+    // OPC part-name equivalence: a target spelled in different case
+    // resolves (round 3) — no dangling, no repair. The OPENER agrees
+    // (round 5): `Package::part` falls back to a case-insensitive
+    // lookup, so the page opens with its shape — a validator that
+    // accepted a spelling the opener dropped would be a trap.
+    let pkg = Pkg {
+        pages_rels: pages_rels(false).replace(r#"Target="page1.xml""#, r#"Target="PAGE1.xml""#),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        !diags.iter().any(|d| d.rule_id == "opc-dangling-rel"),
+        "got: {diags:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("the opener resolves the same spelling: {e:#}"));
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(doc.pages[0].shapes.len(), 1);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty());
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn foreign_namespace_relationship_elements_are_not_relationships() {
+    // `<x:Relationship>` under a DIFFERENT namespace is extension
+    // markup, not an OPC relationship — even pointed at a missing
+    // part it must not dangle (and repair must not prune it).
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<x:Relationships xmlns:x="http://example.com/extension">
+<x:Relationship Id="rId1" Type="http://example.com/whatever" Target="missing.xml"/>
+</x:Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        !diags.iter().any(|d| d.rule_id == "opc-dangling-rel"),
+        "extension markup is not a relationship: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty());
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn a_utf16_part_is_reported_and_never_dropped() {
+    // A healthy UTF-16 page must not be judged malformed through
+    // lossy decoding (round 3): its own diagnosis, and repair leaves
+    // it byte-identical.
+    let utf16_page: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain(
+            "<PageContents xmlns='urn:x'/>"
+                .encode_utf16()
+                .flat_map(|u| u.to_le_bytes()),
+        )
+        .collect();
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), utf16_page.clone()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.rule_id == "xml-encoding-unsupported"),
+        "got: {diags:?}"
+    );
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "visio/pages/page1.xml"),
+        "never judged malformed: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "the part is never touched: {applied:?}");
+    // RAW BYTES (round 7): a lossy-decoded compare could pass on
+    // changed bytes that decode to the same replacement characters.
+    assert_eq!(
+        extract_part_bytes(&fixed, "visio/pages/page1.xml"),
+        utf16_page
+    );
+}
+
+#[test]
+fn trailing_garbage_after_a_balanced_rels_root_is_malformed() {
+    // Text after the document element used to pass the checker,
+    // letting repair rebuild the part and discard the tail (round 3).
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="missing.xml"/>
+</Relationships>garbage"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.as_bytes().to_vec(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the trailing garbage is a defect"
+    );
+    // The dangling entry in that part is NOT pruned (its part is
+    // malformed — never rebuilt).
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "got: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels
+    );
+}
+
+#[test]
+fn an_index_entry_referencing_an_undefined_relationship_warns() {
+    // The #434 class as its own rule: the pages index names rId9,
+    // which its rels never defines — the page opens EMPTY, a warning
+    // the next save clears.
+    let pkg = Pkg {
+        pages_rels: pages_rels(false).replace("rId1", "rId9"),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(
+        rules(&diags),
+        ["opc-index-rel-unresolved"],
+        "got: {diags:?}"
+    );
+    assert_eq!(diags[0].severity, Severity::Warning);
+    // Not repairable — nothing is applied.
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty());
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn a_main_part_at_a_non_conventional_path_keeps_its_role_type() {
+    // The coverage repair types the part from its structural ROLE
+    // (the /document relationship), not just the conventional path
+    // (round 3). A package without the blanket xml Default: every
+    // part relies on its override, and the main part's is missing.
+    let root_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="drawing/main.xml"/>
+</Relationships>"#;
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("drawing/main.xml".into(), DOCUMENT.into()),
+        (
+            "drawing/_rels/main.xml.rels".into(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>"#
+                .into(),
+        ),
+        ("drawing/pages/pages.xml".into(), PAGES.into()),
+        (
+            "drawing/pages/_rels/pages.xml.rels".into(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+</Relationships>"#
+                .into(),
+        ),
+        ("drawing/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    let main = applied
+        .iter()
+        .find(|r| r.part == "drawing/main.xml")
+        .expect("the main part is uncovered");
+    assert!(
+        main.message.contains("drawing.main+xml"),
+        "typed from the role: {main:?}"
+    );
+    // The page CONTENT part at this non-conventional path is typed
+    // from its INDEX RELATIONSHIP (round 4) — `drawing/pages/page1.xml`
+    // matches no path convention, and generic application/xml is the
+    // type Visio drops pages over (#345).
+    let page = applied
+        .iter()
+        .find(|r| r.part == "drawing/pages/page1.xml")
+        .expect("the page part is uncovered");
+    assert!(
+        page.message.contains("page+xml"),
+        "typed from the index relationship: {page:?}"
+    );
+    let ct = extract_part(&fixed, "[Content_Types].xml");
+    assert!(
+        ct.contains(r#"ContentType="application/vnd.ms-visio.page+xml""#),
+        "the rebuilt part carries the page type: {ct}"
+    );
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining.iter().all(|d| d.severity != Severity::Error),
+        "got: {remaining:?}"
+    );
+}
+
+// -- CodeRabbit round 4 ----------------------------------------------------
+
+#[test]
+fn mixed_prefix_relationship_entries_are_all_read() {
+    // Namespace-equal entries under a DIFFERENT prefix than the root's
+    // are relationships too (round 4): the prefix-spelling match used
+    // to skip `rel:Relationship`, so a prune of the sibling would
+    // rebuild the part without it — the package would lose its only
+    // healthy page link.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<rel:Relationship xmlns:rel="http://schemas.openxmlformats.org/package/2006/relationships" Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="missing.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.as_bytes().to_vec(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    let dangling: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "opc-dangling-rel")
+        .collect();
+    assert_eq!(dangling.len(), 1, "only rId2 dangles: {diags:?}");
+    assert!(dangling[0].message.contains("rId2"), "{:?}", dangling[0]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "opc-dangling-rel" && r.message.contains("rId2")),
+        "got: {applied:?}"
+    );
+    let rebuilt = extract_part(&fixed, "visio/pages/_rels/pages.xml.rels");
+    assert!(
+        rebuilt.contains(r#"Id="rId1""#) && !rebuilt.contains("rId2"),
+        "the prefixed healthy entry survives the prune: {rebuilt}"
+    );
+    let doc = vsdx::parse::parse_bytes(&fixed)
+        .unwrap_or_else(|e| panic!("the repaired package opens: {e:#}"));
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(doc.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn structural_discovery_records_stored_spellings() {
+    // A rel target spelled `pages/PAGES.xml` resolves (OPC
+    // case-insensitivity) to the stored `pages.xml`; the protected
+    // set must carry the STORED name (round 4) — the rel's own
+    // casing used to miss the exact compare and let repair drop a
+    // malformed pages index it was supposed to protect.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/PAGES.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        // The malformed pages INDEX, stored lowercase.
+        ("visio/pages/pages.xml".into(), "<Pages".into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.part == "visio/pages/pages.xml"),
+        "the malformed index is protected by its stored name: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/pages.xml"),
+        "<Pages",
+        "the protected part is byte-identical"
+    );
+}
+
+#[test]
+fn a_missing_index_rels_sidecar_still_warns_on_undefined_ids() {
+    // The pages index names rId1 and its ENTIRE rels part is absent:
+    // the sidecar defines nothing, and the same unresolved-id warning
+    // fires as for an empty sidecar (round 4).
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(
+        rules(&diags),
+        ["opc-index-rel-unresolved"],
+        "got: {diags:?}"
+    );
+}
+
+#[test]
+fn an_invalid_utf8_part_is_reported_and_never_touched() {
+    // Strict decoding (round 4): a stray 0xFF inside element text
+    // used to lossy-decode to U+FFFD, hide the encoding defect, and
+    // expose the part to drop/rebuild from invented characters. Its
+    // own diagnosis, byte-identical through repair.
+    let page: Vec<u8> =
+        b"<?xml version=\"1.0\"?><PageContents xmlns='urn:x'>\xFF</PageContents>".to_vec();
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), page.clone()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.rule_id == "xml-encoding-unsupported" && d.part == "visio/pages/page1.xml"),
+        "got: {diags:?}"
+    );
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "visio/pages/page1.xml"),
+        "invalid UTF-8 is not judged malformed: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "the part is never touched: {applied:?}");
+    assert_eq!(extract_part_bytes(&fixed, "visio/pages/page1.xml"), page);
+}
+
+/// [`extract_part`] for parts that are not UTF-8.
+fn extract_part_bytes(bytes: &[u8], name: &str) -> Vec<u8> {
+    let mut r = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    for i in 0..r.len() {
+        let mut entry = r.by_index(i).unwrap();
+        if entry.name().map(|n| n == name).unwrap_or(false) {
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut buf).unwrap();
+            return buf;
+        }
+    }
+    panic!("part {name} not present");
+}
+
+#[test]
+fn a_malformed_content_types_part_is_never_rebuilt() {
+    // Trailing text after `</Types>` is malformed; the declarations
+    // still parse as a prefix, and a rebuild would silently discard
+    // the tail while reporting only the override addition (round 4).
+    // The malformed part stays byte-identical; the missing page1
+    // override is NOT added through it.
+    let ct = content_types(true) + "trailing";
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.clone().into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the trailing text is a defect"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "opc-content-type-missing"
+                || r.rule_id == "opc-content-type-stale"),
+        "a malformed content-types part is not rebuilt: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "[Content_Types].xml"),
+        ct,
+        "the malformed part is byte-identical"
+    );
+}
+
+// -- CodeRabbit round 5 ----------------------------------------------------
+
+#[test]
+fn zip_entries_normalizing_to_one_part_name_are_rejected() {
+    // `/visio/pages/page1.xml` beside `visio/pages/page1.xml` map to
+    // one key; the read used to silently keep one payload (round 5).
+    // The collision is a `zip-open` error and repair is a no-op.
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, data) in [
+        ("[Content_Types].xml", content_types(false)),
+        ("_rels/.rels", ROOT_RELS.to_string()),
+        ("visio/document.xml", DOCUMENT.to_string()),
+        ("visio/_rels/document.xml.rels", DOC_RELS.to_string()),
+        ("visio/pages/pages.xml", PAGES.to_string()),
+        ("visio/pages/_rels/pages.xml.rels", pages_rels(false)),
+        ("visio/pages/page1.xml", PAGE1.to_string()),
+        ("/visio/pages/page1.xml", "<dup/>".to_string()),
+    ] {
+        w.start_file(name, opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    assert_eq!(rules(&validate_bytes(&bytes)), ["zip-open"]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty());
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn cdata_after_a_balanced_rels_root_is_malformed() {
+    // CDATA after the document element is markup, never legal
+    // trailing content (round 5) — the event used to fall through
+    // unjudged, so a rebuild could discard the tail.
+    let rels = format!(
+        "{rels}<![CDATA[tail]]>",
+        rels = pages_rels(true) // rId2 dangles — a prune would rebuild
+    );
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.clone().into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the CDATA tail is a defect"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the malformed part is not rebuilt: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels
+    );
+}
+
+#[test]
+fn an_extension_declared_xml_page_is_scanned_and_salvageable() {
+    // Effective type over name (round 5): an index-linked page at
+    // `sheet.dat` whose Override declares page XML gets the
+    // xml-malformed diagnosis and the empty-page salvage whatever
+    // its name — the suffix checks used to skip it.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/sheet.dat" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false)
+                .replace(r#"Target="page1.xml""#, r#"Target="sheet.dat""#)
+                .into_bytes(),
+        ),
+        ("visio/pages/sheet.dat".into(), "<PageContents".into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the truncated page is diagnosed by its declared type"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.iter().any(|r| r.part == "visio/pages/sheet.dat"),
+        "the salvage drops it: {applied:?}"
+    );
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining.iter().all(|d| d.severity != Severity::Error),
+        "got: {remaining:?}"
+    );
+}
+
+#[test]
+fn rels_extension_markup_blocks_the_prune_rebuild() {
+    // OPC lets a relationships part carry extension markup (round
+    // 5): a comment inside, or an extra attribute on an entry, means
+    // the canonical rebuild would silently discard it — the part is
+    // left byte-identical and the dangling diagnostic stands.
+    let with_comment = format!(
+        "{pre}<!-- extension note -->\n{post}",
+        pre = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        post = r#"<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="missing.xml"/>
+</Relationships>"#
+    );
+    let with_attr = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="missing.xml" ext:mode="keep" xmlns:ext="http://example.com"/>
+</Relationships>"#;
+    for rels in [with_comment, with_attr.to_string()] {
+        let bytes = build_pkg(vec![
+            (
+                "[Content_Types].xml".into(),
+                content_types(false).into_bytes(),
+            ),
+            ("_rels/.rels".into(), ROOT_RELS.into()),
+            ("visio/document.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                rels.clone().into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ]);
+        assert!(
+            rules(&validate_bytes(&bytes)).contains(&"opc-dangling-rel"),
+            "the dangling entry still reports"
+        );
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+            "extension markup blocks the rebuild: {applied:?}"
+        );
+        assert_eq!(
+            extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+            rels
+        );
+    }
+}
+
+#[test]
+fn a_missing_content_types_part_still_reports_dangling_rels() {
+    // The manifest failure skips only COVERAGE (round 5): an
+    // independent dangling relationship still reports beside it.
+    let mut parts: Vec<(String, Vec<u8>)> = vec![
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(true).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ];
+    // No [Content_Types].xml at all.
+    let bytes = build_pkg(parts.clone());
+    let found = rules(&validate_bytes(&bytes));
+    assert!(
+        found.contains(&"opc-content-types-missing") && found.contains(&"opc-dangling-rel"),
+        "both independent defects report: {found:?}"
+    );
+    // A malformed manifest behaves the same way.
+    parts.insert(0, ("[Content_Types].xml".into(), b"<Types".to_vec()));
+    let bytes = build_pkg(parts);
+    let found = rules(&validate_bytes(&bytes));
+    assert!(
+        found.contains(&"opc-content-types-malformed") && found.contains(&"opc-dangling-rel"),
+        "both independent defects report: {found:?}"
+    );
+}
+
+#[test]
+fn the_core_properties_part_keeps_its_media_type() {
+    // When the core-properties relationship names the part (round
+    // 5), its coverage repair carries the core-properties media
+    // type — generic application/xml is the wrong type even though
+    // it covers.
+    let root_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+</Relationships>"#;
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("docProps/core.xml".into(), b"<cp:coreProperties/>".to_vec()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    let core = applied
+        .iter()
+        .find(|r| r.part == "docProps/core.xml")
+        .expect("the core part is uncovered");
+    assert!(
+        core.message.contains("core-properties+xml"),
+        "typed from the package relationship: {core:?}"
+    );
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining.iter().all(|d| d.severity != Severity::Error),
+        "got: {remaining:?}"
+    );
+}
+
+// -- CodeRabbit round 6 ----------------------------------------------------
+
+#[test]
+fn zip_entries_folding_to_one_opc_part_name_are_rejected() {
+    // `PAGE1.xml` beside `page1.xml` are ONE OPC part name (round 6):
+    // the inventory would fold them while the opener could still
+    // select either through its exact-first lookup.
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, data) in [
+        ("[Content_Types].xml", content_types(false)),
+        ("_rels/.rels", ROOT_RELS.to_string()),
+        ("visio/document.xml", DOCUMENT.to_string()),
+        ("visio/_rels/document.xml.rels", DOC_RELS.to_string()),
+        ("visio/pages/pages.xml", PAGES.to_string()),
+        ("visio/pages/_rels/pages.xml.rels", pages_rels(false)),
+        ("visio/pages/page1.xml", PAGE1.to_string()),
+        ("visio/pages/PAGE1.xml", "<dup/>".to_string()),
+    ] {
+        w.start_file(name, opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    assert_eq!(rules(&validate_bytes(&bytes)), ["zip-open"]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty());
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn a_rels_entry_with_duplicate_attributes_is_never_rebuilt() {
+    // XML forbids duplicate attributes (round 6): a retained entry
+    // carrying `Target` twice would rebuild with ONE value — the
+    // part is rejected (the well-formedness attribute check, or the
+    // rebuild gate's duplicate-key set) and stays byte-identical.
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="missing.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.as_bytes().to_vec(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the duplicate-attribute part is not rebuilt: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels
+    );
+}
+
+#[test]
+fn an_uppercase_rels_sidecar_is_protected_and_pruned() {
+    // `pages.xml.RELS` is a rels part (round 6): malformed, it is
+    // never DROPPED like a page would be; well-formed with a
+    // dangling entry, it IS pruned — both by the case-insensitive
+    // sidecar check.
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.RELS".into(),
+            "<Relationships xmlns=\"#".into(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the truncated sidecar is a defect"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "a rels part is never dropped, whatever case: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.RELS"),
+        "<Relationships xmlns=\"#",
+        "byte-identical"
+    );
+}
+
+#[test]
+fn a_binary_typed_part_with_an_xml_name_is_never_judged_malformed() {
+    // The DECLARED type wins over the name (round 6): `payload.xml`
+    // typed octet-stream is binary — no XML scan, no salvage drop on
+    // bytes that are not markup.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="/visio/payload.xml" ContentType="application/octet-stream"/>
+</Types>"#;
+    let payload: Vec<u8> = b"\x00\x01payload\xFF\xFE".to_vec();
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/payload.xml".into(), payload.clone()),
+    ]);
+    assert!(
+        !rules(&validate_bytes(&bytes))
+            .iter()
+            .any(|r| starts_with_xml(r)),
+        "binary stays out of the XML scan: {:?}",
+        rules(&validate_bytes(&bytes))
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "never touched: {applied:?}");
+    assert_eq!(extract_part_bytes(&fixed, "visio/payload.xml"), payload);
+}
+
+/// Whether a rule id is one of the XML-layer rules.
+fn starts_with_xml(rule: &str) -> bool {
+    rule.starts_with("xml-")
+}
+
+#[test]
+fn a_default_typed_page_at_an_odd_name_is_scanned() {
+    // Default coverage counts too (round 6): `sheet.dat` under a
+    // `Default Extension="dat"` of the page type is scanned by its
+    // effective type, not just an Override.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false)
+                .replace(r#"Target="page1.xml""#, r#"Target="sheet.dat""#)
+                .into_bytes(),
+        ),
+        ("visio/pages/sheet.dat".into(), "<PageContents".into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the truncated page is diagnosed by its Default type"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.iter().any(|r| r.part == "visio/pages/sheet.dat"),
+        "the salvage drops it: {applied:?}"
+    );
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining.iter().all(|d| d.severity != Severity::Error),
+        "got: {remaining:?}"
+    );
+}
+
+#[test]
+fn two_pages_relationships_protect_the_opener_choice() {
+    // The opener's rel_target takes the FIRST typed relationship
+    // (round 6): when the document carries two /pages rels, the
+    // FIRST existing index is the one protection must cover —
+    // last-wins protection used to leave the opener's own index
+    // droppable, rerouting the drawing to the second.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/a.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/b.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        // The opener reads THIS one (first) — malformed.
+        ("visio/pages/a.xml".into(), "<Pages".into()),
+        ("visio/pages/b.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/a.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        (
+            "visio/pages/_rels/b.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    // The fixture leaves a.xml/b.xml uncovered (unrelated coverage
+    // repairs fire); the protection claim is narrower — NO DROP of
+    // the opener's first index.
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/a.xml"),
+        "the opener's own index is protected: {applied:?}"
+    );
+    assert_eq!(extract_part(&fixed, "visio/pages/a.xml"), "<Pages");
+}
+
+// -- CodeRabbit round 7 ----------------------------------------------------
+
+#[test]
+fn an_uppercase_rels_directory_keeps_its_base() {
+    // `_RELS` in the sidecar path is the same segment (round 7): its
+    // targets resolve from the OWNING part's directory — the base-dir
+    // walk used to treat them as package-root-relative and prune the
+    // healthy page link.
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_RELS/pages.xml.rels".into(),
+            pages_rels(true).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    let dangling: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "opc-dangling-rel")
+        .collect();
+    // Only rId2 (page9.xml) dangles; rId1 resolves from visio/pages/.
+    assert_eq!(dangling.len(), 1, "got: {diags:?}");
+    assert!(dangling[0].message.contains("rId2"), "{:?}", dangling[0]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "opc-dangling-rel" && r.message.contains("rId2")),
+        "only the truly dangling entry goes: {applied:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&fixed)
+        .unwrap_or_else(|e| panic!("the repaired package opens: {e:#}"));
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(doc.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn a_second_xml_declaration_after_the_root_is_malformed() {
+    // `</Relationships><?xml …?>` is a tail the grammar forbids
+    // (round 7): the Decl event used to fall through unjudged, so a
+    // prune could rebuild the part and discard it.
+    let rels = format!("{rels}<?xml version=\"1.0\"?>", rels = pages_rels(true));
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.clone().into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the trailing declaration is a defect"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the malformed part is not rebuilt: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels
+    );
+}
+
+#[test]
+fn a_case_variant_page_saves_under_its_stored_name() {
+    // Opener/writer parity (round 7): a rel targeting PAGE1.xml
+    // opens the stored page1.xml, and a SAVE replaces that entry —
+    // the model records the STORED spelling, so the written package
+    // carries no case-variant twin (which its own validator would
+    // flag as a fold collision).
+    let pkg = Pkg {
+        pages_rels: pages_rels(false).replace(r#"Target="page1.xml""#, r#"Target="PAGE1.xml""#),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.pages[0].part, "visio/pages/page1.xml",
+        "stored spelling"
+    );
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    assert!(
+        validate_bytes(&saved).is_empty(),
+        "the saved package is clean (no case-variant twin): {:?}",
+        validate_bytes(&saved)
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 1);
+    assert_eq!(reopened.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn the_opener_ignores_foreign_namespace_relationship_elements() {
+    // Reader alignment (round 7): the opener's rels parser is
+    // namespace-gated like the validator's. A part whose ROOT is
+    // foreign is no relationships part at all — both readers refuse
+    // it (the namespace-blind exact-name check used to promote its
+    // entries) — and a foreign-namespace CHILD under an OPC root is
+    // extension markup on both sides.
+    let foreign_root = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://example.com/foreign">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="visio/pages/pages.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), foreign_root.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    // Neither reader promotes anything from it: the opener falls
+    // back to the conventional visio/document.xml path and opens.
+    let doc = vsdx::parse::parse_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("the conventional path opens: {e:#}"));
+    assert_eq!(doc.doc_part, "visio/document.xml");
+    assert!(
+        !rules(&validate_bytes(&bytes)).contains(&"opc-dangling-rel"),
+        "the validator promotes nothing from it either"
+    );
+
+    // An OPC root with one FOREIGN-namespace child: the child is
+    // extension markup on both sides — it never dangles, and the
+    // opener's /pages choice is the OPC entry.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:ext="http://example.com/foreign">
+<ext:Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/missing.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/b.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/b.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/b.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("the opener reads the OPC entry: {e:#}"));
+    assert_eq!(doc.pages_part, "visio/pages/b.xml", "the OPC entry wins");
+    let diags = validate_bytes(&bytes);
+    assert!(
+        !diags.iter().any(|d| d.rule_id == "opc-dangling-rel"),
+        "the foreign child is not a relationship: {diags:?}"
+    );
+}
+
+#[test]
+fn a_doctype_after_the_root_is_malformed() {
+    // The Decl tail got its own rejection (round 7); round 8 closes
+    // the sibling: a DOCTYPE after the root element is the same
+    // grammar violation, and a prune rebuild must not discard it.
+    let rels = format!("{rels}<!DOCTYPE Relationships>", rels = pages_rels(true));
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.clone().into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the trailing DOCTYPE is a defect"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the malformed part is not rebuilt: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels
+    );
+}
+
+#[test]
+fn an_office_document_relationship_protects_its_target() {
+    // The opener's find_main_part accepts BOTH spellings of the
+    // package-to-document relationship; round 8 taught the
+    // validator's structural discovery the `/officeDocument` one —
+    // its target used to sit OUTSIDE the protected set, and a
+    // malformed main part under that spelling was droppable.
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/officeDocument" Target="visio/document.xml"/>
+</Relationships>"#;
+    let malformed_doc = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<StyleSheets></VisioDocument>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("visio/document.xml".into(), malformed_doc.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the malformed main part is reported"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "the main part is protected under the /officeDocument spelling: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/document.xml"),
+        malformed_doc,
+        "the protected part keeps its bytes"
+    );
+}
+
+#[test]
+fn a_default_typed_main_part_is_still_protected() {
+    // Round 8: the opener's LAST main-part fallback reads the
+    // EFFECTIVE content type (Override first, extension Default
+    // second) — the validator's mirror only looked at overrides, so
+    // a main part typed by a Default alone was droppable while the
+    // opener kept opening it. Here the main part is `document.vdoc`
+    // with `<Default Extension="vdoc" …main+xml>` and no Override.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="vdoc" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    // No document relationship at all: the root rels carries only an
+    // external link, so BOTH readers reach the content-type fallback.
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/package/2006/relationships/externalLink" Target="https://example.com/none" TargetMode="External"/>
+</Relationships>"#;
+    let malformed_doc = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<StyleSheets></VisioDocument>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>"#;
+    let parts = |doc: &str| {
+        build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into()),
+            ("_rels/.rels".into(), root_rels.into()),
+            ("visio/document.vdoc".into(), doc.into()),
+            ("visio/_rels/document.vdoc.rels".into(), doc_rels.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels(false).into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ])
+    };
+    // Opener parity: the same fallback opens the Default-typed part.
+    let doc = vsdx::parse::parse_bytes(&parts(DOCUMENT))
+        .unwrap_or_else(|e| panic!("the opener resolves the Default-typed main part: {e:#}"));
+    assert_eq!(doc.doc_part, "visio/document.vdoc");
+    assert_eq!(doc.pages.len(), 1);
+    // Protection: the malformed variant is reported but NEVER dropped.
+    let bytes = parts(malformed_doc);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the malformed main part is reported"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "the Default-typed main part is protected: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/document.vdoc"),
+        malformed_doc,
+        "the protected part keeps its bytes"
+    );
+}
+
+#[test]
+fn directory_zip_entries_are_not_parts() {
+    // Round 8 opc.rs: `visio/pages/` stored as a directory entry is
+    // archive chrome, not a part — reading it as one produced a
+    // phantom extension-less part the validator demanded coverage
+    // for. The opener skips it exactly like the validator's reader.
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    w.add_directory("visio/", opts).unwrap();
+    w.add_directory("visio/pages/", opts).unwrap();
+    let parts: [(&str, String); 7] = [
+        ("[Content_Types].xml", content_types(false)),
+        ("_rels/.rels", ROOT_RELS.to_string()),
+        ("visio/document.xml", DOCUMENT.to_string()),
+        ("visio/_rels/document.xml.rels", DOC_RELS.to_string()),
+        ("visio/pages/pages.xml", PAGES.to_string()),
+        ("visio/pages/_rels/pages.xml.rels", pages_rels(false)),
+        ("visio/pages/page1.xml", PAGE1.to_string()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    let diags = validate_bytes(&bytes);
+    assert!(diags.is_empty(), "directory entries are chrome: {diags:?}");
+    let doc = vsdx::parse::parse_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("the opener skips directory entries too: {e:#}"));
+    assert_eq!(doc.pages.len(), 1);
+}
+
+#[test]
+fn the_index_rel_warning_names_the_id_the_opener_selects() {
+    // Round 8: the opener resolves an index entry by the `r:id` on
+    // the ENTRY first and falls back to its `<Rel>` child — the
+    // warning must judge the id that actually resolves.
+    const ATTR_UNDEF: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1' r:id='rId9'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+</Pages>"#;
+    // The entry's own rId9 is undefined: the page opens EMPTY (the
+    // defined child id does not save it), and the warning says rId9.
+    let pkg = Pkg {
+        pages: ATTR_UNDEF,
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(
+        rules(&diags),
+        ["opc-index-rel-unresolved"],
+        "the SELECTED id warns: {diags:?}"
+    );
+    assert!(
+        diags[0].message.contains("rId9"),
+        "the entry attribute is the selected id: {diags:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages[0].part, "", "the opener opens the entry empty");
+
+    // The mirror: the attribute is DEFINED and the child names an
+    // undefined id — the opener uses the attribute, the page opens,
+    // and nothing warns.
+    const CHILD_UNDEF: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1' r:id='rId1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId9'/>
+</Page>
+</Pages>"#;
+    let pkg = Pkg {
+        pages: CHILD_UNDEF,
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags.is_empty(),
+        "the unselected child id is not judged: {diags:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.pages[0].part, "visio/pages/page1.xml",
+        "the opener resolves by the attribute"
+    );
+    assert_eq!(doc.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn a_case_variant_sidecar_saves_under_its_stored_name() {
+    // Round 8 write.rs: the doc rels sidecar stored as
+    // `visio/_rels/DOCUMENT.xml.rels` while the main part keeps the
+    // canonical spelling — the writer derives the sidecar name from
+    // the main part (`visio/_rels/document.xml.rels`) and used to ADD
+    // it beside the copied stored entry: two case-equivalent zip
+    // entries the package's own validator folds to one part. The
+    // fresh bytes now claim the STORED twin's slot.
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/DOCUMENT.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 1, "the variant sidecar still resolves");
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(
+        diags.is_empty(),
+        "no case-variant twin survives the save: {diags:?}"
+    );
+    // Exactly one doc sidecar, under the STORED spelling.
+    let mut r = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
+    let mut doc_rels_entries = 0;
+    for i in 0..r.len() {
+        let name = r
+            .by_index(i)
+            .unwrap()
+            .name()
+            .unwrap_or_default()
+            .to_string();
+        if name.eq_ignore_ascii_case("visio/_rels/document.xml.rels") {
+            doc_rels_entries += 1;
+            assert_eq!(name, "visio/_rels/DOCUMENT.xml.rels", "stored spelling");
+        }
+    }
+    assert_eq!(doc_rels_entries, 1, "one sidecar entry");
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 1);
+    assert_eq!(reopened.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn an_uncovered_index_linked_dat_page_drops_in_one_pass() {
+    // Round 8: the drop scan and the coverage pass must agree — an
+    // index-linked `sheet.dat` with NO coverage is page XML by the
+    // type the coverage pass would assign, so a malformed one drops
+    // in the SAME repair. The name/manifest verdict alone used to
+    // skip it, the coverage pass then typed it page+xml, and the CLI
+    // wrote a package that still failed to open (a SECOND repair was
+    // needed to remove it).
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+</Types>"#;
+    let pages_rels = pages_rels(false).replace(r#"Target="page1.xml""#, r#"Target="sheet.dat""#);
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels.into_bytes(),
+        ),
+        (
+            "visio/pages/sheet.dat".into(),
+            MALFORMED_PAGE1.as_bytes().to_vec(),
+        ),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/sheet.dat"),
+        "the uncovered page drops in the same pass: {applied:?}"
+    );
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "opc-content-type-missing" && r.part == "visio/pages/sheet.dat"),
+        "no coverage is assigned to a part the same pass drops: {applied:?}"
+    );
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining.iter().all(|d| d.severity != Severity::Error),
+        "one repair opens: {remaining:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&fixed)
+        .unwrap_or_else(|e| panic!("the repaired package opens without a second pass: {e:#}"));
+    assert_eq!(doc.pages.len(), 1, "the empty page survives");
+}
+
+#[test]
+fn external_target_mode_relationships_keep_their_targets() {
+    // Round 8 opc.rs: externality is TargetMode, not a `/external`
+    // type suffix — the opener used to resolve an external
+    // hyperlink target against the owning part's directory and
+    // record `visio/https:/example.org/a`.
+    let doc_rels = format!(
+        "{rels}<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"https://example.org/a\" TargetMode=\"External\"/>\n</Relationships>",
+        rels = DOC_RELS.trim_end().trim_end_matches("</Relationships>")
+    );
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let rels = doc
+        .package
+        .as_ref()
+        .expect("the document retains its package")
+        .relationships("visio/document.xml");
+    let external = rels
+        .iter()
+        .find(|(id, _, _, _)| id == "rId2")
+        .expect("the external relationship is kept");
+    assert_eq!(
+        external.2, "https://example.org/a",
+        "an external target is never resolved against the package"
+    );
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags.is_empty(),
+        "the opener alignment stays clean: {diags:?}"
+    );
+}
+
+#[test]
+fn a_page_relationship_to_a_missing_part_recovers_on_save() {
+    // Round 8: the model KEEPS the rel's own path when the target's
+    // ZIP part is missing (`visio/pages/my-page.xml` below) — the
+    // save's page reconciliation then materializes the part under
+    // that path and keeps the ONE existing relationship (no dangling
+    // rel, no duplicate), instead of emptying the part name and
+    // silently pruning the relationship.
+    let pages_rels = pages_rels(false).replace(r#"Target="page1.xml""#, r#"Target="my-page.xml""#);
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false)
+                .replace(r#"/visio/pages/page1.xml"#, r#"/visio/pages/my-page.xml"#)
+                .into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels.into_bytes(),
+        ),
+        // visio/pages/my-page.xml deliberately ABSENT.
+    ]);
+    // Pre-save state: the part is missing, the rel dangles.
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"opc-dangling-rel"),
+        "the fixture really is broken"
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.pages[0].part, "visio/pages/my-page.xml",
+        "the model keeps the rel's own path"
+    );
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(
+        diags.is_empty(),
+        "the save recovers the page at its own path: {diags:?}"
+    );
+    // Exactly ONE page relationship — recovery, not duplication.
+    let rels = extract_part(&saved, "visio/pages/_rels/pages.xml.rels");
+    assert_eq!(
+        rels.matches(r#"Type="http://schemas.microsoft.com/visio/2010/relationships/page""#)
+            .count(),
+        1,
+        "one page relationship: {rels}"
+    );
+    assert!(
+        extract_part(&saved, "visio/pages/my-page.xml").contains("PageContents"),
+        "the part is materialized at the rel's path"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 1);
+}
+
+#[test]
+fn zip_entries_sharing_one_exact_name_are_rejected() {
+    // Round 9: the LOCKED zip (9.9.0) keys its central-directory map
+    // by name, so two members with the EXACT same name collapse
+    // before the fold check ever runs (`archive.len()` counts the
+    // survivors) and one payload would silently vanish from an
+    // unrelated repair — the round-8 refutation read a different
+    // minor's source tree. The archive's own duplicate count now
+    // fails the read. The zip writer refuses duplicate names, so the
+    // fixture splices a copy of one central-directory record by hand
+    // (both records point at the same stored local header).
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    w.start_file("p1", opts).unwrap();
+    w.write_all(b"one").unwrap();
+    w.start_file("p2", opts).unwrap();
+    w.write_all(b"two").unwrap();
+    let base = w.finish().unwrap().into_inner();
+    // EOCD: signature(4) + 18 fixed bytes, then cd_count(2) at 8,
+    // cd_size(4) at 12, cd_offset(4) at 16, comment_len(2) at 20.
+    let eocd_at = base.len() - 22;
+    let cd_offset =
+        u32::from_le_bytes(base[eocd_at + 16..eocd_at + 20].try_into().unwrap()) as usize;
+    // The FIRST central-directory record: 46 fixed bytes + name.
+    let name_len =
+        u16::from_le_bytes(base[cd_offset + 28..cd_offset + 30].try_into().unwrap()) as usize;
+    let extra_len =
+        u16::from_le_bytes(base[cd_offset + 30..cd_offset + 32].try_into().unwrap()) as usize;
+    let comment_len =
+        u16::from_le_bytes(base[cd_offset + 32..cd_offset + 34].try_into().unwrap()) as usize;
+    let rec_len = 46 + name_len + extra_len + comment_len;
+    let mut bytes = base[..eocd_at].to_vec();
+    bytes.extend_from_slice(&base[cd_offset..cd_offset + rec_len]); // the duplicate
+    let mut eocd = base[eocd_at..].to_vec();
+    eocd[8..10].copy_from_slice(&3u16.to_le_bytes()); // cd_count + 1
+    let cd_size =
+        u32::from_le_bytes(base[eocd_at + 12..eocd_at + 16].try_into().unwrap()) + rec_len as u32;
+    eocd[12..16].copy_from_slice(&cd_size.to_le_bytes());
+    bytes.extend_from_slice(&eocd);
+
+    let diags = validate_bytes(&bytes);
+    assert!(
+        rules(&diags) == ["zip-open"],
+        "the exact duplicate fails the read: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "an unreadable archive is never rewritten"
+    );
+    assert_eq!(fixed, bytes, "the bytes come back untouched");
+}
+
+#[test]
+fn an_external_pages_relationship_is_not_a_part_lookup() {
+    // Round 9: externality is `TargetMode`, and an external rel is
+    // excluded from every part lookup — an EXTERNAL pages-typed rel
+    // whose relative target HAPPENS to name a real archive part must
+    // not win the pages-index selection over the internal one.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml" TargetMode="External"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("the opener resolves the internal rel: {e:#}"));
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(doc.pages[0].shapes.len(), 1, "the page loads its part");
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags.is_empty(),
+        "the external rel is not dangling: {diags:?}"
+    );
+}
+
+#[test]
+fn a_typeless_relationship_does_not_define_an_index_id() {
+    // Round 9: the opener's rels reader requires Id AND Type AND
+    // Target — a `<Relationship>` missing its Type is dropped there,
+    // so the validator's defined-set must not count its id either:
+    // a page selecting it opens EMPTY and must warn.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Target="page1.xml"/>
+</Relationships>"#;
+    let pkg = Pkg {
+        pages_rels: rels.to_string(),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        rules(&diags).contains(&"opc-index-rel-unresolved"),
+        "the typeless entry does not define rId1: {diags:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages[0].part, "", "the opener drops the entry");
+}
+
+#[test]
+fn a_rels_part_with_a_typeless_entry_is_never_rebuilt() {
+    // Round 9: the prune rebuild re-emits Id/Type/Target
+    // unconditionally — an entry missing its Type would come back
+    // with a synthesized `Type=""` the source never carried (the
+    // opener refused it before the repair and would accept it
+    // after). Such a sidecar is left untouched: the dangling
+    // diagnostic stands.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Target="page9.xml"/>
+</Relationships>"#;
+    let pkg = Pkg {
+        pages_rels: rels.to_string(),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"opc-dangling-rel"),
+        "the fixture dangles"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the sidecar is not rebuilt: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "the typeless entry keeps its bytes"
+    );
+}
+
+#[test]
+fn an_override_typing_a_case_variant_part_name_is_folded() {
+    // Round 9: Override PartNames compare case-insensitively (OPC) —
+    // the opener's exact-key lookup used to miss `/A.xml` for the
+    // stored `a.xml` while the validator's folded mirror hit it, so
+    // the two could select DIFFERENT main parts and repair could
+    // drop the one the opener opens.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/A.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/a.xml"/>
+</Relationships>"#;
+    let malformed_doc = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<StyleSheets></VisioDocument>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("visio/a.xml".into(), malformed_doc.into()),
+        ("visio/_rels/a.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the malformed main part is reported"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "the folded override protects the opener's main part: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/a.xml"),
+        malformed_doc,
+        "the protected part keeps its bytes"
+    );
+}
+
+#[test]
+fn materializing_a_missing_part_never_rewrites_the_sidecar() {
+    // Round 9: a save that only MATERIALIZES a missing part (the rel
+    // already names it) keeps the sidecar's bytes — the rebuild used
+    // to re-serialize it, dropping comments and everything else
+    // `RelEntry` does not represent.
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<!-- pages -->\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n<Relationship Id=\"rId1\" Type=\"http://schemas.microsoft.com/visio/2010/relationships/page\" Target=\"my-page.xml\"/>\n</Relationships>";
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false)
+                .replace(r#"/visio/pages/page1.xml"#, r#"/visio/pages/my-page.xml"#)
+                .into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.as_bytes().to_vec(),
+        ),
+        // visio/pages/my-page.xml deliberately ABSENT.
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the save recovers the page: {diags:?}");
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "an unchanged relationship list keeps its bytes, comment intact"
+    );
+}
+
+#[test]
+fn a_target_matching_relationship_is_rebound_to_the_index_id() {
+    // Round 9: when the rel already names the target but under a
+    // DIFFERENT id than the index selects, the entry is REBOUND — a
+    // skip alone would leave the materialized part unreachable.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="my-page.xml"/>
+<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="my-page.xml"/>
+</Relationships>"#;
+    let pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId9'/>
+</Page>
+</Pages>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false)
+                .replace(r#"/visio/pages/page1.xml"#, r#"/visio/pages/my-page.xml"#)
+                .into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), pages.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        // visio/pages/my-page.xml deliberately ABSENT.
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages[0].part, "visio/pages/my-page.xml");
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(
+        diags.is_empty(),
+        "the saved index and rels agree: {diags:?}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(
+        reopened.pages[0].part, "visio/pages/my-page.xml",
+        "the page reaches its part"
+    );
+}
+
+#[test]
+fn two_case_variant_absent_targets_materialize_as_one_part() {
+    // Round 9: two rels naming `my-page.xml` and `MY-PAGE.xml` with
+    // NEITHER part present — the model keeps both spellings, and the
+    // materialization claims ONE stored slot instead of writing two
+    // fold-equivalent zip entries the reader rejects.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="my-page.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="MY-PAGE.xml"/>
+</Relationships>"#;
+    let pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'><Rel r:id='rId1'/></Page>
+<Page ID='1' NameU='Page-2' Name='Page-2'><Rel r:id='rId2'/></Page>
+</Pages>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false)
+                .replace(r#"/visio/pages/page1.xml"#, r#"/visio/pages/my-page.xml"#)
+                .into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), pages.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        // both page parts deliberately ABSENT.
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 2);
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(
+        !diags.iter().any(|d| d.rule_id == "zip-open"),
+        "no fold-equivalent pair survives the save: {diags:?}"
+    );
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "the saved package opens: {diags:?}"
+    );
+}
+
+#[test]
+fn a_prefixed_sidecar_gains_the_windows_relationship_surgically() {
+    // Round 9: the windows append SPLICES into the stored bytes — a
+    // prefixed, commented sidecar keeps its comment, its prefixed
+    // pages entry, and gains the windows entry; the exact-name rels
+    // parser used to read it as EMPTY and the rebuild wrote the
+    // windows entry alone, stranding the pages relationship.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- document rels -->
+<r:Relationships xmlns:r="http://schemas.openxmlformats.org/package/2006/relationships">
+<r:Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</r:Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/DOCUMENT.xml.rels".into(), rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        // no windows part, no windows override: the save must add one.
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 1, "the prefixed rels parse");
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+    let out = extract_part(&saved, "visio/_rels/DOCUMENT.xml.rels");
+    assert!(out.contains("<!-- document rels -->"), "the comment: {out}");
+    assert!(
+        out.contains(r#"<r:Relationship Id="rId1""#),
+        "the prefixed entry survives verbatim: {out}"
+    );
+    assert!(
+        out.contains(r#"Type="http://schemas.microsoft.com/visio/2010/relationships/windows""#),
+        "the windows entry is spliced in: {out}"
+    );
+    assert_eq!(
+        out.matches("<r:Relationship").count() + out.matches("<Relationship ").count() - 1,
+        2,
+        "exactly two entries: {out}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 1, "the pages relationship survives");
+    assert_eq!(reopened.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn a_stored_windows_part_is_never_replaced_by_the_placeholder() {
+    // Round 9: a stored `visio/Windows.xml` with real content and a
+    // windows relationship, but no windows Override — the fold-aware
+    // existence check keeps the original bytes; only the override is
+    // added, naming the STORED spelling.
+    let windows = r#"<?xml version="1.0" encoding="utf-8"?>
+<Windows xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Window ID='0'><Cell N='WindowWidth' V='8'/></Window>
+</Windows>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/windows" Target="Windows.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/Windows.xml".into(), windows.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+    assert_eq!(
+        extract_part(&saved, "visio/Windows.xml"),
+        windows,
+        "the stored windows part keeps its bytes"
+    );
+    assert!(
+        !extract_part(&saved, "[Content_Types].xml").contains("/visio/windows.xml\""),
+        "the override names the STORED spelling"
+    );
+}
+
+#[test]
+fn a_repair_pruned_page_rel_keeps_its_honest_warning_through_a_save() {
+    // Round 9 (the round-8 narrative question): after repair PRUNES
+    // a dangling page rel, reopening leaves the page EMPTY (its
+    // index entry selects an id nothing defines) and a save does NOT
+    // invent contents — the unresolved-id warning survives the save
+    // as the honest report, and no ERROR ever appears.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page9.xml"/>
+</Relationships>"#;
+    let pkg = Pkg {
+        pages_rels: rels.to_string(),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let (repaired, applied) = repair_package(&bytes);
+    assert!(
+        applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the dangling rel is pruned: {applied:?}"
+    );
+    let diags = validate_bytes(&repaired);
+    assert!(
+        rules(&diags).contains(&"opc-index-rel-unresolved"),
+        "the pruned rel leaves the honest warning: {diags:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&repaired).unwrap();
+    assert_eq!(doc.pages[0].part, "", "the page opens empty");
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "the saved package opens: {diags:?}"
+    );
+    assert!(
+        rules(&diags).contains(&"opc-index-rel-unresolved"),
+        "the warning survives the save — contents are never invented: {diags:?}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 1, "the empty page survives");
+}
+
+#[test]
+fn a_bare_document_type_does_not_divert_protection() {
+    // Round 10: the opener's find_main_part requires `/document` or
+    // `/officeDocument` — a bare `Type="document"` rel selects
+    // nothing there, and discovery's bare-token match used to
+    // protect the DECOY while the real main part stayed droppable.
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="document" Target="visio/decoy.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#;
+    let malformed_doc = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<StyleSheets></VisioDocument>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), root_rels.into()),
+        (
+            "visio/decoy.xml".into(),
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<DecoyMarker></VisioDocument>"#
+                .into(),
+        ),
+        ("visio/document.xml".into(), malformed_doc.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    // The opener selects the REAL document part — its parse failure
+    // names visio/document.xml, not the decoy.
+    let err = vsdx::parse::parse_bytes(&bytes).unwrap_err().to_string();
+    assert!(
+        err.contains("StyleSheets") && !err.contains("DecoyMarker"),
+        "the REAL part was selected: {err}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "the opener's main part is protected: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/document.xml"),
+        malformed_doc,
+        "the protected part keeps its bytes"
+    );
+}
+
+#[test]
+fn an_idless_pages_relationship_does_not_divert_protection() {
+    // Round 10: the opener's rels reader requires Id+Type+Target, so
+    // an id-less `/pages` rel first in document order selects
+    // nothing — discovery used to protect its DECOY target while the
+    // complete rel's malformed index stayed droppable.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/decoy.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>"#;
+    let malformed_pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<Page ID='0'></Pages>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/decoy.xml".into(), PAGES.into()),
+        ("visio/pages/pages.xml".into(), malformed_pages.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    // The opener resolves the complete rel — its parse failure names
+    // pages/pages.xml, not the decoy.
+    let err = vsdx::parse::parse_bytes(&bytes).unwrap_err().to_string();
+    assert!(
+        err.contains("</Page>"),
+        "the malformed REAL index was selected (the decoy is healthy): {err}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/pages.xml"),
+        "the opener's index is protected: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/pages.xml"),
+        malformed_pages,
+        "the protected index keeps its bytes"
+    );
+}
+
+#[test]
+fn a_malformed_manifest_is_not_evidence_for_dropping_a_part() {
+    // Round 10: `read_manifest` accepts a prefix-parseable stream —
+    // an Override typing a binary-named `payload.dat` as page XML,
+    // from a manifest with trailing garbage after `</Types>`, must
+    // not make that part droppable. The name-based verdict (not an
+    // XML name) stands for the drop scan.
+    let ct = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n<Override PartName=\"/visio/document.xml\" ContentType=\"application/vnd.ms-visio.drawing.main+xml\"/>\n<Override PartName=\"/visio/pages/pages.xml\" ContentType=\"application/vnd.ms-visio.pages+xml\"/>\n<Override PartName=\"/visio/pages/page1.xml\" ContentType=\"application/vnd.ms-visio.page+xml\"/>\n<Override PartName=\"/visio/pages/payload.dat\" ContentType=\"application/vnd.ms-visio.page+xml\"/>\n</Types>trailing garbage";
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        (
+            "visio/pages/payload.dat".into(),
+            MALFORMED_PAGE1.as_bytes().to_vec(),
+        ),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "[Content_Types].xml"),
+        "the manifest defect is reported: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/payload.dat"),
+        "a malformed manifest is not drop evidence: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/payload.dat"),
+        MALFORMED_PAGE1,
+        "the part keeps its bytes"
+    );
+}
+
+#[test]
+fn a_poisoned_trailing_comment_does_not_capture_the_append() {
+    // Round 10: a legal trailing comment CONTAINING
+    // `</Relationships>` used to win the splice — the appended
+    // relationship landed inside the comment and silently vanished.
+    // The splice now takes the last end tag with only chrome after
+    // it, and the appended child carries the root's OPC prefix.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<r:Relationships xmlns:r="http://schemas.openxmlformats.org/package/2006/relationships">
+<r:Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</r:Relationships><!-- trailing note: </Relationships> really -->"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/DOCUMENT.xml.rels".into(), rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+    let out = extract_part(&saved, "visio/_rels/DOCUMENT.xml.rels");
+    assert!(
+        out.contains("<!-- trailing note: </Relationships> really -->"),
+        "the trailing comment survives verbatim and LAST: {out}"
+    );
+    assert!(
+        out.contains(r#"<r:Relationship Id="rId2""#),
+        "the appended entry carries the root's prefix: {out}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 1, "the pages relationship survives");
+    assert_eq!(reopened.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn a_rebuilt_sidecar_keeps_external_target_mode() {
+    // Round 10: when the tail defeats the surgical splice (trailing
+    // junk here), the fallback rebuild re-serializes — and used to
+    // drop `TargetMode="External"`, internalizing an external
+    // hyperlink target.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/a" TargetMode="External"/>
+</Relationships>junk"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let out = extract_part(&saved, "visio/_rels/document.xml.rels");
+    assert!(
+        out.contains(r#"Target="https://example.org/a" TargetMode="External""#),
+        "the external hyperlink stays external through the rebuild: {out}"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the rebuilt sidecar is clean: {diags:?}");
+}
+
+#[test]
+fn the_rid_floor_ignores_incomplete_sidecar_entries() {
+    // Round 10: a sidecar with a complete rId1 and a TYPELESS rId9 —
+    // the opener drops the typeless one, and the index serializer
+    // floors over the opener's list. A page the model adds without
+    // its own rId must get the SAME synthesized id in the index and
+    // the sidecar (rId2), not rId2 beside rId10.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId9" Target="x"/>
+</Relationships>"#;
+    let pkg = Pkg {
+        pages_rels: rels.to_string(),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    // Simulate an added page (the edit path): a page with a part of
+    // its own and NO rId, not present in the source rels.
+    let mut page = doc.pages[0].clone();
+    page.part = "visio/pages/page2.xml".to_string();
+    page.children
+        .retain(|c| !matches!(c, vsdx::model::IndexChild::Rel(_)));
+    page.attrs
+        .retain(|(k, _)| !(k.len() > 2 && k.ends_with(":id")));
+    doc.pages.push(page);
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let rels = extract_part(&saved, "visio/pages/_rels/pages.xml.rels");
+    assert!(
+        rels.contains(r#"Id="rId2""#),
+        "the synthesized id floors over complete entries only: {rels}"
+    );
+    assert!(
+        !rels.contains("rId10"),
+        "the typeless entry does not raise the floor: {rels}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 2);
+    assert_eq!(
+        reopened.pages[1].part, "visio/pages/page2.xml",
+        "the added page reaches its part"
+    );
+}
+
+#[test]
+fn a_case_variant_rel_target_is_an_unchanged_page() {
+    // Round 10: the rel names `PAGE1.xml`, the stored part is
+    // `page1.xml`, and the model records the STORED spelling — the
+    // literal target comparison used to report one addition AND one
+    // removal for an unchanged page, rebuilding the sidecar for
+    // nothing. Folded comparison: no change at all.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="PAGE1.xml"/>
+</Relationships>"#;
+    let pkg = Pkg {
+        pages_rels: rels.to_string(),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.pages[0].part, "visio/pages/page1.xml",
+        "stored spelling"
+    );
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the round-trip is clean: {diags:?}");
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "an unchanged page leaves the sidecar byte-identical"
+    );
+}
+
+#[test]
+fn an_id_still_used_by_another_entry_is_not_rebound() {
+    // Round 10: two rels name the same missing part under rId1 and
+    // rId9, and two index entries select them — the rebind must not
+    // overwrite rId1 (still used) to rId9. Both bindings keep their
+    // ids; both pages materialize the one part.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="my-page.xml"/>
+<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="my-page.xml"/>
+</Relationships>"#;
+    let pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'><Rel r:id='rId1'/></Page>
+<Page ID='1' NameU='Page-2' Name='Page-2'><Rel r:id='rId9'/></Page>
+</Pages>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false)
+                .replace(r#"/visio/pages/page1.xml"#, r#"/visio/pages/my-page.xml"#)
+                .into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), pages.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        // visio/pages/my-page.xml deliberately ABSENT.
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "both bindings survive: {diags:?}");
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "neither entry is rebound while both ids are in use"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 2);
+    assert_eq!(reopened.pages[0].part, "visio/pages/my-page.xml");
+    assert_eq!(reopened.pages[1].part, "visio/pages/my-page.xml");
+}

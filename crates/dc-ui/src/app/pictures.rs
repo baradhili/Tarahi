@@ -212,7 +212,7 @@ impl App {
             .map(|p| p.relationships(&part))
             .unwrap_or_default()
             .iter()
-            .filter_map(|(id, _, _)| id.strip_prefix("rId").and_then(|v| v.parse::<u32>().ok()))
+            .filter_map(|(id, _, _, _)| id.strip_prefix("rId").and_then(|v| v.parse::<u32>().ok()))
             .chain(
                 // Pictures already inserted on this page own rids the
                 // package does not know (CodeRabbit: the second

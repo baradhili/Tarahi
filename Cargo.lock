@@ -947,6 +947,7 @@ dependencies = [
  "image",
  "pdf-writer",
  "resvg",
+ "serde_json",
  "spellbook",
  "tempfile",
  "ttf-parser",

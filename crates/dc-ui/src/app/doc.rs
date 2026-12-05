@@ -19,6 +19,22 @@ impl App {
         self.begin_async_load(path);
     }
 
+    /// #361: the Open-and-Repair flight — the same stencil routing,
+    /// but the document open carries the repair fallback: a failed
+    /// plain parse runs the validator, applies the safe repairs, and
+    /// reopens the fixed package (Visio's Open and Repair).
+    pub(super) fn load_with_repair(&mut self, path: PathBuf) {
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("vssx"))
+        {
+            self.open_stencil(path);
+            return;
+        }
+        self.begin_async_load_inner(path, None, true);
+    }
+
     /// #224: the async open — the parse runs on a worker thread (the
     /// same pattern as the rfd pick) so a large .vsdx never freezes the
     /// frame loop. The overlay + status line cover the flight; the
@@ -29,17 +45,17 @@ impl App {
     /// opens used to stay synchronous — the owner's #242 report: the
     /// parse froze the UI and the loading scrim never showed).
     pub(super) fn begin_async_load(&mut self, path: PathBuf) {
-        self.begin_async_load_inner(path, None);
+        self.begin_async_load_inner(path, None, false);
     }
 
     /// #111: the New-from-template variant — the same worker flight,
     /// but the landing creates a NEW untitled drawing from the parsed
     /// package (no MRU entry, no file path) instead of opening it.
     pub(super) fn begin_async_load_as_new(&mut self, path: PathBuf, name: String) {
-        self.begin_async_load_inner(path, Some(name));
+        self.begin_async_load_inner(path, Some(name), false);
     }
 
-    fn begin_async_load_inner(&mut self, path: PathBuf, new_name: Option<String>) {
+    fn begin_async_load_inner(&mut self, path: PathBuf, new_name: Option<String>, repair: bool) {
         if self.loading.is_some() {
             return; // one in-flight open at a time (modal for v1)
         }
@@ -60,7 +76,44 @@ impl App {
                     ))
                 })
                 .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(result);
+            // #361: the repair fallback — ONLY a failed plain parse
+            // runs it (Visio's Open and Repair repairs on failure, it
+            // never rewrites a healthy file's open). The safe repairs
+            // apply to the package bytes and the fixed package
+            // re-parses; the applied list rides the result for the
+            // report dialog, SUCCESSFUL or not (a repair that still
+            // fails keeps its error, and the report never shows —
+            // nothing opened).
+            let (result, repairs) = if repair && result.is_err() {
+                let salvaged = std::fs::read(&worker_path).ok().and_then(|bytes| {
+                    let (fixed, applied) = vsdx::validate::repair_package(&bytes);
+                    (!applied.is_empty()).then_some((fixed, applied))
+                });
+                match salvaged {
+                    Some((fixed, applied)) => {
+                        let fixed = std::panic::AssertUnwindSafe(fixed);
+                        let second =
+                            std::panic::catch_unwind(move || vsdx::parse::parse_bytes(&fixed))
+                                .unwrap_or_else(|p| {
+                                    Err(anyhow::anyhow!(
+                                        "the repaired parse panicked: {}",
+                                        p.downcast_ref::<String>()
+                                            .cloned()
+                                            .or_else(|| {
+                                                p.downcast_ref::<&str>().map(|s| s.to_string())
+                                            })
+                                            .unwrap_or_else(|| "unknown panic".into())
+                                    ))
+                                })
+                                .map_err(|e| format!("{e:#}"));
+                        (second, applied)
+                    }
+                    None => (result, Vec::new()),
+                }
+            } else {
+                (result, Vec::new())
+            };
+            let _ = tx.send((result, repairs));
         });
         self.status = format!(
             "Opening {}…",
@@ -73,6 +126,7 @@ impl App {
             started: std::time::Instant::now(),
             rx,
             result: None,
+            repairs: Vec::new(),
             new_name,
         });
     }
@@ -290,7 +344,10 @@ impl App {
         // reported a dead worker).
         if load.result.is_none() {
             match load.rx.try_recv() {
-                Ok(r) => load.result = Some(r),
+                Ok((r, repairs)) => {
+                    load.result = Some(r);
+                    load.repairs = repairs;
+                }
                 Err(mpsc::TryRecvError::Empty) => {}
                 // The sender is gone: the value (if any) is already in
                 // the slot; an empty slot with a dead sender is a dead
@@ -310,17 +367,44 @@ impl App {
             let result = load.result.take().expect("result gated the landing");
             let path = load.path.clone();
             let new_name = load.new_name.clone();
+            let repairs = std::mem::take(&mut load.repairs);
             let loaded = self.finish_load(path.clone(), result, new_name);
+            // #361: a LANDED repair flight surfaces its report — the
+            // dialog lists every applied repair, and the status names
+            // the count (a failed repair never gets here; its error
+            // status stands). The repairs exist only IN MEMORY (the
+            // file on disk is untouched), so the document lands DIRTY
+            // — like a #213 restore, closing it asks to save instead
+            // of silently dropping the salvage, and AutoRecover sees
+            // it (CodeRabbit).
+            let mut repair_status = None;
+            if loaded && !repairs.is_empty() {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.status = crate::i18n::strs()
+                    .msg_opened_file_with_repairs(name.clone(), repairs.len() as i32);
+                repair_status = Some(self.status.clone());
+                self.dirty = true;
+                self.repair_report = Some(RepairReport {
+                    path: path.clone(),
+                    applied: repairs,
+                });
+            }
             // The first render is the heavy half (every shape rasters +
             // lands): keep the scrim up until the layer store drains
             // (#242 — "run until render is complete"). A FAILED open
             // must not enter it — its drain would overwrite the error
-            // status with "opened …" (#218 review).
+            // status with "opened …" (#218 review). The completion
+            // status rides the flight so a repair landing's counted
+            // note survives the drain (CodeRabbit: the drain used to
+            // rewrite every status to the plain opened note).
             if loaded {
                 // self.path, not the flight's path: a RESTORE's landing
                 // (#213) presents the original file, so the scrim's
                 // final status names it, not the snapshot.
-                self.rendering = Some((self.path.clone(), load.started));
+                self.rendering = Some((self.path.clone(), load.started, repair_status));
             }
             return None;
         }

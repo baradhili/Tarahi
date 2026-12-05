@@ -510,6 +510,75 @@ impl App {
         }
     }
 
+    /// #361: the Open-and-Repair report — what the repair flight
+    /// fixed to get the file open. Modal like the confirm prompts
+    /// (nothing behind it is interactive while it shows); Close is
+    /// the only decision — the document is already open, repaired in
+    /// memory; the original file on disk is never rewritten by an
+    /// open (the next save goes through the normal write path).
+    /// The repair report owns Escape while it shows (CodeRabbit
+    /// round 6): handled and CONSUMED here, BEFORE the confirm
+    /// prompts beneath it — an OS close request during the report
+    /// opens the close prompt behind it, and one press used to
+    /// cancel that prompt AND dismiss the report together.
+    pub(super) fn repair_report_escape(&mut self, ctx: &Context) {
+        if self.repair_report.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key {
+                            key: egui::Key::Escape,
+                            ..
+                        }
+                    )
+                });
+            });
+            self.repair_report = None;
+        }
+    }
+
+    pub(super) fn repair_report_window(&mut self, ctx: &Context) {
+        let Some(report) = self.repair_report.as_ref() else {
+            return;
+        };
+        // Escape is handled by [`Self::repair_report_escape`] before
+        // the frame's other dialogs (round 6); Close is the button.
+        let name = report
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| report.path.display().to_string());
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("dc-repair-report")).show(ctx, |ui| {
+            // #257 item 3: the modal body mirrors with the chrome.
+            ui.with_layout(dialog_dir(), |ui| {
+                ui.strong(crate::i18n::strs().msg_open_and_repair());
+                ui.add_space(4.0);
+                ui.label(crate::i18n::strs().msg_repair_report_heading(name.clone()));
+                ui.add_space(6.0);
+                // Part names and rule text are model vocabulary —
+                // never translated (the Conventions line).
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        for r in &report.applied {
+                            ui.label(format!("{}: {}", r.part, r.message));
+                        }
+                    });
+                ui.add_space(6.0);
+                row(ui, |ui| {
+                    if ui.button(crate::i18n::strs().msg_close()).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        });
+        if close {
+            self.repair_report = None;
+        }
+    }
+
     /// Unsaved-changes prompt before File → New discards work.
     pub(super) fn confirm_new_window(&mut self, ctx: &Context) {
         if !self.confirm_new {
@@ -745,6 +814,10 @@ impl App {
         });
         // Page content (the 2010 white backstage surface).
         let mut open_browse = false;
+        // #361: the Open-and-Repair entry — Visio parks it beside the
+        // file dialog's Open button; our open surface is this page's
+        // Browse, so the repair entry rides beside it.
+        let mut open_repair = false;
         let mut open_recent: Option<PathBuf> = None;
         let mut new_blank = false;
         let page = self.backstage_page;
@@ -897,6 +970,13 @@ impl App {
                                 egui::Layout::right_to_left(egui::Align::TOP)
                             };
                             ui.with_layout(recent_dir, |ui| {
+                                if ui
+                                    .button(crate::i18n::strs().msg_open_and_repair())
+                                    .on_hover_text(crate::i18n::strs().msg_open_and_repair_desc())
+                                    .clicked()
+                                {
+                                    open_repair = true;
+                                }
                                 if ui.button(crate::i18n::strs().msg_browse()).clicked() {
                                     open_browse = true;
                                 }
@@ -1019,6 +1099,10 @@ impl App {
         if open_browse {
             close_backstage = true;
             self.do_open();
+        }
+        if open_repair {
+            close_backstage = true;
+            self.do_open_and_repair();
         }
         if let Some(p) = open_recent {
             close_backstage = true;

@@ -727,6 +727,8 @@ online-pictures-planned = Online-Bilder — geplant
 only-png-and-jpeg-pictures-are-s = Nur PNG- und JPEG-Bilder werden unterstützt
 open-2-prong = Offen, zweizinkig
 open-a-visio-file = Eine Visio-Datei öffnen …
+open-and-repair = Öffnen und Reparieren
+open-and-repair-desc = Eine beschädigte Zeichnung öffnen: das Paket diagnostizieren und sicher Reparierbares reparieren
 open-barbed = Offen mit Widerhaken
 open-circle = Offener Kreis
 open-diamond = Offene Raute
@@ -756,6 +758,10 @@ opened-address = { $address } geöffnet
 opened-builtin-metric = { $title } geöffnet (metrisch)
 # $title - Schablonentitel
 opened-builtin-myshapes = { $title } geöffnet (My Shapes)
+opened-file-with-repairs = { $file } mit { $count ->
+    [one] { $count } Reparatur
+   *[other] { $count } Reparaturen
+  } geöffnet
 # $name - Gruppenname
 opened-group = Gruppe { $name } geöffnet — Esc oder „Gruppe schließen“ zum Zurückkehren
 # $path - Dateipfad
@@ -866,6 +872,7 @@ recovery-discard = Verwerfen
 recovery-description = Die folgenden Dokumente wurden wiederhergestellt. Stellen Sie eines wieder her, um daran weiterzuarbeiten, oder verwerfen Sie es, um die Wiederherstellungskopie zu löschen.
 recovery-recovered-at = Wiederhergestellt: { $ts }
 recovery-restore = Wiederherstellen
+repair-report-heading = { $file } wurde mit Reparaturen geöffnet:
 
 rectangle-tool = Rechteckwerkzeug
 rectangle-tool-planned = Rechteckwerkzeug — geplant
@@ -2111,6 +2118,8 @@ online-pictures-planned = Online pictures — planned
 only-png-and-jpeg-pictures-are-s = only PNG and JPEG pictures are supported
 open-2-prong = Open 2-Prong
 open-a-visio-file = Open a Visio file…
+open-and-repair = Open and Repair
+open-and-repair-desc = Open a damaged drawing: diagnose the package and repair what is safe
 open-barbed = Open Barbed
 open-circle = Open Circle
 open-diamond = Open Diamond
@@ -2143,6 +2152,12 @@ opened-address = opened { $address }
 opened-builtin-metric = opened { $title } (metric)
 # $title (String) - stencil title
 opened-builtin-myshapes = opened { $title } (My Shapes)
+# $file (String) - the opened file's display name
+# $count (Number) - the repairs the open applied
+opened-file-with-repairs = opened { $file } with { $count ->
+    [one] { $count } repair
+   *[other] { $count } repairs
+  }
 # $name (String) - group name
 opened-group = Opened group { $name } — Esc or Close Group to return
 # $path (String) - file path
@@ -2265,6 +2280,8 @@ recovery-description = The following documents were recovered. Restore one to ke
 # $ts (String) - the snapshot's recovery timestamp (UTC, YYYY-MM-DD HH:MM)
 recovery-recovered-at = Recovered { $ts }
 recovery-restore = Restore
+# $file (String) - the opened file's display name
+repair-report-heading = { $file } was opened with repairs:
 
 rectangle-tool = Rectangle Tool
 rectangle-tool-planned = Rectangle tool — planned
@@ -3525,6 +3542,8 @@ online-pictures-planned = Imágenes en línea — planeado
 only-png-and-jpeg-pictures-are-s = solo se admiten imágenes PNG y JPEG
 open-2-prong = Horquilla abierta de 2 puntas
 open-a-visio-file = Abrir un archivo de Visio…
+open-and-repair = Abrir y reparar
+open-and-repair-desc = Abrir un dibujo dañado: diagnosticar el paquete y reparar lo que sea seguro
 open-barbed = Punta abierta con púa
 open-circle = Círculo abierto
 open-diamond = Rombo abierto
@@ -3557,6 +3576,12 @@ opened-address = se abrió { $address }
 opened-builtin-metric = se abrió { $title } (métrica)
 # $title - título de la galería
 opened-builtin-myshapes = se abrió { $title } (My Shapes)
+# $file - argumento
+# $count - argumento
+opened-file-with-repairs = se abrió { $file } con { $count ->
+    [one] { $count } reparación
+   *[other] { $count } reparaciones
+  }
 # $name - nombre del grupo
 opened-group = Se abrió el grupo { $name } — Esc o Cerrar grupo para volver
 # $path - ruta del archivo
@@ -3677,6 +3702,8 @@ recovery-discard = Descartar
 recovery-description = Se recuperaron los siguientes documentos. Restaure uno para seguir trabajando en él, o descártelo para eliminar la copia recuperada.
 recovery-recovered-at = Recuperado: { $ts }
 recovery-restore = Restaurar
+# $file - argumento
+repair-report-heading = { $file } se abrió con reparaciones:
 
 rectangle-tool = Herramienta Rectángulo
 rectangle-tool-planned = Herramienta Rectángulo — planeado
@@ -4892,6 +4919,8 @@ online-pictures-planned = تصاویر برخط — برنامه‌ریزی شد
 only-png-and-jpeg-pictures-are-s = فقط تصاویر PNG و JPEG پشتیبانی می‌شوند
 open-2-prong = دوشاخهٔ باز
 open-a-visio-file = بازکردن یک پروندهٔ Visio…
+open-and-repair = بازکردن و تعمیر
+open-and-repair-desc = بازکردن طراحی آسیب‌دیده: تشخیص بسته و تعمیر بخش‌های ایمن
 open-barbed = خاردار باز
 open-circle = دایرهٔ باز
 open-diamond = لوزی باز
@@ -4921,6 +4950,7 @@ opened-address = { $address } گشوده شد
 opened-builtin-metric = { $title } گشوده شد (متریک)
 # $title - عنوان شابلون
 opened-builtin-myshapes = { $title } گشوده شد (My Shapes)
+opened-file-with-repairs = { $file } با { $count } تعمیر گشوده شد
 # $name - نام گروه
 opened-group = گروه { $name } گشوده شد — برای بازگشت Esc یا «بستن گروه»
 # $path - مسیر پرونده
@@ -5031,6 +5061,7 @@ recovery-discard = نادیده‌گرفتن
 recovery-description = سندهای زیر بازیابی شدند. برای ادامهٔ کار روی یکی از آن‌ها آن را بازیابی کنید، یا برای حذف نسخهٔ بازیابی‌شده آن را نادیده بگیرید.
 recovery-recovered-at = بازیابی‌شده: { $ts }
 recovery-restore = بازیابی
+repair-report-heading = { $file } با تعمیر گشوده شد:
 
 rectangle-tool = ابزار مستطیل
 rectangle-tool-planned = ابزار مستطیل — برنامه‌ریزی شده
@@ -6194,6 +6225,8 @@ online-pictures-planned = オンラインの画像 — 予定
 only-png-and-jpeg-pictures-are-s = PNG と JPEG の画像のみサポートしています
 open-2-prong = 開いた 2 プロング
 open-a-visio-file = Visio ファイルを開く…
+open-and-repair = 開いて修復
+open-and-repair-desc = 破損した図面を開く: パッケージを診断し、安全な範囲を修復します
 open-barbed = 開いたバーブ
 open-circle = 中空円
 open-diamond = 中空ダイヤモンド
@@ -6219,6 +6252,7 @@ open-wide = 開いた幅広
 opened-address = { $address } を開きました
 opened-builtin-metric = { $title } を開きました（メートル法）
 opened-builtin-myshapes = { $title } を開きました（My Shapes）
+opened-file-with-repairs = { $file } を { $count } 件の修復を適用して開きました
 opened-group = グループ { $name } を開きました — Esc または「グループを閉じる」で戻ります
 opened-path = { $path } を開きました
 opened-stencil-stem = ステンシル { $stem } を開きました
@@ -6313,6 +6347,7 @@ recovery-discard = 破棄
 recovery-description = 次のドキュメントが回復されました。作業を続けるにはドキュメントを回復し、回復したコピーを削除するには破棄してください。
 recovery-recovered-at = 回復日時: { $ts }
 recovery-restore = 回復
+repair-report-heading = { $file } は修復を適用して開かれました:
 
 rectangle-tool = 四角形ツール
 rectangle-tool-planned = 四角形ツール — 予定
@@ -7429,6 +7464,8 @@ online-pictures-planned = 온라인 그림 — 예정
 only-png-and-jpeg-pictures-are-s = PNG와 JPEG 그림만 지원합니다
 open-2-prong = 열림 2-프롱
 open-a-visio-file = Visio 파일 열기…
+open-and-repair = 열기 및 복구
+open-and-repair-desc = 손상된 도면 열기: 패키지를 진단하고 안전한 항목을 복구합니다
 open-barbed = 열림 바브
 open-circle = 열림 원
 open-diamond = 열림 다이아몬드
@@ -7454,6 +7491,7 @@ open-wide = 열림 넓은 형태
 opened-address = { $address }을(를) 열었습니다
 opened-builtin-metric = { $title }을(를) 열었습니다(미터법)
 opened-builtin-myshapes = { $title }을(를) 열었습니다(My Shapes)
+opened-file-with-repairs = { $file }을(를) { $count }개의 복구를 적용하여 열었습니다
 opened-group = 그룹 { $name }을(를) 열었습니다 — Esc 또는 그룹 닫기로 돌아갑니다
 opened-path = { $path }을(를) 열었습니다
 opened-stencil-stem = 스텐실 { $stem }을(를) 열었습니다
@@ -7548,6 +7586,7 @@ recovery-discard = 버림
 recovery-description = 다음 문서가 복구되었습니다. 계속 작업하려면 복원하고, 복구된 복사본을 삭제하려면 버리십시오.
 recovery-recovered-at = 복구 시각: { $ts }
 recovery-restore = 복원
+repair-report-heading = { $file }을(를) 복구하여 열었습니다:
 
 rectangle-tool = 사각형 도구
 rectangle-tool-planned = 사각형 도구 — 예정
@@ -8662,6 +8701,8 @@ online-pictures-planned = 联机图片 — 计划中
 only-png-and-jpeg-pictures-are-s = 仅支持 PNG 和 JPEG 图片
 open-2-prong = 空心双齿
 open-a-visio-file = 打开 Visio 文件…
+open-and-repair = 打开并修复
+open-and-repair-desc = 打开受损绘图：诊断包并修复可安全修复的内容
 open-barbed = 空心倒钩
 open-circle = 空心圆
 open-diamond = 空心菱形
@@ -8687,6 +8728,7 @@ open-wide = 空心宽 V
 opened-address = 已打开 { $address }
 opened-builtin-metric = 已打开 { $title }（公制）
 opened-builtin-myshapes = 已打开 { $title }（我的形状）
+opened-file-with-repairs = 已打开 { $file }，共 { $count } 处修复
 opened-group = 已打开组合 { $name }——按 Esc 或“关闭组合”返回
 opened-path = 已打开 { $path }
 opened-stencil-stem = 已打开模具 { $stem }
@@ -8781,6 +8823,7 @@ recovery-discard = 放弃
 recovery-description = 已恢复以下文档。若要继续处理，请将其还原；若要删除恢复的副本，请将其放弃。
 recovery-recovered-at = 恢复时间：{ $ts }
 recovery-restore = 还原
+repair-report-heading = { $file } 已在修复后打开：
 
 rectangle-tool = 矩形工具
 rectangle-tool-planned = 矩形工具 — 计划中
