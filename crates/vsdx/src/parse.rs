@@ -68,7 +68,16 @@ fn fresh_empty_package() -> Result<Vec<u8>> {
 fn parse_package(pkg: Package) -> Result<Document> {
     let mut doc = Document::default();
 
+    // Part names recorded for the writer resolve to the archive's
+    // STORED spelling (round 7 on #361): a rel targeting `PAGE1.xml`
+    // opens the stored `page1.xml`, and a later save replaces that
+    // entry instead of adding a case-variant twin the package's own
+    // validator would flag.
     let doc_part = find_main_part(&pkg).context("locating main document part")?;
+    let doc_part = pkg
+        .resolve_part(&doc_part)
+        .map(str::to_owned)
+        .unwrap_or(doc_part);
     let doc_xml = pkg
         .part(&doc_part)
         .with_context(|| format!("reading {doc_part}"))?
@@ -78,6 +87,7 @@ fn parse_package(pkg: Package) -> Result<Document> {
 
     // Masters index → master parts (optional; a drawing may have none).
     if let Some(mp) = pkg.rel_target(&doc_part, "masters") {
+        let mp = pkg.resolve_part(&mp).map(str::to_owned).unwrap_or(mp);
         if let Some(raw) = pkg.part(&mp) {
             let xml = String::from_utf8_lossy(raw).into_owned();
             let rels = pkg.relationships(&mp);
@@ -91,6 +101,8 @@ fn parse_package(pkg: Package) -> Result<Document> {
                             .find(|(r, _, _)| *r == rid)
                             .map(|(_, _, t)| t.clone())
                     })
+                    // The recorded name is the STORED spelling.
+                    .and_then(|t| pkg.resolve_part(&t).map(str::to_owned))
                     .unwrap_or_default();
                 let (contents_attrs, contents_sheet, shapes, contents_raw) =
                     match pkg.part(&part_name) {
@@ -120,6 +132,10 @@ fn parse_package(pkg: Package) -> Result<Document> {
     let pages_part = pkg
         .rel_target(&doc_part, "pages")
         .context("package has no pages relationship")?;
+    let pages_part = pkg
+        .resolve_part(&pages_part)
+        .map(str::to_owned)
+        .unwrap_or(pages_part);
     let xml = pkg
         .part(&pages_part)
         .context("reading pages index")?
@@ -153,6 +169,11 @@ fn parse_package(pkg: Package) -> Result<Document> {
                 }
             },
         };
+        // The recorded name is the STORED spelling.
+        let part_name = pkg
+            .resolve_part(&part_name)
+            .map(str::to_owned)
+            .unwrap_or_default();
         let (contents_attrs, _part_sheet, shapes, contents_raw) = match pkg.part(&part_name) {
             Some(raw) => {
                 let pxml = String::from_utf8_lossy(raw).into_owned();

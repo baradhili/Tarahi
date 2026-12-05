@@ -894,9 +894,11 @@ fn a_utf16_part_is_reported_and_never_dropped() {
     );
     let (fixed, applied) = repair_package(&bytes);
     assert!(applied.is_empty(), "the part is never touched: {applied:?}");
+    // RAW BYTES (round 7): a lossy-decoded compare could pass on
+    // changed bytes that decode to the same replacement characters.
     assert_eq!(
-        extract_part(&fixed, "visio/pages/page1.xml"),
-        String::from_utf8_lossy(&utf16_page)
+        extract_part_bytes(&fixed, "visio/pages/page1.xml"),
+        utf16_page
     );
 }
 
@@ -1709,4 +1711,184 @@ fn two_pages_relationships_protect_the_opener_choice() {
         "the opener's own index is protected: {applied:?}"
     );
     assert_eq!(extract_part(&fixed, "visio/pages/a.xml"), "<Pages");
+}
+
+// -- CodeRabbit round 7 ----------------------------------------------------
+
+#[test]
+fn an_uppercase_rels_directory_keeps_its_base() {
+    // `_RELS` in the sidecar path is the same segment (round 7): its
+    // targets resolve from the OWNING part's directory — the base-dir
+    // walk used to treat them as package-root-relative and prune the
+    // healthy page link.
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_RELS/pages.xml.rels".into(),
+            pages_rels(true).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    let dangling: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "opc-dangling-rel")
+        .collect();
+    // Only rId2 (page9.xml) dangles; rId1 resolves from visio/pages/.
+    assert_eq!(dangling.len(), 1, "got: {diags:?}");
+    assert!(dangling[0].message.contains("rId2"), "{:?}", dangling[0]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "opc-dangling-rel" && r.message.contains("rId2")),
+        "only the truly dangling entry goes: {applied:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&fixed)
+        .unwrap_or_else(|e| panic!("the repaired package opens: {e:#}"));
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(doc.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn a_second_xml_declaration_after_the_root_is_malformed() {
+    // `</Relationships><?xml …?>` is a tail the grammar forbids
+    // (round 7): the Decl event used to fall through unjudged, so a
+    // prune could rebuild the part and discard it.
+    let rels = format!("{rels}<?xml version=\"1.0\"?>", rels = pages_rels(true));
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.clone().into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+        "the trailing declaration is a defect"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the malformed part is not rebuilt: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels
+    );
+}
+
+#[test]
+fn a_case_variant_page_saves_under_its_stored_name() {
+    // Opener/writer parity (round 7): a rel targeting PAGE1.xml
+    // opens the stored page1.xml, and a SAVE replaces that entry —
+    // the model records the STORED spelling, so the written package
+    // carries no case-variant twin (which its own validator would
+    // flag as a fold collision).
+    let pkg = Pkg {
+        pages_rels: pages_rels(false).replace(r#"Target="page1.xml""#, r#"Target="PAGE1.xml""#),
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.pages[0].part, "visio/pages/page1.xml",
+        "stored spelling"
+    );
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    let saved = saved.into_inner();
+    assert!(
+        validate_bytes(&saved).is_empty(),
+        "the saved package is clean (no case-variant twin): {:?}",
+        validate_bytes(&saved)
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 1);
+    assert_eq!(reopened.pages[0].shapes.len(), 1);
+}
+
+#[test]
+fn the_opener_ignores_foreign_namespace_relationship_elements() {
+    // Reader alignment (round 7): the opener's rels parser is
+    // namespace-gated like the validator's. A part whose ROOT is
+    // foreign is no relationships part at all — both readers refuse
+    // it (the namespace-blind exact-name check used to promote its
+    // entries) — and a foreign-namespace CHILD under an OPC root is
+    // extension markup on both sides.
+    let foreign_root = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://example.com/foreign">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="visio/pages/pages.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), foreign_root.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    // Neither reader promotes anything from it: the opener falls
+    // back to the conventional visio/document.xml path and opens.
+    let doc = vsdx::parse::parse_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("the conventional path opens: {e:#}"));
+    assert_eq!(doc.doc_part, "visio/document.xml");
+    assert!(
+        !rules(&validate_bytes(&bytes)).contains(&"opc-dangling-rel"),
+        "the validator promotes nothing from it either"
+    );
+
+    // An OPC root with one FOREIGN-namespace child: the child is
+    // extension markup on both sides — it never dangles, and the
+    // opener's /pages choice is the OPC entry.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:ext="http://example.com/foreign">
+<ext:Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/missing.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/b.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/b.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/b.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("the opener reads the OPC entry: {e:#}"));
+    assert_eq!(doc.pages_part, "visio/pages/b.xml", "the OPC entry wins");
+    let diags = validate_bytes(&bytes);
+    assert!(
+        !diags.iter().any(|d| d.rule_id == "opc-dangling-rel"),
+        "the foreign child is not a relationship: {diags:?}"
+    );
 }

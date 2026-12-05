@@ -66,20 +66,29 @@ impl Package {
         v
     }
 
+    /// The STORED spelling of a part name (round 7 on #361): exact
+    /// first, then the case-insensitive OPC-equivalent match.
+    /// Callers that RECORD a part name for the writer resolve
+    /// through here, so a save replaces the existing zip entry
+    /// instead of adding a case-variant twin beside it.
+    pub fn resolve_part(&self, name: &str) -> Option<&str> {
+        let name = name.trim_start_matches('/');
+        if let Some((stored, _)) = self.parts.get_key_value(name) {
+            return Some(stored.as_str());
+        }
+        self.parts
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(k, _)| k.as_str())
+    }
+
     /// A part's bytes. OPC part names compare ASCII-case-
     /// insensitively (round 5 on #361): a rel targeting `PAGE1.xml`
     /// reads the stored `page1.xml` — the exact hit stays first so
     /// the common path never scans.
     pub fn part(&self, name: &str) -> Option<&[u8]> {
-        let name = name.trim_start_matches('/');
-        self.parts
-            .get(name)
-            .or_else(|| {
-                self.parts
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                    .map(|(_, v)| v)
-            })
+        self.resolve_part(name)
+            .and_then(|stored| self.parts.get(stored))
             .map(Vec::as_slice)
     }
 
@@ -214,55 +223,44 @@ fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String
     let mut out = Vec::new();
     let mut r = Reader::from_str(xml);
     let mut buf = Vec::new();
+    // Namespace-truth (round 7 on #361, mirroring the validator's
+    // reader): the ROOT must be `Relationships` in the OPC
+    // relationships namespace — bound as default or via ANY prefix —
+    // and only DIRECT children resolving into that namespace are
+    // relationships. The old name checks promoted an unprefixed
+    // `Relationship` under a FOREIGN default namespace (the
+    // validator's reader rejected it — the two readers could select
+    // different entries); the exact-name spelling missed prefixed
+    // rels entirely, and the bare local-name match #434 added for
+    // them (Python's ElementTree rewrites a rels part as
+    // `<ns0:Relationship>`) still accepted a same-named element in
+    // any namespace.
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut depth = 0usize;
     loop {
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                // Match the LOCAL name (#434): a rels part rewritten by
-                // Python's ElementTree spells the elements with a
-                // namespace prefix (`<ns0:Relationship …>`, same
-                // package-relationships namespace) and the qualified
-                // name never matched — the part yielded no
-                // relationships and every page came up empty while
-                // Visio opened the same file fine.
-                let is_rel = e.local_name().as_ref() == "Relationship";
-                if is_rel {
-                    let mut id = None;
-                    let mut ty = None;
-                    let mut target = None;
-                    for a in e.attributes().flatten() {
-                        match a.key.as_ref() {
-                            "Id" => {
-                                id = a
-                                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                    .ok()
-                                    .map(|v| v.into_owned())
-                            }
-                            "Type" => {
-                                ty = a
-                                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                    .ok()
-                                    .map(|v| v.into_owned())
-                            }
-                            "Target" => {
-                                target = a
-                                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                    .ok()
-                                    .map(|v| v.into_owned())
-                            }
-                            _ => {}
-                        }
+            Ok(Event::Start(e)) => {
+                if depth == 0 {
+                    bindings = ns_bindings(&e);
+                    if !is_rels_root(&e, &bindings) {
+                        return out; // not a relationships document
                     }
-                    if let (Some(id), Some(ty), Some(target)) = (id, ty, target) {
-                        // External targets (images on the web) are kept as-is.
-                        let abs = if ty.contains("/external") {
-                            target.to_string()
-                        } else {
-                            resolve_relative(base_dir, &target)
-                        };
-                        out.push((id, ty, abs));
+                } else if depth == 1 && rel_element(&e, &bindings) {
+                    read_rel_attrs(&e, base_dir, &mut out);
+                }
+                depth += 1;
+            }
+            Ok(Event::Empty(e)) => {
+                if depth == 0 {
+                    let empty_bindings = ns_bindings(&e);
+                    if !is_rels_root(&e, &empty_bindings) {
+                        return out;
                     }
+                } else if depth == 1 && rel_element(&e, &bindings) {
+                    read_rel_attrs(&e, base_dir, &mut out);
                 }
             }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Eof) => break,
             Err(_) => break,
             _ => {}
@@ -270,6 +268,114 @@ fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String
         buf.clear();
     }
     out
+}
+
+/// The OPC relationships namespace.
+pub(crate) const OPC_RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+/// The rels-root check: the LOCAL name must be `Relationships` AND
+/// the element must sit in the OPC relationships namespace (any
+/// prefix spelling bound to it).
+pub(crate) fn is_rels_root(
+    e: &quick_xml::events::BytesStart,
+    bindings: &[(String, String)],
+) -> bool {
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+    local == "Relationships" && resolve_ns(qname, bindings).as_deref() == Some(OPC_RELS_NS)
+}
+
+/// One direct child of the rels root resolves into the OPC
+/// relationships namespace with the `Relationship` local name (its
+/// own prefix bindings merged over the root's).
+fn rel_element(e: &quick_xml::events::BytesStart, root_bindings: &[(String, String)]) -> bool {
+    let mut in_scope = root_bindings.to_vec();
+    for (prefix, uri) in ns_bindings(e) {
+        match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
+            Some(slot) => slot.1 = uri,
+            None => in_scope.push((prefix, uri)),
+        }
+    }
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+    local == "Relationship" && resolve_ns(qname, &in_scope).as_deref() == Some(OPC_RELS_NS)
+}
+
+/// Read one relationship entry's Id/Type/Target into `out`.
+fn read_rel_attrs(
+    e: &quick_xml::events::BytesStart,
+    base_dir: &str,
+    out: &mut Vec<(String, String, String)>,
+) {
+    let mut id = None;
+    let mut ty = None;
+    let mut target = None;
+    for a in e.attributes().flatten() {
+        match a.key.as_ref() {
+            "Id" => {
+                id = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .ok()
+                    .map(|v| v.into_owned())
+            }
+            "Type" => {
+                ty = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .ok()
+                    .map(|v| v.into_owned())
+            }
+            "Target" => {
+                target = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .ok()
+                    .map(|v| v.into_owned())
+            }
+            _ => {}
+        }
+    }
+    if let (Some(id), Some(ty), Some(target)) = (id, ty, target) {
+        // External targets (images on the web) are kept as-is.
+        let abs = if ty.contains("/external") {
+            target.to_string()
+        } else {
+            resolve_relative(base_dir, &target)
+        };
+        out.push((id, ty, abs));
+    }
+}
+
+/// The `xmlns`/`xmlns:p` declarations of one element, as (prefix,
+/// URI) pairs — the empty prefix is the default namespace.
+pub(crate) fn ns_bindings(e: &quick_xml::events::BytesStart) -> Vec<(String, String)> {
+    e.attributes()
+        .flatten()
+        .filter_map(|a| {
+            let key = a.key.as_ref();
+            let prefix = if key == "xmlns" {
+                ""
+            } else {
+                key.strip_prefix("xmlns:")?
+            };
+            let uri = a
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .ok()?
+                .into_owned();
+            Some((prefix.to_string(), uri))
+        })
+        .collect()
+}
+
+/// A qualified name's namespace URI under the in-scope bindings —
+/// `None` is NO namespace (an unprefixed name with no default
+/// binding), distinct from a bound-to-other URI.
+pub(crate) fn resolve_ns(qname: &str, bindings: &[(String, String)]) -> Option<String> {
+    let prefix = qname.split_once(':').map_or("", |(p, _)| p);
+    bindings
+        .iter()
+        .find(|(p, _)| p == prefix)
+        .map(|(_, uri)| uri.clone())
 }
 
 /// Minimal XML attribute-value unescape: the five predefined entities plus
