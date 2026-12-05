@@ -1,0 +1,9 @@
+Step_ID,Shape_Name,Label,Department,Owner,SLA_Hours
+100,Start/End,Start Order Process,Sales,Alex Morgan,1
+200,Process,Receive Customer Order,Sales,Alex Morgan,2
+300,Decision,Inventory Available?,Warehouse,Samira Patel,4
+400,Process,Pick and Pack Items,Warehouse,Samira Patel,8
+500,Subprocess,Backorder Fulfillment,Procurement,Liam Chen,48
+600,Document,Generate Shipping Label,Logistics,Jordan Taylor,1
+700,Data,Update CRM Tracking,IT / Ops,System Automated,0
+800,Start/End,Order Complete,Logistics,Jordan Taylor,1
