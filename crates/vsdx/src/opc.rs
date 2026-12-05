@@ -105,14 +105,31 @@ impl Package {
         if let Some(t) = self.overrides.get(part) {
             return Some(t.clone());
         }
+        // Override PartNames compare case-insensitively (round 9 on
+        // #361, OPC part-name equivalence — and the validator's own
+        // main-part mirror already folded): the exact hit stays first
+        // so the common path never scans, but a manifest declaring
+        // `/A.xml` must type the stored `a.xml`, or the opener and
+        // the validator could select DIFFERENT main parts.
+        if let Some(t) = self
+            .overrides
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(part))
+            .map(|(_, v)| v)
+        {
+            return Some(t.clone());
+        }
         part.rsplit('.')
             .next()
-            .and_then(|ext| self.defaults.get(ext).cloned())
+            .and_then(|ext| self.defaults.get(&ext.to_ascii_lowercase()).cloned())
     }
 
     /// Relationships declared for `part` (looks up `<dir>/_rels/<name>.rels`).
-    /// Returns (Id, Type, absolute target part name) triples.
-    pub fn relationships(&self, part: &str) -> Vec<(String, String, String)> {
+    /// Returns (Id, Type, absolute target, external) quads — an
+    /// external relationship's target is kept verbatim (a URL or a
+    /// relative reference OUTSIDE the package), never resolved
+    /// against the package paths (round 9 on #361).
+    pub fn relationships(&self, part: &str) -> Vec<(String, String, String, bool)> {
         let part = part.trim_start_matches('/');
         let (dir, file) = match part.rfind('/') {
             Some(i) => (part[..i].to_string(), &part[i + 1..]),
@@ -129,12 +146,18 @@ impl Package {
         parse_relationships(&String::from_utf8_lossy(raw), &dir)
     }
 
-    /// Resolve the target of a relationship relative to the declaring part.
+    /// Resolve the target of a relationship relative to the declaring
+    /// part. INTERNAL relationships only (round 9): an external
+    /// target is not a package part name, and treating one as such
+    /// could load an unrelated archive entry that happens to share
+    /// the name of a relative external reference.
     pub fn rel_target(&self, part: &str, rel_type_suffix: &str) -> Option<String> {
         self.relationships(part)
             .into_iter()
-            .find(|(_, ty, _)| ty.rsplit('/').next() == Some(rel_type_suffix))
-            .map(|(_, _, target)| target)
+            .find(|(_, ty, _, external)| {
+                !external && ty.rsplit('/').next() == Some(rel_type_suffix)
+            })
+            .map(|(_, _, target, _)| target)
     }
 }
 
@@ -224,7 +247,7 @@ fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     Ok((defaults, overrides))
 }
 
-fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String)> {
+fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String, bool)> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
 
@@ -319,7 +342,7 @@ fn rel_element(e: &quick_xml::events::BytesStart, root_bindings: &[(String, Stri
 fn read_rel_attrs(
     e: &quick_xml::events::BytesStart,
     base_dir: &str,
-    out: &mut Vec<(String, String, String)>,
+    out: &mut Vec<(String, String, String, bool)>,
 ) {
     let mut id = None;
     let mut ty = None;
@@ -360,7 +383,7 @@ fn read_rel_attrs(
         } else {
             resolve_relative(base_dir, &target)
         };
-        out.push((id, ty, abs));
+        out.push((id, ty, abs, external));
     }
 }
 

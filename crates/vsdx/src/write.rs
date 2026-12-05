@@ -599,7 +599,7 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                 rels_rid_floor(
                     pkg.relationships(&doc.pages_part)
                         .iter()
-                        .map(|(id, _, _)| id.as_str()),
+                        .map(|(id, _, _, _)| id.as_str()),
                 ),
             )
             .into_bytes(),
@@ -614,7 +614,11 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                 mp.clone(),
                 masters_index_xml_floored(
                     doc,
-                    rels_rid_floor(pkg.relationships(&mp).iter().map(|(id, _, _)| id.as_str())),
+                    rels_rid_floor(
+                        pkg.relationships(&mp)
+                            .iter()
+                            .map(|(id, _, _, _)| id.as_str()),
+                    ),
                 )
                 .into_bytes(),
             );
@@ -628,7 +632,8 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                 // than the derived one (round 8): read under OPC
                 // equivalence or the append rebuilds from NOTHING and
                 // drops the pages relationship.
-                let mut entries = match get_folded(&parts, &doc_rels) {
+                let stored = get_folded(&parts, &doc_rels);
+                let mut entries = match stored {
                     Some(bytes) => parse_rels(bytes),
                     None => Vec::new(),
                 };
@@ -641,12 +646,22 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                         })
                         .max()
                         .unwrap_or(0);
-                    entries.push(RelEntry {
+                    let entry = RelEntry {
                         id: format!("rId{next}"),
                         type_: rel_type("masters"),
                         target: relative_target(&dir_of(&doc.doc_part), &mp),
-                    });
-                    parts.insert(doc_rels, build_rels(&entries));
+                    };
+                    // SURGICAL first (round 9): splice the entry into
+                    // the stored bytes so comments, prefix spellings,
+                    // and unknown attributes survive; rebuild only when
+                    // the tail defeats the splice.
+                    let new_bytes = stored
+                        .and_then(|bytes| append_rel_surgically(bytes, &entry))
+                        .unwrap_or_else(|| {
+                            entries.push(entry);
+                            build_rels(&entries)
+                        });
+                    insert_claiming(&mut parts, &doc_rels, new_bytes);
                 }
             }
         }
@@ -983,54 +998,155 @@ struct RelEntry {
 }
 
 /// Parse a `.rels` part into its `<Relationship>` entries.
+/// Parse a `.rels` part into its `<Relationship>` entries.
+/// Namespace-aware (round 9 on #361): the exact-name match missed a
+/// `<rel:Relationship>` under a prefixed root, so the have-checks
+/// read an EMPTY list and an append wrote the sidecar without the
+/// pages relationship it already carried.
 fn parse_rels(bytes: &[u8]) -> Vec<RelEntry> {
     use quick_xml::events::Event;
     let text = String::from_utf8_lossy(bytes);
     let mut r = quick_xml::Reader::from_str(&text);
     let mut out = Vec::new();
     let mut buf = Vec::new();
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut depth = 0usize;
     loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            // Local-name match (#434): prefixed `<ns0:Relationship>`
-            // entries are the same relationships (Python ElementTree
-            // rewrites), only spelled with a prefix.
-            Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if e.local_name().as_ref() == "Relationship" =>
-            {
-                let mut id = String::new();
-                let mut type_ = String::new();
-                let mut target = String::new();
-                for a in e.attributes().flatten() {
-                    match a.key.as_ref() {
-                        "Id" => {
-                            id = a
-                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                .unwrap_or_default()
-                                .into_owned()
-                        }
-                        "Type" => {
-                            type_ = a
-                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                .unwrap_or_default()
-                                .into_owned()
-                        }
-                        "Target" => {
-                            target = a
-                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                .unwrap_or_default()
-                                .into_owned()
-                        }
-                        _ => {}
-                    }
+            Ok(Event::Start(e)) => {
+                match classify_rels_element(&e, &bindings) {
+                    RelClass::Root(effective) => bindings = effective,
+                    RelClass::Entry if depth == 1 => push_rel_entry(&e, &mut out),
+                    _ => {}
                 }
-                out.push(RelEntry { id, type_, target });
+                depth += 1;
             }
+            Ok(Event::Empty(e)) => {
+                // An empty element's own declarations are merged over
+                // the ROOT's — a self-closing unprefixed
+                // `<Relationship/>` under a default-bound root is the
+                // COMMON spelling and resolves through the root's
+                // default namespace.
+                if depth == 1 && matches!(classify_rels_element(&e, &bindings), RelClass::Entry) {
+                    push_rel_entry(&e, &mut out);
+                }
+            }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
     }
     out
+}
+
+/// Classification of one rels-part element against the root's
+/// namespace bindings (merged with the element's own declarations):
+/// the `Relationships` root — carrying the effective bindings its
+/// children resolve through — or a `Relationship` entry.
+enum RelClass {
+    Root(Vec<(String, String)>),
+    Entry,
+    Other,
+}
+
+fn classify_rels_element(
+    e: &quick_xml::events::BytesStart<'_>,
+    root_bindings: &[(String, String)],
+) -> RelClass {
+    let mut in_scope = root_bindings.to_vec();
+    for (prefix, uri) in crate::opc::ns_bindings(e) {
+        match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
+            Some(slot) => slot.1 = uri,
+            None => in_scope.push((prefix, uri)),
+        }
+    }
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+    let ns = crate::opc::resolve_ns(qname, &in_scope);
+    match local {
+        "Relationships" if ns.as_deref() == Some(REL_NS) => RelClass::Root(in_scope),
+        "Relationship" if ns.as_deref() == Some(REL_NS) => RelClass::Entry,
+        _ => RelClass::Other,
+    }
+}
+
+fn push_rel_entry(e: &quick_xml::events::BytesStart<'_>, out: &mut Vec<RelEntry>) {
+    let mut id = String::new();
+    let mut type_ = String::new();
+    let mut target = String::new();
+    for a in e.attributes().flatten() {
+        match a.key.as_ref() {
+            "Id" => {
+                id = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .unwrap_or_default()
+                    .into_owned()
+            }
+            "Type" => {
+                type_ = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .unwrap_or_default()
+                    .into_owned()
+            }
+            "Target" => {
+                target = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .unwrap_or_default()
+                    .into_owned()
+            }
+            _ => {}
+        }
+    }
+    out.push(RelEntry { id, type_, target });
+}
+
+/// Splice one `<Relationship …/>` in front of the root's closing tag,
+/// keeping every other byte of the stored sidecar (round 9 on #361):
+/// the parse-and-rebuild append dropped comments, prefix spellings,
+/// and every attribute `RelEntry` does not represent. `None` when the
+/// tail does not end with a plain end tag (the caller rebuilds).
+fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
+    let text = String::from_utf8_lossy(bytes);
+    // The LAST `</` opens the root's closing tag in a well-formed
+    // single-root document; verify a plain name follows so a comment
+    // or PI tail cannot capture the splice.
+    let at = text.rfind("</")?;
+    let close = &text[at + 2..];
+    let end = close.find('>')?;
+    let name = &close[..end];
+    let plain_name = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'));
+    if !plain_name {
+        return None;
+    }
+    let rel = format!(
+        r#"<Relationship Id="{}" Type="{}" Target="{}"/>"#,
+        esc_attr(&entry.id),
+        esc_attr(&entry.type_),
+        esc_attr(&entry.target)
+    );
+    let mut out = String::with_capacity(text.len() + rel.len());
+    out.push_str(&text[..at]);
+    out.push_str(&rel);
+    out.push_str(&text[at..]);
+    Some(out.into_bytes())
+}
+
+/// Insert `bytes` at `key`, CLAIMING the stored spelling when the
+/// map already carries a case-variant twin of `key` (round 9): two
+/// absent rel targets differing only by case used to materialize as
+/// two fold-equivalent zip entries the reader rejects.
+fn insert_claiming(parts: &mut BTreeMap<String, Vec<u8>>, key: &str, bytes: Vec<u8>) {
+    let existing = parts
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(key))
+        .cloned()
+        .unwrap_or_else(|| key.to_string());
+    parts.insert(existing, bytes);
 }
 
 /// Resolve a rels `Target` (relative to the part owning the rels) to a
@@ -1073,43 +1189,75 @@ fn build_rels(entries: &[RelEntry]) -> Vec<u8> {
 type ContentTypePair = (String, String);
 
 /// Parse `[Content_Types].xml` into (defaults, overrides).
+/// Namespace-aware (round 9 on #361): the exact-name match parsed a
+/// `ct:`-prefixed manifest as EMPTY, and the first rebuild touching
+/// it (a page restore, the windows append) rewrote it carrying only
+/// the NEW declaration — silently dropping every existing one. The
+/// root must be `Types` in the OPC content-types namespace (any
+/// prefix) and entries are direct children resolving into the same
+/// namespace, with child re-declarations merged over the root's.
 fn parse_content_types(bytes: &[u8]) -> (Vec<ContentTypePair>, Vec<ContentTypePair>) {
     use quick_xml::events::Event;
+    const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
     let text = String::from_utf8_lossy(bytes);
     let mut r = quick_xml::Reader::from_str(&text);
     let mut defaults = Vec::new();
     let mut overrides = Vec::new();
     let mut buf = Vec::new();
+    let mut bindings: Vec<(String, String)> = Vec::new();
     loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.name().as_ref() {
-                "Default" => {
-                    let mut ext = String::new();
-                    let mut ct = String::new();
-                    for a in e.attributes().flatten() {
-                        match a.key.as_ref() {
-                            "Extension" => ext = a.value.to_string(),
-                            "ContentType" => ct = a.value.to_string(),
-                            _ => {}
-                        }
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let name = e.name();
+                let qname: &str = name.as_ref();
+                let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+                let mut in_scope = bindings.clone();
+                for (prefix, uri) in crate::opc::ns_bindings(&e) {
+                    match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
+                        Some(slot) => slot.1 = uri,
+                        None => in_scope.push((prefix, uri)),
                     }
-                    defaults.push((ext, ct));
                 }
-                "Override" => {
-                    let mut part = String::new();
-                    let mut ct = String::new();
-                    for a in e.attributes().flatten() {
-                        match a.key.as_ref() {
-                            "PartName" => part = a.value.to_string(),
-                            "ContentType" => ct = a.value.to_string(),
-                            _ => {}
+                match local {
+                    "Types" => {
+                        if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) {
+                            bindings = in_scope;
                         }
+                        // A foreign root parses as nothing — the
+                        // same rule the validator's reader applies.
                     }
-                    overrides.push((part, ct));
+                    "Default"
+                        if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) =>
+                    {
+                        let mut ext = String::new();
+                        let mut ct = String::new();
+                        for a in e.attributes().flatten() {
+                            match a.key.as_ref() {
+                                "Extension" => ext = a.value.to_string(),
+                                "ContentType" => ct = a.value.to_string(),
+                                _ => {}
+                            }
+                        }
+                        defaults.push((ext, ct));
+                    }
+                    "Override"
+                        if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) =>
+                    {
+                        let mut part = String::new();
+                        let mut ct = String::new();
+                        for a in e.attributes().flatten() {
+                            match a.key.as_ref() {
+                                "PartName" => part = a.value.to_string(),
+                                "ContentType" => ct = a.value.to_string(),
+                                _ => {}
+                            }
+                        }
+                        overrides.push((part, ct));
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
@@ -1190,7 +1338,16 @@ fn ensure_visio_parts(
         } else {
             format!("{dir}/windows.xml")
         };
-        if !parts.contains_key(&windows) {
+        // A stored `Windows.xml` IS the windows part (round 9): the
+        // exact-name miss used to drop a PLACEHOLDER beside it, and
+        // the twin sweep then moved the placeholder into the stored
+        // slot, discarding the original bytes.
+        let windows = parts
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(&windows))
+            .cloned()
+            .unwrap_or(windows);
+        if get_folded(parts, &windows).is_none() {
             parts.insert(
                 windows.clone(),
                 format!("{}{EMPTY_WINDOWS}", decl()).into_bytes(),
@@ -1202,21 +1359,27 @@ fn ensure_visio_parts(
         // case-variant stored sidecar must contribute its entries to
         // the windows rebuild, or the rebuilt part keeps the windows
         // relationship alone.
-        let mut entries = get_folded(parts, &doc_rels)
-            .map(|b| parse_rels(b))
-            .unwrap_or_default();
+        let stored = get_folded(parts, &doc_rels);
+        let mut entries = stored.map(|b| parse_rels(b)).unwrap_or_default();
         if !entries.iter().any(|e| e.type_ == rel_type("windows")) {
             let next = 1 + entries
                 .iter()
                 .filter_map(|e| e.id.strip_prefix("rId").and_then(|n| n.parse::<u32>().ok()))
                 .max()
                 .unwrap_or(0);
-            entries.push(RelEntry {
+            let entry = RelEntry {
                 id: format!("rId{next}"),
                 type_: rel_type("windows"),
                 target: relative_target(&dir, &windows),
-            });
-            parts.insert(doc_rels, build_rels(&entries));
+            };
+            // SURGICAL first (round 9) — see the masters append.
+            let new_bytes = stored
+                .and_then(|bytes| append_rel_surgically(bytes, &entry))
+                .unwrap_or_else(|| {
+                    entries.push(entry);
+                    build_rels(&entries)
+                });
+            insert_claiming(parts, &doc_rels, new_bytes);
         }
         changed = true;
     }
@@ -1365,9 +1528,12 @@ fn reconcile_page_parts(
         return;
     }
 
-    // Parts: add new, drop removed.
+    // Parts: add new, drop removed. The insert CLAIMS the stored
+    // spelling (round 9): two absent rel targets differing only by
+    // case used to materialize as two fold-equivalent zip entries
+    // the reader rejects.
     for (_, page) in &added {
-        parts.insert(page.part.clone(), page_xml(page).into_bytes());
+        insert_claiming(parts, &page.part, page_xml(page).into_bytes());
     }
     for part in &removed {
         parts.remove(part.as_str());
@@ -1386,26 +1552,42 @@ fn reconcile_page_parts(
         .filter(|e| !removed.contains(&resolve_target(&index_dir, &e.target)))
         .cloned()
         .collect();
+    // The sidecar is rewritten ONLY when a relationship actually
+    // changes (round 9): materializing a missing part alone must not
+    // re-serialize a healthy sidecar and drop what `RelEntry` cannot
+    // represent (comments, prefix spellings, extension attributes).
+    let mut rels_changed = !removed.is_empty();
     for (i, page) in &added {
-        // The source rel may already name this target (round 8: the
-        // part was missing, not the relationship) — materializing the
-        // part must not append a duplicate relationship. Names compare
-        // under OPC equivalence.
-        if entries
-            .iter()
-            .any(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part))
-        {
-            continue;
-        }
         let rid = own_rid(&page.attrs, &page.children).unwrap_or_else(|| rids[*i].clone());
-        let target = relative_target(&index_dir, &page.part);
-        entries.push(RelEntry {
-            id: rid,
-            type_: rel_type("page"),
-            target,
-        });
+        // The source rel may already name this target (round 8: the
+        // part was missing, not the relationship) — no duplicate
+        // relationship. When the id the INDEX names differs from the
+        // sidecar's, the existing entry is REBOUND (round 9): the
+        // materialized part would otherwise be unreachable. Names
+        // compare under OPC equivalence.
+        match entries
+            .iter_mut()
+            .find(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part))
+        {
+            Some(e) => {
+                if e.id != rid {
+                    e.id = rid;
+                    rels_changed = true;
+                }
+            }
+            None => {
+                entries.push(RelEntry {
+                    id: rid,
+                    type_: rel_type("page"),
+                    target: relative_target(&index_dir, &page.part),
+                });
+                rels_changed = true;
+            }
+        }
     }
-    parts.insert(rels_part, build_rels(&entries));
+    if rels_changed {
+        insert_claiming(parts, &rels_part, build_rels(&entries));
+    }
 
     // Content types: drop overrides of removed parts, add for new pages.
     if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
@@ -1481,8 +1663,9 @@ fn reconcile_master_parts(
         return;
     }
 
+    // Same fold-claiming materialization as the pages loop (round 9).
     for (_, m) in &added {
-        parts.insert(m.part.clone(), master_xml(m).into_bytes());
+        insert_claiming(parts, &m.part, master_xml(m).into_bytes());
     }
     for part in &removed {
         parts.remove(part.as_str());
@@ -1499,23 +1682,35 @@ fn reconcile_master_parts(
         .filter(|e| !removed.contains(&resolve_target(&index_dir, &e.target)))
         .cloned()
         .collect();
+    // Rewrite only on an actual relationship change (round 9 — see
+    // the pages loop); a target-matching entry with a different id is
+    // REBOUND to the id the index names.
+    let mut rels_changed = !removed.is_empty();
     for (i, m) in &added {
-        // No duplicate relationship when the source rel already names
-        // the target (round 8 — see the pages loop).
-        if entries
-            .iter()
-            .any(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part))
-        {
-            continue;
-        }
         let rid = own_rid(&m.attrs, &m.children).unwrap_or_else(|| rids[*i].clone());
-        entries.push(RelEntry {
-            id: rid,
-            type_: rel_type("master"),
-            target: relative_target(&index_dir, &m.part),
-        });
+        match entries
+            .iter_mut()
+            .find(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part))
+        {
+            Some(e) => {
+                if e.id != rid {
+                    e.id = rid;
+                    rels_changed = true;
+                }
+            }
+            None => {
+                entries.push(RelEntry {
+                    id: rid,
+                    type_: rel_type("master"),
+                    target: relative_target(&index_dir, &m.part),
+                });
+                rels_changed = true;
+            }
+        }
     }
-    parts.insert(rels_part, build_rels(&entries));
+    if rels_changed {
+        insert_claiming(parts, &rels_part, build_rels(&entries));
+    }
 
     if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
         let (mut defaults, mut overrides) = parse_content_types(&ct_bytes);

@@ -90,7 +90,13 @@ fn parse_package(pkg: Package) -> Result<Document> {
         let mp = pkg.resolve_part(&mp).map(str::to_owned).unwrap_or(mp);
         if let Some(raw) = pkg.part(&mp) {
             let xml = String::from_utf8_lossy(raw).into_owned();
-            let rels = pkg.relationships(&mp);
+            // INTERNAL relationships only resolve parts (round 9):
+            // an external entry's target is a URL, not a part name.
+            let rels: Vec<_> = pkg
+                .relationships(&mp)
+                .into_iter()
+                .filter(|(_, _, _, external)| !external)
+                .collect();
             let (root_attrs, entries) = parse_index_entries(&xml, "Master")?;
             doc.masters_attrs = root_attrs;
             doc.masters_part = Some(mp.clone());
@@ -98,8 +104,8 @@ fn parse_package(pkg: Package) -> Result<Document> {
                 let part_name = index_rid(&entry.attrs, &entry.children)
                     .and_then(|rid| {
                         rels.iter()
-                            .find(|(r, _, _)| *r == rid)
-                            .map(|(_, _, t)| t.clone())
+                            .find(|(r, _, _, _)| *r == rid)
+                            .map(|(_, _, t, _)| t.clone())
                     })
                     // The recorded name is the STORED spelling; a
                     // target whose PART is missing keeps the rel's
@@ -156,8 +162,8 @@ fn parse_package(pkg: Package) -> Result<Document> {
         // say so instead of silently opening an empty page.
         let part_name = match index_rid(&entry.attrs, &entry.children) {
             None => String::new(),
-            Some(rid) => match rels.iter().find(|(r, _, _)| *r == rid) {
-                Some((_, _, t)) => t.clone(),
+            Some(rid) => match rels.iter().find(|(r, _, _, _)| *r == rid) {
+                Some((_, _, t, _)) => t.clone(),
                 None => {
                     let name = attr(&entry.attrs, "NameU")
                         .or_else(|| attr(&entry.attrs, "Name"))
@@ -208,7 +214,10 @@ fn parse_package(pkg: Package) -> Result<Document> {
 }
 
 fn find_main_part(pkg: &Package) -> Option<String> {
-    for (_, ty, target) in pkg.relationships("") {
+    for (_, ty, target, external) in pkg.relationships("") {
+        if external {
+            continue; // an external target is not a package part (round 9)
+        }
         if ty.ends_with("/document") || ty.ends_with("/officeDocument") {
             return Some(target);
         }

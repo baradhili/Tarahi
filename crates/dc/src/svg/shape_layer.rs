@@ -797,8 +797,8 @@ fn foreign_image_uri(doc: &Document, part: &str, s: &Shape, chain: &[&Shape]) ->
         .and_then(|pkg| {
             pkg.relationships(part)
                 .into_iter()
-                .find(|(id, ty, _)| id == &rid && ty.ends_with("/image"))
-                .map(|(_, _, t)| t)
+                .find(|(id, ty, _, external)| !external && id == &rid && ty.ends_with("/image"))
+                .map(|(_, _, t, _)| t)
         })
         .or_else(|| {
             let page_id = doc.pages.iter().find(|p| p.part == part).map(|p| p.id)?;
@@ -861,8 +861,8 @@ fn foreign_emf_svg(
     let target = pkg
         .relationships(part)
         .into_iter()
-        .find(|(id, ty, _)| id == &rid && ty.ends_with("/image"))
-        .map(|(_, _, t)| t)?;
+        .find(|(id, ty, _, external)| !external && id == &rid && ty.ends_with("/image"))
+        .map(|(_, _, t, _)| t)?;
     let bytes = pkg.part(target.trim_start_matches('/'))?;
     // Legacy stencils store WMF bytes under the EnhMetaFile type (the
     // network LLDs' bridge/ONT icons).

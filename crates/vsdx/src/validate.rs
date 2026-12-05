@@ -184,6 +184,16 @@ const PACKAGE_READ_LIMIT: u64 = 1024 * 1024 * 1024;
 fn read_parts(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("zip: {e}"))?;
+    // EXACT duplicate names collapse inside the archive reader (the
+    // locked zip's central-directory map is name-keyed, round 9 on
+    // #361 — the round-8 refutation read a different minor's source),
+    // so the fold check below cannot see them; `archive.len()` counts
+    // the survivors only, and one payload would silently vanish from
+    // an unrelated repair. The archive's own duplicate count catches
+    // the pair before the loop.
+    if archive.has_duplicate_names() {
+        return Err("two zip entries share one exact name".to_string());
+    }
     let mut parts = BTreeMap::new();
     let mut seen_folds = BTreeSet::new();
     let mut total: u64 = 0;
@@ -643,6 +653,13 @@ fn index_rel_rules(parts: &BTreeMap<String, Vec<u8>>, out: &mut Vec<Diagnostic>)
             .map(|raw| {
                 relationships_raw(&decode_xml(raw).unwrap_or_default())
                     .into_iter()
+                    // Only entries the OPENER accepts define an id
+                    // (round 9): `read_rel_attrs` requires Id AND
+                    // Type AND Target, so an entry missing one is
+                    // dropped there — its id must not count as
+                    // defined here, or a page that opens EMPTY would
+                    // pass unwarned.
+                    .filter(|r| !r.id.is_empty() && !r.ty.is_empty() && !r.target.is_empty())
                     .map(|r| r.id)
                     .collect()
             })
@@ -1904,6 +1921,12 @@ fn rel_attrs_known(
         return false;
     }
     let mut seen = BTreeSet::new();
+    // The three REQUIRED attributes must all be PRESENT (round 9):
+    // `rebuild_rels` re-emits Id/Type/Target unconditionally, so an
+    // entry carrying only two would come back with a synthesized
+    // `Type=""` the source never had — the opener dropped such an
+    // entry before the repair and must not accept it after.
+    let (mut id, mut ty, mut target) = (false, false, false);
     for a in e.attributes() {
         let Ok(a) = a else {
             return false; // the iterator owns the error `flatten` dropped
@@ -1912,6 +1935,12 @@ fn rel_attrs_known(
         if !seen.insert(key.to_string()) {
             return false; // a duplicated attribute
         }
+        match key {
+            "Id" => id = true,
+            "Type" => ty = true,
+            "Target" => target = true,
+            _ => {}
+        }
         if !(matches!(key, "Id" | "Type" | "Target" | "TargetMode")
             || key == "xmlns"
             || key.starts_with("xmlns:"))
@@ -1919,7 +1948,7 @@ fn rel_attrs_known(
             return false;
         }
     }
-    true
+    id && ty && target
 }
 
 /// Rebuild a `.rels` part from its kept entries — the canonical
