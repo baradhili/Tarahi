@@ -125,3 +125,40 @@ jobs:
             } catch (e) {
               core.warning(`file-size PR comment failed (warning-only): ${e.message}`);
             }
+
+  # #460: CI backstops for the local gates. Both skip renovate
+  # branches like the jobs above (#99/#101 manual review).
+
+  fmt:
+    # Nothing else checks formatting: the local hooks are commitlint
+    # (commit-msg) and clippy (pre-push) — no fmt hook exists, and
+    # main had drifted to 513 diffs before this job (#460).
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      # fmt parses, never compiles — no cache needed.
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    # CI backstop for the #140 pre-push clippy gate (owner decision
+    # 2026-12-05): the hook stays the last-moment local check; this
+    # catches machines without hooks and CLIPPY_SKIP pushes. The
+    # --workspace --all-targets form is load-bearing (#61 — it keeps
+    # the vendored third_party/craft-ui fork inside the run).
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # clippy compiles, never runs the wgpu suites — no Vulkan
+      # driver needed (unlike the test job).
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
