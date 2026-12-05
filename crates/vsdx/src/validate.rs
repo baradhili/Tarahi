@@ -278,7 +278,139 @@ fn manifest_rebuildable(parts: &BTreeMap<String, Vec<u8>>) -> Option<ContentType
     let raw = parts.get("[Content_Types].xml")?;
     let text = decode_xml(raw).ok()?;
     check_well_formed(&text).ok()?;
+    // Only a manifest the serializer can re-emit WHOLE is rebuilt
+    // (round 8, the rels safeguard): `rebuild_content_types`
+    // serializes exactly Default/Override entries under a canonical
+    // root — a comment documenting a custom override used to be
+    // silently deleted by an unrelated coverage repair.
+    if !ct_rebuildable(&text) {
+        return None;
+    }
     parse_content_types(&text).ok()
+}
+
+/// Whether a content-types stream carries ONLY what
+/// [`rebuild_content_types`] can re-emit: the declaration, the
+/// `Types` root (OPC content-types namespace, any prefix, nothing
+/// but namespace declarations), and direct Default/Override
+/// children in that namespace.
+fn ct_rebuildable(xml: &str) -> bool {
+    use quick_xml::events::Event;
+    const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
+    let mut r = quick_xml::Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut depth = 0usize;
+    loop {
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Decl(_)) => {}
+            Ok(Event::Text(t)) => {
+                if !t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) {
+                    return false;
+                }
+            }
+            Ok(Event::Start(e)) => {
+                if depth == 0 {
+                    bindings = crate::opc::ns_bindings(&e);
+                    let name = e.name();
+                    let qname: &str = name.as_ref();
+                    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+                    if local != "Types"
+                        || crate::opc::resolve_ns(qname, &bindings).as_deref() != Some(CT_NS)
+                    {
+                        return false;
+                    }
+                    for a in e.attributes().flatten() {
+                        let key = a.key.as_ref();
+                        if key != "xmlns" && !key.starts_with("xmlns:") {
+                            return false; // an extension attribute
+                        }
+                    }
+                } else if depth == 1 {
+                    if !ct_declaration_ok(&e, &bindings, CT_NS) {
+                        return false;
+                    }
+                } else {
+                    return false; // nested markup under a declaration
+                }
+                depth += 1;
+            }
+            Ok(Event::Empty(e)) => {
+                if depth == 0 {
+                    let empty_bindings = crate::opc::ns_bindings(&e);
+                    let name = e.name();
+                    let qname: &str = name.as_ref();
+                    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+                    if local != "Types"
+                        || crate::opc::resolve_ns(qname, &empty_bindings).as_deref() != Some(CT_NS)
+                    {
+                        return false;
+                    }
+                    for a in e.attributes().flatten() {
+                        let key = a.key.as_ref();
+                        if key != "xmlns" && !key.starts_with("xmlns:") {
+                            return false;
+                        }
+                    }
+                } else if depth == 1 {
+                    if !ct_declaration_ok(&e, &bindings, CT_NS) {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Eof) => break,
+            // Comments, PIs, CDATA — real markup the rebuild drops.
+            Ok(_) => return false,
+            Err(_) => return false,
+        }
+        buf.clear();
+    }
+    true
+}
+
+/// One direct child of the Types root is a Default or Override in
+/// the content-types namespace (any prefix) with only the attributes
+/// the serializer re-emits.
+fn ct_declaration_ok(
+    e: &quick_xml::events::BytesStart,
+    root_bindings: &[(String, String)],
+    ns: &str,
+) -> bool {
+    let mut in_scope = root_bindings.to_vec();
+    for (prefix, uri) in crate::opc::ns_bindings(e) {
+        match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
+            Some(slot) => slot.1 = uri,
+            None => in_scope.push((prefix, uri)),
+        }
+    }
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+    if !matches!(local, "Default" | "Override")
+        || crate::opc::resolve_ns(qname, &in_scope).as_deref() != Some(ns)
+    {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    for a in e.attributes() {
+        let Ok(a) = a else {
+            return false;
+        };
+        let key = a.key.as_ref();
+        if !seen.insert(key.to_string()) {
+            return false; // a duplicated attribute
+        }
+        let known = matches!(key, "Extension" | "ContentType" | "PartName")
+            || key == "xmlns"
+            || key.starts_with("xmlns:");
+        if !known {
+            return false; // an attribute the serializer drops
+        }
+    }
+    true
 }
 
 /// A `.rels` sidecar part — extension case-insensitively
@@ -485,12 +617,23 @@ fn override_covers(ci: &BTreeSet<String>, part: &str) -> bool {
 /// re-materializes the part on the next save, which clears it.
 fn index_rel_rules(parts: &BTreeMap<String, Vec<u8>>, out: &mut Vec<Diagnostic>) {
     let structural = index_parts(parts);
-    let protected = structural.protected();
     let ci = ci_index(parts);
-    for (name, data) in parts {
-        if !protected.contains(name) {
-            continue; // only the pages/masters indexes carry Rel children
+    // Only the pages/masters indexes carry entries with relationship
+    // ids — the doc part has none, so it never reaches this rule.
+    // Each index lints with ITS OWN entry tag, because the opener
+    // parses `<Page>` children in the pages index and `<Master>`
+    // children in the masters index (round 8).
+    let indexes = [
+        (structural.pages.as_deref().unwrap_or(""), "Page"),
+        (structural.masters.as_deref().unwrap_or(""), "Master"),
+    ];
+    for (name, entry_tag) in indexes {
+        if name.is_empty() {
+            continue;
         }
+        let Some(data) = parts.get(name) else {
+            continue;
+        };
         let rels_part = rels_name_for(name);
         // A MISSING sidecar defines nothing — the same warning as an
         // empty one (CodeRabbit round 4); an index with no `Rel`
@@ -504,12 +647,12 @@ fn index_rel_rules(parts: &BTreeMap<String, Vec<u8>>, out: &mut Vec<Diagnostic>)
                     .collect()
             })
             .unwrap_or_default();
-        for rid in index_rel_ids(&String::from_utf8_lossy(data)) {
+        for rid in index_rel_ids(&String::from_utf8_lossy(data), entry_tag) {
             if !defined.contains(&rid) {
                 out.push(Diagnostic {
                     rule_id: "opc-index-rel-unresolved",
                     severity: Severity::Warning,
-                    part: name.clone(),
+                    part: name.to_string(),
                     message: format!(
                         "the index references relationship {rid:?}, which {rels_part} does not define — the entry opens empty"
                     ),
@@ -519,36 +662,20 @@ fn index_rel_rules(parts: &BTreeMap<String, Vec<u8>>, out: &mut Vec<Diagnostic>)
     }
 }
 
-/// The `r:id` values of an index part's `<Rel>` children (local
-/// names — the `r:` prefix spelling is a writer detail).
-fn index_rel_ids(xml: &str) -> Vec<String> {
-    use quick_xml::events::Event;
-    let mut out = Vec::new();
-    let mut r = quick_xml::Reader::from_str(xml);
-    let mut buf = Vec::new();
-    while let Ok(event) = r.read_event_into(&mut buf) {
-        let e = match &event {
-            Event::Start(e) | Event::Empty(e) => e,
-            Event::Eof => break,
-            _ => {
-                buf.clear();
-                continue;
-            }
-        };
-        if e.local_name().as_ref() != "Rel" {
-            buf.clear();
-            continue;
-        }
-        for a in e.attributes().flatten() {
-            if a.key.as_ref().ends_with(":id") || a.key.as_ref() == "id" {
-                if let Ok(v) = a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                    out.push(v.into_owned());
-                }
-            }
-        }
-        buf.clear();
+/// The relationship id each index entry opens with — the OPENER'S
+/// selection (`r:id` on the entry itself, else its first `<Rel>`
+/// child; round 8), so the warning names the id that actually
+/// resolves: an entry carrying both an attribute id and a `<Rel>`
+/// child id opens by the attribute, and only that one warns. A part
+/// the shared parser refuses is left to the `xml-malformed` rule.
+fn index_rel_ids(xml: &str, entry: &str) -> Vec<String> {
+    match crate::parse::parse_index_entries(xml, entry) {
+        Ok((_, entries)) => entries
+            .iter()
+            .filter_map(|e| crate::parse::index_rid(&e.attrs, &e.children))
+            .collect(),
+        Err(_) => Vec::new(),
     }
-    out
 }
 
 /// `…/_rels/[file].rels` → the owning part's directory (`""` at the
@@ -844,6 +971,13 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
             Ok(Event::Decl(_)) if saw_element => {
                 return Err("XML declaration after the document element".into());
             }
+            // A DOCTYPE belongs before the root element — after it
+            // is trailing markup a rebuild would silently discard
+            // (round 8; the event used to fall through unjudged
+            // like Decl).
+            Ok(Event::DocType(_)) if saw_element => {
+                return Err("document type declaration after the document element".into());
+            }
             // Text outside the root must be whitespace: trailing
             // `garbage` after a balanced root used to pass, letting
             // repair rebuild the part and discard the tail
@@ -1132,7 +1266,10 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
             let target = resolve_rel_target("", &rel.target).to_ascii_lowercase();
             let stored = ci.get(&target);
             match suffix {
-                "document" if !rel.external && doc.is_none() => {
+                // The opener's find_main_part accepts BOTH spellings
+                // of the document relationship (round 8: `/officeDocument`
+                // used to leave its target unprotected).
+                "document" | "officeDocument" if !rel.external && doc.is_none() => {
                     doc = stored.cloned();
                 }
                 "core-properties" if !rel.external && stored.is_some() => {
@@ -1146,17 +1283,33 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
         doc = ci.get("visio/document.xml").cloned();
     }
     if doc.is_none() {
-        if let Some(ct) = parts.get("[Content_Types].xml") {
-            if let Ok(text) = decode_xml(ct) {
-                if let Ok((_, overrides)) = parse_content_types(&text) {
-                    doc = overrides
-                        .iter()
-                        .find(|(_, ct)| {
-                            ct.starts_with("application/vnd.ms-visio.") && ct.ends_with(".main+xml")
-                        })
-                        .and_then(|(pn, _)| ci.get(&pn.to_ascii_lowercase()).cloned());
+        // The opener's last fallback walks the parts IN SORTED ORDER
+        // and takes the first whose EFFECTIVE content type (Override
+        // first, extension Default second — round 8) is the main
+        // document type; this mirror only looked at overrides, so a
+        // Default-typed main part could be dropped.
+        if let Manifest::Ready((defaults, overrides)) = &read_manifest(parts) {
+            let ci_overrides: BTreeMap<String, &String> = overrides
+                .iter()
+                .map(|(pn, ct)| (pn.trim_start_matches('/').to_ascii_lowercase(), ct))
+                .collect();
+            doc = parts.keys().find_map(|name| {
+                let is_main = ci_overrides
+                    .get(&name.to_ascii_lowercase())
+                    .map(|t| t.as_str())
+                    .or_else(|| {
+                        part_ext(name)
+                            .and_then(|e| defaults.get(&e.to_ascii_lowercase()))
+                            .map(String::as_str)
+                    })
+                    .map(|t| t.starts_with("application/vnd.ms-visio.") && t.ends_with(".main+xml"))
+                    .unwrap_or(false);
+                if is_main {
+                    ci.get(&name.to_ascii_lowercase()).cloned()
+                } else {
+                    None
                 }
-            }
+            });
         }
     }
     let Some(doc) = doc else {
@@ -1296,7 +1449,26 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // The manifest, read BEFORE any drop — both the drop filter (what
     // is an XML part, rounds 5–6) and the coverage pass below use it.
     let manifest = read_manifest(&parts);
-    let membership = xml_membership(&parts, &manifest);
+    let mut membership = xml_membership(&parts, &manifest);
+    // An UNCOVERED part's drop verdict comes from the type the
+    // coverage pass below will ASSIGN it (round 8): an index-linked
+    // `sheet.dat` with no override is malformed-droppable in the
+    // SAME repair pass — the drop scan's name/manifest verdict alone
+    // used to skip it, and the CLI would write a package that still
+    // failed to open.
+    if let Manifest::Ready((defaults, overrides)) = &manifest {
+        let ci_overrides = override_index(overrides);
+        for name in parts.keys() {
+            let covered = override_covers(&ci_overrides, name)
+                || part_ext(name).is_some_and(|e| defaults.contains_key(&e.to_ascii_lowercase()));
+            if !covered && name != "[Content_Types].xml" {
+                membership.insert(
+                    name.to_ascii_lowercase(),
+                    sniff_content_type(name, &structural).ends_with("+xml"),
+                );
+            }
+        }
+    }
     let malformed: Vec<(String, String)> = if structural.clean {
         parts
             .iter()

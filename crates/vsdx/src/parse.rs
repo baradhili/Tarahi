@@ -101,8 +101,12 @@ fn parse_package(pkg: Package) -> Result<Document> {
                             .find(|(r, _, _)| *r == rid)
                             .map(|(_, _, t)| t.clone())
                     })
-                    // The recorded name is the STORED spelling.
-                    .and_then(|t| pkg.resolve_part(&t).map(str::to_owned))
+                    // The recorded name is the STORED spelling; a
+                    // target whose PART is missing keeps the rel's
+                    // own path (round 8) — the writer's
+                    // reconciliation recovers the page there, and an
+                    // empty name used to lose it.
+                    .map(|t| pkg.resolve_part(&t).map(str::to_owned).unwrap_or(t))
                     .unwrap_or_default();
                 let (contents_attrs, contents_sheet, shapes, contents_raw) =
                     match pkg.part(&part_name) {
@@ -154,8 +158,11 @@ fn parse_package(pkg: Package) -> Result<Document> {
                     .find(|(r, _, _)| *r == rid)
                     .map(|(_, _, t)| t.clone())
             })
-            // The recorded name is the STORED spelling.
-            .and_then(|t| pkg.resolve_part(&t).map(str::to_owned))
+            // The recorded name is the STORED spelling; a target
+            // whose PART is missing keeps the rel's own path (round
+            // 8) — the writer's reconciliation recovers the page
+            // there, and an empty name used to lose it.
+            .map(|t| pkg.resolve_part(&t).map(str::to_owned).unwrap_or(t))
             .unwrap_or_default();
         let (contents_attrs, _part_sheet, shapes, contents_raw) = match pkg.part(&part_name) {
             Some(raw) => {
@@ -286,7 +293,7 @@ fn entry_rid(children: &[IndexChild]) -> Option<String> {
 
 /// The relationship id of an index entry: the `r:id` attribute on the entry
 /// itself, or its `<Rel>` child (real packages use both forms).
-fn index_rid(attrs: &Attrs, children: &[IndexChild]) -> Option<String> {
+pub(crate) fn index_rid(attrs: &Attrs, children: &[IndexChild]) -> Option<String> {
     rid_of(attrs).or_else(|| entry_rid(children))
 }
 
@@ -538,17 +545,21 @@ fn parse_document_xml(xml: &str, doc: &mut Document) -> Result<()> {
     Ok(())
 }
 
+/// Shared with the validator (round 8 on #361): the index-entry
+/// parse it lints is the SAME parse the opener performs, so the
+/// `opc-index-rel-unresolved` warning names the id the opener
+/// actually selects.
 #[derive(Debug, Default)]
-struct IndexEntry {
-    attrs: Attrs,
-    children: Vec<IndexChild>,
+pub(crate) struct IndexEntry {
+    pub(crate) attrs: Attrs,
+    pub(crate) children: Vec<IndexChild>,
 }
 
 /// Parse a `<Pages>`/`<Masters>` index part: (root attrs, entries in
 /// document order). Entry children are kept in order: the inline
 /// `PageSheet`/`MasterSheet`, the `<Rel>` carrying the part relationship,
 /// and anything else (notably `<Icon>`) verbatim.
-fn parse_index_entries(xml: &str, entry: &str) -> Result<(Attrs, Vec<IndexEntry>)> {
+pub(crate) fn parse_index_entries(xml: &str, entry: &str) -> Result<(Attrs, Vec<IndexEntry>)> {
     let mut out = Vec::new();
     let mut r = quick_xml::Reader::from_str(xml);
     // Locate the root.

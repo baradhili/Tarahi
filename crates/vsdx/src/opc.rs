@@ -44,6 +44,14 @@ impl Package {
             .map(|n| n.map(|n| n.into_owned()))
             .collect::<Result<Vec<String>, zip::result::ZipError>>()?
         {
+            // Directory entries are not parts (round 8 on #361):
+            // skipping them here mirrors the validator's read, which
+            // bounds every part's expansion — a directory entry with
+            // a stored payload used to decompress OUTSIDE that
+            // budget.
+            if name.ends_with('/') {
+                continue;
+            }
             let mut f = archive.by_name(&name)?;
             let mut buf = Vec::new();
             f.read_to_end(&mut buf)?;
@@ -300,6 +308,10 @@ fn rel_element(e: &quick_xml::events::BytesStart, root_bindings: &[(String, Stri
 }
 
 /// Read one relationship entry's Id/Type/Target into `out`.
+/// `TargetMode="External"` marks the relationship external (round 8
+/// on #361, matching the validator): its target is a URL kept
+/// as-is — the old type-substring check sent a hyperlink's
+/// `https://…` target through the package path resolver.
 fn read_rel_attrs(
     e: &quick_xml::events::BytesStart,
     base_dir: &str,
@@ -308,6 +320,7 @@ fn read_rel_attrs(
     let mut id = None;
     let mut ty = None;
     let mut target = None;
+    let mut external = false;
     for a in e.attributes().flatten() {
         match a.key.as_ref() {
             "Id" => {
@@ -328,12 +341,17 @@ fn read_rel_attrs(
                     .ok()
                     .map(|v| v.into_owned())
             }
+            "TargetMode" => {
+                external = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .ok()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("external"))
+            }
             _ => {}
         }
     }
     if let (Some(id), Some(ty), Some(target)) = (id, ty, target) {
-        // External targets (images on the web) are kept as-is.
-        let abs = if ty.contains("/external") {
+        let abs = if external {
             target.to_string()
         } else {
             resolve_relative(base_dir, &target)

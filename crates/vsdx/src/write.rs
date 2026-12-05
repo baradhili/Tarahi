@@ -576,7 +576,8 @@ pub fn modeled_parts(doc: &Document) -> Vec<String> {
 pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
     let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     if let Some(pkg) = &doc.package {
-        for name in pkg.part_names() {
+        let snapshot: Vec<String> = pkg.part_names().into_iter().map(str::to_owned).collect();
+        for name in &snapshot {
             let bytes = pkg.part(name).map(<[u8]>::to_vec).unwrap_or_default();
             parts.insert(name.to_string(), bytes);
         }
@@ -613,7 +614,11 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
             // the source rels verbatim, so append it here.
             if doc.masters_part.is_none() {
                 let doc_rels = rels_part_of(&doc.doc_part);
-                let mut entries = match parts.get(&doc_rels) {
+                // The stored sidecar may spell its name differently
+                // than the derived one (round 8): read under OPC
+                // equivalence or the append rebuilds from NOTHING and
+                // drops the pages relationship.
+                let mut entries = match get_folded(&parts, &doc_rels) {
                     Some(bytes) => parse_rels(bytes),
                     None => Vec::new(),
                 };
@@ -653,6 +658,32 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
             &doc.pages_part,
             !doc.pages.is_empty(),
         );
+        // Case-variant twins (round 8 on #361): the copy above kept
+        // the archive's own spellings while the passes above write
+        // under names derived from the model — a sidecar stored as
+        // `_RELS/PAGES.xml.RELS` would survive beside the rewritten
+        // derived spelling, and the saved package would carry two
+        // entries its own validator folds to one part. Every key
+        // WRITTEN past the copy claims its stored twin's slot: the
+        // fresh bytes move into the archive's spelling.
+        let copied: std::collections::HashSet<String> = snapshot.clone().into_iter().collect();
+        for key in parts.keys().cloned().collect::<Vec<_>>() {
+            if copied.contains(&key) {
+                continue; // a verbatim copy (or an in-place rewrite) keeps its slot
+            }
+            if let Some(twin) = copied
+                .iter()
+                .find(|c| c.as_str() != key.as_str() && c.eq_ignore_ascii_case(&key))
+            {
+                // Only claim a twin that is still present — a pass
+                // above may have dropped it deliberately.
+                if parts.contains_key(twin) {
+                    if let Some(bytes) = parts.remove(&key) {
+                        parts.insert(twin.clone(), bytes);
+                    }
+                }
+            }
+        }
         return parts;
     }
 
@@ -861,6 +892,25 @@ fn rels_part_of(part: &str) -> String {
     } else {
         format!("{dir}/_rels/{file}.rels")
     }
+}
+
+/// `parts.get` under OPC part-name equivalence (round 8 on #361):
+/// a pass rebuilding a rels part by its DERIVED name must read the
+/// archive's own spelling when the two differ only by case — an
+/// exact-key miss reads as "no sidecar" and the rebuild starts from
+/// an empty entry list, silently discarding every relationship the
+/// stored part carried.
+fn get_folded<'a>(
+    parts: &'a std::collections::BTreeMap<String, Vec<u8>>,
+    key: &str,
+) -> Option<&'a Vec<u8>> {
+    if let Some(bytes) = parts.get(key) {
+        return Some(bytes);
+    }
+    parts
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v)
 }
 
 /// Relative path from a part's directory to another part (rels Target form).
@@ -1105,8 +1155,7 @@ fn ensure_visio_parts(
     let mut changed = false;
     // The page parts the pages index points at.
     let index_dir = dir_of(pages_part);
-    let page_parts: Vec<String> = parts
-        .get(&rels_part_of(pages_part))
+    let page_parts: Vec<String> = get_folded(parts, &rels_part_of(pages_part))
         .map(|b| parse_rels(b))
         .unwrap_or_default()
         .into_iter()
@@ -1134,8 +1183,11 @@ fn ensure_visio_parts(
         }
         overrides.push((format!("/{windows}"), CT_WINDOWS.to_string()));
         let doc_rels = rels_part_of(doc_part);
-        let mut entries = parts
-            .get(&doc_rels)
+        // Same fold-aware read as the masters append (round 8): a
+        // case-variant stored sidecar must contribute its entries to
+        // the windows rebuild, or the rebuilt part keeps the windows
+        // relationship alone.
+        let mut entries = get_folded(parts, &doc_rels)
             .map(|b| parse_rels(b))
             .unwrap_or_default();
         if !entries.iter().any(|e| e.type_ == rel_type("windows")) {
@@ -1282,7 +1334,11 @@ fn reconcile_page_parts(
     let added: Vec<(usize, &Page)> = model_pages
         .iter()
         .copied()
-        .filter(|(_, p)| !src_targets.contains(&p.part))
+        // A page whose REL exists but whose ZIP part does not (round
+        // 8 on #361: the model keeps the rel's own path) is ADDED —
+        // its part is materialized here; only a page with neither rel
+        // nor part grows the relationship list.
+        .filter(|(_, p)| !src_targets.contains(&p.part) || pkg.part(&p.part).is_none())
         .collect();
     let removed: Vec<String> = src_targets
         .iter()
@@ -1316,6 +1372,16 @@ fn reconcile_page_parts(
         .cloned()
         .collect();
     for (i, page) in &added {
+        // The source rel may already name this target (round 8: the
+        // part was missing, not the relationship) — materializing the
+        // part must not append a duplicate relationship. Names compare
+        // under OPC equivalence.
+        if entries
+            .iter()
+            .any(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part))
+        {
+            continue;
+        }
         let rid = own_rid(&page.attrs, &page.children).unwrap_or_else(|| rids[*i].clone());
         let target = relative_target(&index_dir, &page.part);
         entries.push(RelEntry {
@@ -1386,7 +1452,9 @@ fn reconcile_master_parts(
     let added: Vec<(usize, &Master)> = model_masters
         .iter()
         .copied()
-        .filter(|(_, m)| !src_targets.contains(&m.part))
+        // Same as pages (round 8): a master whose rel exists but whose
+        // ZIP part does not is materialized, not skipped.
+        .filter(|(_, m)| !src_targets.contains(&m.part) || pkg.part(&m.part).is_none())
         .collect();
     let removed: Vec<String> = src_targets
         .iter()
@@ -1417,6 +1485,14 @@ fn reconcile_master_parts(
         .cloned()
         .collect();
     for (i, m) in &added {
+        // No duplicate relationship when the source rel already names
+        // the target (round 8 — see the pages loop).
+        if entries
+            .iter()
+            .any(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part))
+        {
+            continue;
+        }
         let rid = own_rid(&m.attrs, &m.children).unwrap_or_else(|| rids[*i].clone());
         entries.push(RelEntry {
             id: rid,
