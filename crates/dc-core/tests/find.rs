@@ -953,6 +953,43 @@ fn local_legacy_row_shadows_master_property_in_match_and_replace() {
     );
 }
 
+/// #433 CodeRabbit round 2: a tombstone decides only when the FIRST
+/// spelling carrying the row is the deleted one — a live canonical
+/// row renders a legacy tombstone moot (and vice versa), exactly the
+/// matcher's claim order.
+#[test]
+fn tombstone_precedence_follows_the_spelling_claim_order() {
+    let mut shape = rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]);
+    // Canonical live row … plus a legacy tombstone of the same name.
+    let tombstone = deleted_value_row("Owner", "gone");
+    for child in shape.sheet.children.iter_mut() {
+        if let vsdx::model::SheetChild::Section(sec) = child {
+            if sec.name == "Prop" {
+                sec.name = "Property".into();
+                sec.rows.push(tombstone.clone());
+            }
+        }
+    }
+    let ed = ed_with_shapes(vec![shape]);
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
+    assert_eq!(matches.len(), 1, "the live canonical row matches");
+    // A canonical TOMBSTONE with a legacy live row is terminal.
+    let mut shape = rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]);
+    let tombstone = deleted_value_row("Owner", "gone");
+    for child in shape.sheet.children.iter_mut() {
+        if let vsdx::model::SheetChild::Section(sec) = child {
+            if sec.name == "Prop" {
+                sec.rows.insert(0, tombstone.clone());
+            }
+        }
+    }
+    let ed = ed_with_shapes(vec![shape]);
+    assert!(
+        find_matches(&ed.doc, "gone", FindScope::AllPages, &all_targets()).is_empty(),
+        "the canonical tombstone deletes the row in the effective view"
+    );
+}
+
 /// #433 CodeRabbit round: one row name under BOTH spellings on one
 /// sheet matches ONCE — the canonical row — and Replace All splices
 /// one bucket once.

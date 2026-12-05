@@ -708,17 +708,21 @@ fn resolve_cell(
     // A LOCAL TOMBSTONE is terminal (#293, the matcher's rule): the
     // row is deleted in the effective view, and the inherited
     // fallback must not resurrect it into a replace write
-    // (CodeRabbit round on phase 3). Under either spelling: a
-    // deleted canonical row shadows the legacy one exactly as the
-    // matcher's claim order does. A non-deleted local row without a
-    // Value (F='Inh') still falls through to the master.
-    let tombstoned = sections.iter().any(|section| {
-        sh.sheet.section(section, section_ix).is_some_and(|sec| {
-            sec.rows
-                .iter()
-                .any(|r| r.n.as_deref() == Some(row) && r.is_deleted())
-        })
-    });
+    // (CodeRabbit round on phase 3). Under several spellings the
+    // FIRST one carrying the row decides, exactly the matcher's
+    // claim order (#433 round 2): a deleted canonical row is
+    // terminal, while a live canonical row leaves a legacy tombstone
+    // behind it moot. A local row without a Value (F='Inh') is
+    // invisible to the claim and falls through.
+    let mut tombstoned = false;
+    for section in sections {
+        if let Some(sec) = sh.sheet.section(section, section_ix) {
+            if let Some(r) = sec.rows.iter().find(|r| r.n.as_deref() == Some(row)) {
+                tombstoned = r.is_deleted();
+                break;
+            }
+        }
+    }
     if tombstoned {
         return None;
     }

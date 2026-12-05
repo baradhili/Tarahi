@@ -325,6 +325,39 @@ mod tests {
         }
     }
 
+    /// #435 CodeRabbit round 2: the background paints in its OWN page
+    /// units aligned at the page origin — Visio does not refit a
+    /// background to a differently-sized foreground page ([MS-Learn]
+    /// "Add a page border or title"), so nothing scales.
+    #[test]
+    fn export_paints_the_back_page_in_native_units() {
+        let mut doc = background_fixture_doc();
+        // A 10×10 background under the 8.5×11 foreground.
+        if let Some(sheet) = doc.pages[0].sheet_mut() {
+            sheet.set_cell("PageWidth", Cell::value("10"));
+            sheet.set_cell("PageHeight", Cell::value("10"));
+        }
+        let pages = page_bytes(&doc, &[1], Format::Svg, &Options::default()).unwrap();
+        let text = String::from_utf8_lossy(&pages[0].bytes);
+        // The background ink rides the page-origin translate (h−bh = 1)
+        // and NOTHING scales: the background's rect path keeps its
+        // authored 6×4 extents — a fit-to-foreground mapping would
+        // have shrunk them to 5.1×3.6.
+        assert!(
+            text.contains(r#"<g transform="translate(0, 1)">"#),
+            "page-origin offset for the size mismatch: {text}"
+        );
+        let bg = &text[text.find("translate(0, 1)").expect("offset group")..];
+        assert!(
+            bg.contains("L 6.00000 -0.00000 L 6.00000 -4.00000"),
+            "the background's rect keeps its authored extents: {bg}"
+        );
+        assert!(
+            !bg.contains("5.10000") && !bg.contains("-3.60000"),
+            "no fit-to-foreground scaling: {bg}"
+        );
+    }
+
     /// #435: Visio numbers foreground pages first (a background stored
     /// ahead of the drawing is not page 1), and a foreground page
     /// exports over its `BackPage` ink.

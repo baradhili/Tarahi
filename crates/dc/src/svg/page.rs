@@ -113,7 +113,7 @@ fn render_page_full(
     // The page's background chain paints under its own ink (#435) —
     // scoped (`only`) renders draw one shape's subtree, not the page.
     if only.is_none() {
-        paint_backgrounds(doc, page, hidden, w, h, &mut svg);
+        paint_backgrounds(doc, page, hidden, h, &mut svg);
     }
     paint_page_shapes(doc, page, hidden, only, skip_text, "", &mut svg);
     let _ = writeln!(svg, "</svg>");
@@ -123,20 +123,15 @@ fn render_page_full(
 /// The background chain under a page (#435): Visio paints a page's
 /// `BackPage` beneath it — and that page's own background, deepest
 /// first — so a foreground page exports (and renders) over its
-/// background instead of beside it. Each background paints inside a
-/// nested `<svg>` scaled to the foreground page's size when the two
-/// disagree (Visio sizes a background to the foreground page), with
-/// its own field context and jump settings. The chain is
-/// cycle-guarded (by page ID); a `BackPage` naming no page stops the
-/// walk.
-fn paint_backgrounds(
-    doc: &Document,
-    page: &vsdx::Page,
-    hidden: &[i64],
-    w: f64,
-    h: f64,
-    svg: &mut String,
-) {
+/// background instead of beside it. The background paints in its OWN
+/// page units aligned at the page origin — Visio does not refit a
+/// background's border to a smaller/larger foreground page ([MS-Learn]
+/// "Add a page border or title": the shared background keeps its
+/// size), so a size mismatch shows exactly as it does in Visio. Each
+/// page renders with its own field context and jump settings. The
+/// chain is cycle-guarded (by page ID); a `BackPage` naming no page
+/// stops the walk.
+fn paint_backgrounds(doc: &Document, page: &vsdx::Page, hidden: &[i64], h: f64, svg: &mut String) {
     let mut chain: Vec<&vsdx::Page> = Vec::new();
     let mut visited = std::collections::HashSet::new();
     visited.insert(page.id);
@@ -153,12 +148,16 @@ fn paint_backgrounds(
     }
     // Deepest background first: it is the farthest paper.
     for bg in chain.iter().rev() {
-        let bw = num(bg.sheet().and_then(|s| s.cell("PageWidth"))).unwrap_or(w);
         let bh = num(bg.sheet().and_then(|s| s.cell("PageHeight"))).unwrap_or(h);
-        let _ = writeln!(
-            svg,
-            r#"<svg viewBox="0 0 {bw} {bh}" width="{w}" height="{h}">"#
-        );
+        // Both pages render y-down off the TOP-left while Visio
+        // measures y-up off the BOTTOM-left, each flipped around its
+        // own height — the translate realigns the background's
+        // bottom-left (its page origin) with the foreground's. Equal
+        // sizes (the usual case) reduce to no offset at all.
+        let dy = h - bh;
+        if dy != 0.0 {
+            let _ = writeln!(svg, r#"<g transform="translate(0, {dy})">"#);
+        }
         // Composed pages share ONE SVG document: the jump-clip ids
         // must not collide between the foreground and a background
         // carrying a jumping connector of the same shape ID, so every
@@ -166,7 +165,9 @@ fn paint_backgrounds(
         // (#435 CodeRabbit round; the direct page render keeps the
         // historical unqualified ids).
         paint_page_shapes(doc, bg, hidden, None, None, &format!("p{}-", bg.id), svg);
-        let _ = writeln!(svg, "</svg>");
+        if dy != 0.0 {
+            let _ = writeln!(svg, "</g>");
+        }
     }
 }
 

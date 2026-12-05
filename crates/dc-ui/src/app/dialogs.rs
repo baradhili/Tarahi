@@ -35,6 +35,9 @@ impl App {
                 .iter()
                 .flat_map(|s| s.sheet.shape_data_sections())
                 .flat_map(|sec| sec.rows.iter())
+                // A deleted row is not part of the effective view
+                // (#293) — it never displays.
+                .filter(|r| !r.is_deleted())
                 .filter_map(|r| r.n.as_deref().map(|n| (n.to_string(), r.clone())))
                 .collect::<Vec<_>>()
         };
@@ -60,8 +63,10 @@ impl App {
         // The write target of one shape-data row: its OWN (section,
         // IX) when the shape carries it (#433 CodeRabbit round — a
         // `Property` section at a nonzero IX used to be edited through
-        // IX 0, forking a second row), else the section where the
-        // sheet's shape data lives / materializes.
+        // IX 0, forking a second row). An INHERITED row materializes
+        // where the sheet's shape data lives, at the master's section
+        // IX for that row — the (IX, row-name) shadowing stays
+        // coherent with the reads (CodeRabbit round 2).
         fn shape_data_write_target(
             app: &App,
             page_id: i64,
@@ -72,11 +77,23 @@ impl App {
                 .and_then(|ed| {
                     let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
                     let sh = vsdx::model::find_shape_by_id(&page.shapes, shape_id)?;
-                    Some(
-                        sh.sheet
-                            .shape_data_row_origin(name)
-                            .unwrap_or_else(|| (sh.sheet.shape_data_section_for_write().into(), 0)),
-                    )
+                    Some(match sh.sheet.shape_data_row_origin(name) {
+                        Some(origin) => origin,
+                        None => {
+                            let section = sh.sheet.shape_data_section_for_write();
+                            let ix = sh
+                                .master
+                                .and_then(|id| ed.doc.master(id))
+                                .and_then(|m| {
+                                    m.shapes
+                                        .iter()
+                                        .find_map(|s| s.sheet.shape_data_row_origin(name))
+                                })
+                                .map(|(_, ix)| ix)
+                                .unwrap_or(0);
+                            (section.into(), ix)
+                        }
+                    })
                 })
                 .unwrap_or((vsdx::model::SHAPE_DATA_SECTIONS[0].into(), 0))
         }

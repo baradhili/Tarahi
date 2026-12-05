@@ -71,6 +71,22 @@ fn section_row<'a>(
     sec.rows.get(ri)
 }
 
+/// The inherited row a materializing write seeds from, under the
+/// write section's name first and its shape-data alias second (#433).
+fn seeded_row<'a>(
+    sheet: &'a vsdx::model::Sheet,
+    names: &[&str],
+    section_ix: i64,
+    row: &RowSel,
+) -> Option<&'a vsdx::model::Row> {
+    for name in names {
+        if let Some(r) = section_row(sheet, name, section_ix, row) {
+            return Some(r);
+        }
+    }
+    None
+}
+
 /// Set a cell inside a section row (replace preserving position, or push).
 pub fn set_row_cell(
     sheet: &mut vsdx::model::Sheet,
@@ -913,19 +929,46 @@ impl crate::Command for SetRowCell {
             let page = doc.pages.iter().find(|p| p.id == *page_id)?;
             let sh = crate::scope::find_shape(&page.shapes, *shape_id)?;
             let chain = crate::scope::shape_chain(doc, *page_id, *shape_id).ok()?;
+            // #433: a shape-data write seeds from the inherited row
+            // under EITHER spelling — the write section is where the
+            // sheet's shape data lives (a legacy `Prop` section
+            // beside a canonical `Property` master), while the
+            // inherited row may live under the other name. The alias
+            // is consulted only after the write section's own name.
+            let alias = match self.section.as_str() {
+                "Property" => Some("Prop"),
+                "Prop" => Some("Property"),
+                _ => None,
+            };
+            let sec_of = |name: &str| {
+                doc.effective_section(sh, &chain, name, self.section_ix)
+                    .cloned()
+                    .map(|mut sec| {
+                        if sec.name != self.section {
+                            // Materializing the other spelling's
+                            // section under its own name would create
+                            // the wrong section — the rows carry over
+                            // under the write's name.
+                            sec.name = self.section.clone();
+                        }
+                        sec
+                    })
+            };
             // Section seed: the instance's own section when it has
             // one, else the master root's.
-            let sec = doc
-                .effective_section(sh, &chain, &self.section, self.section_ix)
-                .cloned();
+            let sec = sec_of(&self.section).or_else(|| alias.and_then(sec_of));
             // Row seed: a chain walk of its own — the instance's
             // section can exist WITHOUT the row (the row still
             // lives on the master root), so deriving the row from
             // the section seed would stop at the instance section.
-            let row = section_row(&sh.sheet, &self.section, self.section_ix, &self.row)
+            let mut seed_names = vec![self.section.as_str()];
+            if let Some(a) = alias {
+                seed_names.push(a);
+            }
+            let row = seeded_row(&sh.sheet, &seed_names, self.section_ix, &self.row)
                 .or_else(|| {
                     let src = doc.instance_source(sh, &chain)?;
-                    section_row(&src.sheet, &self.section, self.section_ix, &self.row)
+                    seeded_row(&src.sheet, &seed_names, self.section_ix, &self.row)
                 })
                 .cloned();
             Some((sec, row))
