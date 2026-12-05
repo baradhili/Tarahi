@@ -598,3 +598,36 @@ fn shape_data_sections_read_both_spellings_canonical_first() {
         "Property"
     );
 }
+
+// ---------------------------------------------------------------------------
+// #435: Visio page numbering (foregrounds first) and BackPage
+// ---------------------------------------------------------------------------
+
+/// Visio numbers foreground pages first and background pages after,
+/// whatever the `<Page>` order inside `pages.xml` — Visio itself
+/// stores a background page ahead of the drawing using it, and its
+/// page 1 is still the drawing.
+#[test]
+fn visio_page_order_lists_foregrounds_first() {
+    let page = |id: i64, attrs: &[(&str, &str)]| Page {
+        id,
+        attrs: attrs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect(),
+        ..Page::default()
+    };
+    let mut doc = Document::default();
+    // File order: background, foreground naming it, plain foreground.
+    doc.pages.push(page(4, &[("Background", "1")]));
+    doc.pages.push(page(0, &[("BackPage", "4")]));
+    doc.pages.push(page(1, &[]));
+    assert_eq!(doc.visio_page_order(), vec![1, 2, 0]);
+    assert!(doc.pages[0].is_background());
+    assert!(!doc.pages[1].is_background());
+    assert_eq!(doc.pages[1].back_page_id(), Some(4));
+    assert_eq!(doc.pages[2].back_page_id(), None);
+    assert_eq!(doc.page_by_id(4).map(|p| p.id), Some(4));
+    assert!(doc.page_by_id(9).is_none());
+}
+

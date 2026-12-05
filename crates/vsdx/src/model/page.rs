@@ -57,4 +57,23 @@ impl Page {
             _ => None,
         })
     }
+
+    /// Whether the pages-index entry marks the page as a background
+    /// (`Background='1'`, #435): Visio lists background pages after
+    /// every foreground page whatever the order inside `pages.xml`.
+    pub fn is_background(&self) -> bool {
+        self.attrs
+            .iter()
+            .any(|(k, v)| k == "Background" && v != "0" && !v.eq_ignore_ascii_case("false"))
+    }
+
+    /// The page ID this page paints as its background (`BackPage`,
+    /// #435) — an ID reference into the same pages index, not a list
+    /// position.
+    pub fn back_page_id(&self) -> Option<i64> {
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == "BackPage")
+            .and_then(|(_, v)| v.parse().ok())
+    }
 }

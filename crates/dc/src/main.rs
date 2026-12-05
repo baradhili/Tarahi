@@ -276,7 +276,11 @@ fn inspect(path: &Path) -> Result<()> {
             m.part
         );
     }
-    for (i, page) in doc.pages.iter().enumerate() {
+    // Visio order (#435): foreground pages listed (and numbered)
+    // first, background pages after — a background stored ahead of the
+    // drawing in `pages.xml` is not page 1.
+    for (i, idx) in doc.visio_page_order().into_iter().enumerate() {
+        let page = &doc.pages[idx];
         let w = page
             .sheet()
             .and_then(|s| s.cell("PageWidth"))
@@ -285,14 +289,20 @@ fn inspect(path: &Path) -> Result<()> {
             .sheet()
             .and_then(|s| s.cell("PageHeight"))
             .and_then(|c| c.numeric());
+        let kind = if page.is_background() {
+            "background"
+        } else {
+            "foreground"
+        };
         println!(
-            "page {} ({}): {:?} — {:?} × {:?} in, {} top-level shape(s)",
+            "page {} ({}): {:?} — {:?} × {:?} in, {} top-level shape(s), {}",
             i + 1,
             page.name,
             page.part,
             w.unwrap_or(0.0),
             h.unwrap_or(0.0),
-            page.shapes.len()
+            page.shapes.len(),
+            kind
         );
         for s in &page.shapes {
             print_shape(&doc, s, &[], 2);
@@ -358,20 +368,27 @@ fn render(path: &Path, out: &Path, page_no: Option<usize>, masters: bool) -> Res
     if doc.pages.is_empty() {
         bail!("document has no pages");
     }
+    // Visio page numbering (#435): foreground pages first, background
+    // pages after, whatever the `<Page>` order in `pages.xml` — a
+    // background stored ahead of the drawing (Visio itself writes
+    // that) must not become page 1. `indices` are file positions;
+    // `numbers` the Visio numbers the files are named by.
+    let order = doc.visio_page_order();
     let indices: Vec<usize> = match page_no {
-        Some(n) if n >= 1 && n <= doc.pages.len() => vec![n - 1],
-        Some(n) => bail!("page {n} out of range (1..={})", doc.pages.len()),
+        Some(n) if n >= 1 && n <= order.len() => vec![order[n - 1]],
+        Some(n) => bail!("page {n} out of range (1..={})", order.len()),
         // No --page: every page (the help text's "page N appends -N for
         // multi-page docs" contract — previously page 1 was rendered
         // and the rest silently dropped).
-        None => (0..doc.pages.len()).collect(),
+        None => order.clone(),
     };
+    let number_of = |idx: usize| order.iter().position(|&i| i == idx).unwrap_or(idx) + 1;
     let numbered = indices.len() > 1;
     for idx in indices {
         let svg = svg::render_page(&doc, &doc.pages[idx])?;
         let target = if numbered {
             let mut name = out.file_stem().unwrap_or_default().to_os_string();
-            name.push(format!("-{}", idx + 1));
+            name.push(format!("-{}", number_of(idx)));
             if let Some(ext) = out.extension() {
                 name.push(".");
                 name.push(ext);
@@ -425,7 +442,13 @@ fn run_export(
     if doc.pages.is_empty() {
         bail!("document has no pages");
     }
-    let selection = parse_page_ranges(pages, doc.pages.len())?;
+    // Visio page numbering (#435): `--pages` speaks Visio's numbers
+    // (foregrounds first); the selection maps to file positions.
+    let order = doc.visio_page_order();
+    let selection: Vec<usize> = parse_page_ranges(pages, order.len())?
+        .into_iter()
+        .map(|i| order[i])
+        .collect();
     let opts = export::Options {
         transparent,
         png_dpi: dpi,

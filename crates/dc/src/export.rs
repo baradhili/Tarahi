@@ -84,6 +84,11 @@ pub fn page_bytes(
     opts: &Options,
 ) -> anyhow::Result<Vec<PageBytes>> {
     let indices = resolve_pages(doc, pages)?;
+    // Visio page numbers (#435): multi-page file names carry the
+    // number Visio would give the page (foregrounds first), not the
+    // page's position in `pages.xml`.
+    let order = doc.visio_page_order();
+    let number_of = |idx: usize| order.iter().position(|&i| i == idx).unwrap_or(idx) + 1;
     let mut out = Vec::with_capacity(indices.len());
     for idx in indices {
         let mut note = None;
@@ -104,7 +109,7 @@ pub fn page_bytes(
             Format::Pdf => crate::pdf::pdf_bytes(doc, &[idx], opts.transparent)?,
         };
         out.push(PageBytes {
-            page_no: idx + 1,
+            page_no: number_of(idx),
             bytes,
             note,
         });
@@ -246,6 +251,103 @@ mod tests {
         assert_eq!(Format::from_extension("png"), Some(Format::Png));
         assert_eq!(Format::from_extension("pdf"), Some(Format::Pdf));
         assert_eq!(Format::from_extension("vsdx"), None);
+    }
+
+    /// The pageorder.vsdx shape (#435): a background page stored
+    /// FIRST in the file, the foreground naming it as `BackPage`.
+    fn background_fixture_doc() -> vsdx::Document {
+        // File order: background (grey rect, BACKGROUND PAGE), then
+        // the foreground (white rect, CONTROL) — Visio itself writes
+        // backgrounds ahead of the drawing using them.
+        let page = |id: i64, name: &str, attrs: Vec<(&str, String)>, text: &str, fill: &str| {
+            let mut sheet = Sheet::default();
+            sheet.set_cell("PageWidth", Cell::value("8.5"));
+            sheet.set_cell("PageHeight", Cell::value("11"));
+            let mut s = Shape {
+                id: 1,
+                ..Shape::default()
+            };
+            for (cell, v) in [
+                ("PinX", "4.25"),
+                ("PinY", "8"),
+                ("Width", "6"),
+                ("Height", "4"),
+                ("LocPinX", "3"),
+                ("LocPinY", "2"),
+                ("FillForegnd", fill),
+            ] {
+                s.sheet.set_cell(cell, Cell::value(v));
+            }
+            let mut geo = Section {
+                name: "Geometry".into(),
+                ix: 0,
+                ..Section::default()
+            };
+            geo.rows = vec![
+                row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+                row(2, "LineTo", &[("X", 6.0), ("Y", 0.0)]),
+                row(3, "LineTo", &[("X", 6.0), ("Y", 4.0)]),
+                row(4, "LineTo", &[("X", 0.0), ("Y", 4.0)]),
+                row(5, "LineTo", &[("X", 0.0), ("Y", 0.0)]),
+            ];
+            s.sheet.children.push(SheetChild::Section(geo));
+            s.sheet.text = Some(text.into());
+            vsdx::Page {
+                id,
+                name: name.into(),
+                attrs: attrs.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                children: vec![IndexChild::Sheet {
+                    tag: "PageSheet".into(),
+                    sheet,
+                }],
+                shapes: vec![s],
+                part: format!("visio/pages/page{id}.xml"),
+                ..vsdx::Page::default()
+            }
+        };
+        let background = page(
+            4,
+            "VBackground-1",
+            vec![("Background", "1".into())],
+            "BACKGROUND PAGE",
+            "#808080",
+        );
+        let foreground = page(
+            0,
+            "Page-1",
+            vec![("BackPage", "4".into())],
+            "CONTROL",
+            "#ffffff",
+        );
+        Document {
+            pages: vec![background, foreground],
+            ..Document::default()
+        }
+    }
+
+    /// #435: Visio numbers foreground pages first (a background stored
+    /// ahead of the drawing is not page 1), and a foreground page
+    /// exports over its `BackPage` ink.
+    #[test]
+    fn export_numbers_like_visio_and_paints_the_back_page() {
+        let doc = background_fixture_doc();
+        assert_eq!(
+            doc.visio_page_order(),
+            vec![1, 0],
+            "foreground first, background after — file order within each"
+        );
+        // Visio page 1 is the foreground (file index 1).
+        let pages = page_bytes(&doc, &[1], Format::Svg, &Options::default()).unwrap();
+        assert_eq!(pages[0].page_no, 1, "the Visio number, not the file index");
+        let text = String::from_utf8_lossy(&pages[0].bytes);
+        let fg = text.find("CONTROL").expect("foreground text renders");
+        let bg = text
+            .find("BACKGROUND PAGE")
+            .expect("the BackPage ink paints under the foreground");
+        assert!(bg < fg, "background beneath foreground ink: {text}");
+        // The background alone is Visio page 2.
+        let pages = page_bytes(&doc, &[0], Format::Svg, &Options::default()).unwrap();
+        assert_eq!(pages[0].page_no, 2);
     }
 
     #[test]

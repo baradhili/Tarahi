@@ -110,6 +110,73 @@ fn render_page_full(
             r##"<rect x="0" y="0" width="{w}" height="{h}" fill="#ffffff"/>"##,
         );
     }
+    // The page's background chain paints under its own ink (#435) —
+    // scoped (`only`) renders draw one shape's subtree, not the page.
+    if only.is_none() {
+        paint_backgrounds(doc, page, hidden, w, h, &mut svg);
+    }
+    paint_page_shapes(doc, page, hidden, only, skip_text, &mut svg);
+    let _ = writeln!(svg, "</svg>");
+    Ok(svg)
+}
+
+/// The background chain under a page (#435): Visio paints a page's
+/// `BackPage` beneath it — and that page's own background, deepest
+/// first — so a foreground page exports (and renders) over its
+/// background instead of beside it. Each background paints inside a
+/// nested `<svg>` scaled to the foreground page's size when the two
+/// disagree (Visio sizes a background to the foreground page), with
+/// its own field context and jump settings. The chain is
+/// cycle-guarded (by page ID); a `BackPage` naming no page stops the
+/// walk.
+fn paint_backgrounds(
+    doc: &Document,
+    page: &vsdx::Page,
+    hidden: &[i64],
+    w: f64,
+    h: f64,
+    svg: &mut String,
+) {
+    let mut chain: Vec<&vsdx::Page> = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(page.id);
+    let mut cur = page;
+    while let Some(id) = cur.back_page_id() {
+        let Some(next) = doc.page_by_id(id) else {
+            break;
+        };
+        if !visited.insert(next.id) {
+            break; // a corrupt BackPage cycle ends the chain
+        }
+        chain.push(next);
+        cur = next;
+    }
+    // Deepest background first: it is the farthest paper.
+    for bg in chain.iter().rev() {
+        let bw = num(bg.sheet().and_then(|s| s.cell("PageWidth"))).unwrap_or(w);
+        let bh = num(bg.sheet().and_then(|s| s.cell("PageHeight"))).unwrap_or(h);
+        let _ = writeln!(
+            svg,
+            r#"<svg viewBox="0 0 {bw} {bh}" width="{w}" height="{h}">"#
+        );
+        paint_page_shapes(doc, bg, hidden, None, None, svg);
+        let _ = writeln!(svg, "</svg>");
+    }
+}
+
+/// One page's ink (fields context, jump computation, shape walk) —
+/// the shared body of every page render, foreground or background
+/// (#435 factored it out of [`render_page_full`]).
+fn paint_page_shapes(
+    doc: &Document,
+    page: &vsdx::Page,
+    hidden: &[i64],
+    only: Option<i64>,
+    skip_text: Option<i64>,
+    svg: &mut String,
+) {
+    let w = num(page.sheet().and_then(|s| s.cell("PageWidth"))).unwrap_or(8.5);
+    let h = num(page.sheet().and_then(|s| s.cell("PageHeight"))).unwrap_or(11.0);
     let hidden_member = |s: &Shape| -> bool {
         s.sheet
             .cell("LayerMember")
@@ -243,7 +310,7 @@ fn render_page_full(
             } else {
                 (0.0, 0.0)
             },
-            &mut svg,
+            svg,
         );
         for _ in &cuts {
             let _ = writeln!(svg, "</g>");
@@ -260,7 +327,7 @@ fn render_page_full(
         if !cuts.is_empty() {
             let _ = writeln!(svg, r#"<g data-dc="line-jumps">"#);
             for j in &cuts {
-                append_jump_scaled(&mut svg, h, j);
+                append_jump_scaled(svg, h, j);
             }
             let _ = writeln!(svg, "</g>");
         }
@@ -286,11 +353,9 @@ fn render_page_full(
                 false,
                 None,
                 Some(&fields),
-                &mut svg,
+                svg,
             );
             let _ = writeln!(svg, "</g>");
         }
     }
-    let _ = writeln!(svg, "</svg>");
-    Ok(svg)
 }
