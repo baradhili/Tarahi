@@ -283,13 +283,17 @@ impl App {
             return;
         }
         if self.backstage {
+            // The repair report owns Escape BEFORE the backstage
+            // processes it (round 7): a File keytip resolving in the
+            // frame a repair load completes leaves both surfaces up,
+            // and one press used to close them together.
+            self.repair_report_escape(&ctx);
             self.backstage_view(ui);
             // #268: the Options dialog opens over the File screen and
             // must paint inside this branch (the backstage early-
             // returns), before the confirm modals so their layering
             // wins.
             self.options_window(&ctx);
-            self.repair_report_escape(&ctx);
             self.confirm_new_window(&ctx);
             self.confirm_close_window(&ctx);
             self.repair_report_window(&ctx);

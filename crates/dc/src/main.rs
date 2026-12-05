@@ -367,21 +367,32 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
             // through a PRIVATE staging file (round 4): a fixed
             // `.repair.tmp` name would collide between two repairs
             // of the same OUT (one renames it while the other is
-            // still writing) and truncate a pre-existing file.
+            // still writing) and truncate a pre-existing file. The
+            // staging name is SHORT and OUT-independent (round 7):
+            // suffixing OUT's own basename breaks a 255-byte name.
             // Exclusive create keeps it this invocation's own; any
             // failure removes it — OUT is never left beside a
             // stray or partial copy.
-            let mut staging = out.as_os_str().to_owned();
-            staging.push(format!(".repair.{}.tmp", std::process::id()));
-            let staging = PathBuf::from(staging);
+            let dir = out
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let staging = dir.join(format!(".dc-repair-{}.tmp", std::process::id()));
             let publish = (|| -> std::io::Result<()> {
-                let mut file = std::fs::File::create_new(&staging)?;
+                let mut file = create_private(&staging)?;
                 // Exclusively created — ours from here (CodeRabbit
                 // round 5): cleanup is armed only NOW, so a create
                 // failure (a concurrent invocation's staging file)
                 // never removes a file this invocation did not
                 // create.
                 let written = (|| -> std::io::Result<()> {
+                    // No permission WIDENING (round 7): the staging
+                    // file is created 0600 on Unix, and replacing an
+                    // existing OUT adopts ITS mode instead.
+                    #[cfg(unix)]
+                    if let Ok(meta) = std::fs::metadata(out) {
+                        std::fs::set_permissions(&staging, meta.permissions())?;
+                    }
                     std::io::Write::write_all(&mut file, &fixed)?;
                     drop(file);
                     std::fs::rename(&staging, out)
@@ -526,6 +537,25 @@ fn validate_diag_line(d: &vsdx::validate::Diagnostic) -> String {
         part,
         d.message
     )
+}
+
+/// Exclusive-create a staging file — 0600 on Unix (round 7): a
+/// default-mode staging file replacing a restrictive OUT would
+/// WIDEN who can read the repaired drawing.
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::File::create_new(path)
+    }
 }
 
 /// Escape a string for a JSON string literal (the CLI's `--json`

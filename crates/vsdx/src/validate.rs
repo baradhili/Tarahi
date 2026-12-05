@@ -324,7 +324,13 @@ fn xml_membership(
                         .and_then(|e| defaults.get(&e.to_ascii_lowercase()).map(|t| t.as_str()))
                 });
             let verdict = match declared {
-                Some(t) => t == "application/xml" || t.ends_with("+xml"),
+                // Media types are case-insensitive tokens, and
+                // `text/xml` is XML exactly like `application/xml`
+                // (round 7).
+                Some(t) => {
+                    let folded = t.to_ascii_lowercase();
+                    folded == "application/xml" || folded == "text/xml" || folded.ends_with("+xml")
+                }
                 None => name_says_xml(name),
             };
             membership.insert(name.to_ascii_lowercase(), verdict);
@@ -548,8 +554,14 @@ fn index_rel_ids(xml: &str) -> Vec<String> {
 /// `…/_rels/[file].rels` → the owning part's directory (`""` at the
 /// package root).
 fn rels_base_dir(rels_part: &str) -> String {
-    match rels_part.rsplit_once("/_rels/") {
-        Some((dir, _)) => dir.to_string(),
+    // The `_rels` segment matches case-insensitively (round 7): an
+    // archive storing `visio/pages/_RELS/pages.xml.rels` is the same
+    // sidecar, and treating its targets as package-root-relative
+    // pruned healthy page links. ASCII folding preserves byte
+    // offsets, so the slice comes off the ORIGINAL spelling.
+    let folded = rels_part.to_ascii_lowercase();
+    match folded.rfind("/_rels/") {
+        Some(i) => rels_part[..i].to_string(),
         None => String::new(),
     }
 }
@@ -588,8 +600,8 @@ fn resolve_rel_target(base: &str, target: &str) -> String {
 /// foreign-namespace `<x:Relationship>` extension element or a
 /// nested one never promotes).
 fn relationships_raw(xml: &str) -> Vec<RawRel> {
+    use crate::opc::OPC_RELS_NS;
     use quick_xml::events::Event;
-    const OPC_RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
     let mut out = Vec::new();
     let mut r = quick_xml::Reader::from_str(xml);
     let mut buf = Vec::new();
@@ -600,8 +612,8 @@ fn relationships_raw(xml: &str) -> Vec<RawRel> {
         match &event {
             Ok(Event::Start(e)) => {
                 if depth == 0 {
-                    bindings = ns_bindings(e);
-                    if !is_rels_root(e, &bindings, OPC_RELS_NS) {
+                    bindings = crate::opc::ns_bindings(e);
+                    if !crate::opc::is_rels_root(e, &bindings) {
                         return out; // not a relationships document we can read
                     }
                 } else if depth == 1 {
@@ -615,8 +627,8 @@ fn relationships_raw(xml: &str) -> Vec<RawRel> {
                 if depth == 0 {
                     // An empty root: the root check only — it has no
                     // children.
-                    let empty_bindings = ns_bindings(e);
-                    if !is_rels_root(e, &empty_bindings, OPC_RELS_NS) {
+                    let empty_bindings = crate::opc::ns_bindings(e);
+                    if !crate::opc::is_rels_root(e, &empty_bindings) {
                         return out;
                     }
                     break;
@@ -636,54 +648,6 @@ fn relationships_raw(xml: &str) -> Vec<RawRel> {
     out
 }
 
-/// The rels-root check: the LOCAL name must be `Relationships` AND
-/// the element must sit in the OPC relationships namespace (any
-/// prefix spelling bound to it) — a `NotRelationships` root in the
-/// right namespace is not a relationships stream (CodeRabbit round
-/// 6).
-fn is_rels_root(
-    e: &quick_xml::events::BytesStart,
-    bindings: &[(String, String)],
-    ns: &str,
-) -> bool {
-    let name = e.name();
-    let qname: &str = name.as_ref();
-    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
-    local == "Relationships" && resolve_ns(qname, bindings).as_deref() == Some(ns)
-}
-
-/// The `xmlns`/`xmlns:p` declarations of one element, as (prefix,
-/// URI) pairs — the empty prefix is the default namespace.
-fn ns_bindings(e: &quick_xml::events::BytesStart) -> Vec<(String, String)> {
-    e.attributes()
-        .flatten()
-        .filter_map(|a| {
-            let key = a.key.as_ref();
-            let prefix = if key == "xmlns" {
-                ""
-            } else {
-                key.strip_prefix("xmlns:")?
-            };
-            let uri = a
-                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                .ok()?
-                .into_owned();
-            Some((prefix.to_string(), uri))
-        })
-        .collect()
-}
-
-/// A qualified name's namespace URI under the in-scope bindings —
-/// `None` is NO namespace (an unprefixed name with no default
-/// binding), distinct from a bound-to-other URI.
-fn resolve_ns(qname: &str, bindings: &[(String, String)]) -> Option<String> {
-    let prefix = qname.split_once(':').map_or("", |(p, _)| p);
-    bindings
-        .iter()
-        .find(|(p, _)| p == prefix)
-        .map(|(_, uri)| uri.clone())
-}
-
 /// One DIRECT child of the rels root as a [`RawRel`] — `None` unless
 /// the element resolves into the OPC relationships namespace with
 /// the `Relationship` local name. A child rebinding its own prefix
@@ -695,7 +659,7 @@ fn rel_from(
     ns: &str,
 ) -> Option<RawRel> {
     let mut bindings = root_bindings.to_vec();
-    for (prefix, uri) in ns_bindings(e) {
+    for (prefix, uri) in crate::opc::ns_bindings(e) {
         match bindings.iter_mut().find(|(p, _)| *p == prefix) {
             Some(slot) => slot.1 = uri,
             None => bindings.push((prefix, uri)),
@@ -704,7 +668,7 @@ fn rel_from(
     let name = e.name();
     let qname: &str = name.as_ref();
     let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
-    if local != "Relationship" || resolve_ns(qname, &bindings).as_deref() != Some(ns) {
+    if local != "Relationship" || crate::opc::resolve_ns(qname, &bindings).as_deref() != Some(ns) {
         return None;
     }
     let mut rel = RawRel {
@@ -817,6 +781,7 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
     let mut stack: Vec<String> = Vec::new();
     let mut roots = 0usize;
     let mut root_closed = false;
+    let mut saw_element = false;
     loop {
         match r.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
@@ -839,6 +804,7 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
                         r.buffer_position()
                     ));
                 }
+                saw_element = true;
                 stack.push(e.name().as_ref().to_string());
             }
             Ok(Event::Empty(e)) => {
@@ -855,6 +821,7 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
                         r.buffer_position()
                     ));
                 }
+                saw_element = true;
             }
             Ok(Event::End(e)) => {
                 let name = e.name().as_ref().to_string();
@@ -869,6 +836,14 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
                 }
             }
             Ok(Event::Eof) => break,
+            // A second XML declaration — after any element — is a
+            // malformed tail the grammar does not allow (round 7:
+            // the event used to fall through unjudged, so
+            // `</Relationships><?xml …?>` passed and a rebuild
+            // discarded it).
+            Ok(Event::Decl(_)) if saw_element => {
+                return Err("XML declaration after the document element".into());
+            }
             // Text outside the root must be whitespace: trailing
             // `garbage` after a balanced root used to pass, letting
             // repair rebuild the part and discard the tail
@@ -941,11 +916,13 @@ fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
             }
         };
         if depth == 0 {
-            bindings = ns_bindings(e);
+            bindings = crate::opc::ns_bindings(e);
             let name = e.name();
             let qname: &str = name.as_ref();
             let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
-            if local != "Types" || resolve_ns(qname, &bindings).as_deref() != Some(CT_NS) {
+            if local != "Types"
+                || crate::opc::resolve_ns(qname, &bindings).as_deref() != Some(CT_NS)
+            {
                 return Err("the stream does not bind the OPC content-types namespace".into());
             }
             if matches!(event, Ok(Event::Empty(_))) {
@@ -957,7 +934,7 @@ fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
         }
         let is_declaration = depth == 1 && {
             let mut in_scope = bindings.clone();
-            for (prefix, uri) in ns_bindings(e) {
+            for (prefix, uri) in crate::opc::ns_bindings(e) {
                 match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
                     Some(slot) => slot.1 = uri,
                     None => in_scope.push((prefix, uri)),
@@ -965,7 +942,7 @@ fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
             }
             let name = e.name();
             let qname: &str = name.as_ref();
-            resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS)
+            crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS)
         };
         if is_declaration {
             let local_name = e.local_name();
@@ -1365,13 +1342,22 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
         // override is stripped by the unified pass below) — resolved
         // through the case-folded inventory: a sidecar stored as
         // `_rels/PAGE1.xml.rels` is the dropped page's sidecar too
-        // (CodeRabbit round 6).
+        // (CodeRabbit round 6). The removal is REPORTED as its own
+        // salvage row (round 7): deleting an orphaned sidecar is a
+        // separate decision from leaving a malformed standalone one
+        // alone, and the report said only "page dropped".
         let sidecar = rels_name_for(name);
         let stored_sidecar = pre_drop_ci
             .get(&sidecar.to_ascii_lowercase())
             .cloned()
             .unwrap_or(sidecar);
-        parts.remove(&stored_sidecar);
+        if parts.remove(&stored_sidecar).is_some() {
+            applied.push(AppliedRepair {
+                rule_id: "xml-malformed",
+                part: stored_sidecar.clone(),
+                message: "dropped the part's rels sidecar (the part was dropped)".into(),
+            });
+        }
     }
     // -- content types (one unified pass) ---------------------------------
     // Stale overrides (their part dropped above) and missing coverage
@@ -1653,8 +1639,8 @@ fn xml_attr_escape(s: &str) -> String {
 /// the part untouched and its diagnostic stands (CodeRabbit round
 /// 5).
 fn rels_rebuildable(xml: &str) -> bool {
+    use crate::opc::OPC_RELS_NS;
     use quick_xml::events::Event;
-    const OPC_RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
     let mut r = quick_xml::Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut bindings: Vec<(String, String)> = Vec::new();
@@ -1670,8 +1656,8 @@ fn rels_rebuildable(xml: &str) -> bool {
             }
             Ok(Event::Start(e)) => {
                 if depth == 0 {
-                    bindings = ns_bindings(&e);
-                    if !is_rels_root(&e, &bindings, OPC_RELS_NS) {
+                    bindings = crate::opc::ns_bindings(&e);
+                    if !crate::opc::is_rels_root(&e, &bindings) {
                         return false;
                     }
                     for a in e.attributes().flatten() {
@@ -1692,8 +1678,8 @@ fn rels_rebuildable(xml: &str) -> bool {
             Ok(Event::Empty(e)) => {
                 if depth == 0 {
                     // An empty root: nothing to preserve beyond itself.
-                    let empty_bindings = ns_bindings(&e);
-                    if !is_rels_root(&e, &empty_bindings, OPC_RELS_NS) {
+                    let empty_bindings = crate::opc::ns_bindings(&e);
+                    if !crate::opc::is_rels_root(&e, &empty_bindings) {
                         return false;
                     }
                     for a in e.attributes().flatten() {
@@ -1733,7 +1719,7 @@ fn rel_attrs_known(
     ns: &str,
 ) -> bool {
     let mut in_scope = root_bindings.to_vec();
-    for (prefix, uri) in ns_bindings(e) {
+    for (prefix, uri) in crate::opc::ns_bindings(e) {
         match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
             Some(slot) => slot.1 = uri,
             None => in_scope.push((prefix, uri)),
@@ -1742,7 +1728,7 @@ fn rel_attrs_known(
     let name = e.name();
     let qname: &str = name.as_ref();
     let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
-    if local != "Relationship" || resolve_ns(qname, &in_scope).as_deref() != Some(ns) {
+    if local != "Relationship" || crate::opc::resolve_ns(qname, &in_scope).as_deref() != Some(ns) {
         return false;
     }
     let mut seen = BTreeSet::new();
