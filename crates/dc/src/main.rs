@@ -388,23 +388,22 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
                 let written = (|| -> std::io::Result<()> {
                     std::io::Write::write_all(&mut file, &fixed)?;
                     // Access controls land AFTER the successful write
-                    // (round 8; round 7 adopted OUT's mode but did it
-                    // before writing): staging stays 0600 while the
-                    // bytes land, so a group member can never read a
-                    // partial package. Replacing an existing OUT
-                    // adopts ITS mode — minus the GROUP bits when the
-                    // staging file's group is not OUT's own: copying
-                    // 0640 onto a file another group owns would grant
-                    // THAT group reads the destination never gave it.
+                    // (round 8; round 9 narrowed what is copied):
+                    // staging stays 0600 while the bytes land, and the
+                    // published file keeps OUT's OWNER bits only.
+                    // Group/other bits are never carried onto a file
+                    // this invocation created — and neither are the
+                    // POSIX ACL entries a directory can graft onto new
+                    // files, which a chmod that raises the group bits
+                    // would re-arm (the ACL mask). A repaired file that
+                    // comes out tighter than its predecessor is the
+                    // safe direction; sharing can be re-granted
+                    // deliberately.
                     #[cfg(unix)]
                     if let Ok(out_meta) = std::fs::metadata(out) {
-                        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-                        let mut perm = out_meta.permissions();
-                        let staging_gid = file.metadata().map(|m| m.gid()).unwrap_or(0);
-                        if staging_gid != out_meta.gid() {
-                            perm = std::fs::Permissions::from_mode(perm.mode() & !0o070);
-                        }
-                        file.set_permissions(perm)?;
+                        use std::os::unix::fs::PermissionsExt;
+                        let owner = out_meta.permissions().mode() & 0o700;
+                        file.set_permissions(std::fs::Permissions::from_mode(owner))?;
                     }
                     drop(file);
                     std::fs::rename(&staging, out)

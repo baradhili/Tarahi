@@ -650,7 +650,7 @@ fn saving_repairs_drawings_visio_refused() {
     assert!(pkg
         .relationships("visio/document.xml")
         .iter()
-        .any(|(_, ty, target)| ty.ends_with("/windows") && target.ends_with("windows.xml")));
+        .any(|(_, ty, target, _)| ty.ends_with("/windows") && target.ends_with("windows.xml")));
     // The model survives untouched.
     assert!(doc.same_model(&vsdx::parse::parse(&out).unwrap()));
 }

@@ -554,3 +554,29 @@ fn validate_repair_writes_a_clean_reopening_package() {
     let stdout = ok(&inspect);
     assert!(stdout.contains("document:"), "reopens: {stdout}");
 }
+
+#[test]
+#[cfg(unix)]
+fn validate_repair_publishes_owner_bits_only() {
+    // Round 9 on #361: the staging file keeps OUT's OWNER bits only —
+    // group/other (and any directory-inherited POSIX ACL entries a
+    // chmod would re-arm) are never carried onto a file the repair
+    // created. A restrictive OUT (0600) and a permissive OUT (0666)
+    // both publish exactly their owner bits.
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    for (mode, published) in [(0o600u32, 0o600), (0o666, 0o600)] {
+        let broken = uncovered_part_package(tmp.path(), &format!("b{mode:o}.vsdx"));
+        let out = tmp.path().join(format!("r{mode:o}.vsdx"));
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o600)).ok();
+        std::fs::write(&out, b"").unwrap(); // the destination exists
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(mode)).unwrap();
+        let result = run(
+            tmp.path(),
+            &["validate", arg(&broken), "--repair", arg(&out)],
+        );
+        ok(&result);
+        let got = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+        assert_eq!(got, published, "mode {mode:o} publishes {published:o}");
+    }
+}
