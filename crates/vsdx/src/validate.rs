@@ -110,22 +110,41 @@ pub fn validate_bytes(bytes: &[u8]) -> Vec<Diagnostic> {
     package_rules(&parts, &mut out);
     xml_rules(&parts, &mut out);
     // The model rules run only when the package parses — a structural
-    // failure above already says why it cannot.
+    // failure above already says why it cannot. A parse failure with
+    // a CLEAN package report (a structurally fine zip whose model
+    // still refuses: no pages relationship, an empty package) must
+    // not read as "clean" — surface it as its own error.
     if !out.iter().any(|d| d.severity == Severity::Error) {
-        if let Ok(doc) = crate::parse::parse_bytes(bytes) {
-            validate_document_into(&doc, &mut out);
+        match crate::parse::parse_bytes(bytes) {
+            Ok(doc) => validate_document_into(&doc, &mut out),
+            Err(e) => out.push(Diagnostic {
+                rule_id: "parse-failed",
+                severity: Severity::Error,
+                part: String::new(),
+                message: format!("the package does not parse: {e:#}"),
+            }),
         }
     }
     out
 }
 
+/// Per-part expanded-size ceiling (a compressed part can declare a
+/// gigabyte payload — the read must bound the allocation, the
+/// archive-level read limits both validation and repair).
+const PART_READ_LIMIT: u64 = 256 * 1024 * 1024;
+/// Whole-archive expanded ceiling across every part.
+const PACKAGE_READ_LIMIT: u64 = 1024 * 1024 * 1024;
+
 /// The zip's parts, name → bytes, in sorted order (deterministic
 /// reports). The central directory is the zip crate's own read; a
-/// corrupt archive fails here with the `zip-open` rule upstream.
+/// corrupt archive (or one whose parts expand past the read limits)
+/// fails here with the `zip-open` rule upstream — a failure also
+/// stops repair, so an over-limit package is never rewritten.
 fn read_parts(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("zip: {e}"))?;
     let mut parts = BTreeMap::new();
+    let mut total: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
@@ -138,8 +157,22 @@ fn read_parts(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
             .map(|n| n.into_owned())
             .map_err(|e| format!("zip entry {i}: {e}"))?;
         let mut buf = Vec::new();
+        let mut entry = std::io::Read::take(&mut entry, PART_READ_LIMIT + 1);
         std::io::Read::read_to_end(&mut entry, &mut buf)
             .map_err(|e| format!("reading {name}: {e}"))?;
+        if buf.len() as u64 > PART_READ_LIMIT {
+            return Err(format!(
+                "part {name} expands beyond the {}-byte read limit",
+                PART_READ_LIMIT
+            ));
+        }
+        total += buf.len() as u64;
+        if total > PACKAGE_READ_LIMIT {
+            return Err(format!(
+                "the package expands beyond the {}-byte read limit",
+                PACKAGE_READ_LIMIT
+            ));
+        }
         parts.insert(name.trim_start_matches('/').to_string(), buf);
     }
     Ok(parts)
@@ -235,10 +268,13 @@ fn rels_base_dir(rels_part: &str) -> String {
 }
 
 /// Resolve a relationship Target against its part's directory — the
-/// same lexical walk `opc.rs` applies (no filesystem).
+/// same lexical walk `opc.rs` applies (no filesystem). A target
+/// beginning with `/` is PACKAGE-ROOT-relative (OPC): the owning
+/// part's directory does not apply to it.
 fn resolve_rel_target(base: &str, target: &str) -> String {
+    let root_relative = target.starts_with('/');
     let target = target.trim_start_matches('/');
-    let mut stack: Vec<&str> = if base.is_empty() {
+    let mut stack: Vec<&str> = if base.is_empty() || root_relative {
         Vec::new()
     } else {
         base.split('/').collect()
@@ -320,15 +356,30 @@ fn xml_rules(parts: &BTreeMap<String, Vec<u8>>, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// A full pull-parse of the document — well-formedness only.
+/// A full pull-parse of the document — well-formedness plus the ONE
+/// document element XML requires (quick-xml is not a validating
+/// parser: `<a/><b/>` pulls clean, and a checker that only balances
+/// tags would pass it).
 fn check_well_formed(xml: &str) -> Result<(), String> {
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut stack: Vec<String> = Vec::new();
+    let mut roots = 0usize;
     loop {
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => stack.push(e.name().as_ref().to_string()),
+            Ok(Event::Start(e)) => {
+                if stack.is_empty() {
+                    roots += 1;
+                }
+                stack.push(e.name().as_ref().to_string());
+            }
+            Ok(Event::Empty(e)) => {
+                if stack.is_empty() {
+                    roots += 1;
+                }
+                let _ = e;
+            }
             Ok(Event::End(e)) => {
                 let name = e.name().as_ref().to_string();
                 if stack.pop().as_deref() != Some(name.as_str()) {
@@ -347,7 +398,11 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
     if let Some(open) = stack.last() {
         return Err(format!("unclosed element <{open}>"));
     }
-    Ok(())
+    match roots {
+        1 => Ok(()),
+        0 => Err("no document element".into()),
+        n => Err(format!("{n} document elements (XML allows exactly one)")),
+    }
 }
 
 /// The content-types read: extension defaults + part overrides.
@@ -567,9 +622,13 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     let malformed: Vec<(String, String)> = parts
         .iter()
         .filter_map(|(name, data)| {
-            if !(name.ends_with(".xml") || name.ends_with(".rels"))
-                || name == "[Content_Types].xml"
-                || protected.contains(name)
+            // Droppable: an ordinary XML part outside the structural
+            // indexes. NEVER a `.rels` part — `_rels/.rels` malformed
+            // would strand the package-to-document relationship
+            // itself (the error stays reported; repair just cannot
+            // help), and a malformed structural-index rels strands
+            // the index the same way.
+            if !name.ends_with(".xml") || name == "[Content_Types].xml" || protected.contains(name)
             {
                 return None;
             }
@@ -620,7 +679,7 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     if let Some(ct) = parts.get("[Content_Types].xml") {
         let text = String::from_utf8_lossy(ct).into_owned();
         if let Ok((defaults, overrides)) = parse_content_types(&text) {
-            let missing: Vec<&String> = parts
+            let missing: Vec<String> = parts
                 .keys()
                 .filter(|name| {
                     **name != "[Content_Types].xml"
@@ -630,29 +689,41 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
                             .next()
                             .is_some_and(|ext| defaults.contains_key(&ext.to_ascii_lowercase()))
                 })
+                .cloned()
                 .collect();
             if !missing.is_empty() {
-                // Parts iterate sorted, so the additions land in the
-                // same order a fresh package would carry.
-                let mut additions = String::new();
-                for name in &missing {
-                    let ct = sniff_content_type(name);
-                    let _ = write!(
-                        additions,
-                        r#"<Override PartName="/{name}" ContentType="{ct}"/>"#
-                    );
-                    applied.push(AppliedRepair {
-                        rule_id: "opc-content-type-missing",
-                        part: (*name).clone(),
-                        message: format!("added a content-type override ({ct})"),
-                    });
-                }
-                if let Some(close) = text.rfind("</Types>") {
+                // Insert before the LAST closing tag — any prefix
+                // spelling (`</Types>` or `</ct:Types>`): the
+                // content-types root is the document's only top-level
+                // element, so its end tag is the last one written.
+                // Repairs record only when the insert actually
+                // happened (no closing tag: the malformed-content-
+                // types error above owns the report, nothing claimed).
+                if let Some(close) = text.rfind("</") {
+                    // Parts iterate sorted, so the additions land in
+                    // the same order a fresh package would carry.
+                    let mut additions = String::new();
+                    for name in &missing {
+                        let ct = sniff_content_type(name);
+                        let _ = write!(
+                            additions,
+                            r#"<Override PartName="/{}" ContentType="{ct}"/>"#,
+                            xml_attr_escape(name)
+                        );
+                    }
                     let mut fixed = String::with_capacity(text.len() + additions.len());
                     fixed.push_str(&text[..close]);
                     fixed.push_str(&additions);
                     fixed.push_str(&text[close..]);
                     parts.insert("[Content_Types].xml".to_string(), fixed.into_bytes());
+                    for name in &missing {
+                        let ct = sniff_content_type(name);
+                        applied.push(AppliedRepair {
+                            rule_id: "opc-content-type-missing",
+                            part: (*name).clone(),
+                            message: format!("added a content-type override ({ct})"),
+                        });
+                    }
                 }
             }
         }
@@ -719,17 +790,24 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
 }
 
 /// A content-type guess for a coverage repair — Visio's own part
-/// vocabulary by extension, XML as the generic fallback.
+/// vocabulary, keyed to the part's ROLE (the pages/masters INDEX
+/// parts carry the plural `pages+xml`/`masters+xml` types; a page or
+/// master CONTENT part carries the singular — Visio drops a page
+/// declared with the index type, #345), XML as the generic fallback.
 fn sniff_content_type(name: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or("") {
         "rels" => "application/vnd.openxmlformats-package.relationships+xml",
         "xml" => {
-            if name.starts_with("visio/pages/") {
+            if name == "visio/document.xml" {
+                "application/vnd.ms-visio.drawing.main+xml"
+            } else if name.ends_with("/pages/pages.xml") || name == "pages/pages.xml" {
                 "application/vnd.ms-visio.pages+xml"
+            } else if name.starts_with("visio/pages/") {
+                "application/vnd.ms-visio.page+xml"
+            } else if name.ends_with("/masters/masters.xml") || name == "masters/masters.xml" {
+                "application/vnd.ms-visio.masters+xml"
             } else if name.starts_with("visio/masters/") {
                 "application/vnd.ms-visio.master+xml"
-            } else if name == "visio/document.xml" {
-                "application/vnd.ms-visio.drawing.main+xml"
             } else {
                 "application/xml"
             }
@@ -742,8 +820,27 @@ fn sniff_content_type(name: &str) -> &'static str {
     }
 }
 
+/// Escape a string for an XML attribute value — repair re-serializes
+/// values the reader has already entity-DECODED (a target carrying a
+/// literal quote or ampersand must not corrupt the rebuilt part).
+fn xml_attr_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Rebuild a `.rels` part from its kept entries — the canonical
-/// unprefixed spelling, original order preserved.
+/// unprefixed spelling, original order preserved, attribute values
+/// escaped (they were read entity-decoded).
 fn rebuild_rels(entries: &[&RawRel]) -> String {
     let mut out = String::from(r#"<?xml version="1.0" encoding="utf-8" standalone="yes"?>"#);
     out.push_str(
@@ -758,7 +855,9 @@ fn rebuild_rels(entries: &[&RawRel]) -> String {
         let _ = write!(
             out,
             r#"<Relationship Id="{}" Type="{}" Target="{}"{mode}/>"#,
-            rel.id, rel.ty, rel.target
+            xml_attr_escape(&rel.id),
+            xml_attr_escape(&rel.ty),
+            xml_attr_escape(&rel.target)
         );
     }
     out.push_str("</Relationships>");

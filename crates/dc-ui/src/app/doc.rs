@@ -372,7 +372,12 @@ impl App {
             // #361: a LANDED repair flight surfaces its report — the
             // dialog lists every applied repair, and the status names
             // the count (a failed repair never gets here; its error
-            // status stands).
+            // status stands). The repairs exist only IN MEMORY (the
+            // file on disk is untouched), so the document lands DIRTY
+            // — like a #213 restore, closing it asks to save instead
+            // of silently dropping the salvage, and AutoRecover sees
+            // it (CodeRabbit).
+            let mut repair_status = None;
             if loaded && !repairs.is_empty() {
                 let name = path
                     .file_name()
@@ -380,6 +385,8 @@ impl App {
                     .unwrap_or_else(|| path.display().to_string());
                 self.status = crate::i18n::strs()
                     .msg_opened_file_with_repairs(name.clone(), repairs.len() as i32);
+                repair_status = Some(self.status.clone());
+                self.dirty = true;
                 self.repair_report = Some(RepairReport {
                     path: path.clone(),
                     applied: repairs,
@@ -389,12 +396,15 @@ impl App {
             // lands): keep the scrim up until the layer store drains
             // (#242 — "run until render is complete"). A FAILED open
             // must not enter it — its drain would overwrite the error
-            // status with "opened …" (#218 review).
+            // status with "opened …" (#218 review). The completion
+            // status rides the flight so a repair landing's counted
+            // note survives the drain (CodeRabbit: the drain used to
+            // rewrite every status to the plain opened note).
             if loaded {
                 // self.path, not the flight's path: a RESTORE's landing
                 // (#213) presents the original file, so the scrim's
                 // final status names it, not the snapshot.
-                self.rendering = Some((self.path.clone(), load.started));
+                self.rendering = Some((self.path.clone(), load.started, repair_status));
             }
             return None;
         }

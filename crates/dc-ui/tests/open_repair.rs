@@ -116,6 +116,10 @@ fn open_and_repair_lands_the_document_and_arms_the_report() {
     // The page opened EMPTY (its malformed part was dropped), the
     // status counts the repair, and the report lists it.
     assert_eq!(app.debug_page_count_for_test(), 1);
+    // The salvage exists only in memory (the file is untouched) —
+    // the document lands DIRTY so a close asks to save instead of
+    // silently dropping it (CodeRabbit; the #213 restore precedent).
+    assert!(app.debug_dirty(), "a repaired open lands dirty");
     assert!(
         common::strip_bidi(app.debug_status()).contains("repair"),
         "status: {}",
@@ -144,6 +148,7 @@ fn a_healthy_file_through_the_repair_path_opens_without_a_report() {
     let mut app = App::with_doc_opt(None);
     app.debug_load_repair_sync_for_test(&path);
     assert!(app.debug_doc_open());
+    assert!(!app.debug_dirty(), "a healthy open stays clean");
     // No repair was needed — no report, and the plain opened status.
     assert!(
         app.debug_repair_report_for_test().is_empty(),

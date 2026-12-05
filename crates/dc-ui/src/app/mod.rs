@@ -482,7 +482,11 @@ pub struct App {
     /// layer store drains and the minimum display elapses, so the
     /// reveal happens on the finished render. Carries the load-start
     /// Instant (the scrim clock) and the path (the final status).
-    rendering: Option<(PathBuf, std::time::Instant)>,
+    /// #361: the tuple's third slot is the completion status a
+    /// REPAIRED open carries (None = the plain opened note) — the
+    /// drain installs it instead of the default so the repair count
+    /// survives render completion.
+    rendering: Option<(PathBuf, std::time::Instant, Option<String>)>,
     /// #242: the About window (the QAT Help button) — the Tarahi mark,
     /// wordmark, and the running version.
     about_open: bool,
