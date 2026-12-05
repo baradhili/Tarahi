@@ -790,3 +790,127 @@ fn zero_length_placeholder_parses_as_an_empty_stencil() {
         "the canonical empty document is a write→parse fixed point"
     );
 }
+
+// ---------------------------------------------------------------------------
+// #434: relationships parts written with a namespace prefix
+// ---------------------------------------------------------------------------
+
+/// Rewrite every `.rels` part of a package with a namespace prefix —
+/// what Python's ElementTree emits when it re-serialises a package
+/// (`<ns0:Relationships xmlns:ns0="…"><ns0:Relationship …/></…>`, the
+/// same package-relationships namespace, only prefixed). #434: the
+/// qualified-name comparison found no relationships and every page
+/// came up empty while Visio opened the file fine.
+#[test]
+fn parses_package_with_prefixed_relationship_parts() {
+    use std::io::Read;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let src = write_package(tmp.path());
+    let dst = tmp.path().join("relsprefix.vsdx");
+
+    let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
+    let mut zout = zip::ZipWriter::new(std::fs::File::create(&dst).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    for i in 0..zin.len() {
+        let mut entry = zin.by_index(i).unwrap();
+        let name = entry.name().map(|n| n.into_owned()).unwrap();
+        let mut text = String::new();
+        entry.read_to_string(&mut text).unwrap();
+        if name.ends_with(".rels") {
+            text = text
+                .replace(
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+                    "<ns0:Relationships xmlns:ns0=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+                )
+                .replace("<Relationship ", "<ns0:Relationship ")
+                .replace("</Relationships>", "</ns0:Relationships>");
+            assert!(
+                text.contains("<ns0:Relationship "),
+                "{name} gained the prefix"
+            );
+        }
+        drop(entry);
+        zout.start_file(name.as_str(), opts).unwrap();
+        std::io::Write::write_all(&mut zout, text.as_bytes()).unwrap();
+    }
+    zout.finish().unwrap();
+
+    let doc = vsdx::parse::parse(&dst).unwrap();
+    assert_eq!(doc.pages.len(), 1, "the page resolves through the rels");
+    assert_eq!(doc.pages[0].name, "Page-1");
+    assert_eq!(
+        doc.pages[0].shapes.len(),
+        2,
+        "page contents attach (the unprefixed parse finds two shapes)"
+    );
+    assert_eq!(
+        doc.pages[0].shapes[0].sheet.text.as_deref(),
+        Some("hello world"),
+        "the shape's text parses"
+    );
+    assert_eq!(
+        doc.masters.len(),
+        1,
+        "masters resolve through their rels too"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #393: a text set on a parsed shape with children but no <Text>
+// ---------------------------------------------------------------------------
+
+/// #393: `SetText` on a group shape (children, no `<Text>` element of
+/// its own) must reach the saved file. The parsed flow records no
+/// Text step, so the write replay never emitted the text — `dc edit
+/// --text` reported success and Visio read the edit back while the
+/// saved part carried nothing.
+#[test]
+fn text_set_on_parsed_group_reaches_the_saved_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = write_package(tmp.path());
+    let mut doc = vsdx::parse::parse(&src).unwrap();
+    // Shape 2: a parsed group (sub-shapes via master, no <Text>) —
+    // the fixture's #393 case.
+    let sh = doc
+        .pages
+        .first_mut()
+        .unwrap()
+        .shapes
+        .iter_mut()
+        .find(|s| s.id == 2)
+        .unwrap();
+    assert!(
+        !sh.flow
+            .iter()
+            .any(|f| matches!(f, vsdx::model::ShapeFlow::Text)),
+        "fixture precondition: the group has no Text step"
+    );
+    assert!(
+        sh.flow
+            .iter()
+            .any(|f| matches!(f, vsdx::model::ShapeFlow::Shapes)),
+        "fixture precondition: the group has children in its flow"
+    );
+    // What SetText leaves in the model (plain + escaped raw).
+    sh.sheet.text = Some("Edited 123".into());
+    sh.sheet.text_raw = Some("Edited 123".into());
+    let out = tmp.path().join("edited.vsdx");
+    vsdx::write::save(&doc, &out).unwrap();
+    let doc2 = vsdx::parse::parse(&out).unwrap();
+    let sh2 = doc2
+        .pages
+        .first()
+        .unwrap()
+        .shapes
+        .iter()
+        .find(|s| s.id == 2)
+        .unwrap();
+    assert_eq!(
+        sh2.sheet.text.as_deref(),
+        Some("Edited 123"),
+        "the set text survives the save/re-parse"
+    );
+    // The sub-shape and the group's other children stay put.
+    assert!(!sh2.sub_shapes.is_empty(), "the group keeps its sub-shapes");
+}

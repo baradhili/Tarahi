@@ -4970,3 +4970,102 @@ fn change_shape_post_apply_touch_keeps_released_connectors() {
         touched.shapes
     );
 }
+
+/// #433 CodeRabbit round 2: a shape-data write that materializes an
+/// inherited row seeds it from the master's row under EITHER spelling
+/// — a legacy `Prop` write beside a typed canonical `Property` master
+/// keeps the inherited Type/Format instead of landing a bare row.
+#[test]
+fn shape_data_write_seeds_the_inherited_row_across_spellings() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance carries ONLY a legacy section (an unrelated row) —
+    // the write section for its shape data is the legacy one.
+    let mut instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(901),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    instance
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![vsdx::model::Row {
+                n: Some("Other".into()),
+                cells: vec![("Value".to_string(), vsdx::model::Cell::value("unrelated"))],
+                ..vsdx::model::Row::default()
+            }],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // The master's row is CANONICAL-spelled and typed.
+    let mut state = vsdx::model::Row {
+        n: Some("State".into()),
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value("A"))],
+        ..vsdx::model::Row::default()
+    };
+    state
+        .cells
+        .push(("Type".to_string(), vsdx::model::Cell::value("4")));
+    state
+        .cells
+        .push(("Format".to_string(), vsdx::model::Cell::value("A;B")));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 901,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: {
+                let mut sheet = vsdx::model::Sheet::default();
+                sheet
+                    .children
+                    .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                        name: "Property".into(),
+                        ix: 0,
+                        rows: vec![state],
+                        ..vsdx::model::Section::default()
+                    }));
+                sheet
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // The write targets the instance's legacy section (the dialog's
+    // shape_data_section_for_write rule).
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Prop",
+        0,
+        dc_core::commands::RowSel::Named("State".into()),
+        "Value",
+        vsdx::model::Cell::value("B".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let row = sh.sheet.sections_named("Prop")[0]
+        .named_row("State")
+        .expect("the row materialized in the write section");
+    assert_eq!(row.cell("Value").unwrap().v, Some("B".to_string()));
+    assert_eq!(
+        row.cell("Type").and_then(|c| c.v.clone()),
+        Some("4".to_string()),
+        "the inherited Type seeds across the spelling split"
+    );
+    assert_eq!(
+        row.cell("Format").and_then(|c| c.v.clone()),
+        Some("A;B".to_string()),
+        "the inherited Format seeds across the spelling split"
+    );
+}

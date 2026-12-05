@@ -110,6 +110,81 @@ fn render_page_full(
             r##"<rect x="0" y="0" width="{w}" height="{h}" fill="#ffffff"/>"##,
         );
     }
+    // The page's background chain paints under its own ink (#435) —
+    // scoped (`only`) renders draw one shape's subtree, not the page.
+    if only.is_none() {
+        paint_backgrounds(doc, page, hidden, h, &mut svg);
+    }
+    paint_page_shapes(doc, page, hidden, only, skip_text, "", &mut svg);
+    let _ = writeln!(svg, "</svg>");
+    Ok(svg)
+}
+
+/// The background chain under a page (#435): Visio paints a page's
+/// `BackPage` beneath it — and that page's own background, deepest
+/// first — so a foreground page exports (and renders) over its
+/// background instead of beside it. The background paints in its OWN
+/// page units aligned at the page origin — Visio does not refit a
+/// background's border to a smaller/larger foreground page ([MS-Learn]
+/// "Add a page border or title": the shared background keeps its
+/// size), so a size mismatch shows exactly as it does in Visio. Each
+/// page renders with its own field context and jump settings. The
+/// chain is cycle-guarded (by page ID); a `BackPage` naming no page
+/// stops the walk.
+fn paint_backgrounds(doc: &Document, page: &vsdx::Page, hidden: &[i64], h: f64, svg: &mut String) {
+    let mut chain: Vec<&vsdx::Page> = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(page.id);
+    let mut cur = page;
+    while let Some(id) = cur.back_page_id() {
+        let Some(next) = doc.page_by_id(id) else {
+            break;
+        };
+        if !visited.insert(next.id) {
+            break; // a corrupt BackPage cycle ends the chain
+        }
+        chain.push(next);
+        cur = next;
+    }
+    // Deepest background first: it is the farthest paper.
+    for bg in chain.iter().rev() {
+        let bh = num(bg.sheet().and_then(|s| s.cell("PageHeight"))).unwrap_or(h);
+        // Both pages render y-down off the TOP-left while Visio
+        // measures y-up off the BOTTOM-left, each flipped around its
+        // own height — the translate realigns the background's
+        // bottom-left (its page origin) with the foreground's. Equal
+        // sizes (the usual case) reduce to no offset at all.
+        let dy = h - bh;
+        if dy != 0.0 {
+            let _ = writeln!(svg, r#"<g transform="translate(0, {dy})">"#);
+        }
+        // Composed pages share ONE SVG document: the jump-clip ids
+        // must not collide between the foreground and a background
+        // carrying a jumping connector of the same shape ID, so every
+        // background qualifies its clip ids with its page ID
+        // (#435 CodeRabbit round; the direct page render keeps the
+        // historical unqualified ids).
+        paint_page_shapes(doc, bg, hidden, None, None, &format!("p{}-", bg.id), svg);
+        if dy != 0.0 {
+            let _ = writeln!(svg, "</g>");
+        }
+    }
+}
+
+/// One page's ink (fields context, jump computation, shape walk) —
+/// the shared body of every page render, foreground or background
+/// (#435 factored it out of [`render_page_full`]).
+fn paint_page_shapes(
+    doc: &Document,
+    page: &vsdx::Page,
+    hidden: &[i64],
+    only: Option<i64>,
+    skip_text: Option<i64>,
+    clip_qualifier: &str,
+    svg: &mut String,
+) {
+    let w = num(page.sheet().and_then(|s| s.cell("PageWidth"))).unwrap_or(8.5);
+    let h = num(page.sheet().and_then(|s| s.cell("PageHeight"))).unwrap_or(11.0);
     let hidden_member = |s: &Shape| -> bool {
         s.sheet
             .cell("LayerMember")
@@ -172,9 +247,9 @@ fn render_page_full(
         let cuts: Vec<&crate::geom::Jump> = jumps.iter().filter(|j| j.jumper == shape.id).collect();
         for (k, j) in cuts.iter().enumerate() {
             let id = if k == 0 {
-                format!("dc-jumpcut{}", shape.id)
+                format!("dc-jumpcut{clip_qualifier}{}", shape.id)
             } else {
-                format!("dc-jumpcut{}-{}", shape.id, k)
+                format!("dc-jumpcut{clip_qualifier}{}-{k}", shape.id)
             };
             // The slot sizes with the hop's own half-chord (the axis
             // radius the ENGINE picked — the more-horizontal line may
@@ -243,7 +318,7 @@ fn render_page_full(
             } else {
                 (0.0, 0.0)
             },
-            &mut svg,
+            svg,
         );
         for _ in &cuts {
             let _ = writeln!(svg, "</g>");
@@ -260,7 +335,7 @@ fn render_page_full(
         if !cuts.is_empty() {
             let _ = writeln!(svg, r#"<g data-dc="line-jumps">"#);
             for j in &cuts {
-                append_jump_scaled(&mut svg, h, j);
+                append_jump_scaled(svg, h, j);
             }
             let _ = writeln!(svg, "</g>");
         }
@@ -286,11 +361,9 @@ fn render_page_full(
                 false,
                 None,
                 Some(&fields),
-                &mut svg,
+                svg,
             );
             let _ = writeln!(svg, "</g>");
         }
     }
-    let _ = writeln!(svg, "</svg>");
-    Ok(svg)
 }

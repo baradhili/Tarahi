@@ -71,6 +71,22 @@ fn section_row<'a>(
     sec.rows.get(ri)
 }
 
+/// The inherited row a materializing write seeds from, under the
+/// write section's name first and its shape-data alias second (#433).
+fn seeded_row<'a>(
+    sheet: &'a vsdx::model::Sheet,
+    names: &[&str],
+    section_ix: i64,
+    row: &RowSel,
+) -> Option<&'a vsdx::model::Row> {
+    for name in names {
+        if let Some(r) = section_row(sheet, name, section_ix, row) {
+            return Some(r);
+        }
+    }
+    None
+}
+
 /// Set a cell inside a section row (replace preserving position, or push).
 pub fn set_row_cell(
     sheet: &mut vsdx::model::Sheet,
@@ -811,14 +827,16 @@ impl crate::Command for SetRowCell {
                     },
                     None => crate::TouchList::page(*page),
                 };
-                // #267 live re-evaluation: a User/Prop row edit feeds
-                // field formulas — every field-bearing shape on the
-                // page whose (own or master) Field rows reference the
-                // edited row re-renders. A substring walk over the
+                // #267 live re-evaluation: a User/shape-data row edit
+                // feeds field formulas — every field-bearing shape on
+                // the page whose (own or master) Field rows reference
+                // the edited row re-renders. A substring walk over the
                 // page's shapes; the corpus's `Sheet.5!Prop.*` refs
                 // make a full dependency graph unnecessary (issue
-                // ruling).
-                if matches!(self.section.as_str(), "User" | "Prop") {
+                // ruling). Both shape-data spellings trigger (#433):
+                // the dialog writes the canonical `Property`, the
+                // legacy `Prop` sections stay editable.
+                if matches!(self.section.as_str(), "User" | "Prop" | "Property") {
                     // An IX-selected edit changes the same row a named
                     // edit would — resolve the row's name (including
                     // the inherited row a first edit materializes
@@ -858,7 +876,17 @@ impl crate::Command for SetRowCell {
                         })(),
                     };
                     if let Some(name) = row_name {
-                        let refs = format!("{}.{}", self.section, name);
+                        // Formulas reference shape data through the
+                        // `Prop.` prefix whatever the XML section is
+                        // spelled (#433 CodeRabbit round: a
+                        // `Property`-section edit used to search
+                        // `Property.Name` and miss every dependent).
+                        let prefix = if matches!(self.section.as_str(), "Prop" | "Property") {
+                            "Prop"
+                        } else {
+                            self.section.as_str()
+                        };
+                        let refs = format!("{prefix}.{name}");
                         for t in field_dependents(doc, *page, *shape, &refs) {
                             list.merge(t);
                         }
@@ -901,19 +929,46 @@ impl crate::Command for SetRowCell {
             let page = doc.pages.iter().find(|p| p.id == *page_id)?;
             let sh = crate::scope::find_shape(&page.shapes, *shape_id)?;
             let chain = crate::scope::shape_chain(doc, *page_id, *shape_id).ok()?;
+            // #433: a shape-data write seeds from the inherited row
+            // under EITHER spelling — the write section is where the
+            // sheet's shape data lives (a legacy `Prop` section
+            // beside a canonical `Property` master), while the
+            // inherited row may live under the other name. The alias
+            // is consulted only after the write section's own name.
+            let alias = match self.section.as_str() {
+                "Property" => Some("Prop"),
+                "Prop" => Some("Property"),
+                _ => None,
+            };
+            let sec_of = |name: &str| {
+                doc.effective_section(sh, &chain, name, self.section_ix)
+                    .cloned()
+                    .map(|mut sec| {
+                        if sec.name != self.section {
+                            // Materializing the other spelling's
+                            // section under its own name would create
+                            // the wrong section — the rows carry over
+                            // under the write's name.
+                            sec.name = self.section.clone();
+                        }
+                        sec
+                    })
+            };
             // Section seed: the instance's own section when it has
             // one, else the master root's.
-            let sec = doc
-                .effective_section(sh, &chain, &self.section, self.section_ix)
-                .cloned();
+            let sec = sec_of(&self.section).or_else(|| alias.and_then(sec_of));
             // Row seed: a chain walk of its own — the instance's
             // section can exist WITHOUT the row (the row still
             // lives on the master root), so deriving the row from
             // the section seed would stop at the instance section.
-            let row = section_row(&sh.sheet, &self.section, self.section_ix, &self.row)
+            let mut seed_names = vec![self.section.as_str()];
+            if let Some(a) = alias {
+                seed_names.push(a);
+            }
+            let row = seeded_row(&sh.sheet, &seed_names, self.section_ix, &self.row)
                 .or_else(|| {
                     let src = doc.instance_source(sh, &chain)?;
-                    section_row(&src.sheet, &self.section, self.section_ix, &self.row)
+                    seeded_row(&src.sheet, &seed_names, self.section_ix, &self.row)
                 })
                 .cloned();
             Some((sec, row))
@@ -2376,9 +2431,10 @@ impl crate::Command for ChangeShape {
                 })
                 .collect()
         };
-        // "Prop" rides along until #433 unifies the two authoring
-        // spellings (the dialog/debug path writes Prop, the corpus and
-        // the CLI cell router write Property). "User" rows are the
+        // Both shape-data spellings carry (#433): `Property` is the
+        // corpus and CLI-router name the dialog now writes too;
+        // `Prop` is the legacy spelling dialog-authored documents
+        // carry from before the unification. "User" rows are the
         // value source for carried text fields (User.Label). EVERY
         // matching section copies — a sheet can carry e.g. Property
         // at IX 0 and IX 2.

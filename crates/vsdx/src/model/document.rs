@@ -101,6 +101,27 @@ impl Document {
         self.colors.iter().find(|(i, _)| *i == ix).map(|(_, c)| c)
     }
 
+    /// The page with this pages-index `ID`.
+    pub fn page_by_id(&self, id: i64) -> Option<&Page> {
+        self.pages.iter().find(|p| p.id == id)
+    }
+
+    /// The page order Visio numbers by (#435): every foreground page
+    /// first, then every background page, each group in `pages.xml`
+    /// file order. Visio lists and numbers pages this way whatever
+    /// the order of the `<Page>` elements — its page 1 is the drawing
+    /// even when the file stores the background ahead of it (which
+    /// Visio itself does: dropping a stencil background creates the
+    /// background page first). Returned values are indices into
+    /// [`Document::pages`].
+    pub fn visio_page_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.pages.len())
+            .filter(|&i| !self.pages[i].is_background())
+            .collect();
+        order.extend((0..self.pages.len()).filter(|&i| self.pages[i].is_background()));
+        order
+    }
+
     /// Resolve a page-layout cell (the PageSheet's PageLayout section —
     /// `LineJumpFactorX`, `LineToLineX`, …) through the page's style
     /// inheritance: the PageSheet's own cell first, then the chain its

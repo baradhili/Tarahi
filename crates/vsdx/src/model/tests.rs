@@ -557,3 +557,119 @@ fn patching_expands_a_self_closing_child() {
     let inner = set_settings_child("<SnapSettings/>x", "SnapSettings", "295");
     assert_eq!(inner, "<SnapSettings>295</SnapSettings>x");
 }
+// ---------------------------------------------------------------------------
+// #433: the two shape-data section spellings, one concept
+// ---------------------------------------------------------------------------
+
+fn sheet_with_sections(names: &[&str]) -> Sheet {
+    let mut sheet = Sheet::default();
+    for (i, name) in names.iter().enumerate() {
+        sheet
+            .children
+            .push(super::SheetChild::Section(super::Section {
+                name: (*name).to_string(),
+                ix: i as i64,
+                ..Default::default()
+            }));
+    }
+    sheet
+}
+
+/// The (section, IX) an edit of one shape-data row targets (#433
+/// CodeRabbit round): the row's own section whatever its IX, legacy
+/// spelling included — `None` when only the master carries the row.
+#[test]
+fn shape_data_row_origin_finds_the_rows_own_section() {
+    let row = |n: &str| super::Row {
+        n: Some(n.to_string()),
+        ..Default::default()
+    };
+    let section = |name: &str, ix: i64, rows: Vec<super::Row>| super::Section {
+        name: name.to_string(),
+        ix,
+        rows,
+        ..Default::default()
+    };
+    let mut sheet = Sheet::default();
+    sheet.children.push(super::SheetChild::Section(section(
+        "Property",
+        2,
+        vec![row("Other")],
+    )));
+    sheet.children.push(super::SheetChild::Section(section(
+        "Prop",
+        0,
+        vec![row("State")],
+    )));
+    assert_eq!(
+        sheet.shape_data_row_origin("Other"),
+        Some(("Property".to_string(), 2)),
+        "a canonical row at a nonzero IX targets its own section"
+    );
+    assert_eq!(
+        sheet.shape_data_row_origin("State"),
+        Some(("Prop".to_string(), 0)),
+        "a legacy row is edited in place"
+    );
+    assert_eq!(
+        sheet.shape_data_row_origin("Missing"),
+        None,
+        "an inherited row materializes instead"
+    );
+}
+
+/// Both spellings read (canonical first); writes follow the sheet's
+/// existing section and default to the canonical `Property` (#433).
+#[test]
+fn shape_data_sections_read_both_spellings_canonical_first() {
+    let sheet = sheet_with_sections(&["User", "Prop", "Property"]);
+    let names: Vec<&str> = sheet
+        .shape_data_sections()
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["Property", "Prop"], "canonical spelling first");
+    // Writes: the sheet's canonical section wins; a legacy-only sheet
+    // is edited in place; a bare sheet materializes `Property`.
+    assert_eq!(sheet.shape_data_section_for_write(), "Property");
+    assert_eq!(
+        sheet_with_sections(&["Prop"]).shape_data_section_for_write(),
+        "Prop"
+    );
+    assert_eq!(
+        sheet_with_sections(&["User"]).shape_data_section_for_write(),
+        "Property"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #435: Visio page numbering (foregrounds first) and BackPage
+// ---------------------------------------------------------------------------
+
+/// Visio numbers foreground pages first and background pages after,
+/// whatever the `<Page>` order inside `pages.xml` — Visio itself
+/// stores a background page ahead of the drawing using it, and its
+/// page 1 is still the drawing.
+#[test]
+fn visio_page_order_lists_foregrounds_first() {
+    let page = |id: i64, attrs: &[(&str, &str)]| Page {
+        id,
+        attrs: attrs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect(),
+        ..Page::default()
+    };
+    let mut doc = Document::default();
+    // File order: background, foreground naming it, plain foreground.
+    doc.pages.push(page(4, &[("Background", "1")]));
+    doc.pages.push(page(0, &[("BackPage", "4")]));
+    doc.pages.push(page(1, &[]));
+    assert_eq!(doc.visio_page_order(), vec![1, 2, 0]);
+    assert!(doc.pages[0].is_background());
+    assert!(!doc.pages[1].is_background());
+    assert_eq!(doc.pages[1].back_page_id(), Some(4));
+    assert_eq!(doc.pages[2].back_page_id(), None);
+    assert_eq!(doc.page_by_id(4).map(|p| p.id), Some(4));
+    assert!(doc.page_by_id(9).is_none());
+}

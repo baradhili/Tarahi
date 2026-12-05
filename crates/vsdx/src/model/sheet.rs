@@ -92,7 +92,60 @@ impl Sheet {
             _ => None,
         })
     }
+
+    /// Every shape-data section on the sheet, canonical spelling
+    /// first (#433) — the one-concept readers consult when order
+    /// matters (a row name living under both spellings belongs to the
+    /// canonical one).
+    pub fn shape_data_sections(&self) -> Vec<&Section> {
+        SHAPE_DATA_SECTIONS
+            .iter()
+            .flat_map(|n| self.sections_named(n))
+            .collect()
+    }
+
+    /// The (section, IX) a LOCAL shape-data row name lives in,
+    /// canonical spelling first (#433) — the write target for an edit
+    /// of that row, so a `Property` section at a nonzero IX (a sheet
+    /// can carry Property at IX 0 and IX 2) or a legacy `Prop` row is
+    /// edited where it lives instead of forking a row at IX 0.
+    /// `None` when only the master carries the row (the edit
+    /// materializes it — see [`Sheet::shape_data_section_for_write`]).
+    pub fn shape_data_row_origin(&self, name: &str) -> Option<(String, i64)> {
+        for sec in self.shape_data_sections() {
+            if sec
+                .rows
+                .iter()
+                .any(|r| r.n.as_deref() == Some(name) && !r.is_deleted())
+            {
+                return Some((sec.name.clone(), sec.ix));
+            }
+        }
+        None
+    }
+
+    /// The section name a shape-data WRITE targets (#433): the sheet's
+    /// existing canonical section if it carries one, else its legacy
+    /// `Prop` section (edits land where the rows live instead of
+    /// forking a second section), else the canonical name for the
+    /// section the write materializes.
+    pub fn shape_data_section_for_write(&self) -> &'static str {
+        for name in SHAPE_DATA_SECTIONS {
+            if !self.sections_named(name).is_empty() {
+                return name;
+            }
+        }
+        SHAPE_DATA_SECTIONS[0]
+    }
 }
+
+/// The shape-data section spellings, canonical first (#433): the
+/// corpus, `dc edit`'s cell router, and ChangeShape write
+/// `<Section N='Property'>`; `Prop` is the legacy spelling the Shape
+/// Data dialog wrote before the unification, kept readable so
+/// dialog-authored documents keep working. One concept, one row
+/// namespace — the canonical spelling wins name collisions.
+pub const SHAPE_DATA_SECTIONS: [&str; 2] = ["Property", "Prop"];
 
 /// A child of a `<Page>`/`<Master>` index entry, in document order.
 #[derive(Debug, Clone, PartialEq)]

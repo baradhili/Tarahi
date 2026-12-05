@@ -14,9 +14,12 @@ pub(super) enum ZoomPick {
 }
 
 impl App {
-    /// The shape's Prop rows for the Shape Data dialog (#30):
+    /// The shape's shape-data rows for the Shape Data dialog (#30):
     /// instance rows, then the master's (effective view); edits always
-    /// target the instance scope by row name.
+    /// target the instance scope by row name. Both section spellings
+    /// read (#433): `Property` is what the corpus and the rest of the
+    /// stack carry, `Prop` is what this dialog wrote before the
+    /// unification — canonical first, and one row name shows once.
     pub(super) fn prop_rows(&self, shape_id: i64) -> Vec<(String, vsdx::model::Row)> {
         let Some(ed) = self.ed() else {
             return Vec::new();
@@ -30,8 +33,11 @@ impl App {
         let collect = |shapes: &[Shape]| {
             shapes
                 .iter()
-                .flat_map(|s| s.sheet.sections_named("Prop"))
+                .flat_map(|s| s.sheet.shape_data_sections())
                 .flat_map(|sec| sec.rows.iter())
+                // A deleted row is not part of the effective view
+                // (#293) — it never displays.
+                .filter(|r| !r.is_deleted())
                 .filter_map(|r| r.n.as_deref().map(|n| (n.to_string(), r.clone())))
                 .collect::<Vec<_>>()
         };
@@ -39,21 +45,67 @@ impl App {
         if let Some(m) = sh.master.and_then(|id| ed.doc.master(id)) {
             out.extend(collect(&m.shapes));
         }
+        // One row name, one field: instance rows shadow the master's,
+        // the canonical spelling shadows the legacy one (both because
+        // `shape_data_sections` yields it first, #433).
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|(n, _)| seen.insert(n.clone()));
         out
     }
 
-    /// Shape Data… (#30): one field per visible Prop row, ordered by
-    /// SortKey; the editor follows the row's Type/Format. Edits write
-    /// the row's Value through SetRowCell (one undo per change).
+    /// Shape Data… (#30): one field per visible shape-data row, ordered
+    /// by SortKey; the editor follows the row's Type/Format. Edits write
+    /// the row's Value through SetRowCell (one undo per change) to the
+    /// shape's shape-data section — canonical `Property`, or the
+    /// legacy `Prop` section a dialog-authored document already
+    /// carries, so edits land where the rows live (#433).
     pub(super) fn shape_data_window(&mut self, ctx: &egui::Context) {
+        // The write target of one shape-data row: its OWN (section,
+        // IX) when the shape carries it (#433 CodeRabbit round — a
+        // `Property` section at a nonzero IX used to be edited through
+        // IX 0, forking a second row). An INHERITED row materializes
+        // where the sheet's shape data lives, at the master's section
+        // IX for that row — the (IX, row-name) shadowing stays
+        // coherent with the reads (CodeRabbit round 2).
+        fn shape_data_write_target(
+            app: &App,
+            page_id: i64,
+            shape_id: i64,
+            name: &str,
+        ) -> (String, i64) {
+            app.ed()
+                .and_then(|ed| {
+                    let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
+                    let sh = vsdx::model::find_shape_by_id(&page.shapes, shape_id)?;
+                    Some(match sh.sheet.shape_data_row_origin(name) {
+                        Some(origin) => origin,
+                        None => {
+                            let section = sh.sheet.shape_data_section_for_write();
+                            let ix = sh
+                                .master
+                                .and_then(|id| ed.doc.master(id))
+                                .and_then(|m| {
+                                    m.shapes
+                                        .iter()
+                                        .find_map(|s| s.sheet.shape_data_row_origin(name))
+                                })
+                                .map(|(_, ix)| ix)
+                                .unwrap_or(0);
+                            (section.into(), ix)
+                        }
+                    })
+                })
+                .unwrap_or((vsdx::model::SHAPE_DATA_SECTIONS[0].into(), 0))
+        }
         fn write_value(app: &mut App, page_id: i64, shape_id: i64, name: &str, val: &str) {
+            let (section, ix) = shape_data_write_target(app, page_id, shape_id, name);
             app.apply(dc_core::SetRowCell::new(
                 Scope::Shape {
                     page: page_id,
                     shape: shape_id,
                 },
-                "Prop",
-                0,
+                section,
+                ix,
                 dc_core::commands::RowSel::Named(name.to_string()),
                 "Value",
                 vsdx::model::Cell::value(val.to_string()),
@@ -321,6 +373,17 @@ impl App {
                                                             page: page_id,
                                                             shape: shape_id,
                                                         };
+                                                        // The same
+                                                        // (section, IX)
+                                                        // `write_value`
+                                                        // targets (#433):
+                                                        // the row's own
+                                                        // section, legacy
+                                                        // or nonzero-IX
+                                                        // alike.
+                                                        let (section, ix) = shape_data_write_target(
+                                                            self, page_id, shape_id, name,
+                                                        );
                                                         let row_sel =
                                                             dc_core::commands::RowSel::Named(
                                                                 name.clone(),
@@ -334,16 +397,16 @@ impl App {
                                                             vec![
                                                                 Box::new(dc_core::SetRowCell::new(
                                                                     scope.clone(),
-                                                                    "Prop",
-                                                                    0,
+                                                                    section.clone(),
+                                                                    ix,
                                                                     row_sel.clone(),
                                                                     "Value",
                                                                     vsdx::model::Cell::value(v),
                                                                 )),
                                                                 Box::new(dc_core::SetRowCell::new(
                                                                     scope,
-                                                                    "Prop",
-                                                                    0,
+                                                                    section.clone(),
+                                                                    ix,
                                                                     row_sel,
                                                                     "Format",
                                                                     vsdx::model::Cell::value(
@@ -933,12 +996,13 @@ impl App {
         let Some(page_id) = self.page_id() else {
             return;
         };
-        // The shape's Prop row names — Shape Data entries (model
+        // The shape's shape-data row names — Shape Data entries (model
         // vocabulary, never translated), INCLUDING the rows a
         // master-backed shape only inherits: a fresh instance keeps
         // all its Shape Data on the master, and the picker must not
         // come up empty (Greptile round 1). Local rows take
-        // precedence (the evaluator layers them the same way).
+        // precedence (the evaluator layers them the same way). Both
+        // section spellings read, canonical first (#433).
         let shape_data: Vec<String> = self
             .ed()
             .and_then(|ed| {
@@ -946,7 +1010,7 @@ impl App {
                 let s = vsdx::model::find_shape_by_id(&page.shapes, shape_id)?;
                 let mut names: Vec<String> = s
                     .sheet
-                    .sections_named("Prop")
+                    .shape_data_sections()
                     .iter()
                     .flat_map(|sec| sec.rows.iter().filter_map(|r| r.n.clone()))
                     .collect();
@@ -954,7 +1018,7 @@ impl App {
                     let ancestors: Vec<_> =
                         chain.into_iter().filter(|c| c.id != shape_id).collect();
                     if let Some(src) = ed.doc.instance_source(s, &ancestors) {
-                        for sec in src.sheet.sections_named("Prop") {
+                        for sec in src.sheet.shape_data_sections() {
                             names.extend(sec.rows.iter().filter_map(|r| r.n.clone()));
                         }
                     }

@@ -285,9 +285,14 @@ fn shape_matches(
         }
     }
     if opts.targets.shape_data {
-        for (section, row, start, len) in
-            row_value_matches(doc, shape, ancestors, "Prop", needle, opts)
-        {
+        for (section, row, start, len) in row_value_matches(
+            doc,
+            shape,
+            ancestors,
+            &vsdx::model::SHAPE_DATA_SECTIONS,
+            needle,
+            opts,
+        ) {
             out.push(FindMatch {
                 page,
                 shape: shape.id,
@@ -313,7 +318,7 @@ fn shape_matches(
     }
     if opts.targets.user_cell {
         for (section, row, start, len) in
-            row_value_matches(doc, shape, ancestors, "User", needle, opts)
+            row_value_matches(doc, shape, ancestors, &["User"], needle, opts)
         {
             out.push(FindMatch {
                 page,
@@ -362,39 +367,93 @@ fn row_value_matches(
     doc: &Document,
     shape: &Shape,
     ancestors: &[&Shape],
-    section: &str,
+    sections: &[&str],
     needle: &str,
     opts: &FindOptions,
 ) -> Vec<(i64, String, usize, usize)> {
     let mut out = Vec::new();
     let mut shadowed: HashSet<(i64, String)> = HashSet::new();
-    scan_rows(
-        &shape.sheet,
-        section,
-        needle,
-        opts,
-        true,
-        &mut shadowed,
-        &mut out,
-    );
-    if let Some(src) = doc.instance_source(shape, ancestors) {
+    // Every spelling scans the instance before any scans the master —
+    // local rows (either spelling) shadow inherited ones — and the
+    // caller orders the spellings canonical-first so a `Property` row
+    // shadows a same-name legacy `Prop` row (#433).
+    for section in sections {
         scan_rows(
-            &src.sheet,
+            &shape.sheet,
             section,
             needle,
             opts,
-            false,
+            true,
             &mut shadowed,
             &mut out,
         );
     }
+    if let Some(src) = doc.instance_source(shape, ancestors) {
+        for section in sections {
+            scan_rows(
+                &src.sheet,
+                section,
+                needle,
+                opts,
+                false,
+                &mut shadowed,
+                &mut out,
+            );
+        }
+    }
     out
+}
+
+/// Resolve a shape-data row across both spellings (#433) with the
+/// matcher's precedence — local rows of every spelling before any
+/// inherited one, canonical first within a sheet — and pick the
+/// section a write to it targets: the row's own section when it is
+/// local (its Type/Format cells live there), else the section where
+/// the sheet's shape data lives / materializes. Returns
+/// `(write_section, resolve hit)`; `None` when neither spelling
+/// resolves the row.
+fn resolve_shape_data_row(
+    doc: &Document,
+    page: i64,
+    shape: i64,
+    ix: i64,
+    row: &str,
+) -> Option<(&'static str, (i64, String, vsdx::model::Cell))> {
+    let (found, rix, value, cell) =
+        resolve_cell(doc, page, shape, &vsdx::model::SHAPE_DATA_SECTIONS, ix, row)?;
+    let sh = doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .and_then(|p| vsdx::model::find_shape_by_id(&p.shapes, shape))?;
+    // A LOCAL row writes back into its own section — the row's other
+    // cells (Type, Format, …) live there, and a sheet-level choice
+    // would strand them on a bare forked row (CodeRabbit round: a
+    // legacy Prop.State next to a Property.Other section). An
+    // INHERITED row materializes on the instance where the sheet's
+    // shape data lives / materializes, else the canonical spelling.
+    let local = sh.sheet.section(&found, ix).is_some_and(|sec| {
+        sec.rows
+            .iter()
+            .any(|r| r.n.as_deref() == Some(row) && !r.is_deleted())
+    });
+    let write = if local {
+        vsdx::model::SHAPE_DATA_SECTIONS
+            .iter()
+            .find(|s| **s == found.as_str())
+            .copied()
+            .unwrap_or(vsdx::model::SHAPE_DATA_SECTIONS[0])
+    } else {
+        sh.sheet.shape_data_section_for_write()
+    };
+    Some((write, (rix, value, cell)))
 }
 
 /// One sheet's rows of a named section, in section-IX then row order.
 /// `shadow` records row names (the local pass) so the master's
-/// same-named rows drop out; the inherited pass leaves `shadowed`
-/// untouched.
+/// same-named rows drop out; both passes CLAIM the key they emit
+/// (#433: the claim order is the scan order — local rows first, the
+/// canonical spelling before the legacy one).
 fn scan_rows(
     sheet: &vsdx::model::Sheet,
     section: &str,
@@ -410,11 +469,11 @@ fn scan_rows(
                 continue;
             };
             if row.is_deleted() {
-                // A local tombstone deletes the master's row too
+                // A LOCAL tombstone deletes the master's row too
                 // (#293: Visio honors `Del` on open) — record the
-                // (section, name) so the inherited pass skips it.
-                // Only the local pass records; a deleted MASTER row
-                // is simply gone.
+                // (IX, name) so the inherited pass skips it. A
+                // deleted MASTER row is simply gone (only the local
+                // pass reaches this branch's record).
                 if shadow {
                     shadowed.insert((sec.ix, name.to_string()));
                 }
@@ -423,11 +482,18 @@ fn scan_rows(
             let Some(value) = value_of(row) else {
                 continue;
             };
+            // A key is CLAIMED by the first value-bearing row that
+            // reaches it, in the caller's scan order — local rows
+            // before inherited ones, the canonical spelling before
+            // the legacy one within a sheet (#433 CodeRabbit round:
+            // Property.Owner and Prop.Owner at the same IX both
+            // carrying the needle used to emit twice, and Replace All
+            // spliced the one bucket twice). The inherited pass also
+            // records, so the second spelling's master row drops out
+            // behind the first's.
             let key = (sec.ix, name.to_string());
-            if shadow {
-                shadowed.insert(key);
-            } else if shadowed.contains(&key) {
-                continue; // a local value-bearing row of this name wins
+            if !shadowed.insert(key) {
+                continue; // a higher-precedence row of this name won
             }
             for (start, len) in spans(value, needle, opts) {
                 out.push((sec.ix, name.to_string(), start, len));
@@ -602,32 +668,37 @@ pub fn decode_replacement(s: &str) -> String {
 }
 
 /// Resolve the exact cell a match's row names, for the replace path:
-/// `(section IX, value string, the owning cell)` — the local
-/// value-bearing row first, else the master-inherited row of the same
-/// (section, IX, name) (the matcher's layering). The owning cell
-/// rides along so the write keeps its unit and formula
-/// (CodeRabbit round on the #115 PR). A locally deleted row resolves
-/// nowhere (the tombstone shadows).
+/// `(section name, section IX, value string, the owning cell)` — the
+/// local value-bearing row first, else the master-inherited row of
+/// the same (IX, name) (the matcher's layering). With several
+/// spellings (#433) the LOCAL rows of EVERY spelling resolve before
+/// any inherited one — the matcher scans them that way, and the
+/// replace must splice the value that matched. The owning cell rides
+/// along so the write keeps its unit and formula (CodeRabbit round on
+/// the #115 PR). A locally deleted row resolves nowhere (the
+/// tombstone shadows).
 fn resolve_cell(
     doc: &Document,
     page: i64,
     shape: i64,
-    section: &str,
+    sections: &[&str],
     section_ix: i64,
     row: &str,
-) -> Option<(i64, String, vsdx::model::Cell)> {
+) -> Option<(String, i64, String, vsdx::model::Cell)> {
     let p = doc.pages.iter().find(|p| p.id == page)?;
     let sh = vsdx::model::find_shape_by_id(&p.shapes, shape)?;
-    let hit = |sheet: &vsdx::model::Sheet| -> Option<(i64, String, vsdx::model::Cell)> {
-        for sec in sheet.sections_named(section) {
-            if sec.ix != section_ix {
-                continue;
-            }
-            for r in &sec.rows {
-                if r.n.as_deref() == Some(row) && !r.is_deleted() {
-                    if let Some(v) = value_of(r) {
-                        let cell = r.cell("Value").cloned()?;
-                        return Some((sec.ix, v.to_string(), cell));
+    let hit = |sheet: &vsdx::model::Sheet| -> Option<(String, i64, String, vsdx::model::Cell)> {
+        for section in sections {
+            for sec in sheet.sections_named(section) {
+                if sec.ix != section_ix {
+                    continue;
+                }
+                for r in &sec.rows {
+                    if r.n.as_deref() == Some(row) && !r.is_deleted() {
+                        if let Some(v) = value_of(r) {
+                            let cell = r.cell("Value").cloned()?;
+                            return Some((sec.name.clone(), sec.ix, v.to_string(), cell));
+                        }
                     }
                 }
             }
@@ -637,13 +708,21 @@ fn resolve_cell(
     // A LOCAL TOMBSTONE is terminal (#293, the matcher's rule): the
     // row is deleted in the effective view, and the inherited
     // fallback must not resurrect it into a replace write
-    // (CodeRabbit round on phase 3). A non-deleted local row without
-    // a Value (F='Inh') still falls through to the master.
-    let tombstoned = sh.sheet.section(section, section_ix).is_some_and(|sec| {
-        sec.rows
-            .iter()
-            .any(|r| r.n.as_deref() == Some(row) && r.is_deleted())
-    });
+    // (CodeRabbit round on phase 3). Under several spellings the
+    // FIRST one carrying the row decides, exactly the matcher's
+    // claim order (#433 round 2): a deleted canonical row is
+    // terminal, while a live canonical row leaves a legacy tombstone
+    // behind it moot. A local row without a Value (F='Inh') is
+    // invisible to the claim and falls through.
+    let mut tombstoned = false;
+    for section in sections {
+        if let Some(sec) = sh.sheet.section(section, section_ix) {
+            if let Some(r) = sec.rows.iter().find(|r| r.n.as_deref() == Some(row)) {
+                tombstoned = r.is_deleted();
+                break;
+            }
+        }
+    }
     if tombstoned {
         return None;
     }
@@ -710,11 +789,20 @@ pub fn replace_command(
             start,
             len,
         } => {
-            let section = match m.target.class() {
-                FindTargetClass::ShapeData => "Prop",
-                _ => "User",
+            // Shape data resolves across both spellings and the write
+            // follows the shape's existing section (#433); User rows
+            // are single-spelled.
+            let (section, hit) = match m.target.class() {
+                FindTargetClass::ShapeData => {
+                    resolve_shape_data_row(doc, m.page, m.shape, *ix, row)?
+                }
+                _ => {
+                    let (_, uix, value, cell) =
+                        resolve_cell(doc, m.page, m.shape, &["User"], *ix, row)?;
+                    ("User", (uix, value, cell))
+                }
             };
-            let (_, value, cell) = resolve_cell(doc, m.page, m.shape, section, *ix, row)?;
+            let (_, value, cell) = hit;
             let new = splice(&value, *start, *len, &replacement);
             Some(Box::new(crate::SetRowCell::new(
                 scope,
@@ -789,13 +877,30 @@ pub fn replace_all_command(
                     start,
                     len,
                 } => {
-                    bucket_cell(
-                        doc,
-                        &mut cells,
-                        (page, shape, "Prop", *ix, row),
-                        *start,
-                        *len,
-                    );
+                    // The sweep's shape-data buckets follow the same
+                    // rule as the single replace (#433): resolve across
+                    // both spellings, write where the shape's shape
+                    // data already lives. Unresolvable rows (should
+                    // not happen — the match came from somewhere) are
+                    // skipped, as `bucket_cell` skips them.
+                    if let Some((section, (_, value, cell))) =
+                        resolve_shape_data_row(doc, page, shape, *ix, row)
+                    {
+                        match cells
+                            .iter_mut()
+                            .find(|c| c.row == *row && c.section == section && c.ix == *ix)
+                        {
+                            Some(bucket) => bucket.spans.push((*start, *len)),
+                            None => cells.push(CellRow {
+                                row: row.clone(),
+                                section,
+                                ix: *ix,
+                                value,
+                                cell,
+                                spans: vec![(*start, *len)],
+                            }),
+                        }
+                    }
                 }
                 FindTarget::UserCell {
                     section: ix,
@@ -899,7 +1004,7 @@ fn bucket_cell(
         bucket.spans.push((start, len));
         return;
     }
-    if let Some((_, value, cell)) = resolve_cell(doc, page, shape, section, ix, row) {
+    if let Some((_, _, value, cell)) = resolve_cell(doc, page, shape, &[section], ix, row) {
         cells.push(CellRow {
             row: row.to_string(),
             section,
