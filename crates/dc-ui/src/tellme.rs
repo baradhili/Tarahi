@@ -283,7 +283,10 @@ pub fn search<'a>(reg: &'a [CommandEntry], query: &str) -> Vec<&'a CommandEntry>
         .collect();
     // Stable sort: equal (rank, availability) keeps registry order.
     hits.sort_by_key(|&(rank, disabled, _)| (rank, disabled));
-    hits.into_iter().map(|(_, _, e)| e).take(RESULT_CAP).collect()
+    hits.into_iter()
+        .map(|(_, _, e)| e)
+        .take(RESULT_CAP)
+        .collect()
 }
 
 /// The best rank one token achieves against an entry's searchable
@@ -443,7 +446,9 @@ mod tests {
         assert!(find(&reg, Action::AlignHCenter).keywords.contains(&"align"));
         assert!(find(&reg, Action::AlignVCenter).keywords.contains(&"align"));
         assert!(find(&reg, Action::AlignToPage).keywords.contains(&"align"));
-        assert!(find(&reg, Action::DistributeH).keywords.contains(&"distribute"));
+        assert!(find(&reg, Action::DistributeH)
+            .keywords
+            .contains(&"distribute"));
         // Owner call, 2026-11-27: Distribute does NOT match "align".
         assert!(!find(&reg, Action::DistributeH).keywords.contains(&"align"));
         assert!(find(&reg, Action::Hyperlink).keywords.contains(&"link"));
@@ -479,8 +484,14 @@ mod tests {
     fn ranks_prefix_word_start_substring() {
         let reg = vec![
             fixture(Action::Macros, "Separate", "Separate", &[], true), // substring
-            fixture(Action::Macros, "Format Painter", "Format Painter", &[], true), // word-start
-            fixture(Action::Macros, "Paste", "Paste", &[], true),     // prefix
+            fixture(
+                Action::Macros,
+                "Format Painter",
+                "Format Painter",
+                &[],
+                true,
+            ), // word-start
+            fixture(Action::Macros, "Paste", "Paste", &[], true),       // prefix
         ];
         let out = search(&reg, "pA");
         assert_eq!(
@@ -590,14 +601,14 @@ mod tests {
         assert_eq!(
             out.iter().map(|e| e.action).collect::<Vec<_>>(),
             [
-                Action::AlignToPage,   // "To Page" via keyword
-                Action::AlignLeft,     // "Left" via keyword
-                Action::AlignHCenter,  // "Center" via keyword
-                Action::AlignRight,    // "Right" via keyword
-                Action::AlignTop,      // "Top" via keyword
-                Action::AlignVCenter,  // "Middle" via keyword
-                Action::AlignBottom,   // "Bottom" via keyword
-                Action::Macros,        // the disabled "Align Left" text stub
+                Action::AlignToPage,  // "To Page" via keyword
+                Action::AlignLeft,    // "Left" via keyword
+                Action::AlignHCenter, // "Center" via keyword
+                Action::AlignRight,   // "Right" via keyword
+                Action::AlignTop,     // "Top" via keyword
+                Action::AlignVCenter, // "Middle" via keyword
+                Action::AlignBottom,  // "Bottom" via keyword
+                Action::Macros,       // the disabled "Align Left" text stub
             ]
         );
         assert!(!out[7].enabled); // the stub renders faded

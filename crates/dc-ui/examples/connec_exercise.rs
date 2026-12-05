@@ -28,7 +28,6 @@ use dc_ui::cmd::MoveShape;
 use dc_ui::cmd::RerouteConnectors;
 use vsdx::model::{Cell, Row, Section, Shape, SheetChild};
 
-
 struct Fail {
     phase: &'static str,
     why: String,
@@ -50,7 +49,10 @@ fn dump(ed: &Editor, conn_id: i64, phase: &str) {
             .map(|c| (c.v.clone(), c.f.clone()))
     };
     println!("  -- {phase}");
-    for n in ["BeginX", "BeginY", "EndX", "EndY", "PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY", "Angle"] {
+    for n in [
+        "BeginX", "BeginY", "EndX", "EndY", "PinX", "PinY", "Width", "Height", "LocPinX",
+        "LocPinY", "Angle",
+    ] {
         if let Some((v, f)) = g(n) {
             println!("     {n:8} v={v:?} f={f:?}");
         } else {
@@ -89,17 +91,31 @@ fn main() -> anyhow::Result<()> {
             Ok(()) => pass += 1,
             Err(fails_) => {
                 fails += 1;
-                println!("FAIL {:40} {}", name, fails_.iter().map(|f| format!("[{}] {}", f.phase, f.why)).collect::<Vec<_>>().join(" "));
+                println!(
+                    "FAIL {:40} {}",
+                    name,
+                    fails_
+                        .iter()
+                        .map(|f| format!("[{}] {}", f.phase, f.why))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
             }
         }
     }
     println!("\n== {pass} pass, {fails} fail ==");
     if !debug.is_empty() {
         for name in &debug {
-            if let Some(m) = stencil.masters.iter().find(|m| m.name_u.as_deref() == Some(name.as_str())) {
+            if let Some(m) = stencil
+                .masters
+                .iter()
+                .find(|m| m.name_u.as_deref() == Some(name.as_str()))
+            {
                 println!("--- debug {name} ---");
                 if let Err(fs) = exercise(m) {
-                    for f_ in fs { println!("  [{}] {}", f_.phase, f_.why); }
+                    for f_ in fs {
+                        println!("  [{}] {}", f_.phase, f_.why);
+                    }
                 } else {
                     println!("  all phases pass");
                 }
@@ -120,17 +136,29 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
 
     // Phase 1: drop. Non-1D masters (the Star) are not glue
     // connectors — skipped with a note, not a failure.
-    if m.shapes.first().is_some_and(|s| s.sheet.cell("BeginX").is_none()) {
+    if m.shapes
+        .first()
+        .is_some_and(|s| s.sheet.cell("BeginX").is_none())
+    {
         return Ok(());
     }
     ed.apply(dc_core::AddMasterInstance::new(0, 1, (5.0, 3.0)))
-        .map_err(|e| vec![Fail { phase: "drop", why: format!("apply: {e}") }])?;
+        .map_err(|e| {
+            vec![Fail {
+                phase: "drop",
+                why: format!("apply: {e}"),
+            }]
+        })?;
     let before_drop = snapshot(&ed, 3);
     let conn_id = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 3)
         .map(|s| s.id)
-        .ok_or_else(|| vec![Fail { phase: "drop", why: "instance missing".into() }])?;
-    let (Some(bx), Some(by), Some(ex), Some(ey)) = resolved(&ed, conn_id)
-    else {
+        .ok_or_else(|| {
+            vec![Fail {
+                phase: "drop",
+                why: "instance missing".into(),
+            }]
+        })?;
+    let (Some(bx), Some(by), Some(ex), Some(ey)) = resolved(&ed, conn_id) else {
         f.push(Fail {
             phase: "drop",
             why: "BeginX/BeginY/EndX/EndY do not resolve on the instance".into(),
@@ -140,7 +168,9 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
     if ((ex - bx) - 1.0).abs() > 1e-6 || (ey - by).abs() > 1e-6 {
         f.push(Fail {
             phase: "drop",
-            why: format!("1D snapshot not the horizontal 1-inch line: begin ({bx},{by}) end ({ex},{ey})"),
+            why: format!(
+                "1D snapshot not the horizontal 1-inch line: begin ({bx},{by}) end ({ex},{ey})"
+            ),
         });
     }
     if ink(&ed, conn_id).is_none() {
@@ -166,7 +196,10 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
         ("EndY", 5.5, walk_f.clone()),
     ] {
         cmds.push(Box::new(dc_core::SetGluedCell::new(
-            Scope::Shape { page: 0, shape: conn_id },
+            Scope::Shape {
+                page: 0,
+                shape: conn_id,
+            },
             cell,
             Cell {
                 v: Some(format!("{v:.6}")),
@@ -179,7 +212,10 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
     // does when the glue kind is dynamic (static ends carry none).
     if !static_only {
         cmds.push(Box::new(dc_core::SetCell::new(
-            Scope::Shape { page: 0, shape: conn_id },
+            Scope::Shape {
+                page: 0,
+                shape: conn_id,
+            },
             "EndTrigger",
             Cell {
                 v: Some("2".into()),
@@ -195,7 +231,10 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
     if static_only {
         // Static end: PAR(PNT) onto B's own connection row 2.
         cmds.push(Box::new(dc_core::SetGluedCell::new(
-            Scope::Shape { page: 0, shape: conn_id },
+            Scope::Shape {
+                page: 0,
+                shape: conn_id,
+            },
             "EndX",
             Cell {
                 v: Some("9.500000".into()),
@@ -204,7 +243,10 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
             },
         )));
         cmds.push(Box::new(dc_core::SetGluedCell::new(
-            Scope::Shape { page: 0, shape: conn_id },
+            Scope::Shape {
+                page: 0,
+                shape: conn_id,
+            },
             "EndY",
             Cell {
                 v: Some("6.500000".into()),
@@ -220,7 +262,12 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
             "EndX",
             12,
             2,
-            (if static_only { "Connections.X2" } else { "PinX" }).to_string(),
+            (if static_only {
+                "Connections.X2"
+            } else {
+                "PinX"
+            })
+            .to_string(),
             if static_only { 102 } else { 3 },
         ),
     }));
@@ -228,7 +275,11 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
     {
         let page = ed.doc.pages.iter_mut().find(|p| p.id == 0).unwrap();
         let b = vsdx::model::find_shape_by_id_mut(&mut page.shapes, 2).unwrap();
-        let mut sec = Section { name: "Connection".into(), ix: 0, ..Section::default() };
+        let mut sec = Section {
+            name: "Connection".into(),
+            ix: 0,
+            ..Section::default()
+        };
         sec.rows.push(Row {
             ix: 2,
             cells: vec![
@@ -239,9 +290,17 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
         });
         b.sheet.children.push(SheetChild::Section(sec));
     }
-    cmds.push(Box::new(RerouteConnectors::new_including(&ed.doc, 0, vec![conn_id])));
-    ed.apply(dc_core::Macro::new("glue", cmds))
-        .map_err(|e| vec![Fail { phase: "glue", why: format!("apply: {e}") }])?;
+    cmds.push(Box::new(RerouteConnectors::new_including(
+        &ed.doc,
+        0,
+        vec![conn_id],
+    )));
+    ed.apply(dc_core::Macro::new("glue", cmds)).map_err(|e| {
+        vec![Fail {
+            phase: "glue",
+            why: format!("apply: {e}"),
+        }]
+    })?;
     check_glue(&ed, conn_id, &mut f);
     dump(&ed, conn_id, "glue");
     let after_glue = snapshot(&ed, conn_id);
@@ -254,12 +313,22 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
             Box::new(RerouteConnectors::new(&ed.doc, 0, vec![2])),
         ],
     ))
-    .map_err(|e| vec![Fail { phase: "move", why: format!("apply: {e}") }])?;
+    .map_err(|e| {
+        vec![Fail {
+            phase: "move",
+            why: format!("apply: {e}"),
+        }]
+    })?;
     check_move(&ed, conn_id, &mut f);
     dump(&ed, conn_id, "move");
 
     // Phase 4: undo — the glue and move phases must restore exactly.
-    ed.undo().map_err(|e| vec![Fail { phase: "undo", why: format!("move undo: {e}") }])?;
+    ed.undo().map_err(|e| {
+        vec![Fail {
+            phase: "undo",
+            why: format!("move undo: {e}"),
+        }]
+    })?;
     let after_move_undo = snapshot(&ed, conn_id);
     if after_move_undo != after_glue {
         f.push(Fail {
@@ -267,7 +336,12 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
             why: "the move phase's undo does not byte-restore the connector cells".into(),
         });
     }
-    ed.undo().map_err(|e| vec![Fail { phase: "undo", why: format!("glue undo: {e}") }])?;
+    ed.undo().map_err(|e| {
+        vec![Fail {
+            phase: "undo",
+            why: format!("glue undo: {e}"),
+        }]
+    })?;
     let after_glue_undo = snapshot(&ed, conn_id);
     if after_glue_undo != before_drop {
         let d = first_diff(&after_glue_undo, &before_drop);
@@ -288,29 +362,52 @@ fn exercise(m: &vsdx::Master) -> Result<(), Vec<Fail>> {
 /// middle (3, 2.5), end on B's facing border (8, 5.5).
 fn check_glue(ed: &Editor, conn_id: i64, f: &mut Vec<Fail>) {
     let (Some(bx), Some(by), Some(ex), Some(ey)) = resolved(ed, conn_id) else {
-        f.push(Fail { phase: "glue", why: "endpoints stopped resolving".into() });
+        f.push(Fail {
+            phase: "glue",
+            why: "endpoints stopped resolving".into(),
+        });
         return;
     };
     if ((bx - 3.0).abs() > 1e-6) || ((by - 2.5).abs() > 1e-6) {
-        f.push(Fail { phase: "glue", why: format!("begin did not land on A's point: ({bx:.3},{by:.3}) ≠ (3,2.5)") });
+        f.push(Fail {
+            phase: "glue",
+            why: format!("begin did not land on A's point: ({bx:.3},{by:.3}) ≠ (3,2.5)"),
+        });
     }
     // B's rect (7.5,5,1,1), center (8,5.5); the facing border point
     // toward the begin (3,2.5).
     let want = dc_ui::connectors::attach_point((7.5, 5.0, 1.0, 1.0), (3.0, 2.5));
     if ((ex - want.0).abs() > 0.05) || ((ey - want.1).abs() > 0.05) {
-        f.push(Fail { phase: "glue", why: format!("end did not land on B's facing side: ({ex:.3},{ey:.3}) ≉ ({:.3},{:.3})", want.0, want.1) });
+        f.push(Fail {
+            phase: "glue",
+            why: format!(
+                "end did not land on B's facing side: ({ex:.3},{ey:.3}) ≉ ({:.3},{:.3})",
+                want.0, want.1
+            ),
+        });
     }
     if ink(ed, conn_id).is_none() {
-        f.push(Fail { phase: "glue", why: "no ink rendered after glue".into() });
+        f.push(Fail {
+            phase: "glue",
+            why: "no ink rendered after glue".into(),
+        });
     }
     if let Some(b) = ink(ed, conn_id) {
         // The ink must COVER both glue sites: A's point (3,2.5) and
         // B's facing side (8,5.5) — y-up inches vs the y-down raster
         // box; page height 11.
-        let cov = |x: f64, y: f64| b.0 - 0.15 <= x && x <= b.0 + b.2 + 0.15 && (11.0 - b.1 - b.3) - 0.15 <= y && y <= 11.0 - b.1 + 0.15;
+        let cov = |x: f64, y: f64| {
+            b.0 - 0.15 <= x
+                && x <= b.0 + b.2 + 0.15
+                && (11.0 - b.1 - b.3) - 0.15 <= y
+                && y <= 11.0 - b.1 + 0.15
+        };
         let want_end = dc_ui::connectors::attach_point((7.5, 5.0, 1.0, 1.0), (3.0, 2.5));
         if !cov(3.0, 2.5) || !cov(want_end.0, want_end.1) {
-            f.push(Fail { phase: "glue", why: format!("ink bounds {b:?} (y-down px) do not cover both glue sites") });
+            f.push(Fail {
+                phase: "glue",
+                why: format!("ink bounds {b:?} (y-down px) do not cover both glue sites"),
+            });
         }
     }
     // Route preservation: no LOCAL geometry rows materialized by the
@@ -321,10 +418,19 @@ fn check_glue(ed: &Editor, conn_id: i64, f: &mut Vec<Fail>) {
         .sheet
         .sections_named("Geometry")
         .iter()
-        .map(|g| g.rows.iter().filter_map(|r| r.t.clone()).collect::<Vec<_>>().join(","))
+        .map(|g| {
+            g.rows
+                .iter()
+                .filter_map(|r| r.t.clone())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
         .collect();
     if !local_rows.is_empty() {
-        f.push(Fail { phase: "glue", why: format!("local geometry rows materialized: {local_rows:?}") });
+        f.push(Fail {
+            phase: "glue",
+            why: format!("local geometry rows materialized: {local_rows:?}"),
+        });
     }
 }
 
@@ -332,7 +438,10 @@ fn check_glue(ed: &Editor, conn_id: i64, f: &mut Vec<Fail>) {
 /// 10,6.5 facing side), the ink tracks it.
 fn check_move(ed: &Editor, conn_id: i64, f: &mut Vec<Fail>) {
     let (Some(_), Some(_), Some(ex), Some(ey)) = resolved(ed, conn_id) else {
-        f.push(Fail { phase: "move", why: "endpoints stopped resolving after move".into() });
+        f.push(Fail {
+            phase: "move",
+            why: "endpoints stopped resolving after move".into(),
+        });
         return;
     };
     // B moved by (+2,+1): rect (9.5,6,1,1), center (10,6.5).
@@ -343,16 +452,33 @@ fn check_move(ed: &Editor, conn_id: i64, f: &mut Vec<Fail>) {
         dc_ui::connectors::attach_point((9.5, 6.0, 1.0, 1.0), (3.0, 2.5))
     };
     if ((ex - want.0).abs() > 0.05) || ((ey - want.1).abs() > 0.05) {
-        f.push(Fail { phase: "move", why: format!("dynamic end did not walk with B: ({ex:.3},{ey:.3}) ≉ ({:.3},{:.3})", want.0, want.1) });
+        f.push(Fail {
+            phase: "move",
+            why: format!(
+                "dynamic end did not walk with B: ({ex:.3},{ey:.3}) ≉ ({:.3},{:.3})",
+                want.0, want.1
+            ),
+        });
     }
     if ink(ed, conn_id).is_none() {
-        f.push(Fail { phase: "move", why: "no ink rendered after move".into() });
+        f.push(Fail {
+            phase: "move",
+            why: "no ink rendered after move".into(),
+        });
     } else if let Some(b) = ink(ed, conn_id) {
-        let cov = |x: f64, y: f64| b.0 - 0.15 <= x && x <= b.0 + b.2 + 0.15 && (11.0 - b.1 - b.3) - 0.15 <= y && y <= 11.0 - b.1 + 0.15;
+        let cov = |x: f64, y: f64| {
+            b.0 - 0.15 <= x
+                && x <= b.0 + b.2 + 0.15
+                && (11.0 - b.1 - b.3) - 0.15 <= y
+                && y <= 11.0 - b.1 + 0.15
+        };
         // Reuse the mode-aware `want` (#218 review): the shadowed
         // dynamic recompute reported ink misses under STATIC_ONLY.
         if !cov(want.0, want.1) {
-            f.push(Fail { phase: "move", why: format!("ink bounds {b:?} do not follow the moved end") });
+            f.push(Fail {
+                phase: "move",
+                why: format!("ink bounds {b:?} do not follow the moved end"),
+            });
         }
     }
 }
@@ -382,7 +508,11 @@ fn rect(id: i64, x: f64, y: f64, with_conn: bool) -> Shape {
         ));
     }
     if with_conn {
-        let mut sec = Section { name: "Connection".into(), ix: 0, ..Section::default() };
+        let mut sec = Section {
+            name: "Connection".into(),
+            ix: 0,
+            ..Section::default()
+        };
         sec.rows.push(Row {
             ix: 2,
             cells: vec![
@@ -429,7 +559,11 @@ fn resolved(ed: &Editor, conn_id: i64) -> (Option<f64>, Option<f64>, Option<f64>
     let Ok(chain) = dc_core::scope::shape_chain(&ed.doc, 0, conn_id) else {
         return (None, None, None, None);
     };
-    let g = |n: &str| ed.doc.resolve_cell(conn, &chain, n).and_then(|c| c.numeric());
+    let g = |n: &str| {
+        ed.doc
+            .resolve_cell(conn, &chain, n)
+            .and_then(|c| c.numeric())
+    };
     (g("BeginX"), g("BeginY"), g("EndX"), g("EndY"))
 }
 
@@ -454,7 +588,10 @@ fn snapshot(ed: &Editor, conn_id: i64) -> Vec<(String, Option<String>, Option<St
     out
 }
 
-fn first_diff(a: &[(String, Option<String>, Option<String>)], b: &[(String, Option<String>, Option<String>)]) -> String {
+fn first_diff(
+    a: &[(String, Option<String>, Option<String>)],
+    b: &[(String, Option<String>, Option<String>)],
+) -> String {
     for (x, y) in a.iter().zip(b.iter()) {
         if x != y {
             return format!("{x:?} vs {y:?}");

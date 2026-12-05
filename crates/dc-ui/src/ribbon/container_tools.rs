@@ -5,7 +5,7 @@
 //! gallery, the heading-style gallery, and the membership set with a
 //! wired Disband Container.
 
-use super::{Action, Group, Icon, RibbonButton, TabCtx, big, grid, stack};
+use super::{big, grid, stack, Action, Group, Icon, RibbonButton, TabCtx};
 
 /// #156: the SDCONT container style gallery — the shipped Visio 2016
 /// set, in gallery order (Analysis/container-stencil-sdcont.md; the
@@ -30,9 +30,9 @@ pub(crate) const CONTAINER_STYLES: [&str; 14] = [
 
 pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<Group> {
     vec![
-        Group::new(s.msg_size(), size_cols(s, )),
-        Group::new(s.msg_container_styles(), styles_grid(s, )),
-        Group::new(s.msg_heading_style(), heading_cols(s, )),
+        Group::new(s.msg_size(), size_cols(s)),
+        Group::new(s.msg_container_styles(), styles_grid(s)),
+        Group::new(s.msg_heading_style(), heading_cols(s)),
         Group::new(s.msg_membership(), membership_cols(s, ctx)),
     ]
 }
@@ -77,36 +77,40 @@ fn styles_grid(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
 }
 
 fn heading_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
-    vec![big(
-        RibbonButton::new(Icon::FontA, s.msg_heading_style(), Action::Macros)
-            .enabled(false)
-            .split()
-            .tip(s.msg_heading_style_gallery_planned()),
-    )]
+    vec![big(RibbonButton::new(
+        Icon::FontA,
+        s.msg_heading_style(),
+        Action::Macros,
+    )
+    .enabled(false)
+    .split()
+    .tip(s.msg_heading_style_gallery_planned()))]
 }
 
 fn membership_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
-    vec![
-        grid(vec![
-            vec![
-                RibbonButton::new(Icon::Container, s.msg_highlight_members(), Action::ContainerHighlight)
-                    .selected(ctx.container_highlight)
-                    .tip(s.msg_tint_the_container_s_members_whi()),
-                RibbonButton::new(Icon::Lock, "", Action::Macros)
-                    .alt(s.msg_lock_container())
-                    .enabled(false)
-                    .tip(s.msg_lock_the_container_against_membe()),
-            ],
-            vec![
-                RibbonButton::new(Icon::Shapes, "", Action::Macros)
-                    .alt(s.msg_select_contents())
-                    .enabled(false)
-                    .tip(s.msg_select_the_container_s_members_p()),
-                RibbonButton::new(Icon::Delete, "", Action::ContainerDisband)
-                    .alt(s.msg_disband_container())
-                    .enabled(ctx.sel_container)
-                    .tip(s.msg_release_the_members_and_delete_t()),
-            ],
-        ]),
-    ]
+    vec![grid(vec![
+        vec![
+            RibbonButton::new(
+                Icon::Container,
+                s.msg_highlight_members(),
+                Action::ContainerHighlight,
+            )
+            .selected(ctx.container_highlight)
+            .tip(s.msg_tint_the_container_s_members_whi()),
+            RibbonButton::new(Icon::Lock, "", Action::Macros)
+                .alt(s.msg_lock_container())
+                .enabled(false)
+                .tip(s.msg_lock_the_container_against_membe()),
+        ],
+        vec![
+            RibbonButton::new(Icon::Shapes, "", Action::Macros)
+                .alt(s.msg_select_contents())
+                .enabled(false)
+                .tip(s.msg_select_the_container_s_members_p()),
+            RibbonButton::new(Icon::Delete, "", Action::ContainerDisband)
+                .alt(s.msg_disband_container())
+                .enabled(ctx.sel_container)
+                .tip(s.msg_release_the_members_and_delete_t()),
+        ],
+    ])]
 }

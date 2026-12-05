@@ -89,7 +89,10 @@ fn gallery_lists_categories_and_filters() {
         "Business",
         "Engineering",
     ] {
-        assert!(count_labels(&h, chip) > 0, "the {chip} chip is on the New page");
+        assert!(
+            count_labels(&h, chip) > 0,
+            "the {chip} chip is on the New page"
+        );
     }
     // The cards: the offline blank plus catalog entries from several
     // categories (offline — no dir configured, so every catalog card
@@ -162,7 +165,8 @@ fn gallery_lists_categories_and_filters() {
     h.run();
     click_label(&mut h, "Flowcharts");
     h.run();
-    h.state_mut().set_backstage_search_for_test("property".into());
+    h.state_mut()
+        .set_backstage_search_for_test("property".into());
     h.run();
     assert_eq!(
         count_labels(&h, "Property buying flow"),
@@ -184,7 +188,9 @@ fn uncached_click_without_storage_notes_the_error() {
     click_label(&mut h, "Basic flowchart");
     h.run();
     assert!(
-        h.state().debug_status().contains("No template storage location"),
+        h.state()
+            .debug_status()
+            .contains("No template storage location"),
         "the storage note landed: {}",
         h.state().debug_status()
     );
@@ -256,7 +262,10 @@ fn dirty_document_prompts_then_discard_runs_the_template() {
     click_label(&mut h, "Discard & New");
     h.run();
     pump_until_landed(&mut h, "the post-discard template open");
-    assert!(h.state().debug_doc_open(), "the template landed after Discard");
+    assert!(
+        h.state().debug_doc_open(),
+        "the template landed after Discard"
+    );
     assert_eq!(h.state().debug_doc_path(), "", "untitled copy");
 
     // Cancel instead: the pending target is dropped, so the next blank
@@ -279,7 +288,11 @@ fn dirty_document_prompts_then_discard_runs_the_template() {
     click_label(&mut h2, "Discard & New");
     h2.run();
     assert!(h2.state().debug_doc_open());
-    assert_eq!(h2.state().debug_doc_path(), "", "blank new, not the template");
+    assert_eq!(
+        h2.state().debug_doc_path(),
+        "",
+        "blank new, not the template"
+    );
     assert!(
         !h2.state().debug_status().contains("Basic flowchart"),
         "the cancelled target did not run: {}",
@@ -388,7 +401,9 @@ fn discard_consumes_the_prompt_even_when_the_target_stalls() {
         "the decision was consumed — the prompt closed with it"
     );
     assert!(
-        h.state().debug_status().contains("No template storage location"),
+        h.state()
+            .debug_status()
+            .contains("No template storage location"),
         "the stall surfaced as a status note: {}",
         h.state().debug_status()
     );

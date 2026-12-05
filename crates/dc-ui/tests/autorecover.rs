@@ -34,7 +34,10 @@ fn harness_with(app: App) -> Harness<'static, App> {
 /// the REAL write path (production naming: the identity hash rides
 /// the file name); `original` stays GONE, forcing the scan's
 /// "originals gone" offer rule. Returns the pair's paths.
-fn plant(dir: &std::path::Path, original: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+fn plant(
+    dir: &std::path::Path,
+    original: &std::path::Path,
+) -> (std::path::PathBuf, std::path::PathBuf) {
     let doc = dc_core::Editor::new_blank().doc;
     assert!(dc_ui::autorecover::write_snapshot_for_test(
         doc,
@@ -91,7 +94,10 @@ fn dirty_doc_autosaves_within_the_interval_and_a_clean_save_clears_it() {
     // A clean save removes the recovery copy (saving cleanly clears).
     h.state_mut().debug_save_for_test();
     h.run();
-    assert!(!snap.exists() && !side.exists(), "the clean save cleared it");
+    assert!(
+        !snap.exists() && !side.exists(),
+        "the clean save cleared it"
+    );
     std::env::remove_var("DC_UI_AUTORECOVER_SECS");
 }
 
@@ -114,9 +120,7 @@ fn untitled_documents_never_autosave() {
         h.run();
         std::thread::sleep(Duration::from_millis(50));
     }
-    let any = std::fs::read_dir(&rec_dir)
-        .map(|d| d.count())
-        .unwrap_or(0);
+    let any = std::fs::read_dir(&rec_dir).map(|d| d.count()).unwrap_or(0);
     assert_eq!(any, 0, "an untitled document writes nothing");
     std::env::remove_var("DC_UI_AUTORECOVER_SECS");
 }
@@ -167,7 +171,10 @@ fn planted_recovery_file_discard_deletes_the_copy() {
     assert!(h.query_by_label_contains("Document Recovery").is_some());
     h.get_by_label("Discard").click();
     h.run();
-    assert!(!snap.exists() && !side.exists(), "Discard removes the files");
+    assert!(
+        !snap.exists() && !side.exists(),
+        "Discard removes the files"
+    );
 }
 
 #[test]

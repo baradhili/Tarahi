@@ -132,8 +132,14 @@ pub(crate) fn draw_mark(p: &egui::Painter, c: Pos2, half: f32, t: f32) {
     let dia_t = ease_out((t / (SPLASH_SECS * 0.45)).clamp(0.0, 1.0));
     if dia_t > 0.0 {
         let rot = |x: f32, y: f32, scale: f32| {
-            let (c45, s45) = (std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
-            c + Vec2::new((x * c45 - y * s45) * s * scale, (x * s45 + y * c45) * s * scale)
+            let (c45, s45) = (
+                std::f32::consts::FRAC_1_SQRT_2,
+                std::f32::consts::FRAC_1_SQRT_2,
+            );
+            c + Vec2::new(
+                (x * c45 - y * s45) * s * scale,
+                (x * s45 + y * c45) * s * scale,
+            )
         };
         p.add(Shape::convex_polygon(
             vec![
@@ -356,7 +362,12 @@ pub fn draw_splash(ui: &mut egui::Ui, screen: Rect, started: Instant) -> bool {
                 INK.gamma_multiply(0.18),
             );
             p.rect_filled(card, 10.0, CARD);
-            p.rect_stroke(card, 10.0, Stroke::new(1.4, CARD_STROKE), egui::StrokeKind::Inside);
+            p.rect_stroke(
+                card,
+                10.0,
+                Stroke::new(1.4, CARD_STROKE),
+                egui::StrokeKind::Inside,
+            );
             draw_splash_bg(&p, card);
             // The mark sits above the card's vertical center.
             let c = card.center() - Vec2::new(0.0, card.height() * 0.10);
@@ -450,7 +461,12 @@ fn draw_document(p: &egui::Painter, c: Pos2, t: f32) {
     );
     // The sheet + the folded corner (M230,64 L264,98 L230,98).
     p.rect_filled(rect, 6.0, CARD);
-    p.rect_stroke(rect, 6.0, Stroke::new(2.4, CARD_STROKE), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rect,
+        6.0,
+        Stroke::new(2.4, CARD_STROKE),
+        egui::StrokeKind::Inside,
+    );
     let fold = 34.0 * s;
     let corner = Pos2::new(rect.right(), rect.top());
     p.add(Shape::convex_polygon(
@@ -477,11 +493,17 @@ fn draw_document(p: &egui::Painter, c: Pos2, t: f32) {
     // twinkling nodes (the kit's 1.6 s opacity cycle, staggered 0.4 s).
     for d in [-28.0f32, 28.0] {
         p.line_segment(
-            [c + Vec2::new(0.0, d * s), c + Vec2::new(d.signum() * 28.0 * s, 0.0)],
+            [
+                c + Vec2::new(0.0, d * s),
+                c + Vec2::new(d.signum() * 28.0 * s, 0.0),
+            ],
             Stroke::new(2.0, VIOLET.gamma_multiply(0.5)),
         );
         p.line_segment(
-            [c + Vec2::new(d.signum() * 28.0 * s, 0.0), c + Vec2::new(0.0, d * s)],
+            [
+                c + Vec2::new(d.signum() * 28.0 * s, 0.0),
+                c + Vec2::new(0.0, d * s),
+            ],
             Stroke::new(2.0, VIOLET.gamma_multiply(0.5)),
         );
     }

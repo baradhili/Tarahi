@@ -759,15 +759,15 @@ impl App {
         // so without it a frozen connector's literal-row delta
         // subtracts the new span from itself and the terminal row
         // never moves.
-        let pre = [(shape_id, ((bx, by), (ex, ey)))]
-            .into_iter()
-            .collect();
-        cmds.push(Box::new(crate::cmd::RerouteConnectors::new_including_with_pre(
-            &ed.doc,
-            page_id,
-            vec![shape_id],
-            pre,
-        )));
+        let pre = [(shape_id, ((bx, by), (ex, ey)))].into_iter().collect();
+        cmds.push(Box::new(
+            crate::cmd::RerouteConnectors::new_including_with_pre(
+                &ed.doc,
+                page_id,
+                vec![shape_id],
+                pre,
+            ),
+        ));
         // Connectors glued TO this one re-attach in the same undo
         // step.
         if let Some(r) = self.reroute_cmd(page_id, &[shape_id]) {

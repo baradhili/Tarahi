@@ -232,8 +232,7 @@ impl App {
                     // a note says where to find it.
                     let superseded = self.confirm_new || self.new_target.is_some();
                     if superseded {
-                        self.status =
-                            crate::i18n::strs().msg_template_download_deferred(&d.name);
+                        self.status = crate::i18n::strs().msg_template_download_deferred(&d.name);
                     } else {
                         // The click's dirty gate ran BEFORE the
                         // download; the flight took seconds, and the
@@ -249,9 +248,7 @@ impl App {
                         });
                     }
                 }
-                Ok(Err(e)) => {
-                    self.status = crate::i18n::strs().msg_template_download_failed_e(e)
-                }
+                Ok(Err(e)) => self.status = crate::i18n::strs().msg_template_download_failed_e(e),
                 Err(mpsc::TryRecvError::Empty) => {
                     self.tpl.download = Some(d);
                     ctx.request_repaint_after(Duration::from_millis(100));
@@ -416,9 +413,9 @@ impl App {
                             egui::RichText::new(crate::i18n::strs().msg_my_templates()).strong(),
                         );
                         if let Some(d) = &dir {
-                            heading.on_hover_text(crate::i18n::strs().msg_my_templates_tip(
-                                d.display().to_string(),
-                            ));
+                            heading.on_hover_text(
+                                crate::i18n::strs().msg_my_templates_tip(d.display().to_string()),
+                            );
                         }
                         ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {
@@ -446,16 +443,15 @@ impl App {
                         }
                     }
                     let label = c.label();
-                    let entries: Vec<&crate::templates::TemplateEntry> =
-                        crate::templates::CATALOG
-                            .iter()
-                            .filter(|e| e.category == c)
-                            .filter(|e| {
-                                q.is_empty()
-                                    || e.name.to_lowercase().contains(&q)
-                                    || label.to_lowercase().contains(&q)
-                            })
-                            .collect();
+                    let entries: Vec<&crate::templates::TemplateEntry> = crate::templates::CATALOG
+                        .iter()
+                        .filter(|e| e.category == c)
+                        .filter(|e| {
+                            q.is_empty()
+                                || e.name.to_lowercase().contains(&q)
+                                || label.to_lowercase().contains(&q)
+                        })
+                        .collect();
                     if entries.is_empty() {
                         continue;
                     }
@@ -508,82 +504,77 @@ impl App {
             Vec2::new(120.0, 128.0),
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
-            let (tile, _) = ui.allocate_exact_size(Vec2::new(120.0, 96.0), Sense::hover());
-            ui.painter().rect_filled(tile, 3.0, t.card_bg);
-            ui.painter().rect_stroke(
-                tile,
-                3.0,
-                Stroke::new(1.0, t.ribbon_group),
-                egui::StrokeKind::Middle,
-            );
-            let tip = if path.is_some() {
-                crate::i18n::strs().msg_template_open_tip()
-            } else {
-                crate::i18n::strs().msg_template_download_tip()
-            };
-            let mut painted = false;
-            if let Some(path) = path {
-                if let Some((svg, w_in, h_in, gen)) = self.tpl_preview(ui.ctx(), path) {
-                    // Aspect-true page fitted into the tile.
-                    let ppi = (104.0 / w_in).min(88.0 / h_in) as f32;
-                    let fit = Vec2::new((w_in * ppi as f64) as f32, (h_in * ppi as f64) as f32);
-                    let r = Rect::from_center_size(tile.center(), fit);
-                    let key = format!("tpl-{}", path.display());
-                    let svg2 = svg.clone();
-                    if let Ok(Some(tex)) = self.tex.get(
-                        ui.ctx(),
-                        &mut self.pool,
-                        w_in,
-                        &key,
-                        gen,
-                        ppi,
-                        || Ok(svg2.clone()),
-                    ) {
-                        ui.painter().rect_filled(r, 1.0, Color32::WHITE);
-                        ui.painter().image(
-                            tex.id(),
-                            r,
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
-                        painted = true;
-                    }
-                }
-            }
-            if !painted {
-                let icon = if path.is_some() {
-                    Icon::New
-                } else {
-                    Icon::CloudDownload
-                };
-                icon.paint(
-                    ui,
-                    Rect::from_center_size(tile.center(), Vec2::splat(44.0)),
-                    enabled,
-                );
-            }
-            let caption = ui
-                .add(
-                    egui::Label::new(egui::RichText::new(name).size(12.0).color(t.back_title))
-                        .selectable(false),
-                )
-                .on_hover_text(tip);
-            let card = tile.union(caption.rect);
-            let resp = ui.interact(
-                card,
-                ui.scope_id().with(("tpl_card", name)),
-                Sense::click(),
-            );
-            if resp.hovered() && enabled {
+                let (tile, _) = ui.allocate_exact_size(Vec2::new(120.0, 96.0), Sense::hover());
+                ui.painter().rect_filled(tile, 3.0, t.card_bg);
                 ui.painter().rect_stroke(
-                    card.shrink(1.0),
+                    tile,
                     3.0,
-                    Stroke::new(1.5, t.ribbon_hover_edge),
+                    Stroke::new(1.0, t.ribbon_group),
                     egui::StrokeKind::Middle,
                 );
-            }
-            enabled && resp.clicked()
-        })
+                let tip = if path.is_some() {
+                    crate::i18n::strs().msg_template_open_tip()
+                } else {
+                    crate::i18n::strs().msg_template_download_tip()
+                };
+                let mut painted = false;
+                if let Some(path) = path {
+                    if let Some((svg, w_in, h_in, gen)) = self.tpl_preview(ui.ctx(), path) {
+                        // Aspect-true page fitted into the tile.
+                        let ppi = (104.0 / w_in).min(88.0 / h_in) as f32;
+                        let fit = Vec2::new((w_in * ppi as f64) as f32, (h_in * ppi as f64) as f32);
+                        let r = Rect::from_center_size(tile.center(), fit);
+                        let key = format!("tpl-{}", path.display());
+                        let svg2 = svg.clone();
+                        if let Ok(Some(tex)) =
+                            self.tex
+                                .get(ui.ctx(), &mut self.pool, w_in, &key, gen, ppi, || {
+                                    Ok(svg2.clone())
+                                })
+                        {
+                            ui.painter().rect_filled(r, 1.0, Color32::WHITE);
+                            ui.painter().image(
+                                tex.id(),
+                                r,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                            painted = true;
+                        }
+                    }
+                }
+                if !painted {
+                    let icon = if path.is_some() {
+                        Icon::New
+                    } else {
+                        Icon::CloudDownload
+                    };
+                    icon.paint(
+                        ui,
+                        Rect::from_center_size(tile.center(), Vec2::splat(44.0)),
+                        enabled,
+                    );
+                }
+                let caption = ui
+                    .add(
+                        egui::Label::new(egui::RichText::new(name).size(12.0).color(t.back_title))
+                            .selectable(false),
+                    )
+                    .on_hover_text(tip);
+                let card = tile.union(caption.rect);
+                let resp =
+                    ui.interact(card, ui.scope_id().with(("tpl_card", name)), Sense::click());
+                if resp.hovered() && enabled {
+                    ui.painter().rect_stroke(
+                        card.shrink(1.0),
+                        3.0,
+                        Stroke::new(1.5, t.ribbon_hover_edge),
+                        egui::StrokeKind::Middle,
+                    );
+                }
+                enabled && resp.clicked()
+            },
+        )
         .inner
     }
 }

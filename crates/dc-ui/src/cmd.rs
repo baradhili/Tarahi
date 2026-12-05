@@ -513,7 +513,12 @@ fn seg_meets_rect(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool
     let (x0, y0, x1, y1) = r;
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
-    for (p, q) in [(-dx, a.0 - x0), (dx, x1 - a.0), (-dy, a.1 - y0), (dy, y1 - a.1)] {
+    for (p, q) in [
+        (-dx, a.0 - x0),
+        (dx, x1 - a.0),
+        (-dy, a.1 - y0),
+        (dy, y1 - a.1),
+    ] {
         if p == 0.0 {
             if q < 0.0 {
                 return false; // parallel and outside the slab
@@ -611,19 +616,16 @@ impl RerouteConnectors {
                     .is_some_and(|v| v == 3.0)
             });
             if code3 {
-                let mut m: std::collections::HashMap<
-                    i64,
-                    std::collections::BTreeSet<(i64, i64)>,
-                > = std::collections::HashMap::new();
+                let mut m: std::collections::HashMap<i64, std::collections::BTreeSet<(i64, i64)>> =
+                    std::collections::HashMap::new();
                 for j in dc::geom::page_jumps(doc, p, &[]) {
                     // A stable crossing identity: the jumper plus the
                     // crossing point at drawing precision — counts
                     // alone miss removed+added pairs (CodeRabbit PR
                     // round).
-                    m.entry(j.jumper).or_default().insert((
-                        (j.at.0 * 1e4).round() as i64,
-                        (j.at.1 * 1e4).round() as i64,
-                    ));
+                    m.entry(j.jumper)
+                        .or_default()
+                        .insert(((j.at.0 * 1e4).round() as i64, (j.at.1 * 1e4).round() as i64));
                 }
                 pre_hops = Some(m);
             }
@@ -675,7 +677,8 @@ impl RerouteConnectors {
                     dc_core::scope::shape_chain(doc, self.page, *sid)
                         .ok()
                         .and_then(|chain| {
-                            doc.resolve_cell(s, &chain, "ObjType").and_then(|c| c.numeric())
+                            doc.resolve_cell(s, &chain, "ObjType")
+                                .and_then(|c| c.numeric())
                         })
                         .is_some_and(|v| v == 1.0)
                 })
@@ -771,7 +774,6 @@ impl RerouteConnectors {
         stage_would_be_preview(wd, self.page, rctx, staged);
     }
 
-
     /// #226's OnCrossover delta against the STAGED page: did the
     /// connector's crossing-SET change from the construction-time
     /// snapshot? (Sets, not counts — two removed and two added
@@ -786,12 +788,7 @@ impl RerouteConnectors {
         let now: std::collections::BTreeSet<(i64, i64)> = dc::geom::page_jumps(staged, p, &[])
             .into_iter()
             .filter(|j| j.jumper == conn_id)
-            .map(|j| {
-                (
-                    (j.at.0 * 1e4).round() as i64,
-                    (j.at.1 * 1e4).round() as i64,
-                )
-            })
+            .map(|j| ((j.at.0 * 1e4).round() as i64, (j.at.1 * 1e4).round() as i64))
             .collect();
         // A hopless jumper is ABSENT from the snapshot map — default
         // both sides to the empty set.
@@ -1190,11 +1187,11 @@ pub fn plan_connector_frame(
     };
     let line_frame = !frozen
         && conn.master.is_some()
-            && conn
-                .sheet
-                .sections_named("Geometry")
-                .first()
-                .is_some_and(|g| route_owned_rows(g, &master_rows, jump_radii, conn_wh));
+        && conn
+            .sheet
+            .sections_named("Geometry")
+            .first()
+            .is_some_and(|g| route_owned_rows(g, &master_rows, jump_radii, conn_wh));
     // #226 (MisterDiagram parity evidence): the CHORD-frame
     // masters — a master-based curve connector whose
     // inherited geometry rows derive their coordinates from
@@ -1218,7 +1215,8 @@ pub fn plan_connector_frame(
     // freezing stops ROUTE REPLACEMENT, never the endpoint tracking
     // (an arc's Angle and terminal caches must follow the endpoints;
     // CodeRabbit on the WS-D round).
-    let chord_frame = conn.master.is_some() && !line_frame
+    let chord_frame = conn.master.is_some()
+        && !line_frame
         && (master_chord
             || conn
                 .sheet
@@ -1460,19 +1458,15 @@ pub fn plan_connector_frame(
         // never be dragged to the endpoint in its place (CodeRabbit
         // PR round).
         if frozen {
-            let terminal_ix = conn
-                .sheet
-                .sections_named("Geometry")
-                .first()
-                .and_then(|g| {
-                    g.rows
-                        .iter()
-                        .filter(|r| !r.is_deleted() && (2..=4).contains(&r.ix))
-                        .map(|r| r.ix)
-                        .max()
-                });
+            let terminal_ix = conn.sheet.sections_named("Geometry").first().and_then(|g| {
+                g.rows
+                    .iter()
+                    .filter(|r| !r.is_deleted() && (2..=4).contains(&r.ix))
+                    .map(|r| r.ix)
+                    .max()
+            });
             if let Some(tix) = terminal_ix {
-                if let Some(slot) = translated.iter_mut().find(|( _, ix, _, _)| *ix == tix) {
+                if let Some(slot) = translated.iter_mut().find(|(_, ix, _, _)| *ix == tix) {
                     slot.2 = endp.0 - beg.0;
                     slot.3 = endp.1 - beg.1;
                 }
@@ -1542,15 +1536,12 @@ pub fn plan_connector_frame(
                     // inherits its master row's (CodeRabbit PR round:
                     // an inherited stroke break must count).
                     .filter(|r| {
-                        let t = r
-                            .t
-                            .as_deref()
-                            .or_else(|| {
-                                master_rows
-                                    .iter()
-                                    .find(|m| m.ix == r.ix)
-                                    .and_then(|m| m.t.as_deref())
-                            });
+                        let t = r.t.as_deref().or_else(|| {
+                            master_rows
+                                .iter()
+                                .find(|m| m.ix == r.ix)
+                                .and_then(|m| m.t.as_deref())
+                        });
                         t == Some("MoveTo") || t == Some("RelMoveTo")
                     })
                     .count()
@@ -1865,81 +1856,85 @@ pub fn stage_would_be_preview(
     rctx: &crate::connectors::RouteCtx,
     staged: &[StagedRoute],
 ) {
-        let Some(p) = wd.pages.iter_mut().find(|p| p.id == page) else {
-            return;
+    let Some(p) = wd.pages.iter_mut().find(|p| p.id == page) else {
+        return;
+    };
+    for (conn_id, beg, endp, style, frozen) in staged {
+        let Some(cs) = vsdx::model::find_shape_by_id_mut(&mut p.shapes, *conn_id) else {
+            continue;
         };
-        for (conn_id, beg, endp, style, frozen) in staged {
-            let Some(cs) = vsdx::model::find_shape_by_id_mut(&mut p.shapes, *conn_id) else {
-                continue;
-            };
-            if *frozen {
-                // The commit's frozen treatment (the W4 shape): the
-                // rows stay, the TERMINAL row lands on the new
-                // endpoint. Only the frame cells move.
-                if let Some(vsdx::model::SheetChild::Section(sec)) = cs.sheet.children.iter_mut()
-                    .find(|c| {
-                        matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry")
-                    }) {
-                    if let Some(last) = sec.rows.iter_mut().filter(|r| !r.is_deleted()).last() {
-                        for (n, v) in [
-                            ("X", format!("{:.6}", endp.0 - beg.0)),
-                            ("Y", format!("{:.6}", endp.1 - beg.1)),
-                        ] {
-                            match last.cells.iter_mut().find(|(cn, _)| cn == n) {
-                                Some((_, c)) => *c = Cell::value(v),
-                                None => last.cells.push((n.to_string(), Cell::value(v))),
-                            }
+        if *frozen {
+            // The commit's frozen treatment (the W4 shape): the
+            // rows stay, the TERMINAL row lands on the new
+            // endpoint. Only the frame cells move.
+            if let Some(vsdx::model::SheetChild::Section(sec)) =
+                cs.sheet.children.iter_mut().find(
+                    |c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry"),
+                )
+            {
+                if let Some(last) = sec.rows.iter_mut().filter(|r| !r.is_deleted()).last() {
+                    for (n, v) in [
+                        ("X", format!("{:.6}", endp.0 - beg.0)),
+                        ("Y", format!("{:.6}", endp.1 - beg.1)),
+                    ] {
+                        match last.cells.iter_mut().find(|(cn, _)| cn == n) {
+                            Some((_, c)) => *c = Cell::value(v),
+                            None => last.cells.push((n.to_string(), Cell::value(v))),
                         }
                     }
                 }
-                for (n, v) in [
-                    ("PinX", (beg.0 + endp.0) / 2.0),
-                    ("PinY", (beg.1 + endp.1) / 2.0),
-                    ("Width", endp.0 - beg.0),
-                    ("Height", endp.1 - beg.1),
-                ] {
-                    cs.sheet.set_cell(n, Cell::value(format!("{v:.6}")));
-                }
-                continue;
-            }
-            let pts = crate::connectors::route_obstacle(style, *beg, *endp, Some(rctx));
-            let mut rows = vec![vsdx::model::Row {
-                t: Some("MoveTo".into()),
-                ix: 1,
-                cells: vec![
-                    ("X".to_string(), Cell::value("0")),
-                    ("Y".to_string(), Cell::value("0")),
-                ],
-                ..Default::default()
-            }];
-            for (i, (x, y)) in pts.iter().skip(1).enumerate() {
-                rows.push(vsdx::model::Row {
-                    t: Some("LineTo".into()),
-                    ix: (i + 2) as i64,
-                    cells: vec![
-                        ("X".to_string(), Cell::value(format!("{:.6}", x - beg.0))),
-                        ("Y".to_string(), Cell::value(format!("{:.6}", y - beg.1))),
-                    ],
-                    ..Default::default()
-                });
-            }
-            if let Some(vsdx::model::SheetChild::Section(sec)) = cs.sheet.children.iter_mut().find(
-                |c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry"),
-            ) {
-                sec.rows = rows;
             }
             for (n, v) in [
-                ("PinX", beg.0),
-                ("PinY", beg.1),
-                ("LocPinX", 0.0),
-                ("LocPinY", 0.0),
+                ("PinX", (beg.0 + endp.0) / 2.0),
+                ("PinY", (beg.1 + endp.1) / 2.0),
                 ("Width", endp.0 - beg.0),
                 ("Height", endp.1 - beg.1),
             ] {
                 cs.sheet.set_cell(n, Cell::value(format!("{v:.6}")));
             }
+            continue;
+        }
+        let pts = crate::connectors::route_obstacle(style, *beg, *endp, Some(rctx));
+        let mut rows = vec![vsdx::model::Row {
+            t: Some("MoveTo".into()),
+            ix: 1,
+            cells: vec![
+                ("X".to_string(), Cell::value("0")),
+                ("Y".to_string(), Cell::value("0")),
+            ],
+            ..Default::default()
+        }];
+        for (i, (x, y)) in pts.iter().skip(1).enumerate() {
+            rows.push(vsdx::model::Row {
+                t: Some("LineTo".into()),
+                ix: (i + 2) as i64,
+                cells: vec![
+                    ("X".to_string(), Cell::value(format!("{:.6}", x - beg.0))),
+                    ("Y".to_string(), Cell::value(format!("{:.6}", y - beg.1))),
+                ],
+                ..Default::default()
+            });
+        }
+        if let Some(vsdx::model::SheetChild::Section(sec)) = cs
+            .sheet
+            .children
+            .iter_mut()
+            .find(|c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry"))
+        {
+            sec.rows = rows;
+        }
+        for (n, v) in [
+            ("PinX", beg.0),
+            ("PinY", beg.1),
+            ("LocPinX", 0.0),
+            ("LocPinY", 0.0),
+            ("Width", endp.0 - beg.0),
+            ("Height", endp.1 - beg.1),
+        ] {
+            cs.sheet.set_cell(n, Cell::value(format!("{v:.6}")));
         }
     }
+}
 
 impl Command for RerouteConnectors {
     fn touched(&self, doc: &Document) -> dc_core::TouchList {
@@ -3745,9 +3740,9 @@ mod reroute_master_tests {
                         t: Some("MoveTo".into()),
                         ix: 1,
                         cells: vec![
-                        ("X".to_string(), VCell::value("0")),
-                        ("Y".to_string(), VCell::value("0")),
-                    ],
+                            ("X".to_string(), VCell::value("0")),
+                            ("Y".to_string(), VCell::value("0")),
+                        ],
                         ..Row::default()
                     },
                     rl(2, 2.0, 0.0),
@@ -3796,7 +3791,8 @@ mod reroute_master_tests {
         // local 1.2).
         let rows0 = rrows(&ed, 5);
         assert!(
-            (rcell(&rows0[1], "X") - 0.0).abs() < 1e-6 && (rcell(&rows0[1], "Y") - 1.2).abs() < 1e-6,
+            (rcell(&rows0[1], "X") - 0.0).abs() < 1e-6
+                && (rcell(&rows0[1], "Y") - 1.2).abs() < 1e-6,
             "the freely-coded connector reroutes around the placeable: {rows0:?}"
         );
         assert!(
@@ -3865,9 +3861,9 @@ mod reroute_master_tests {
                         t: Some("MoveTo".into()),
                         ix: 1,
                         cells: vec![
-                        ("X".to_string(), VCell::value("0")),
-                        ("Y".to_string(), VCell::value("0")),
-                    ],
+                            ("X".to_string(), VCell::value("0")),
+                            ("Y".to_string(), VCell::value("0")),
+                        ],
                         ..Row::default()
                     },
                     rl(2, 0.5, 0.0),
@@ -3934,9 +3930,7 @@ mod reroute_master_tests {
         let (mut ed, page_id) = doc_with_master_connector(100, false);
         // User cells and section flags on the connector.
         {
-            let conn = ed
-                .doc
-                .pages[0]
+            let conn = ed.doc.pages[0]
                 .shapes
                 .iter_mut()
                 .find(|s| s.id == 11)
@@ -3945,11 +3939,10 @@ mod reroute_master_tests {
             for (sec, n, v) in [("Geometry", "NoFill", "1"), ("Geometry", "NoSnap", "1")] {
                 let _ = (sec, n, v);
             }
-            if let Some(vsdx::model::SheetChild::Section(sec)) = conn
-                .sheet
-                .children
-                .iter_mut()
-                .find(|c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry"))
+            if let Some(vsdx::model::SheetChild::Section(sec)) =
+                conn.sheet.children.iter_mut().find(
+                    |c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Geometry"),
+                )
             {
                 sec.cells.push(("NoFill".to_string(), VCell::value("1")));
                 sec.cells.push(("NoSnap".to_string(), VCell::value("1")));
@@ -4023,7 +4016,6 @@ mod reroute_master_tests {
             "the glued end's cached value tracks the moved target: {ex}"
         );
     }
-
 
     /// #225 end to end: a glued connector whose target is PLACEABLE
     /// reroutes with the measured 0.1875 in entry stub — the new row
@@ -5369,7 +5361,9 @@ mod reroute_master_tests {
             }),
             "the harvest pins the connector's pre bounds: {pre:?}"
         );
-        let (_, touched) = ed.apply(RerouteConnectors::new(&ed.doc, page_id, vec![10])).unwrap();
+        let (_, touched) = ed
+            .apply(RerouteConnectors::new(&ed.doc, page_id, vec![10]))
+            .unwrap();
         assert!(
             touched
                 .shapes
@@ -5573,8 +5567,7 @@ mod reroute_master_tests {
         let pre = [(11i64, ((1.0f64, 6.0f64), (2.0f64, 6.0f64)))]
             .into_iter()
             .collect();
-        let mut cmd =
-            RerouteConnectors::new_including_with_pre(&ed.doc, page_id, vec![11], pre);
+        let mut cmd = RerouteConnectors::new_including_with_pre(&ed.doc, page_id, vec![11], pre);
         cmd.apply(&mut ed.doc).unwrap();
 
         // The begin→end offset grew from (1, 0) to (3.5, 1): the
@@ -5777,7 +5770,8 @@ mod reroute_master_tests {
                 sh.sheet.set_cell("PinY", VCell::value("5.5"));
             }
         }
-        ed.apply(RerouteConnectors::new(&ed.doc, page_id, vec![10])).unwrap();
+        ed.apply(RerouteConnectors::new(&ed.doc, page_id, vec![10]))
+            .unwrap();
 
         let chord = 2.3f64.hypot(0.5);
         let conn = vsdx::model::find_shape_by_id(
@@ -6274,7 +6268,8 @@ mod reconcile_jump_tests {
         // run is the vertical x=3, y ∈ [2, 6]. ConLineJumpCode 2 — it
         // hops at both crossings (the horizontal unders are flatter).
         let mut j = crate::connectors::connector_shape(5, (1.0, 4.0), (5.0, 4.0));
-        j.sheet.set_cell("Angle", VCell::value("1.5707963267948966"));
+        j.sheet
+            .set_cell("Angle", VCell::value("1.5707963267948966"));
         j.sheet.set_cell("ConLineJumpCode", VCell::value("2"));
         let v1 = crate::connectors::connector_shape(6, (1.0, 3.98), (5.0, 3.98));
         let v2 = crate::connectors::connector_shape(7, (1.0, 4.02), (5.0, 4.02));

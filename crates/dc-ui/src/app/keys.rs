@@ -61,9 +61,9 @@ impl App {
                 }
             });
             ctx.input_mut(|i| {
-                i.events.retain(|e| {
-                    !matches!(e, egui::Event::Key { key, .. } if consumed.contains(key))
-                });
+                i.events.retain(
+                    |e| !matches!(e, egui::Event::Key { key, .. } if consumed.contains(key)),
+                );
             });
             if close {
                 self.tellme_open = false;

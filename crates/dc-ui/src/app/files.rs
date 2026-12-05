@@ -114,7 +114,10 @@ impl App {
     /// file), else the embedded bytes with the `builtin/<slug>`
     /// pseudo-path. Title and origin stay the catalog's, so menu
     /// provenance is kept either way.
-    pub(super) fn open_builtin_stencil(&mut self, b: &'static crate::stencil::builtin::BuiltinStencil) {
+    pub(super) fn open_builtin_stencil(
+        &mut self,
+        b: &'static crate::stencil::builtin::BuiltinStencil,
+    ) {
         // Which variant opens is the pane's session preference (#85
         // follow-up): US by default, the metric twin with "Metric
         // Stencils" ticked.
@@ -541,10 +544,7 @@ impl App {
             .ed
             .as_ref()
             .map(|ed| (ed, self.path.as_path(), self.dirty));
-        let sessions = self
-            .docs
-            .iter()
-            .map(|d| (&d.ed, d.path.as_path(), d.dirty));
+        let sessions = self.docs.iter().map(|d| (&d.ed, d.path.as_path(), d.dirty));
         active.into_iter().chain(sessions)
     }
 
@@ -618,8 +618,7 @@ impl App {
             return;
         }
         let esc_blocked = self.confirm_close.is_some() || self.confirm_new;
-        let result =
-            crate::autorecover::recovery_window(ctx, &self.recoveries, esc_blocked);
+        let result = crate::autorecover::recovery_window(ctx, &self.recoveries, esc_blocked);
         if result.dismissed {
             self.recovery_dismissed = true;
             return;

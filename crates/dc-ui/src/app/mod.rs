@@ -878,42 +878,43 @@ fn backstage_card(ui: &mut Ui, icon: Icon, name: &str, enabled: bool) -> bool {
         Vec2::new(120.0, 128.0),
         egui::Layout::top_down(egui::Align::Center),
         |ui| {
-        let (tile, _) = ui.allocate_exact_size(Vec2::new(120.0, 96.0), Sense::hover());
-        ui.painter().rect_filled(tile, 3.0, t.card_bg);
-        ui.painter().rect_stroke(
-            tile,
-            3.0,
-            Stroke::new(1.0, t.ribbon_group),
-            egui::StrokeKind::Middle,
-        );
-        icon.paint(
-            ui,
-            Rect::from_center_size(tile.center(), Vec2::splat(44.0)),
-            enabled,
-        );
-        let tip = crate::i18n::strs().msg_start_an_empty_drawing();
-        let caption = ui
-            .add(
-                egui::Label::new(egui::RichText::new(name).size(12.0).color(t.back_title))
-                    .selectable(false),
-            )
-            .on_hover_text(tip);
-        let card = tile.union(caption.rect);
-        let resp = ui.interact(
-            card,
-            ui.scope_id().with(("backstage_card", name)),
-            Sense::click(),
-        );
-        if resp.hovered() && enabled {
+            let (tile, _) = ui.allocate_exact_size(Vec2::new(120.0, 96.0), Sense::hover());
+            ui.painter().rect_filled(tile, 3.0, t.card_bg);
             ui.painter().rect_stroke(
-                card.shrink(1.0),
+                tile,
                 3.0,
-                Stroke::new(1.5, t.ribbon_hover_edge),
+                Stroke::new(1.0, t.ribbon_group),
                 egui::StrokeKind::Middle,
             );
-        }
-        enabled && resp.clicked()
-    })
+            icon.paint(
+                ui,
+                Rect::from_center_size(tile.center(), Vec2::splat(44.0)),
+                enabled,
+            );
+            let tip = crate::i18n::strs().msg_start_an_empty_drawing();
+            let caption = ui
+                .add(
+                    egui::Label::new(egui::RichText::new(name).size(12.0).color(t.back_title))
+                        .selectable(false),
+                )
+                .on_hover_text(tip);
+            let card = tile.union(caption.rect);
+            let resp = ui.interact(
+                card,
+                ui.scope_id().with(("backstage_card", name)),
+                Sense::click(),
+            );
+            if resp.hovered() && enabled {
+                ui.painter().rect_stroke(
+                    card.shrink(1.0),
+                    3.0,
+                    Stroke::new(1.5, t.ribbon_hover_edge),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            enabled && resp.clicked()
+        },
+    )
     .inner
 }
 

@@ -1259,24 +1259,26 @@ impl crate::Command for ReplaceTextRange {
                     let inherited = if sh.sheet.text_raw.is_some() || sh.sheet.text.is_some() {
                         None
                     } else {
-                        crate::scope::shape_chain(doc, *page, *shape).ok().and_then(|chain| {
-                            let ancestors: Vec<_> =
-                                chain.into_iter().filter(|c| c.id != *shape).collect();
-                            doc.instance_source(sh, &ancestors).and_then(|src| {
-                                // The master's RAW first, else its
-                                // escaped PLAIN — the same seed find's
-                                // effective projection uses, so a match
-                                // found on either form splices
-                                // (CodeRabbit round on the #115 PR).
-                                src.sheet.text_raw.clone().or_else(|| {
-                                    src.sheet.text.clone().map(|t| {
-                                        t.replace('&', "&amp;")
-                                            .replace('<', "&lt;")
-                                            .replace('>', "&gt;")
+                        crate::scope::shape_chain(doc, *page, *shape)
+                            .ok()
+                            .and_then(|chain| {
+                                let ancestors: Vec<_> =
+                                    chain.into_iter().filter(|c| c.id != *shape).collect();
+                                doc.instance_source(sh, &ancestors).and_then(|src| {
+                                    // The master's RAW first, else its
+                                    // escaped PLAIN — the same seed find's
+                                    // effective projection uses, so a match
+                                    // found on either form splices
+                                    // (CodeRabbit round on the #115 PR).
+                                    src.sheet.text_raw.clone().or_else(|| {
+                                        src.sheet.text.clone().map(|t| {
+                                            t.replace('&', "&amp;")
+                                                .replace('<', "&lt;")
+                                                .replace('>', "&gt;")
+                                        })
                                     })
                                 })
                             })
-                        })
                     };
                     (sh.sheet.text.clone(), sh.sheet.text_raw.clone(), inherited)
                 }),
@@ -1318,10 +1320,9 @@ impl crate::Command for ReplaceTextRange {
                 plain_len
             ));
         }
-        let span = vsdx::text::map_plain_span(&raw, self.start, self.start + self.len)
-            .ok_or_else(|| {
-                anyhow::anyhow!("text span crosses a CDATA boundary; nothing spliced")
-            })?;
+        let span = vsdx::text::map_plain_span(&raw, self.start, self.start + self.len).ok_or_else(
+            || anyhow::anyhow!("text span crosses a CDATA boundary; nothing spliced"),
+        )?;
         let mut new_raw;
         if span.head_is_cdata {
             // CDATA content is literal — but a `]]>` anywhere in the
@@ -1339,9 +1340,8 @@ impl crate::Command for ReplaceTextRange {
             let (cs, ce) = span
                 .cdata_content
                 .expect("a CDATA-head span carries its section's content range");
-            let mut content = String::with_capacity(
-                (span.tail - span.head) + self.replacement.len() + (ce - cs),
-            );
+            let mut content =
+                String::with_capacity((span.tail - span.head) + self.replacement.len() + (ce - cs));
             content.push_str(&raw[cs..span.head]);
             content.push_str(&self.replacement);
             content.push_str(&raw[span.tail..ce]);
@@ -2051,7 +2051,6 @@ pub fn place_master_from_stencil(
     }
 }
 
-
 /// #131 Change Shape: swap a shape's master, preserving text, shape
 /// data, local formatting and position, and remapping every glued
 /// connection by connection-point NAME (fallback: same row IX, else
@@ -2119,14 +2118,37 @@ impl ChangeShape {
 /// never exists in the schema.)
 const CARRY_CELLS: &[&str] = &[
     // Frame / placement.
-    "PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY", "Angle", "FlipX", "FlipY",
+    "PinX",
+    "PinY",
+    "Width",
+    "Height",
+    "LocPinX",
+    "LocPinY",
+    "Angle",
+    "FlipX",
+    "FlipY",
     // Local formatting (corpus instance-authored blocks).
-    "FillForegnd", "FillBkgnd", "FillPattern", "FillForegndTrans",
-    "LineWeight", "LineColor", "LinePattern", "LineCap", "BeginArrow", "EndArrow",
+    "FillForegnd",
+    "FillBkgnd",
+    "FillPattern",
+    "FillForegndTrans",
+    "LineWeight",
+    "LineColor",
+    "LinePattern",
+    "LineCap",
+    "BeginArrow",
+    "EndArrow",
     // Text block.
-    "TxtWidth", "TxtHeight", "TxtPinX", "TxtPinY", "TxtLocPinX", "TxtLocPinY", "HorizontalAlign",
+    "TxtWidth",
+    "TxtHeight",
+    "TxtPinX",
+    "TxtPinY",
+    "TxtLocPinX",
+    "TxtLocPinY",
+    "HorizontalAlign",
     // Identity-ish cells the instance owns.
-    "ObjType", "Name",
+    "ObjType",
+    "Name",
     // Layer membership: a layered target stays layered (visibility and
     // the ShapeSheet's Layer Membership display read this cell).
     "LayerMember",
@@ -2142,9 +2164,12 @@ const FRAME_CELLS: &[&str] = &[
 /// A connection row's NAME: the row's `N` attribute, else its row
 /// name (the `n` field), else None — the ordinal fallback's domain.
 fn connection_row_name(row: &vsdx::model::Row) -> Option<String> {
-    row.n
-        .clone()
-        .or_else(|| row.attrs.iter().find(|(k, _)| k == "N").map(|(_, v)| v.clone()))
+    row.n.clone().or_else(|| {
+        row.attrs
+            .iter()
+            .find(|(k, _)| k == "N")
+            .map(|(_, v)| v.clone())
+    })
 }
 
 /// A sheet's live Connection rows as (row IX, NAME) pairs — the glue
@@ -2198,9 +2223,9 @@ enum EndpointWrite {
 fn restore_local_cell(sheet: &mut vsdx::model::Sheet, name: &str, prev: Option<vsdx::model::Cell>) {
     match prev {
         Some(c) => restore_cell(sheet, name, c),
-        None => sheet.children.retain(|ch| {
-            !matches!(ch, vsdx::model::SheetChild::Cell(n, _) if n == name)
-        }),
+        None => sheet
+            .children
+            .retain(|ch| !matches!(ch, vsdx::model::SheetChild::Cell(n, _) if n == name)),
     }
 }
 
@@ -2234,8 +2259,7 @@ impl crate::Command for ChangeShape {
                 collect_ids(&sh.sub_shapes, &mut descendants);
             }
             for c in page.connects().list.iter() {
-                let aimed =
-                    c.to_sheet == self.shape || descendants.contains(&c.to_sheet);
+                let aimed = c.to_sheet == self.shape || descendants.contains(&c.to_sheet);
                 if !aimed || c.from_sheet == self.shape {
                     continue;
                 }
@@ -2334,9 +2358,7 @@ impl crate::Command for ChangeShape {
             .unwrap_or_default();
         let carried_cells: Vec<(String, vsdx::model::Cell)> = CARRY_CELLS
             .iter()
-            .filter_map(|name| {
-                sh.sheet.cell(name).map(|c| (name.to_string(), c.clone()))
-            })
+            .filter_map(|name| sh.sheet.cell(name).map(|c| (name.to_string(), c.clone())))
             .collect();
         // The inherited frame freeze: local-absent frame cells keep
         // their RESOLVED values on the new instance.
@@ -2360,11 +2382,18 @@ impl crate::Command for ChangeShape {
         // value source for carried text fields (User.Label). EVERY
         // matching section copies — a sheet can carry e.g. Property
         // at IX 0 and IX 2.
-        let carried_sections: Vec<vsdx::model::Section> =
-            ["Property", "Prop", "Character", "Paragraph", "Tabs", "Field", "User"]
-                .iter()
-                .flat_map(|name| sh.sheet.sections_named(name).into_iter().cloned())
-                .collect();
+        let carried_sections: Vec<vsdx::model::Section> = [
+            "Property",
+            "Prop",
+            "Character",
+            "Paragraph",
+            "Tabs",
+            "Field",
+            "User",
+        ]
+        .iter()
+        .flat_map(|name| sh.sheet.sections_named(name).into_iter().cloned())
+        .collect();
         // Inherited shape data materializes on the instance: rows the
         // instance showed through the OLD master stay visible after
         // the swap even when the replacement does not define them
@@ -2381,8 +2410,7 @@ impl crate::Command for ChangeShape {
             };
             let mut taken = carried_ids("Property");
             taken.extend(carried_ids("Prop"));
-            let chain =
-                crate::scope::shape_chain(doc, self.page, self.shape).unwrap_or_default();
+            let chain = crate::scope::shape_chain(doc, self.page, self.shape).unwrap_or_default();
             doc.instance_source(sh, &chain)
                 .map(|src| {
                     ["Property", "Prop"]
@@ -2391,9 +2419,9 @@ impl crate::Command for ChangeShape {
                         .flat_map(|s| s.rows.iter())
                         .filter(|r| {
                             !r.is_deleted()
-                                && !taken
-                                    .iter()
-                                    .any(|(n, ix)| n.is_some() && *n == r.n || r.n.is_none() && *ix == r.ix)
+                                && !taken.iter().any(|(n, ix)| {
+                                    n.is_some() && *n == r.n || r.n.is_none() && *ix == r.ix
+                                })
                         })
                         .cloned()
                         .collect()
@@ -2427,8 +2455,7 @@ impl crate::Command for ChangeShape {
             // else not aimed at the target is not ours.
             let from_removed = removed_descendants.contains(&c.from_sheet);
             let targets_self = c.to_sheet == self.shape && c.to_part >= 100;
-            let targets_removed =
-                !targets_self && removed_descendants.contains(&c.to_sheet);
+            let targets_removed = !targets_self && removed_descendants.contains(&c.to_sheet);
             if from_removed {
                 outcomes.push(None);
                 continue;
@@ -2442,18 +2469,18 @@ impl crate::Command for ChangeShape {
             let want_ix = c.to_part - 100;
             let outcome = if targets_self {
                 match old_rows.iter().position(|(ix, _)| *ix == want_ix) {
-                None => None, // stale record: no such row — drop
-                Some(p) => old_rows[p]
-                    .1
-                    .as_ref()
-                    .and_then(|name| {
-                        new_rows
-                            .iter()
-                            .find(|(_, n)| n.as_deref() == Some(name.as_str()))
-                    })
-                    .or_else(|| new_rows.iter().find(|(ix, _)| *ix == want_ix))
-                    .or_else(|| new_rows.get(p))
-                    .map(|(ix, _)| *ix)
+                    None => None, // stale record: no such row — drop
+                    Some(p) => old_rows[p]
+                        .1
+                        .as_ref()
+                        .and_then(|name| {
+                            new_rows
+                                .iter()
+                                .find(|(_, n)| n.as_deref() == Some(name.as_str()))
+                        })
+                        .or_else(|| new_rows.iter().find(|(ix, _)| *ix == want_ix))
+                        .or_else(|| new_rows.get(p))
+                        .map(|(ix, _)| *ix),
                 }
             }
             // A removed descendant has no replacement row by
@@ -2496,10 +2523,13 @@ impl crate::Command for ChangeShape {
                     && trigger_name.is_some()
                     && effective_formula(doc, conn_sh, &conn_chain, &c.from_cell)
                         .is_some_and(|f| f.contains("_WALKGLUE("))
-                    && effective_formula(doc, conn_sh, &conn_chain, trigger_name.as_deref().unwrap())
-                        .is_some_and(|f| {
-                            f.contains(&format!("_XFTRIGGER(Sheet.{}!", c.to_sheet))
-                        });
+                    && effective_formula(
+                        doc,
+                        conn_sh,
+                        &conn_chain,
+                        trigger_name.as_deref().unwrap(),
+                    )
+                    .is_some_and(|f| f.contains(&format!("_XFTRIGGER(Sheet.{}!", c.to_sheet)));
                 if is_static || is_dynamic_removed {
                     let v = |n: &str| {
                         doc.resolve_cell(conn_sh, &conn_chain, n)
@@ -2568,12 +2598,14 @@ impl crate::Command for ChangeShape {
                 }
             }
             if !merged {
-                new_sheet.children.push(SheetChild::Section(vsdx::model::Section {
-                    name: "Property".into(),
-                    ix: 0,
-                    rows: inherited_prop_rows.clone(),
-                    ..Default::default()
-                }));
+                new_sheet
+                    .children
+                    .push(SheetChild::Section(vsdx::model::Section {
+                        name: "Property".into(),
+                        ix: 0,
+                        rows: inherited_prop_rows.clone(),
+                        ..Default::default()
+                    }));
             }
         }
         // The label is sheet state, not a section.

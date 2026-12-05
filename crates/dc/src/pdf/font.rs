@@ -172,7 +172,12 @@ fn finalize_run(run: (FaceKey, usize, usize, Vec<ShapedGlyph>), text: &str) -> G
     // RTL visual order returns DECREASING clusters, so the first
     // glyph can sit past a later one — rebase from the run's MINIMUM
     // cluster and never underflow (#218 review).
-    let base = glyphs.iter().map(|g| g.cluster).min().unwrap_or(start).min(start);
+    let base = glyphs
+        .iter()
+        .map(|g| g.cluster)
+        .min()
+        .unwrap_or(start)
+        .min(start);
     for g in &mut glyphs {
         g.cluster = g.cluster.saturating_sub(base);
     }
@@ -201,12 +206,8 @@ pub(super) fn face_bytes(data: &[u8], index: u32) -> Vec<u8> {
         if n > 0 && i < n {
             let at = 12 + i * 4;
             if at + 4 <= data.len() {
-                let o = u32::from_be_bytes([
-                    data[at],
-                    data[at + 1],
-                    data[at + 2],
-                    data[at + 3],
-                ]) as usize;
+                let o = u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+                    as usize;
                 if o + 12 <= data.len() {
                     if let Some(out) = rebuild_sfnt(data, o) {
                         return out;

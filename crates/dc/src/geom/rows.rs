@@ -163,14 +163,27 @@ pub fn arc_row(s: &Shape, master_root: Option<&Shape>, frame: &HitFrame) -> Opti
     walk.retain(|(row, _)| !row.is_deleted());
     walk.sort_by_key(|(row, _)| row.ix);
     let cell = |row: &Row, master: Option<&Row>, name: &str| -> Option<f64> {
-        let axis = if name == "X" || name == "A" { scale.0 } else { scale.1 };
-        row_cell_value(row.cell(name), master.and_then(|m| m.cell(name)), axis, &frame.env)
+        let axis = if name == "X" || name == "A" {
+            scale.0
+        } else {
+            scale.1
+        };
+        row_cell_value(
+            row.cell(name),
+            master.and_then(|m| m.cell(name)),
+            axis,
+            &frame.env,
+        )
     };
     // The hit walk's endpoint placement: Rel rows resolve ×own size,
     // then master-section caches scale into instance units.
     let placed = |v: (f64, f64), rel: bool| -> (f64, f64) {
         let v = if rel { (v.0 * own.0, v.1 * own.1) } else { v };
-        if scale != (1.0, 1.0) { (v.0 * scale.0, v.1 * scale.1) } else { v }
+        if scale != (1.0, 1.0) {
+            (v.0 * scale.0, v.1 * scale.1)
+        } else {
+            v
+        }
     };
     let mut cur: Option<(f64, f64)> = None;
     for (row, master) in &walk {
@@ -209,9 +222,11 @@ pub fn arc_row(s: &Shape, master_root: Option<&Shape>, frame: &HitFrame) -> Opti
                 // A/B ride `cell` alone — the hit walk applies no rel
                 // or post-scale to the on-curve control.
                 return match (cell(row, *master, "A"), cell(row, *master, "B"), cur) {
-                    (Some(a), Some(b), Some(start)) => {
-                        Some(ArcRow { start, end, on_curve: (a, b) })
-                    }
+                    (Some(a), Some(b), Some(start)) => Some(ArcRow {
+                        start,
+                        end,
+                        on_curve: (a, b),
+                    }),
                     _ => None,
                 };
             }

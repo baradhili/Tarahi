@@ -209,14 +209,10 @@ pub(crate) fn assign_badge_letters(badges: &mut [Badge]) {
             _ => String::new(),
         })
         .collect();
-    let anchors: Vec<Option<String>> = pending
-        .iter()
-        .map(|&i| badges[i].anchor.clone())
-        .collect();
-    for (&i, letter) in pending
-        .iter()
-        .zip(assign_control_letters_reserved(&labels, &reserved, &anchors))
-    {
+    let anchors: Vec<Option<String>> = pending.iter().map(|&i| badges[i].anchor.clone()).collect();
+    for (&i, letter) in pending.iter().zip(assign_control_letters_reserved(
+        &labels, &reserved, &anchors,
+    )) {
         if let Some(c) = letter {
             badges[i].key = c.to_string();
         }
@@ -254,9 +250,7 @@ pub(crate) fn paint(ctx: &Context, kt: &Keytips) {
     // level shows the tab's control letters (+ the still-live QAT
     // digits) and no strip letters.
     let show = |b: &Badge| match kt.mode {
-        Some(Mode::Controls) => {
-            !matches!(&b.hit, Hit::Tab(_) | Hit::File | Hit::TellMe)
-        }
+        Some(Mode::Controls) => !matches!(&b.hit, Hit::Tab(_) | Hit::File | Hit::TellMe),
         _ => !matches!(&b.hit, Hit::Action { label, .. } if !label.is_empty()),
     };
     for b in kt.badges.iter().filter(|b| show(b) && !b.key.is_empty()) {
@@ -265,9 +259,8 @@ pub(crate) fn paint(ctx: &Context, kt: &Keytips) {
         } else {
             Color32::from_gray(40)
         };
-        let gal = ctx.fonts_mut(|f| {
-            f.layout_no_wrap(b.key.clone(), egui::FontId::proportional(10.0), text)
-        });
+        let gal = ctx
+            .fonts_mut(|f| f.layout_no_wrap(b.key.clone(), egui::FontId::proportional(10.0), text));
         // The chip: a small rounded square hugging the control's
         // bottom-left corner (Office's badge position).
         let size = gal.size() + Vec2::new(6.0, 4.0);
@@ -312,13 +305,15 @@ mod tests {
 
     #[test]
     fn letters_follow_label_order_and_skip_taken() {
-        let out = assign_control_letters(&["Paste".to_string(), "Cut".to_string(), "Copy".to_string(), "Paste".to_string()]);
+        let out = assign_control_letters(&[
+            "Paste".to_string(),
+            "Cut".to_string(),
+            "Copy".to_string(),
+            "Paste".to_string(),
+        ]);
         // P, C(ut), O — Copy's C is free (Cut took C? no: Cut takes C
         // first), so Copy falls to O; the second Paste falls to A.
-        assert_eq!(
-            out,
-            vec![Some('P'), Some('C'), Some('O'), Some('A')]
-        );
+        assert_eq!(out, vec![Some('P'), Some('C'), Some('O'), Some('A')]);
     }
 
     #[test]
@@ -332,10 +327,11 @@ mod tests {
     fn digits_fallback_when_letters_run_out() {
         // 26 labels exhausting A..Z, then one more: the 27th falls to
         // the first unused digit.
-        let all: Vec<String> = vec!["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf",
-            "Hotel", "India", "Juliet", "Kilo", "Lima", "Mike", "November", "Oscar",
-            "Papa", "Quebec", "Romeo", "Sierra", "Tango", "Uniform", "Victor",
-            "Whiskey", "Xray", "Yankee", "Zulu", "After"]
+        let all: Vec<String> = vec![
+            "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India",
+            "Juliet", "Kilo", "Lima", "Mike", "November", "Oscar", "Papa", "Quebec", "Romeo",
+            "Sierra", "Tango", "Uniform", "Victor", "Whiskey", "Xray", "Yankee", "Zulu", "After",
+        ]
         .into_iter()
         .map(String::from)
         .collect();
@@ -366,7 +362,10 @@ mod tests {
     /// digits.
     #[test]
     fn non_latin_labels_key_off_english_anchors() {
-        let labels: Vec<String> = ["چسباندن", "برش", "کپی"].iter().map(|s| s.to_string()).collect();
+        let labels: Vec<String> = ["چسباندن", "برش", "کپی"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let anchors: Vec<Option<String>> = vec![
             Some("Paste".to_string()),
             Some("Cut".to_string()),

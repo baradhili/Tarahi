@@ -82,7 +82,9 @@ fn icon_paints_pixels_inside_content_row() {
                         .fill(dc_ui::theme::RIBBON_BG)
                         .inner_margin(egui::Margin::symmetric(4, 3)),
                 )
-                .show(ui, |ui| content_row(ui, &groups, &mut |_a| {}, &mut |_| {}, &mut |_, _| {}));
+                .show(ui, |ui| {
+                    content_row(ui, &groups, &mut |_a| {}, &mut |_| {}, &mut |_, _| {})
+                });
         });
     h.run();
     let img = h.render().unwrap();

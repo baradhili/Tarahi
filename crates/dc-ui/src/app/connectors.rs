@@ -219,8 +219,9 @@ impl App {
                     Some(id) => id,
                     None => {
                         let id = dc_core::commands::next_master_id(&ed.doc);
-                        import =
-                            Some(Box::new(dc_core::commands::ImportMaster::new(stencil_master)));
+                        import = Some(Box::new(dc_core::commands::ImportMaster::new(
+                            stencil_master,
+                        )));
                         id
                     }
                 }
@@ -237,7 +238,9 @@ impl App {
         if let Some(import) = import {
             cmds.push(import);
         }
-        cmds.push(Box::new(dc_core::ChangeShape::new(page_id, sid, doc_master)));
+        cmds.push(Box::new(dc_core::ChangeShape::new(
+            page_id, sid, doc_master,
+        )));
         cmds.push(Box::new(reroute));
         // #131 review: connections the replacement cannot carry drop
         // silently inside the command — count them for the status.
@@ -279,11 +282,7 @@ impl App {
         self.autoconnect_with(dir, Some(key));
     }
 
-    fn autoconnect_with(
-        &mut self,
-        dir: (f64, f64),
-        pick: Option<crate::stencil::MasterKey>,
-    ) {
+    fn autoconnect_with(&mut self, dir: (f64, f64), pick: Option<crate::stencil::MasterKey>) {
         if !self.snap.autoconnect {
             return;
         }
@@ -329,10 +328,7 @@ impl App {
             let m = match key.0 {
                 crate::stencil::StencilId::Document => ed.doc.master(key.1),
                 crate::stencil::StencilId::Open(ix) => {
-                    let src = self
-                        .stencils
-                        .get(ix)
-                        .and_then(|st| st.doc.master(key.1))?;
+                    let src = self.stencils.get(ix).and_then(|st| st.doc.master(key.1))?;
                     // Placement reuses a matching document master
                     // (find_imported — BaseID/MatchByName); measure
                     // THAT master so the endpoint matches the placed
@@ -406,7 +402,9 @@ impl App {
                         else {
                             return;
                         };
-                        Box::new(dc_core::place_master_from_stencil(&ed.doc, page_id, &src, pin))
+                        Box::new(dc_core::place_master_from_stencil(
+                            &ed.doc, page_id, &src, pin,
+                        ))
                     }
                 }
             }
@@ -1018,8 +1016,11 @@ impl App {
             code(s) == Some(1.0) || s.sub_shapes.iter().any(|m| code(m) == Some(1.0))
         });
         (touches || placeable).then(|| {
-            Box::new(crate::cmd::RerouteConnectors::new(&ed.doc, page_id, moved.to_vec()))
-                as Box<dyn dc_core::Command>
+            Box::new(crate::cmd::RerouteConnectors::new(
+                &ed.doc,
+                page_id,
+                moved.to_vec(),
+            )) as Box<dyn dc_core::Command>
         })
     }
 }

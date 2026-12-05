@@ -23,9 +23,11 @@ pub mod scope;
 pub use commands::{
     container_membership_cleanup, effective_formula, find_imported, next_master_id,
     place_master_from_stencil, scale_group_members, AddConnect, AddLayer, AddMasterInstance,
-    AddPage, AddShape, DuplicateShape, FieldInsert, ImportMaster, InsertField, Macro, MovePage,
-    RemoveConnect, RemoveLayer, RemovePage, RemoveShape, RenameLayer, RenamePage, ReorderShape,
-    ReplaceTextRange, SetCell, SetCellCache, SetGluedCell, SetRowCell, SetSectionRows, SetText, ChangeShape,};
+    AddPage, AddShape, ChangeShape, DuplicateShape, FieldInsert, ImportMaster, InsertField, Macro,
+    MovePage, RemoveConnect, RemoveLayer, RemovePage, RemoveShape, RenameLayer, RenamePage,
+    ReorderShape, ReplaceTextRange, SetCell, SetCellCache, SetGluedCell, SetRowCell,
+    SetSectionRows, SetText,
+};
 pub use connects::{Connect, Connects, ConnectsOwner};
 pub use find::{
     find_matches, FindMatch, FindOptions, FindScope, FindTarget, FindTargetClass, FindTargets,

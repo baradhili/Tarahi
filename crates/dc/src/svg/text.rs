@@ -1,7 +1,7 @@
 //! Text: block resolution, greeking, shaping-driven wrap, run
 //! styling, and SVG emission, plus the Character/font cell cascade.
-use std::fmt::Write as _;
 use super::*;
+use std::fmt::Write as _;
 /// Text renders as glyphs only while its on-screen em height clears
 /// this many pixels; below it the canvas layer path emits gray greek
 /// bars instead (GitHub #124 item 2 — Visio greeks text at low zoom,
@@ -990,10 +990,7 @@ pub(crate) fn wrap_block_text_scaled(
                             .next()
                             .is_some_and(crate::textmetrics::is_glue_pub);
                         if prev_is_glue || next_is_glue {
-                            split_at += cur[split_at..]
-                                .chars()
-                                .next()
-                                .map_or(1, char::len_utf8);
+                            split_at += cur[split_at..].chars().next().map_or(1, char::len_utf8);
                             moved = true;
                         }
                         if cur[split_at..]
@@ -1001,10 +998,7 @@ pub(crate) fn wrap_block_text_scaled(
                             .next()
                             .is_some_and(crate::textmetrics::is_combining_pub)
                         {
-                            split_at += cur[split_at..]
-                                .chars()
-                                .next()
-                                .map_or(1, char::len_utf8);
+                            split_at += cur[split_at..].chars().next().map_or(1, char::len_utf8);
                             moved = true;
                         }
                     }
@@ -1210,9 +1204,17 @@ pub(crate) fn emit_text(
     // binaries), every entry resolves like the Latin default and the
     // probe never fires.
     let mut fallback_faces = Vec::new();
-    fallback_faces.push(crate::textmetrics::resolve(Some("Vazirmatn"), tb.bold, tb.italic));
+    fallback_faces.push(crate::textmetrics::resolve(
+        Some("Vazirmatn"),
+        tb.bold,
+        tb.italic,
+    ));
     for family in crate::CJK_FACE_ORDER {
-        fallback_faces.push(crate::textmetrics::resolve(Some(family), tb.bold, tb.italic));
+        fallback_faces.push(crate::textmetrics::resolve(
+            Some(family),
+            tb.bold,
+            tb.italic,
+        ));
     }
     let fb_chain: Vec<&crate::textmetrics::ResolvedFace> = fallback_faces.iter().collect();
     let cs_size = tb.cs_size.unwrap_or(size);
@@ -1991,9 +1993,7 @@ fn text_runs(doc: &Document, s: &Shape, chain: &[&Shape], tb: &TextBlock) -> Opt
                 .next()
                 .and_then(|sec| sec.rows.iter().find(|r| r.ix == ix as i64))
                 .and_then(|r| r.cell(name))
-                .filter(|c| {
-                    (!c.is_inherited() && !c.is_themed()) || (themed && c.is_theme_eval())
-                })
+                .filter(|c| (!c.is_inherited() && !c.is_themed()) || (themed && c.is_theme_eval()))
                 .cloned()
         };
         find(&s.sheet).or_else(|| doc.instance_source(s, chain).and_then(|m| find(&m.sheet)))
@@ -2454,4 +2454,3 @@ pub(crate) fn font_family_attr(font: Option<&str>) -> String {
     // joined CSS list is attribute content like any other.
     format!(" font-family=\"{}\"", escape_attr(&chain.join(", ")))
 }
-

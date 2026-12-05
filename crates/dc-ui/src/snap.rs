@@ -210,8 +210,7 @@ impl SnapStrengths {
                 // range with the malformed-value default (a NaN or
                 // negative threshold would silently disable the
                 // family).
-                kv.1
-                    .trim()
+                kv.1.trim()
                     .parse::<f32>()
                     .ok()
                     .filter(|v| (1.0..=30.0).contains(v))
@@ -468,9 +467,10 @@ pub fn snap_translation(rect: (f64, f64, f64, f64), ctx: &SnapCtx, s: &SnapSetti
                 continue;
             }
         }
-        let thr = ctx.family_thresholds_in.as_ref().map_or(ctx.threshold_in, |f| {
-            f.for_hit(&line.hit, ctx.threshold_in)
-        });
+        let thr = ctx
+            .family_thresholds_in
+            .as_ref()
+            .map_or(ctx.threshold_in, |f| f.for_hit(&line.hit, ctx.threshold_in));
         if line.vertical {
             consider_axis(line.at, line.hit, &sources_x, thr, &mut best_x);
         } else {
@@ -484,12 +484,19 @@ pub fn snap_translation(rect: (f64, f64, f64, f64), ctx: &SnapCtx, s: &SnapSetti
         if !enabled || !step.is_finite() || step <= 1e-6 {
             continue;
         }
-        let thr = ctx.family_thresholds_in.as_ref().map_or(ctx.threshold_in, |f| {
-            f.for_hit(&hit, ctx.threshold_in)
-        });
+        let thr = ctx
+            .family_thresholds_in
+            .as_ref()
+            .map_or(ctx.threshold_in, |f| f.for_hit(&hit, ctx.threshold_in));
         for src in sources_x {
             consider_axis(
-                round_to_axis(src, step, (hit == SnapHit::Ruler).then_some(ctx.ruler_mirror_x_in).flatten()),
+                round_to_axis(
+                    src,
+                    step,
+                    (hit == SnapHit::Ruler)
+                        .then_some(ctx.ruler_mirror_x_in)
+                        .flatten(),
+                ),
                 hit,
                 &sources_x,
                 thr,
@@ -497,20 +504,15 @@ pub fn snap_translation(rect: (f64, f64, f64, f64), ctx: &SnapCtx, s: &SnapSetti
             );
         }
         for src in sources_y {
-            consider_axis(
-                round_to(src, step),
-                hit,
-                &sources_y,
-                thr,
-                &mut best_y,
-            );
+            consider_axis(round_to(src, step), hit, &sources_y, thr, &mut best_y);
         }
     }
     if s.snap_shape_intersections || s.snap_connection_points {
         for (p, hit) in point_targets(ctx, s.snap_shape_intersections, s.snap_connection_points) {
-            let thr = ctx.family_thresholds_in.as_ref().map_or(ctx.threshold_in, |f| {
-                f.for_hit(&hit, ctx.threshold_in)
-            });
+            let thr = ctx
+                .family_thresholds_in
+                .as_ref()
+                .map_or(ctx.threshold_in, |f| f.for_hit(&hit, ctx.threshold_in));
             consider_axis(p.0, hit, &sources_x, thr, &mut best_x);
             consider_axis(p.1, hit, &sources_y, thr, &mut best_y);
         }
@@ -648,7 +650,13 @@ pub fn point_snap(
                 continue;
             }
             consider_line(
-                round_to_axis(p.0, step, (hit == SnapHit::Ruler).then_some(ctx.ruler_mirror_x_in).flatten()),
+                round_to_axis(
+                    p.0,
+                    step,
+                    (hit == SnapHit::Ruler)
+                        .then_some(ctx.ruler_mirror_x_in)
+                        .flatten(),
+                ),
                 true,
                 hit,
                 None,
@@ -1227,7 +1235,11 @@ mod tests {
             glue_shape_vertices: false,
             ..SnapSettings::default()
         };
-        let guides = [Guide::Line { id: 7, horizontal: true, at: 2.0 }];
+        let guides = [Guide::Line {
+            id: 7,
+            horizontal: true,
+            at: 2.0,
+        }];
         let probe = (1.0, 2.0 + 0.12); // 0.12 in from the guide line
         let mut c = ctx(&[], &guides);
         assert!(
@@ -1653,7 +1665,10 @@ mod guide_tests {
         .to_json()
         .replace("\"guides\":20", "\"guides\":-1");
         let loaded = SnapStrengths::from_json(&negative);
-        assert_eq!(loaded.guides, 8.0, "a negative strength rejects to the default");
+        assert_eq!(
+            loaded.guides, 8.0,
+            "a negative strength rejects to the default"
+        );
         assert_eq!(loaded.ruler_subdivisions, 8.0);
         let huge = SnapStrengths {
             grid: 20.0,
@@ -1661,6 +1676,10 @@ mod guide_tests {
         }
         .to_json()
         .replace("\"grid\":20", "\"grid\":99");
-        assert_eq!(SnapStrengths::from_json(&huge).grid, 8.0, "99 is out of range");
+        assert_eq!(
+            SnapStrengths::from_json(&huge).grid,
+            8.0,
+            "99 is out of range"
+        );
     }
 }

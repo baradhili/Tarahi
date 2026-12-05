@@ -251,9 +251,10 @@ impl App {
                     // restored from a since-unconfigured dir
                     // (PR #419 review round 2).
                     self.restored = Some(crate::autorecover::RestoredCopy {
-                        key: landing.original.as_ref().map(|p| {
-                            crate::autorecover::key_of(p)
-                        }),
+                        key: landing
+                            .original
+                            .as_ref()
+                            .map(|p| crate::autorecover::key_of(p)),
                         files: crate::autorecover::entry_files(&landing.entry),
                     });
                 }
@@ -379,7 +380,9 @@ impl App {
         // Field-disjoint borrows (ed/layers vs status): the #219
         // damage routing needs the editor document alongside the
         // layer store, so this site inlines page_id().
-        let Some(ed) = self.ed.as_mut() else { return false };
+        let Some(ed) = self.ed.as_mut() else {
+            return false;
+        };
         // #219: capture the edited sub-shapes' PRE-edit ink bounds
         // from the pre-apply document — the old half of each damage
         // rect. A failed apply drops them (nothing routed).

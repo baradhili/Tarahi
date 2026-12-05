@@ -3,14 +3,14 @@
 //! (everything M6-planned). Legend left for Insert ▸ Diagram Parts;
 //! the two window toggles fold into their owning groups.
 
-use super::{Action, Group, Icon, RibbonButton, TabCtx, big, grid, stack};
+use super::{big, grid, stack, Action, Group, Icon, RibbonButton, TabCtx};
 
 pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, _ctx: &TabCtx) -> Vec<Group> {
     vec![
-        Group::new(s.msg_external_data(), external_data_cols(s, )),
-        Group::new(s.msg_shape_data(), shape_data_cols(s, )),
-        Group::new(s.msg_data_graphics(), data_graphics_cols(s, )),
-        Group::new(s.msg_display_options(), display_options_cols(s, )),
+        Group::new(s.msg_external_data(), external_data_cols(s)),
+        Group::new(s.msg_shape_data(), shape_data_cols(s)),
+        Group::new(s.msg_data_graphics(), data_graphics_cols(s)),
+        Group::new(s.msg_display_options(), display_options_cols(s)),
     ]
 }
 
@@ -77,18 +77,16 @@ fn data_graphics_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> 
                 .enabled(false)
                 .tip(s.msg_data_graphics_m6()),
         ),
-        grid(vec![
-            vec![
-                RibbonButton::new(Icon::Effects, "", Action::Macros)
-                    .alt(s.msg_create_new_data_graphic())
-                    .enabled(false)
-                    .tip(s.msg_data_graphics_m6()),
-                RibbonButton::new(Icon::Pen, "", Action::Macros)
-                    .alt(s.msg_edit_data_graphic())
-                    .enabled(false)
-                    .tip(s.msg_data_graphics_m6()),
-            ],
-        ]),
+        grid(vec![vec![
+            RibbonButton::new(Icon::Effects, "", Action::Macros)
+                .alt(s.msg_create_new_data_graphic())
+                .enabled(false)
+                .tip(s.msg_data_graphics_m6()),
+            RibbonButton::new(Icon::Pen, "", Action::Macros)
+                .alt(s.msg_edit_data_graphic())
+                .enabled(false)
+                .tip(s.msg_data_graphics_m6()),
+        ]]),
     ]
 }
 

@@ -67,7 +67,11 @@ fn style_penalty(have: fontdb::Style, want_italic: bool) -> usize {
 /// stay preferred for upright text (v1 measured italic as upright),
 /// and a family that lacks the wanted style still resolves its
 /// nearest face instead of nothing.
-pub(super) fn style_rank(f: &fontdb::FaceInfo, want_style: fontdb::Style, target: i32) -> (usize, i32) {
+pub(super) fn style_rank(
+    f: &fontdb::FaceInfo,
+    want_style: fontdb::Style,
+    target: i32,
+) -> (usize, i32) {
     (
         style_penalty(f.style, want_style == fontdb::Style::Italic),
         (f.weight.0 as i32 - target).abs(),

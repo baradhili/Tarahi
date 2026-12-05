@@ -77,10 +77,11 @@ pub fn parse_nurbs(text: &str) -> Option<NurbsFormula> {
         // Reject non-finite parses (#218 review): "inf"/"NaN"/1e999
         // all parse as f64 and would poison the spline with NaN
         // geometry — callers keep their straight-chord fallback.
-        args.push(tok
-            .parse::<f64>()
-            .ok()
-            .and_then(|v| v.is_finite().then_some(v))?);
+        args.push(
+            tok.parse::<f64>()
+                .ok()
+                .and_then(|v| v.is_finite().then_some(v))?,
+        );
     }
     if args.len() < 4 {
         return None;
@@ -199,8 +200,8 @@ impl SplineData {
                 // Non-decreasing after the clamp pass, so the run's
                 // maximum is its last member.
                 let hi = self.knots[j];
-                for k in i..=j {
-                    self.knots[k] = hi;
+                for knot in &mut self.knots[i..=j] {
+                    *knot = hi;
                 }
             }
             i = j + 1;

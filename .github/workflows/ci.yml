@@ -3,9 +3,21 @@ on:
   push:
     branches: [main]
   pull_request:
+    # #459: docs-only PRs touch no code and skip the whole workflow.
+    # paths filters never apply to push events, so main pushes always
+    # run regardless of what changed.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
 
 permissions:
   contents: read
+
+# #459: superseded PR runs cancel themselves; main pushes never do —
+# each lands in a unique run_id group.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -18,6 +30,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # #459: the hosted-runner hang cap — without this a stuck job
+    # burns the 360-min default, three times over (one per OS leg).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -51,6 +66,7 @@ jobs:
     # flip to a hard gate is FILE_SIZE_ENFORCE=1 on the script run here.
     if: ${{ !startsWith(github.head_ref, 'renovate/') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       # Job-scoped on purpose (contents: read is what checkout needs;
       # issues: write is the #366 sticky PR comment) — never workflow-wide.
@@ -109,3 +125,40 @@ jobs:
             } catch (e) {
               core.warning(`file-size PR comment failed (warning-only): ${e.message}`);
             }
+
+  # #460: CI backstops for the local gates. Both skip renovate
+  # branches like the jobs above (#99/#101 manual review).
+
+  fmt:
+    # Nothing else checks formatting: the local hooks are commitlint
+    # (commit-msg) and clippy (pre-push) — no fmt hook exists, and
+    # main had drifted to 513 diffs before this job (#460).
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      # fmt parses, never compiles — no cache needed.
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    # CI backstop for the #140 pre-push clippy gate (owner decision
+    # 2026-12-05): the hook stays the last-moment local check; this
+    # catches machines without hooks and CLIPPY_SKIP pushes. The
+    # --workspace --all-targets form is load-bearing (#61 — it keeps
+    # the vendored third_party/craft-ui fork inside the run).
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # clippy compiles, never runs the wgpu suites — no Vulkan
+      # driver needed (unlike the test job).
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings

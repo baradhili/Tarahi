@@ -217,16 +217,14 @@ fn decode_xml_entities(s: &str) -> String {
                 "quot" => Some('"'),
                 "apos" => Some('\''),
                 "amp" => Some('&'),
-                _ if name.starts_with("#x") || name.starts_with("#X") => u32::from_str_radix(
-                    &name[2..],
-                    16,
-                )
-                .ok()
-                .and_then(char::from_u32),
-                _ if name.starts_with('#') => name[1..]
-                    .parse::<u32>()
-                    .ok()
-                    .and_then(char::from_u32),
+                _ if name.starts_with("#x") || name.starts_with("#X") => {
+                    u32::from_str_radix(&name[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                }
+                _ if name.starts_with('#') => {
+                    name[1..].parse::<u32>().ok().and_then(char::from_u32)
+                }
                 _ => None,
             }
         });
@@ -493,9 +491,9 @@ fn render_field(
     // stale snapshot of the inherited formula (the shapesheet's
     // cell-by-cell resolution; CodeRabbit PR review).
     let inherited_row = (|| -> Option<&vsdx::model::Row> {
-        let sparse = ["Value", "Format"].into_iter().any(|n| {
-            row.cell(n).is_none_or(|c| c.f.as_deref() == Some("Inh"))
-        });
+        let sparse = ["Value", "Format"]
+            .into_iter()
+            .any(|n| row.cell(n).is_none_or(|c| c.f.as_deref() == Some("Inh")));
         if !sparse {
             return None;
         }
@@ -955,8 +953,9 @@ mod tests {
     /// A Field section row `IX=0` with the given cells on a sheet.
     fn field_row_sheet(cells: &[(&str, vsdx::model::Cell)]) -> vsdx::model::Sheet {
         let mut sheet = vsdx::model::Sheet::default();
-        sheet.children.push(vsdx::model::SheetChild::Section(
-            vsdx::model::Section {
+        sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
                 name: "Field".into(),
                 rows: vec![vsdx::model::Row {
                     ix: 0,
@@ -967,8 +966,7 @@ mod tests {
                     ..vsdx::model::Row::default()
                 }],
                 ..vsdx::model::Section::default()
-            },
-        ));
+            }));
         sheet
     }
 
@@ -1032,8 +1030,9 @@ mod tests {
     /// A Prop row `N='Label'` with a string Value on a sheet.
     fn prop_label_sheet(v: &str) -> vsdx::model::Sheet {
         let mut sheet = vsdx::model::Sheet::default();
-        sheet.children.push(vsdx::model::SheetChild::Section(
-            vsdx::model::Section {
+        sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
                 name: "Prop".into(),
                 rows: vec![vsdx::model::Row {
                     n: Some("Label".into()),
@@ -1047,8 +1046,7 @@ mod tests {
                     ..vsdx::model::Row::default()
                 }],
                 ..vsdx::model::Section::default()
-            },
-        ));
+            }));
         sheet
     }
 
@@ -1107,8 +1105,9 @@ mod tests {
         });
         // Page shape 3: instance WITH a local override.
         let mut local3 = vsdx::model::Sheet::default();
-        local3.children.push(vsdx::model::SheetChild::Section(
-            vsdx::model::Section {
+        local3
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
                 name: "Prop".into(),
                 rows: vec![vsdx::model::Row {
                     n: Some("Label".into()),
@@ -1122,8 +1121,7 @@ mod tests {
                     ..vsdx::model::Row::default()
                 }],
                 ..vsdx::model::Section::default()
-            },
-        ));
+            }));
         page.shapes.push(Shape {
             id: 3,
             master: Some(7),
@@ -1169,19 +1167,17 @@ mod tests {
     /// master`).
     #[test]
     fn inh_user_row_seeds_the_master_value() {
-        let user_row = |v: &str, f: Option<&str>| {
-            vsdx::model::Row {
-                n: Some("Label".into()),
-                cells: vec![(
-                    "Value".to_string(),
-                    vsdx::model::Cell {
-                        v: Some(v.to_string()),
-                        f: f.map(str::to_string),
-                        ..vsdx::model::Cell::default()
-                    },
-                )],
-                ..vsdx::model::Row::default()
-            }
+        let user_row = |v: &str, f: Option<&str>| vsdx::model::Row {
+            n: Some("Label".into()),
+            cells: vec![(
+                "Value".to_string(),
+                vsdx::model::Cell {
+                    v: Some(v.to_string()),
+                    f: f.map(str::to_string),
+                    ..vsdx::model::Cell::default()
+                },
+            )],
+            ..vsdx::model::Row::default()
         };
         let mut doc = Document::default();
         doc.masters.push(vsdx::model::Master {
@@ -1190,13 +1186,13 @@ mod tests {
                 id: 1,
                 sheet: {
                     let mut sheet = vsdx::model::Sheet::default();
-                    sheet.children.push(vsdx::model::SheetChild::Section(
-                        vsdx::model::Section {
+                    sheet
+                        .children
+                        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
                             name: "User".into(),
                             rows: vec![user_row("Current", None)],
                             ..vsdx::model::Section::default()
-                        },
-                    ));
+                        }));
                     sheet
                 },
                 ..Shape::default()
@@ -1210,13 +1206,13 @@ mod tests {
                 ..vsdx::model::Cell::default()
             },
         )]);
-        sheet.children.push(vsdx::model::SheetChild::Section(
-            vsdx::model::Section {
+        sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
                 name: "User".into(),
                 rows: vec![user_row("Old", Some("Inh"))],
                 ..vsdx::model::Section::default()
-            },
-        ));
+            }));
         let mut s = Shape {
             id: 2,
             master: Some(7),

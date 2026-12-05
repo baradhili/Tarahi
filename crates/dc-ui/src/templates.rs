@@ -279,8 +279,9 @@ pub fn scan_user_templates(dir: Option<&Path>) -> Vec<(String, PathBuf)> {
             !p.file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with('.'))
                 && p.is_file()
-                && p.extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("vstx") || x.eq_ignore_ascii_case("vsdx"))
+                && p.extension().is_some_and(|x| {
+                    x.eq_ignore_ascii_case("vstx") || x.eq_ignore_ascii_case("vsdx")
+                })
         })
         .filter(|p| {
             // The catalog's CACHED files show under their categories:
@@ -326,26 +327,43 @@ mod tests {
         let mut urls = std::collections::BTreeSet::new();
         let mut slugs = std::collections::BTreeSet::new();
         for e in CATALOG {
-            assert!(
-                names.insert(e.name),
-                "duplicate name {}",
-                e.name
-            );
+            assert!(names.insert(e.name), "duplicate name {}", e.name);
             assert!(urls.insert(e.url), "duplicate url {}", e.url);
-            assert!(e.url.starts_with(&format!("https://{CDN_HOST}/")), "{url}", url = e.url);
-            assert!(e.url.ends_with(".vstx") || e.url.ends_with(".vsdx"), "{url}", url = e.url);
+            assert!(
+                e.url.starts_with(&format!("https://{CDN_HOST}/")),
+                "{url}",
+                url = e.url
+            );
+            assert!(
+                e.url.ends_with(".vstx") || e.url.ends_with(".vsdx"),
+                "{url}",
+                url = e.url
+            );
             let slug = slug(e);
             assert!(slugs.insert(slug.clone()), "duplicate slug {slug}");
             assert!(slug.starts_with("tf"), "the tf<id> key: {slug}");
             assert_eq!(slug.len(), 10, "tf + 9 digits: {slug}");
             assert!(slug[2..].chars().all(|c| c.is_ascii_digit()), "{slug}");
-            assert_eq!(format(e), if e.url.ends_with(".vstx") { "vstx" } else { "vsdx" });
+            assert_eq!(
+                format(e),
+                if e.url.ends_with(".vstx") {
+                    "vstx"
+                } else {
+                    "vsdx"
+                }
+            );
             // Round-trip: a slug resolves back to its entry.
             assert!(std::ptr::eq(by_slug(&slug).unwrap(), e));
         }
         // 15 .vstx + 27 .vsdx — the comment's own split.
-        assert_eq!(CATALOG.iter().filter(|e| e.url.ends_with(".vstx")).count(), 15);
-        assert_eq!(CATALOG.iter().filter(|e| e.url.ends_with(".vsdx")).count(), 27);
+        assert_eq!(
+            CATALOG.iter().filter(|e| e.url.ends_with(".vstx")).count(),
+            15
+        );
+        assert_eq!(
+            CATALOG.iter().filter(|e| e.url.ends_with(".vsdx")).count(),
+            27
+        );
     }
 
     /// Categories come out in display order, once each, and every one
@@ -402,14 +420,20 @@ mod tests {
         assert_eq!(eocd.len(), 22);
         let mut whole: Vec<u8> = vec![0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4];
         whole.extend_from_slice(&eocd);
-        assert!(has_eocd(&whole), "a package with its whole EOCD is complete");
+        assert!(
+            has_eocd(&whole),
+            "a package with its whole EOCD is complete"
+        );
         // The declared comment rides along and fits.
         let mut commented = whole.clone();
         let n = commented.len();
         commented[n - 2] = 0;
         commented[n - 1] = 3;
         commented.extend_from_slice(b"abc");
-        assert!(has_eocd(&commented), "a declared comment that fits is complete");
+        assert!(
+            has_eocd(&commented),
+            "a declared comment that fits is complete"
+        );
         assert!(
             !has_eocd(&[0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]),
             "a truncated body (local header only) is incomplete"
@@ -429,7 +453,10 @@ mod tests {
             !has_eocd(&short_comment),
             "a declared comment that overruns the body is incomplete"
         );
-        assert!(!has_eocd(b"\xef\xbf\xbb<?xml BlobNotFound"), "the stub has no EOCD");
+        assert!(
+            !has_eocd(b"\xef\xbf\xbb<?xml BlobNotFound"),
+            "the stub has no EOCD"
+        );
     }
 
     /// The scan lists user `.vstx`/`.vsdx` files name-sorted, skips

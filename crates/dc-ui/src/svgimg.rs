@@ -574,15 +574,30 @@ mod tests {
         let tree = parse_svg(wide, crate::perf::Kind::Icon).unwrap();
         // The headless/kittest floor: nothing reported, ceiling 2048.
         assert_eq!(max_texture_dimension(), 2048);
-        assert_eq!(render_tree(&tree, 9000.0, crate::perf::Kind::Icon).unwrap().size[0], 2048);
+        assert_eq!(
+            render_tree(&tree, 9000.0, crate::perf::Kind::Icon)
+                .unwrap()
+                .size[0],
+            2048
+        );
         // A big GPU report caps at the documented 8192 default.
         set_device_max_texture_side(16384);
         assert_eq!(max_texture_dimension(), 8192);
-        assert_eq!(render_tree(&tree, 9000.0, crate::perf::Kind::Icon).unwrap().size[0], 8192);
+        assert_eq!(
+            render_tree(&tree, 9000.0, crate::perf::Kind::Icon)
+                .unwrap()
+                .size[0],
+            8192
+        );
         // A mid-size report is honored as-is.
         set_device_max_texture_side(4096);
         assert_eq!(max_texture_dimension(), 4096);
-        assert_eq!(render_tree(&tree, 9000.0, crate::perf::Kind::Icon).unwrap().size[0], 4096);
+        assert_eq!(
+            render_tree(&tree, 9000.0, crate::perf::Kind::Icon)
+                .unwrap()
+                .size[0],
+            4096
+        );
         // Restore the headless floor for any later test in this binary.
         set_device_max_texture_side(2048);
     }

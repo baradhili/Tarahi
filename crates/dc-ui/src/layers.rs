@@ -397,16 +397,15 @@ impl ShapeLayers {
         // under the same top can move with an edit without their own
         // touch row (a group resize scales every member), so their
         // cached bounds go stale — only named subs stay cached.
-        let named_subs: HashMap<i64, std::collections::HashSet<i64>> =
-            touched
-                .shapes
-                .iter()
-                .filter(|t| t.page == current_page && t.touch == dc_core::Touch::Ink)
-                .filter_map(|t| t.sub.map(|s| (t.shape, s)))
-                .fold(HashMap::new(), |mut acc, (top, s)| {
-                    acc.entry(top).or_default().insert(s);
-                    acc
-                });
+        let named_subs: HashMap<i64, std::collections::HashSet<i64>> = touched
+            .shapes
+            .iter()
+            .filter(|t| t.page == current_page && t.touch == dc_core::Touch::Ink)
+            .filter_map(|t| t.sub.map(|s| (t.shape, s)))
+            .fold(HashMap::new(), |mut acc, (top, s)| {
+                acc.entry(top).or_default().insert(s);
+                acc
+            });
         for t in &touched.shapes {
             if t.page != current_page || t.touch != dc_core::Touch::Ink {
                 if t.page == current_page {
@@ -712,8 +711,12 @@ impl ShapeLayers {
                 }
                 Err(e) => {
                     entry.failed = Some((v, format!("{e:#}")));
-                    (0, 0, Some(crate::i18n::strs().msg_layer_composite_failed(id, format!("{e:#}"))),
-                    patch.is_some())
+                    (
+                        0,
+                        0,
+                        Some(crate::i18n::strs().msg_layer_composite_failed(id, format!("{e:#}"))),
+                        patch.is_some(),
+                    )
                 }
             }
         };
@@ -965,7 +968,9 @@ impl ShapeLayers {
                         // A size change drops the grid: the full render
                         // the version bump schedules re-anchors it.
                         if let Some(e) = self.entries.get_mut(&shape.id) {
-                            if let (Some(tb), Some(old)) = (e.tex_bounds, self.bboxes.get(&shape.id)) {
+                            if let (Some(tb), Some(old)) =
+                                (e.tex_bounds, self.bboxes.get(&shape.id))
+                            {
                                 const EPS: f64 = 1e-9;
                                 // Compare the NEW model bounds to the
                                 // OLD ones (#218 review): after a full
@@ -974,8 +979,8 @@ impl ShapeLayers {
                                 // against `tb` never saw a resize —
                                 // the stale-size texture kept drawing
                                 // at a translated rect.
-                                let same_size = (b.2 - old.2).abs() < EPS
-                                    && (b.3 - old.3).abs() < EPS;
+                                let same_size =
+                                    (b.2 - old.2).abs() < EPS && (b.3 - old.3).abs() < EPS;
                                 if same_size {
                                     e.tex_bounds = Some((
                                         tb.0 + (b.0 - old.0),
@@ -1272,10 +1277,12 @@ impl ShapeLayers {
                                             }
                                             Err(e) => {
                                                 entry.failed = Some((version, format!("{e:#}")));
-                                                status = Some(crate::i18n::strs().msg_layer_composite_failed(
-                    shape_id,
-                    format!("{e:#}"),
-                ));
+                                                status = Some(
+                                                    crate::i18n::strs().msg_layer_composite_failed(
+                                                        shape_id,
+                                                        format!("{e:#}"),
+                                                    ),
+                                                );
                                             }
                                         }
                                     }
@@ -1298,10 +1305,10 @@ impl ShapeLayers {
                             }
                             Err(e) => {
                                 entry.failed = Some((version, format!("{e:#}")));
-                                status = Some(crate::i18n::strs().msg_layer_composite_failed(
-                    shape_id,
-                    format!("{e:#}"),
-                ));
+                                status = Some(
+                                    crate::i18n::strs()
+                                        .msg_layer_composite_failed(shape_id, format!("{e:#}")),
+                                );
                             }
                         }
                     } else {
@@ -1345,15 +1352,16 @@ impl ShapeLayers {
                                 }
                                 Err(e) => {
                                     entry.failed = Some((version, format!("{e:#}")));
-                                    status = Some(crate::i18n::strs().msg_layer_composite_failed(
-                    shape_id,
-                    format!("{e:#}"),
-                ));
+                                    status = Some(
+                                        crate::i18n::strs()
+                                            .msg_layer_composite_failed(shape_id, format!("{e:#}")),
+                                    );
                                     continue;
                                 }
                             }
                         }
-                        let width = (bbox.2 as f32 * ppi).clamp(1.0, crate::svgimg::max_texture_dimension() as f32);
+                        let width = (bbox.2 as f32 * ppi)
+                            .clamp(1.0, crate::svgimg::max_texture_dimension() as f32);
                         let job = if use_tree {
                             RasterJob::Render {
                                 tree: entry.tree.clone().expect("use_tree implies a tree"),
@@ -1407,10 +1415,11 @@ impl ShapeLayers {
                                     }
                                     Err(e) => {
                                         entry.failed = Some((version, format!("{e:#}")));
-                                        status = Some(crate::i18n::strs().msg_layer_composite_failed(
-                    shape_id,
-                    format!("{e:#}"),
-                ));
+                                        status =
+                                            Some(crate::i18n::strs().msg_layer_composite_failed(
+                                                shape_id,
+                                                format!("{e:#}"),
+                                            ));
                                     }
                                 }
                             }
@@ -1745,7 +1754,9 @@ mod tests {
             2,
             "both layers still hold textures — the squeeze is soft, not a drop"
         );
-        let [w_deg, _] = layers.tex_size_for_test(1).expect("the group layer re-landed");
+        let [w_deg, _] = layers
+            .tex_size_for_test(1)
+            .expect("the group layer re-landed");
         assert!(
             w_deg < w_full,
             "the degraded texture is softer ({w_deg} vs {w_full} px)"
@@ -1784,7 +1795,9 @@ mod tests {
             2,
             "the squeeze stays soft — no layer is dropped"
         );
-        let [w_deg, _] = layers.tex_size_for_test(1).expect("the group layer re-landed");
+        let [w_deg, _] = layers
+            .tex_size_for_test(1)
+            .expect("the group layer re-landed");
         assert!(
             w_deg < w_full,
             "the reservation degrades the density ({w_deg} vs {w_full})"
@@ -1814,7 +1827,12 @@ mod tests {
         // Alternate densities every frame — the bucket never holds, so
         // the debounce never releases a post.
         for i in 0..10 {
-            fill_ppi(&doc, &mut layers, &ctx, if i % 2 == 0 { 192.0 } else { 96.0 });
+            fill_ppi(
+                &doc,
+                &mut layers,
+                &ctx,
+                if i % 2 == 0 { 192.0 } else { 96.0 },
+            );
         }
         assert_eq!(
             layers.full_posts_for_test(),
@@ -1831,7 +1849,9 @@ mod tests {
             posts + 2,
             "one re-render per visible layer after the settle"
         );
-        let [w_hi, _] = layers.tex_size_for_test(1).expect("the group layer re-landed");
+        let [w_hi, _] = layers
+            .tex_size_for_test(1)
+            .expect("the group layer re-landed");
         assert!(
             w_hi as f32 > w_lo as f32 * 1.9,
             "the settled re-render is at the doubled density ({w_hi} vs {w_lo})"
@@ -2359,7 +2379,8 @@ mod tests {
         let doc = &ed.doc;
         let page = &doc.pages[page_i];
         let bounds = dc::svg::shape_ink_bounds(doc, page, root).unwrap();
-        let width = (bounds.2 as f32 * 96.0).clamp(1.0, crate::svgimg::max_texture_dimension() as f32);
+        let width =
+            (bounds.2 as f32 * 96.0).clamp(1.0, crate::svgimg::max_texture_dimension() as f32);
         let (_, svg) =
             dc::svg::render_shape_layer_opts(doc, page, root, &[], bounds, None, Some(96.0), None)
                 .unwrap();
@@ -2436,11 +2457,20 @@ mod tests {
         }
         let page_ref = &doc.pages[0];
         let bounds = dc::svg::shape_ink_bounds(&doc, page_ref, 1).unwrap();
-        let width = (bounds.2 as f32 * 96.0).clamp(1.0, crate::svgimg::max_texture_dimension() as f32);
+        let width =
+            (bounds.2 as f32 * 96.0).clamp(1.0, crate::svgimg::max_texture_dimension() as f32);
         let kind = crate::perf::Kind::Page;
-        let (_, full_svg) =
-            dc::svg::render_shape_layer_opts(&doc, page_ref, 1, &[], bounds, None, Some(96.0), None)
-                .unwrap();
+        let (_, full_svg) = dc::svg::render_shape_layer_opts(
+            &doc,
+            page_ref,
+            1,
+            &[],
+            bounds,
+            None,
+            Some(96.0),
+            None,
+        )
+        .unwrap();
         let full_tree = crate::svgimg::parse_svg(&full_svg, kind).unwrap();
         let full = crate::svgimg::render_tree(&full_tree, width, kind).unwrap();
         let [tw, th] = full.size;

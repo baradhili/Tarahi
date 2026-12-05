@@ -33,9 +33,7 @@ fn conn(ed: &dc_core::Editor, id: i64) -> &vsdx::model::Shape {
 }
 
 fn row_val(ed: &dc_core::Editor, id: i64, ix: i64, cell: &str) -> f64 {
-    conn(ed, id)
-        .sheet
-        .sections_named("Geometry")[0]
+    conn(ed, id).sheet.sections_named("Geometry")[0]
         .rows
         .iter()
         .find(|r| r.ix == ix)
@@ -67,7 +65,11 @@ fn kreuzung_move_grows_the_z_and_keeps_the_hop_current() {
     // The move + reroute, one undo step (the GUI's Macro tail).
     let cmds: Vec<Box<dyn Command>> = vec![
         Box::new(dc_ui::cmd::MoveShape::new(page_id, 3, (3.0, 0.789))),
-        Box::new(dc_ui::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![3])),
+        Box::new(dc_ui::cmd::RerouteConnectors::new(
+            &ed.doc,
+            page_id,
+            vec![3],
+        )),
     ];
     ed.apply(dc_core::Macro::new("move C", cmds)).unwrap();
 
@@ -102,7 +104,11 @@ fn kreuzung_move_grows_the_z_and_keeps_the_hop_current() {
     // parity rows — Visio opening it draws the same Z and hop.
     let cmds: Vec<Box<dyn Command>> = vec![
         Box::new(dc_ui::cmd::MoveShape::new(page_id, 3, (3.0, 0.789))),
-        Box::new(dc_ui::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![3])),
+        Box::new(dc_ui::cmd::RerouteConnectors::new(
+            &ed.doc,
+            page_id,
+            vec![3],
+        )),
     ];
     ed.apply(dc_core::Macro::new("move C", cmds)).unwrap();
     // A unique tempdir per run — concurrent runs share /tmp, and a
@@ -114,7 +120,11 @@ fn kreuzung_move_grows_the_z_and_keeps_the_hop_current() {
     ed.save_as(&out).unwrap();
     let doc = vsdx::parse::parse(&out).unwrap();
     let ed2 = dc_core::Editor::new(doc);
-    assert_eq!(row_count(&ed2, 5), 4, "the saved file carries the four-row Z");
+    assert_eq!(
+        row_count(&ed2, 5),
+        4,
+        "the saved file carries the four-row Z"
+    );
     assert!((row_val(&ed2, 5, 4, "Y") - 2.320_375).abs() < 1e-5);
     assert_eq!(row_count(&ed2, 6), 4);
     assert!((row_val(&ed2, 6, 3, "X") - 1.541_666_7).abs() < 1e-6);

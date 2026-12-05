@@ -603,8 +603,7 @@ fn wrap_runs_measure_uniform_sizes_bold_faces_and_empty_rests() {
     let n = text.chars().count();
     let w = face.width_in_runs(&[], text, size);
     let wrap = |usable: f64, runs: Option<&WrapRuns>| {
-        wrap_block_text_scaled(&face, text, size, usable, &face, size, &[], 0.0, 0.0, runs)
-            .len()
+        wrap_block_text_scaled(&face, text, size, usable, &face, size, &[], 0.0, 0.0, runs).len()
     };
     assert_eq!(wrap(w * 1.05, None), 1);
     let big = WrapRuns {
@@ -1062,9 +1061,8 @@ fn rtl_paragraph_wraps_and_emits_isolated_at_visual_right() {
         }],
         ..Section::default()
     }));
-    s.sheet.text = Some(
-        "\u{0633}\u{0644}\u{0627}\u{0645} \u{0639}\u{0644}\u{06CC}\u{06A9}\u{0645}".into(),
-    );
+    s.sheet.text =
+        Some("\u{0633}\u{0644}\u{0627}\u{0645} \u{0639}\u{0644}\u{06CC}\u{06A9}\u{0645}".into());
     let chain = [&s];
     let mut out = String::new();
     emit_text(

@@ -94,20 +94,23 @@ fn doc_with_master_instance() -> Document {
 
 #[test]
 fn replace_splices_raw_and_recomputes_plain() {
-    let mut doc = doc_with_text(
-        Some("a <fld IX='0'>42</fld> b"),
-        Some("a 42 b"),
-    );
+    let mut doc = doc_with_text(Some("a <fld IX='0'>42</fld> b"), Some("a 42 b"));
     // "b" is plain char 5 (a=0, ' '=1, 4=2, 2=3, ' '=4, b=5).
     let mut cmd = ReplaceTextRange::new(shape_scope(), 5, 1, "end");
     cmd.apply(&mut doc).unwrap();
     let sh = &doc.pages[0].shapes[0];
-    assert_eq!(sh.sheet.text_raw.as_deref(), Some("a <fld IX='0'>42</fld> end"));
+    assert_eq!(
+        sh.sheet.text_raw.as_deref(),
+        Some("a <fld IX='0'>42</fld> end")
+    );
     assert_eq!(sh.sheet.text.as_deref(), Some("a 42 end"));
     // Undo restores both bytes exactly.
     cmd.undo(&mut doc).unwrap();
     let sh = &doc.pages[0].shapes[0];
-    assert_eq!(sh.sheet.text_raw.as_deref(), Some("a <fld IX='0'>42</fld> b"));
+    assert_eq!(
+        sh.sheet.text_raw.as_deref(),
+        Some("a <fld IX='0'>42</fld> b")
+    );
     assert_eq!(sh.sheet.text.as_deref(), Some("a 42 b"));
 }
 
@@ -146,7 +149,10 @@ fn replace_inside_cdata_writes_unescaped() {
     // A CDATA-wrapped text (the corpus wraps texts carrying markup-ish
     // characters): the span maps INTO the content and the replacement
     // is literal there — an escaped `&amp;` would read as six characters.
-    let mut doc = doc_with_text(Some("<![CDATA[alpha & <b> beta]]>"), Some("alpha & <b> beta"));
+    let mut doc = doc_with_text(
+        Some("<![CDATA[alpha & <b> beta]]>"),
+        Some("alpha & <b> beta"),
+    );
     // Plain: alpha=0..5, ' '=5, &=6, ' '=7, <b>=8..11, ' '=11, beta=12..16.
     let mut cmd = ReplaceTextRange::new(shape_scope(), 12, 4, "gamma&more");
     cmd.apply(&mut doc).unwrap();
@@ -223,7 +229,10 @@ fn replace_refuses_a_span_running_past_the_plain_length() {
     let mut cmd = ReplaceTextRange::new(shape_scope(), 1, 3, "X");
     assert!(cmd.apply(&mut doc).is_err());
     // The raw is untouched.
-    assert_eq!(doc.pages[0].shapes[0].sheet.text_raw.as_deref(), Some("<![CDATA[abc]]>"));
+    assert_eq!(
+        doc.pages[0].shapes[0].sheet.text_raw.as_deref(),
+        Some("<![CDATA[abc]]>")
+    );
     // A zero-length span AT the end stays a legal insertion (the
     // plain-text form; inside a CDATA content end the mapper refuses
     // outright — a head cannot land on a content boundary there).

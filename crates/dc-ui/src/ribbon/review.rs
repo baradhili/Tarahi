@@ -4,15 +4,15 @@
 //! Review becomes the sole comments surface once Insert's duplicate
 //! is gone); Markup and Reports are planned groups.
 
-use super::{Action, Group, Icon, RibbonButton, TabCtx, big, grid, stack};
+use super::{big, grid, stack, Action, Group, Icon, RibbonButton, TabCtx};
 
 pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, _ctx: &TabCtx) -> Vec<Group> {
     vec![
-        Group::new(s.msg_proofing(), proofing_cols(s, )),
-        Group::new(s.msg_language(), language_cols(s, )),
-        Group::new(s.msg_comments(), comments_cols(s, )),
-        Group::new(s.msg_markup(), markup_cols(s, )),
-        Group::new(s.msg_reports(), reports_cols(s, )),
+        Group::new(s.msg_proofing(), proofing_cols(s)),
+        Group::new(s.msg_language(), language_cols(s)),
+        Group::new(s.msg_comments(), comments_cols(s)),
+        Group::new(s.msg_markup(), markup_cols(s)),
+        Group::new(s.msg_reports(), reports_cols(s)),
     ]
 }
 
@@ -33,12 +33,10 @@ fn proofing_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
                     .enabled(false)
                     .tip(s.msg_word_count_planned()),
             ],
-            vec![
-                RibbonButton::new(Icon::Check, "", Action::Macros)
-                    .alt(s.msg_autocorrect_options())
-                    .enabled(false)
-                    .tip(s.msg_autocorrect_options_planned()),
-            ],
+            vec![RibbonButton::new(Icon::Check, "", Action::Macros)
+                .alt(s.msg_autocorrect_options())
+                .enabled(false)
+                .tip(s.msg_autocorrect_options_planned())],
         ]),
     ]
 }

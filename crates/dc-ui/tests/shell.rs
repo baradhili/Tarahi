@@ -429,10 +429,7 @@ fn tellme_click_opens_panel_esc_closes() {
     );
     harness.key_press(egui::Key::Escape);
     harness.run();
-    assert!(
-        !harness.state().debug_tellme_open(),
-        "Esc closed the panel"
-    );
+    assert!(!harness.state().debug_tellme_open(), "Esc closed the panel");
 }
 
 // ---------------------------------------------------------------------------

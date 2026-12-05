@@ -364,7 +364,11 @@ fn exercise_mode(master: &vsdx::Master, static_only: bool) -> Exercised {
             if static_only { 102 } else { 3 },
         ),
     }));
-    cmds.push(Box::new(RerouteConnectors::new_including(&ed.doc, 0, vec![conn_id])));
+    cmds.push(Box::new(RerouteConnectors::new_including(
+        &ed.doc,
+        0,
+        vec![conn_id],
+    )));
     let glue = ed.apply(dc_core::Macro::new("glue", cmds));
     let mut out = Exercised {
         lock_refused: glue.is_err(),

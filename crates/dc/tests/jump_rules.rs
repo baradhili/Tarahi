@@ -33,10 +33,7 @@ const D04: &str = concat!(
     "/tests/fixtures/d04-jumps-panel.vsdx"
 );
 
-const HOP_MERGE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/hop-merge.vsdx"
-);
+const HOP_MERGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hop-merge.vsdx");
 
 fn open(path: &str) -> vsdx::Document {
     vsdx::parse::parse(std::path::Path::new(path))
@@ -230,7 +227,11 @@ fn hop_merge_witness_computes_visio_stored_merged_arcs() {
     let mut h: Vec<&dc::geom::Jump> = js.iter().filter(|j| j.jumper == 11).collect();
     h.sort_by(|a, b| a.at.0.partial_cmp(&b.at.0).unwrap());
     let centers = [1.01, 2.52, 4.03, 5.5, 5.58, 7.0, 7.12];
-    assert_eq!(h.len(), centers.len(), "three merged + four separate: {js:?}");
+    assert_eq!(
+        h.len(),
+        centers.len(),
+        "three merged + four separate: {js:?}"
+    );
     for (j, want) in h.iter().zip(centers) {
         assert!(
             (j.at.0 - want).abs() < 1e-9,

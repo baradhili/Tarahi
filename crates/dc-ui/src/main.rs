@@ -41,9 +41,7 @@ fn run() -> eframe::Result<()> {
             if requested == eframe::Renderer::Wgpu
                 && !matches!(error, eframe::Error::AppCreation(_)) =>
         {
-            eprintln!(
-                "wgpu failed to start ({error}); retrying with the glow (OpenGL) renderer"
-            );
+            eprintln!("wgpu failed to start ({error}); retrying with the glow (OpenGL) renderer");
             run_with(eframe::Renderer::Glow, path)
         }
         Err(error) => Err(error),

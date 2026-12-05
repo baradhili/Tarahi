@@ -63,10 +63,7 @@ impl LangEntry {
 /// carry (LibreOffice's set plus the common extras).
 fn display_name(stem: &str) -> String {
     let mut subtags = stem.split(['_', '-']);
-    let primary = subtags
-        .next()
-        .unwrap_or(stem)
-        .to_ascii_lowercase();
+    let primary = subtags.next().unwrap_or(stem).to_ascii_lowercase();
     // The remaining subtags distinguish variants that share a language:
     // `en_GB` and `en_US` both read "English", so the qualifier rides
     // along — `English (GB)` vs `English (US)`, `de_DE_frami` reads
@@ -348,22 +345,29 @@ pub fn get(stem: &str) -> Option<Arc<SpellDictionary>> {
         return Some(d.clone());
     }
     scan_local_if_needed(&mut r);
-    let local = if r.local_enabled { r.local.clone() } else { None };
+    let local = if r.local_enabled {
+        r.local.clone()
+    } else {
+        None
+    };
     let local = local
         .unwrap_or_default()
         .into_iter()
         .find(|(s, _, _)| s == stem)
         .map(|(_, a, d)| (a, d));
     let embedded = || {
-        EMBEDDED.iter().find(|(s, _, _)| *s == stem).and_then(
-            |(s, aff, dic)| match SpellDictionary::compile(s, aff, dic) {
-                Ok(d) => Some(d),
-                Err(e) => {
-                    eprintln!("dc::spellcheck: {e}");
-                    None
-                }
-            },
-        )
+        EMBEDDED
+            .iter()
+            .find(|(s, _, _)| *s == stem)
+            .and_then(
+                |(s, aff, dic)| match SpellDictionary::compile(s, aff, dic) {
+                    Ok(d) => Some(d),
+                    Err(e) => {
+                        eprintln!("dc::spellcheck: {e}");
+                        None
+                    }
+                },
+            )
     };
     // Prefer the local pair, but fall back to the embedded twin when it
     // fails to load (CodeRabbit round: a discovered pair can become
@@ -411,7 +415,10 @@ fn scan_local_if_needed(r: &mut Registry) {
             }
             // First directory wins for duplicate stems (system order is
             // the priority order).
-            if !found.iter().any(|(s, _, _): &(String, PathBuf, PathBuf)| s == stem) {
+            if !found
+                .iter()
+                .any(|(s, _, _): &(String, PathBuf, PathBuf)| s == stem)
+            {
                 found.push((stem.to_string(), aff, dic));
             }
         }
@@ -451,12 +458,7 @@ fn system_dict_dirs() -> Vec<PathBuf> {
                     .join("share")
                     .join("extensions");
                 if let Ok(entries) = std::fs::read_dir(&ext) {
-                    out.extend(
-                        entries
-                            .flatten()
-                            .map(|x| x.path())
-                            .filter(|p| p.is_dir()),
-                    );
+                    out.extend(entries.flatten().map(|x| x.path()).filter(|p| p.is_dir()));
                 }
             }
         }
@@ -562,7 +564,10 @@ pub struct WordToken {
 /// hyphen, and the zero-width joiners Persian compounds ride on
 /// (the fa-IR dictionary's TRY carries ZWNJ).
 fn is_joiner(c: char) -> bool {
-    matches!(c, '\'' | '\u{2019}' | '-' | '\u{2011}' | '\u{200C}' | '\u{200D}')
+    matches!(
+        c,
+        '\'' | '\u{2019}' | '-' | '\u{2011}' | '\u{200C}' | '\u{200D}'
+    )
 }
 
 /// Combining MARKS that ride inside a word — not
@@ -576,7 +581,9 @@ fn is_word_mark(c: char) -> bool {
     use unicode_general_category::{get_general_category, GeneralCategory};
     matches!(
         get_general_category(c),
-        GeneralCategory::SpacingMark | GeneralCategory::NonspacingMark | GeneralCategory::ModifierLetter
+        GeneralCategory::SpacingMark
+            | GeneralCategory::NonspacingMark
+            | GeneralCategory::ModifierLetter
     )
 }
 
@@ -774,7 +781,10 @@ impl Checker {
 
     /// Every misspelling in the raw text (Change-All's scan).
     pub fn misspellings(&self, raw: &str) -> Vec<WordToken> {
-        words(raw).into_iter().filter(|t| !self.check(&t.word)).collect()
+        words(raw)
+            .into_iter()
+            .filter(|t| !self.check(&t.word))
+            .collect()
     }
 }
 
@@ -785,10 +795,7 @@ impl Checker {
 /// The plain projection of a raw `<Text>` — the piece concatenation
 /// (the contract `text_pieces` keeps byte-exact).
 pub fn plain_of(raw: &str) -> String {
-    text::text_pieces(raw)
-        .iter()
-        .map(|p| p.plain())
-        .collect()
+    text::text_pieces(raw).iter().map(|p| p.plain()).collect()
 }
 
 /// The raw text a shape effectively renders: local raw → escaped local
@@ -796,11 +803,7 @@ pub fn plain_of(raw: &str) -> String {
 /// checks its master's words — and a Change materializes the instance's
 /// copy, the InsertField convention). `None` when the shape has no
 /// text anywhere in its chain.
-pub fn effective_raw(
-    doc: &vsdx::model::Document,
-    page: i64,
-    shape: i64,
-) -> Option<String> {
+pub fn effective_raw(doc: &vsdx::model::Document, page: i64, shape: i64) -> Option<String> {
     let escape = |t: &str| {
         t.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -882,7 +885,14 @@ mod tests {
     fn en_positive_words_check() {
         let _g = fresh_registry();
         let c = checker("en_US");
-        for w in ["diagram", "shape", "hello", "connector", "Diagram", "shapes"] {
+        for w in [
+            "diagram",
+            "shape",
+            "hello",
+            "connector",
+            "Diagram",
+            "shapes",
+        ] {
             assert!(c.check(w), "en accepts {w:?}");
         }
     }
@@ -908,7 +918,10 @@ mod tests {
         assert_ne!(decomposed, "grün", "the fixture really decomposes");
         let toks = words(&format!("{} Haus", decomposed));
         assert_eq!(toks.len(), 2, "one decomposed word + Haus, got {toks:?}");
-        assert!(c.check(&toks[0].word), "de accepts the NFC lookup of {toks:?}");
+        assert!(
+            c.check(&toks[0].word),
+            "de accepts the NFC lookup of {toks:?}"
+        );
     }
 
     #[test]
@@ -1012,7 +1025,10 @@ mod tests {
 
     #[test]
     fn tokenizer_honors_apostrophes_hyphens_and_zwnj() {
-        let got: Vec<String> = words("don't stop — a right-angle joint — می‌شود").into_iter().map(|t| t.word).collect();
+        let got: Vec<String> = words("don't stop — a right-angle joint — می‌شود")
+            .into_iter()
+            .map(|t| t.word)
+            .collect();
         assert!(got.contains(&"don't".to_string()), "{got:?}");
         assert!(got.contains(&"right-angle".to_string()), "{got:?}");
         assert!(got.contains(&"می‌شود".to_string()), "{got:?}");
@@ -1032,7 +1048,11 @@ mod tests {
         .map(|t| t.word)
         .collect();
         assert!(!got.iter().any(|w| w == "v" || w == "A"), "digits: {got:?}");
-        assert!(!got.iter().any(|w| w == "https" || w == "com" || w == "path"), "url: {got:?}");
+        assert!(
+            !got.iter()
+                .any(|w| w == "https" || w == "com" || w == "path"),
+            "url: {got:?}"
+        );
         assert!(
             !got.iter().any(|w| w == "me" || w == "example"),
             "email run: {got:?}"
@@ -1041,7 +1061,10 @@ mod tests {
             got.contains(&"mail".to_string()),
             "a standalone word before the address still checks: {got:?}"
         );
-        assert!(!got.iter().any(|w| w == "SUM" || w == "www"), "formula/host: {got:?}");
+        assert!(
+            !got.iter().any(|w| w == "SUM" || w == "www"),
+            "formula/host: {got:?}"
+        );
         assert!(got.contains(&"prose".to_string()), "{got:?}");
         assert!(got.contains(&"passes".to_string()), "{got:?}");
     }
@@ -1054,7 +1077,11 @@ mod tests {
         let raw = "Draft <fld IX='0'>1.5m</fld> tail";
         let toks = words(raw);
         let got: Vec<&str> = toks.iter().map(|t| t.word.as_str()).collect();
-        assert_eq!(got, vec!["Draft", "tail"], "field display never checks: {got:?}");
+        assert_eq!(
+            got,
+            vec!["Draft", "tail"],
+            "field display never checks: {got:?}"
+        );
         let tail = &toks[1];
         // "Draft " (6) + "1.5m" (4) = 10 plain chars, then the literal
         // piece after the fld starts with its own space — "tail" at 11.
@@ -1062,11 +1089,7 @@ mod tests {
         // The plain-space offsets map back onto the raw through the
         // command's splice-safe mapping — the markers survive.
         let span = vsdx::text::map_plain_span(raw, tail.start, tail.end).expect("maps");
-        let new_raw = format!(
-            "{}end{}",
-            &raw[..span.head],
-            &raw[span.tail..]
-        );
+        let new_raw = format!("{}end{}", &raw[..span.head], &raw[span.tail..]);
         assert_eq!(new_raw, "Draft <fld IX='0'>1.5m</fld> end");
     }
 
@@ -1080,7 +1103,10 @@ mod tests {
         let raw = "Misspelled wrods hide here; shpae follows.";
         let first = c.first_misspelling(raw, 0).expect("shpae flagged");
         assert_eq!(first.word, "shpae");
-        assert!(c.first_misspelling(raw, first.end).is_none(), "Ignore All holds");
+        assert!(
+            c.first_misspelling(raw, first.end).is_none(),
+            "Ignore All holds"
+        );
         assert_eq!(c.misspellings(raw).len(), 1);
     }
 
@@ -1109,7 +1135,10 @@ mod tests {
         // refuses (CodeRabbit round).
         let raw = "<![CDATA[shp]]>ae tail";
         let toks = words(raw);
-        let shpae = toks.iter().find(|t| t.word == "shpae").expect("merged word checks");
+        let shpae = toks
+            .iter()
+            .find(|t| t.word == "shpae")
+            .expect("merged word checks");
         assert!(vsdx::text::map_plain_span(raw, shpae.start, shpae.end).is_none());
         // The following word still splices normally.
         let tail = toks.iter().find(|t| t.word == "tail").expect("tail");
@@ -1118,7 +1147,10 @@ mod tests {
         // the merged word spans the `]]><![CDATA[` between them.
         let raw = "<![CDATA[sh]]><![CDATA[pae]]> tail";
         let toks = words(raw);
-        let shpae = toks.iter().find(|t| t.word == "shpae").expect("merged word checks");
+        let shpae = toks
+            .iter()
+            .find(|t| t.word == "shpae")
+            .expect("merged word checks");
         assert!(vsdx::text::map_plain_span(raw, shpae.start, shpae.end).is_none());
         // And a span covering a formatting marker between two ordinary
         // tokens refuses the same way — the tag is a region boundary.
@@ -1159,9 +1191,16 @@ mod tests {
             r.loaded.clear();
         }
         let entries = available();
-        let entry = entries.iter().find(|e| e.stem == "xx_test").expect("local pair listed");
+        let entry = entries
+            .iter()
+            .find(|e| e.stem == "xx_test")
+            .expect("local pair listed");
         assert!(entry.local.is_some(), "discovered on disk");
-        assert_eq!(entry.display_name(), "xx_test", "unknown subtag shows the stem");
+        assert_eq!(
+            entry.display_name(),
+            "xx_test",
+            "unknown subtag shows the stem"
+        );
         let d = get("xx_test").expect("local dictionary compiles");
         assert!(d.check("café"), "latin-1 decoded to UTF-8");
         assert!(d.check("rédiger"));
@@ -1183,9 +1222,14 @@ mod tests {
             r.loaded.clear();
         }
         let entries = available();
-        let e = entries.iter().find(|e| e.stem == stem).expect("en_US listed");
+        let e = entries
+            .iter()
+            .find(|e| e.stem == stem)
+            .expect("en_US listed");
         assert!(
-            e.local.as_ref().is_some_and(|(a, _)| a.parent() == Some(tmp.path())),
+            e.local
+                .as_ref()
+                .is_some_and(|(a, _)| a.parent() == Some(tmp.path())),
             "the fixture pair shadows the embedded one: {:?}",
             e.local
         );
@@ -1219,8 +1263,7 @@ mod tests {
         let utf8 = decode_pair(b"SET UTF-8\n".as_slice(), "café\n".as_bytes()).unwrap();
         assert_eq!(utf8.1, "café\n");
         // ISO-8859-1 bytes with an explicit SET decode.
-        let (a, d) =
-            decode_pair(b"SET ISO8859-1\n".as_slice(), b"caf\xe9\n".as_slice()).unwrap();
+        let (a, d) = decode_pair(b"SET ISO8859-1\n".as_slice(), b"caf\xe9\n".as_slice()).unwrap();
         assert!(a.starts_with("SET ISO8859-1"));
         assert_eq!(d, "café\n");
     }
