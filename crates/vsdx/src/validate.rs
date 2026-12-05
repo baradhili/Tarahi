@@ -255,6 +255,7 @@ fn read_parts(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
 
 /// The content-types manifest, read once and shared by the package,
 /// XML, and repair passes.
+#[derive(Clone)]
 enum Manifest {
     /// No `[Content_Types].xml` part at all.
     Absent,
@@ -1279,20 +1280,29 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
             return out;
         }
         for rel in relationships_raw(&root_text) {
-            let suffix = rel.ty.rsplit('/').next().unwrap_or("");
+            // Only entries the OPENER reads participate in selection
+            // (round 10): `read_rel_attrs` requires Id AND Type AND
+            // Target, so an id-less decoy first in document order
+            // must not claim the protection the opener never gives
+            // it — `Package::rel_target` and `find_main_part` both
+            // skip it.
+            if rel.id.is_empty() || rel.ty.is_empty() || rel.target.is_empty() {
+                continue;
+            }
+            // The opener's document spelling test is
+            // `ends_with("/document")`, not a bare token (round 10):
+            // `Type="document"` selects nothing there and must not
+            // divert protection from the real main part here.
+            let is_doc = rel.ty.ends_with("/document") || rel.ty.ends_with("/officeDocument");
             let target = resolve_rel_target("", &rel.target).to_ascii_lowercase();
             let stored = ci.get(&target);
-            match suffix {
-                // The opener's find_main_part accepts BOTH spellings
-                // of the document relationship (round 8: `/officeDocument`
-                // used to leave its target unprotected).
-                "document" | "officeDocument" if !rel.external && doc.is_none() => {
-                    doc = stored.cloned();
-                }
-                "core-properties" if !rel.external && stored.is_some() => {
-                    out.core_properties = stored.cloned();
-                }
-                _ => {}
+            if is_doc && !rel.external && doc.is_none() {
+                doc = stored.cloned();
+            } else if rel.ty.rsplit('/').next() == Some("core-properties")
+                && !rel.external
+                && stored.is_some()
+            {
+                out.core_properties = stored.cloned();
             }
         }
     }
@@ -1351,7 +1361,10 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
             return out;
         }
         for rel in relationships_raw(&doc_text) {
-            if rel.external {
+            // Opener-visible entries only (round 10 — see the root
+            // loop): `Package::rel_target` resolves through the
+            // opener's reader, which requires Id AND Type AND Target.
+            if rel.external || rel.id.is_empty() || rel.ty.is_empty() || rel.target.is_empty() {
                 continue;
             }
             let suffix = rel.ty.rsplit('/').next().unwrap_or("");
@@ -1466,14 +1479,32 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // The manifest, read BEFORE any drop — both the drop filter (what
     // is an XML part, rounds 5–6) and the coverage pass below use it.
     let manifest = read_manifest(&parts);
-    let mut membership = xml_membership(&parts, &manifest);
+    // A manifest that is not WELL-FORMED is diagnosis, not evidence
+    // (round 10): `read_manifest` accepts a prefix-parseable stream,
+    // but its trailing garbage means the declarations were read on
+    // faith — an Override typing a binary `payload.dat` as XML from
+    // such a manifest must not make the part droppable, and the
+    // manifest-rebuild gate below already refuses to rewrite it. The
+    // drop scan falls back to NAME-based membership instead.
+    let manifest_wf = matches!(&manifest, Manifest::Ready(_))
+        && parts
+            .get("[Content_Types].xml")
+            .and_then(|raw| decode_xml(raw).ok())
+            .is_some_and(|text| check_well_formed(&text).is_ok());
+    let drop_manifest = if manifest_wf {
+        manifest.clone()
+    } else {
+        Manifest::Absent
+    };
+    let mut membership = xml_membership(&parts, &drop_manifest);
     // An UNCOVERED part's drop verdict comes from the type the
     // coverage pass below will ASSIGN it (round 8): an index-linked
     // `sheet.dat` with no override is malformed-droppable in the
     // SAME repair pass — the drop scan's name/manifest verdict alone
     // used to skip it, and the CLI would write a package that still
-    // failed to open.
-    if let Manifest::Ready((defaults, overrides)) = &manifest {
+    // failed to open. The sniff reads the same trusted manifest only
+    // (round 10).
+    if let Manifest::Ready((defaults, overrides)) = &drop_manifest {
         let ci_overrides = override_index(overrides);
         for name in parts.keys() {
             let covered = override_covers(&ci_overrides, name)

@@ -650,6 +650,7 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                         id: format!("rId{next}"),
                         type_: rel_type("masters"),
                         target: relative_target(&dir_of(&doc.doc_part), &mp),
+                        external: false,
                     };
                     // SURGICAL first (round 9): splice the entry into
                     // the stored bytes so comments, prefix spellings,
@@ -995,6 +996,9 @@ struct RelEntry {
     id: String,
     type_: String,
     target: String,
+    /// `TargetMode="External"` (round 10): rebuilds re-emit it — a
+    /// rebuilt sidecar used to internalize an external hyperlink.
+    external: bool,
 }
 
 /// Parse a `.rels` part into its `<Relationship>` entries.
@@ -1076,6 +1080,7 @@ fn push_rel_entry(e: &quick_xml::events::BytesStart<'_>, out: &mut Vec<RelEntry>
     let mut id = String::new();
     let mut type_ = String::new();
     let mut target = String::new();
+    let mut external = false;
     for a in e.attributes().flatten() {
         match a.key.as_ref() {
             "Id" => {
@@ -1096,44 +1101,122 @@ fn push_rel_entry(e: &quick_xml::events::BytesStart<'_>, out: &mut Vec<RelEntry>
                     .unwrap_or_default()
                     .into_owned()
             }
+            "TargetMode" => {
+                external = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .unwrap_or_default()
+                    .eq_ignore_ascii_case("external")
+            }
             _ => {}
         }
     }
-    out.push(RelEntry { id, type_, target });
+    out.push(RelEntry {
+        id,
+        type_,
+        target,
+        external,
+    });
 }
 
 /// Splice one `<Relationship …/>` in front of the root's closing tag,
-/// keeping every other byte of the stored sidecar (round 9 on #361):
-/// the parse-and-rebuild append dropped comments, prefix spellings,
-/// and every attribute `RelEntry` does not represent. `None` when the
-/// tail does not end with a plain end tag (the caller rebuilds).
+/// keeping every other byte of the stored sidecar (round 9 on #361;
+/// round 10 tightened the tail and namespace rules): the splice point
+/// is the LAST end tag whose remainder is only whitespace, comments,
+/// and processing instructions — a legal trailing comment CONTAINING
+/// `</Relationships>` must not capture the splice — and the child is
+/// emitted in the prefix the root itself binds the OPC relationships
+/// namespace to (unprefixed under a default binding, prefixed
+/// otherwise), or a prefixed-root sidecar would gain a child in no
+/// namespace the opener reads. `None` when no defensible splice point
+/// or root exists (the caller rebuilds).
 fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
     let text = String::from_utf8_lossy(bytes);
-    // The LAST `</` opens the root's closing tag in a well-formed
-    // single-root document; verify a plain name follows so a comment
-    // or PI tail cannot capture the splice.
-    let at = text.rfind("</")?;
-    let close = &text[at + 2..];
-    let end = close.find('>')?;
-    let name = &close[..end];
-    let plain_name = !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'));
-    if !plain_name {
-        return None;
-    }
+    let prefix = rels_opc_prefix(&text)?;
+    let qname = if prefix.is_empty() {
+        "Relationship".to_string()
+    } else {
+        format!("{prefix}:Relationship")
+    };
+    let mode = if entry.external {
+        r#" TargetMode="External""#
+    } else {
+        ""
+    };
     let rel = format!(
-        r#"<Relationship Id="{}" Type="{}" Target="{}"/>"#,
+        r#"<{qname} Id="{}" Type="{}" Target="{}"{mode}/>"#,
         esc_attr(&entry.id),
         esc_attr(&entry.type_),
         esc_attr(&entry.target)
     );
-    let mut out = String::with_capacity(text.len() + rel.len());
-    out.push_str(&text[..at]);
-    out.push_str(&rel);
-    out.push_str(&text[at..]);
-    Some(out.into_bytes())
+    // Rightmost end tag with a plain name and only chrome after it.
+    let mut at = text.len();
+    while let Some(i) = text[..at].rfind("</") {
+        let close = &text[i + 2..];
+        let end = close.find('>')?;
+        let name = close[..end].trim_end();
+        let plain_name = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'));
+        if plain_name && trailing_is_chrome(&close[end + 1..]) {
+            let mut out = String::with_capacity(text.len() + rel.len());
+            out.push_str(&text[..i]);
+            out.push_str(&rel);
+            out.push_str(&text[i..]);
+            return Some(out.into_bytes());
+        }
+        at = i;
+    }
+    None
+}
+
+/// Whether only whitespace, comments, and processing instructions
+/// follow a candidate root close (round 10): a trailing comment may
+/// itself contain `</Relationships>`, and that inner tag must not
+/// win the splice.
+fn trailing_is_chrome(rest: &str) -> bool {
+    let mut s = rest.trim_start();
+    while !s.is_empty() {
+        if let Some(t) = s.strip_prefix("<!--") {
+            match t.find("-->") {
+                Some(i) => s = t[i + 3..].trim_start(),
+                None => return false,
+            }
+        } else if let Some(t) = s.strip_prefix("<?") {
+            match t.find("?>") {
+                Some(i) => s = t[i + 2..].trim_start(),
+                None => return false,
+            }
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// The prefix the rels ROOT binds the OPC relationships namespace to
+/// ("" for a default binding). `None` when the first element is not
+/// an OPC rels root — the caller rebuilds.
+fn rels_opc_prefix(text: &str) -> Option<String> {
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(text);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                return match classify_rels_element(&e, &[]) {
+                    RelClass::Root(bindings) => bindings
+                        .iter()
+                        .find(|(_, uri)| uri == REL_NS)
+                        .map(|(p, _)| p.clone()),
+                    _ => None,
+                };
+            }
+            Ok(Event::Eof) | Err(_) => return None,
+            _ => {}
+        }
+    }
 }
 
 /// Insert `bytes` at `key`, CLAIMING the stored spelling when the
@@ -1173,8 +1256,13 @@ fn build_rels(entries: &[RelEntry]) -> Vec<u8> {
     let mut out = String::from(decl());
     out.push_str(&format!("<Relationships xmlns=\"{REL_NS}\">"));
     for e in entries {
+        let mode = if e.external {
+            " TargetMode=\"External\""
+        } else {
+            ""
+        };
         out.push_str(&format!(
-            "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"/>",
+            "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"{mode}/>",
             esc_attr(&e.id),
             esc_attr(&e.type_),
             esc_attr(&e.target)
@@ -1371,6 +1459,7 @@ fn ensure_visio_parts(
                 id: format!("rId{next}"),
                 type_: rel_type("windows"),
                 target: relative_target(&dir, &windows),
+                external: false,
             };
             // SURGICAL first (round 9) — see the masters append.
             let new_bytes = stored
@@ -1441,6 +1530,7 @@ fn reconcile_media(
                 id: m.rid.clone(),
                 type_: rel_type("image"),
                 target: relative_target(&dir_of(page_part), &m.part),
+                external: false,
             });
         }
         parts.insert(rels, build_rels(&entries));
@@ -1509,6 +1599,13 @@ fn reconcile_page_parts(
         .collect();
     let model_parts: Vec<String> = model_pages.iter().map(|(_, p)| p.part.clone()).collect();
 
+    // Targets compare under OPC name equivalence in BOTH directions
+    // (round 10): a rel naming `PAGE1.xml` resolves to the stored
+    // `page1.xml` in the MODEL, and a literal comparison used to
+    // report one addition AND one removal for an unchanged page —
+    // rebuilding the sidecar for nothing and losing its markup.
+    let folds_contains =
+        |haystack: &[String], needle: &str| haystack.iter().any(|t| t.eq_ignore_ascii_case(needle));
     let added: Vec<(usize, &Page)> = model_pages
         .iter()
         .copied()
@@ -1516,11 +1613,11 @@ fn reconcile_page_parts(
         // 8 on #361: the model keeps the rel's own path) is ADDED —
         // its part is materialized here; only a page with neither rel
         // nor part grows the relationship list.
-        .filter(|(_, p)| !src_targets.contains(&p.part) || pkg.part(&p.part).is_none())
+        .filter(|(_, p)| !folds_contains(&src_targets, &p.part) || pkg.part(&p.part).is_none())
         .collect();
     let removed: Vec<String> = src_targets
         .iter()
-        .filter(|t| !model_parts.contains(*t))
+        .filter(|t| !folds_contains(&model_parts, t))
         .cloned()
         .collect();
 
@@ -1536,20 +1633,38 @@ fn reconcile_page_parts(
         insert_claiming(parts, &page.part, page_xml(page).into_bytes());
     }
     for part in &removed {
-        parts.remove(part.as_str());
+        // Fold-aware removal (round 10): the stored spelling may
+        // differ from the rel-path spelling.
+        if let Some(stored) = parts.keys().find(|k| k.eq_ignore_ascii_case(part)).cloned() {
+            parts.remove(&stored);
+        }
     }
 
     // Pages-index rels: drop removed targets, append new pages' rIds —
     // each page's own `<Rel r:id>` child when it has one, else the same
     // synthesized rId the index was serialized with (both derive from
     // [`page_index_rids`], so the index and rels always agree).
+    //
+    // The id floor counts only COMPLETE entries (round 10): the index
+    // serializer floors over the OPENER's relationships, which drop
+    // entries without Id+Type+Target — counting a typeless rId9 here
+    // used to synthesize rId10 in the sidecar beside the index's
+    // rId2, and the page opened empty after save.
     let rids = page_index_rids(
         doc,
-        rels_rid_floor(src_entries.iter().map(|e| e.id.as_str())),
+        rels_rid_floor(
+            src_entries
+                .iter()
+                .filter(|e| !e.id.is_empty() && !e.type_.is_empty() && !e.target.is_empty())
+                .map(|e| e.id.as_str()),
+        ),
     );
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
-        .filter(|e| !removed.contains(&resolve_target(&index_dir, &e.target)))
+        .filter(|e| {
+            let t = resolve_target(&index_dir, &e.target);
+            !removed.iter().any(|r| r.eq_ignore_ascii_case(&t))
+        })
         .cloned()
         .collect();
     // The sidecar is rewritten ONLY when a relationship actually
@@ -1559,17 +1674,30 @@ fn reconcile_page_parts(
     let mut rels_changed = !removed.is_empty();
     for (i, page) in &added {
         let rid = own_rid(&page.attrs, &page.children).unwrap_or_else(|| rids[*i].clone());
+        // The binding this page needs may already exist (round 10):
+        // an entry with the SELECTED id already targeting the part
+        // (case-fold) needs no change at all.
+        if entries.iter().any(|e| {
+            e.id == rid && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part)
+        }) {
+            continue;
+        }
         // The source rel may already name this target (round 8: the
         // part was missing, not the relationship) — no duplicate
         // relationship. When the id the INDEX names differs from the
-        // sidecar's, the existing entry is REBOUND (round 9): the
-        // materialized part would otherwise be unreachable. Names
-        // compare under OPC equivalence.
+        // sidecar's, the existing entry is REBOUND (round 9) — unless
+        // another index entry still selects that id (round 10): the
+        // page keeps its honest unresolved warning instead of
+        // orphaning the other entry's binding. Names compare under
+        // OPC equivalence.
         match entries
             .iter_mut()
             .find(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part))
         {
             Some(e) => {
+                if rids.iter().any(|r| r != &rid && r == &e.id) {
+                    continue;
+                }
                 if e.id != rid {
                     e.id = rid;
                     rels_changed = true;
@@ -1580,6 +1708,7 @@ fn reconcile_page_parts(
                     id: rid,
                     type_: rel_type("page"),
                     target: relative_target(&index_dir, &page.part),
+                    external: false,
                 });
                 rels_changed = true;
             }
@@ -1594,7 +1723,7 @@ fn reconcile_page_parts(
         let (mut defaults, mut overrides) = parse_content_types(&ct_bytes);
         overrides.retain(|(part, _)| {
             let name = part.trim_start_matches('/');
-            !removed.iter().any(|r| r == name)
+            !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
         });
         for (_, page) in &added {
             let name = format!("/{}", page.part);
@@ -1646,16 +1775,21 @@ fn reconcile_master_parts(
         .collect();
     let model_parts: Vec<String> = model_masters.iter().map(|(_, m)| m.part.clone()).collect();
 
+    // Same folded target comparison as pages (round 10 — see that
+    // loop): a rel spelling the target case-variant from the stored
+    // part must not count as one addition AND one removal.
+    let folds_contains =
+        |haystack: &[String], needle: &str| haystack.iter().any(|t| t.eq_ignore_ascii_case(needle));
     let added: Vec<(usize, &Master)> = model_masters
         .iter()
         .copied()
         // Same as pages (round 8): a master whose rel exists but whose
         // ZIP part does not is materialized, not skipped.
-        .filter(|(_, m)| !src_targets.contains(&m.part) || pkg.part(&m.part).is_none())
+        .filter(|(_, m)| !folds_contains(&src_targets, &m.part) || pkg.part(&m.part).is_none())
         .collect();
     let removed: Vec<String> = src_targets
         .iter()
-        .filter(|t| !model_parts.contains(*t))
+        .filter(|t| !folds_contains(&model_parts, t))
         .cloned()
         .collect();
 
@@ -1668,31 +1802,51 @@ fn reconcile_master_parts(
         insert_claiming(parts, &m.part, master_xml(m).into_bytes());
     }
     for part in &removed {
-        parts.remove(part.as_str());
+        if let Some(stored) = parts.keys().find(|k| k.eq_ignore_ascii_case(part)).cloned() {
+            parts.remove(&stored);
+        }
     }
 
     // Same agreement requirement as the pages rels: rIds without their
     // own `<Rel>` child are the ones the index was serialized with.
+    // Same COMPLETE-entry floor as pages (round 10).
     let rids = master_index_rids(
         doc,
-        rels_rid_floor(src_entries.iter().map(|e| e.id.as_str())),
+        rels_rid_floor(
+            src_entries
+                .iter()
+                .filter(|e| !e.id.is_empty() && !e.type_.is_empty() && !e.target.is_empty())
+                .map(|e| e.id.as_str()),
+        ),
     );
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
-        .filter(|e| !removed.contains(&resolve_target(&index_dir, &e.target)))
+        .filter(|e| {
+            let t = resolve_target(&index_dir, &e.target);
+            !removed.iter().any(|r| r.eq_ignore_ascii_case(&t))
+        })
         .cloned()
         .collect();
     // Rewrite only on an actual relationship change (round 9 — see
     // the pages loop); a target-matching entry with a different id is
-    // REBOUND to the id the index names.
+    // REBOUND to the id the index names (guarded as in pages,
+    // round 10).
     let mut rels_changed = !removed.is_empty();
     for (i, m) in &added {
         let rid = own_rid(&m.attrs, &m.children).unwrap_or_else(|| rids[*i].clone());
+        if entries.iter().any(|e| {
+            e.id == rid && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part)
+        }) {
+            continue;
+        }
         match entries
             .iter_mut()
             .find(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part))
         {
             Some(e) => {
+                if rids.iter().any(|r| r != &rid && r == &e.id) {
+                    continue;
+                }
                 if e.id != rid {
                     e.id = rid;
                     rels_changed = true;
@@ -1703,6 +1857,7 @@ fn reconcile_master_parts(
                     id: rid,
                     type_: rel_type("master"),
                     target: relative_target(&index_dir, &m.part),
+                    external: false,
                 });
                 rels_changed = true;
             }
@@ -1716,7 +1871,7 @@ fn reconcile_master_parts(
         let (mut defaults, mut overrides) = parse_content_types(&ct_bytes);
         overrides.retain(|(part, _)| {
             let name = part.trim_start_matches('/');
-            !removed.iter().any(|r| r == name)
+            !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
         });
         for (_, m) in &added {
             let name = format!("/{}", m.part);
