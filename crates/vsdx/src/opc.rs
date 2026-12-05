@@ -201,7 +201,14 @@ fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String
     loop {
         match r.read_event_into(&mut buf) {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let is_rel = e.name().as_ref() == "Relationship";
+                // Match the LOCAL name (#434): a rels part rewritten by
+                // Python's ElementTree spells the elements with a
+                // namespace prefix (`<ns0:Relationship …>`, same
+                // package-relationships namespace) and the qualified
+                // name never matched — the part yielded no
+                // relationships and every page came up empty while
+                // Visio opened the same file fine.
+                let is_rel = e.local_name().as_ref() == "Relationship";
                 if is_rel {
                     let mut id = None;
                     let mut ty = None;
