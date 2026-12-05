@@ -151,7 +151,14 @@ fn parse_package(pkg: Package) -> Result<Document> {
         .context("reading pages index")?
         .to_vec();
     let xml = String::from_utf8_lossy(&xml).into_owned();
-    let rels = pkg.relationships(&pages_part);
+    // INTERNAL relationships only resolve contents (round 10): an
+    // external rel whose target text happens to name an archive part
+    // must not load that part as the page's contents.
+    let rels: Vec<_> = pkg
+        .relationships(&pages_part)
+        .into_iter()
+        .filter(|(_, _, _, external)| !external)
+        .collect();
     let (root_attrs, entries) = parse_index_entries(&xml, "Page")?;
     doc.pages_attrs = root_attrs;
     doc.pages_part = pages_part.clone();
