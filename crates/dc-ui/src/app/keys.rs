@@ -14,6 +14,18 @@ impl App {
             self.slideshow_keys(ctx);
             return;
         }
+        // The repair report is MODAL — the same Options-dialog tier
+        // (#304): while it shows, the application shortcuts stand
+        // down; a Ctrl+S must not save over the drawing from under
+        // the report (CodeRabbit round 4 on #361 — the keytip gate
+        // alone disarmed only bare Alt). It sits ABOVE the Tell Me
+        // branch (round 5): a Tell Me opened during the repair
+        // flight must not arm `tellme_enter` and execute a command
+        // (a Save) from under the report.
+        if self.repair_report.is_some() {
+            self.keytips.disarm();
+            return;
+        }
         // #204 step 3: while the Tell Me panel is open it owns the
         // keyboard — arrows walk the results (wrapping), Enter runs
         // the selected command (a faded row does nothing, per the
@@ -83,15 +95,6 @@ impl App {
         // Ctrl+Z in the User name field must undo TEXT, not the
         // drawing).
         if self.options_open {
-            self.keytips.disarm();
-            return;
-        }
-        // The repair report is MODAL — the same Options-dialog tier
-        // (#304): while it shows, the application shortcuts stand
-        // down; a Ctrl+S must not save over the drawing from under
-        // the report (CodeRabbit round 4 on #361 — the keytip gate
-        // alone disarmed only bare Alt).
-        if self.repair_report.is_some() {
             self.keytips.disarm();
             return;
         }
