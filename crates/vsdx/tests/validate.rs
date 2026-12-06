@@ -1947,6 +1947,87 @@ fn a_binary_typed_part_with_an_xml_name_is_never_judged_malformed() {
     assert_eq!(extract_part_bytes(&fixed, "visio/payload.xml"), payload);
 }
 
+#[test]
+fn a_sidecar_and_the_manifest_are_xml_whatever_they_are_declared() {
+    // XML membership follows the effective content type for ordinary
+    // parts, but a relationship sidecar and `[Content_Types].xml` are
+    // XML by ROLE: the opener parses both whatever the manifest
+    // declares them. Typed octet-stream through a Default, a malformed
+    // one used to leave the XML scan and go undiagnosed — nothing else
+    // reports an ill-formed sidecar — while the opener still read it.
+    let rels = format!("{}garbage", pages_rels(false));
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false)
+                .replace(
+                    r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+                    r#"<Default Extension="rels" ContentType="application/octet-stream"/>"#,
+                )
+                .into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        (
+            "visio/_rels/document.xml.rels".into(),
+            DOC_RELS.into(),
+        ),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.as_bytes().to_vec(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "visio/pages/_rels/pages.xml.rels"),
+        "the binary-typed sidecar is scanned: {diags:?}"
+    );
+    // Neither is ever rebuilt or dropped: the bytes stand.
+    let (fixed, applied) = repair_package(&bytes);
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels
+    );
+    assert!(applied.is_empty(), "nothing to repair: {applied:?}");
+
+    // The manifest under a binary `xml` Default, with a garbage tail:
+    // the manifest read takes the declarations on a prefix, so only
+    // the scan can report the tail.
+    let ct = format!(
+        "{}garbage",
+        content_types(false).replace(
+            "</Types>",
+            r#"<Default Extension="xml" ContentType="application/octet-stream"/></Types>"#
+        )
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.as_bytes().to_vec()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "[Content_Types].xml"),
+        "the binary-typed manifest is scanned: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert_eq!(extract_part(&fixed, "[Content_Types].xml"), ct);
+    assert!(applied.is_empty(), "nothing to repair: {applied:?}");
+}
+
 /// Whether a rule id is one of the XML-layer rules.
 fn starts_with_xml(rule: &str) -> bool {
     rule.starts_with("xml-")

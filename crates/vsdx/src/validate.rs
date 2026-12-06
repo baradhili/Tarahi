@@ -535,11 +535,19 @@ fn override_type_for<'a>(
 /// Whether a part belongs in the XML scan (and the repair drop
 /// pass), by its membership verdict — [`xml_membership`] under a
 /// readable manifest, the name when nothing better is known.
+///
+/// A relationship sidecar and the manifest are XML by ROLE, whatever
+/// the manifest declares them: the opener parses both without asking
+/// the content type, so a `rels` Default typed octet-stream cannot
+/// take an ill-formed sidecar out of the scan — nothing else reports
+/// one. (The drop pass keeps its own exemption for both.)
 fn part_is_xml(name: &str, membership: &BTreeMap<String, bool>) -> bool {
-    membership
-        .get(&name.to_ascii_lowercase())
-        .copied()
-        .unwrap_or_else(|| name_says_xml(name))
+    is_rels_part(name)
+        || name == "[Content_Types].xml"
+        || membership
+            .get(&name.to_ascii_lowercase())
+            .copied()
+            .unwrap_or_else(|| name_says_xml(name))
 }
 
 /// OPC package integrity: `[Content_Types].xml` coverage of every
