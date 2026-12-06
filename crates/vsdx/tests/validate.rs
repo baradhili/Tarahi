@@ -3487,8 +3487,9 @@ fn a_poisoned_trailing_comment_does_not_capture_the_append() {
     // Round 10: a legal trailing comment CONTAINING
     // `</Relationships>` used to win the splice — the appended
     // relationship landed inside the comment and silently vanished.
-    // The splice now takes the last end tag with only chrome after
-    // it, and the appended child carries the root's OPC prefix.
+    // The splice goes in front of the root's closing tag as the XML
+    // reader finds it, and the appended child carries the root's OPC
+    // prefix.
     let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <r:Relationships xmlns:r="http://schemas.openxmlformats.org/package/2006/relationships">
 <r:Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
@@ -3528,17 +3529,132 @@ fn a_poisoned_trailing_comment_does_not_capture_the_append() {
     assert_eq!(reopened.pages[0].shapes.len(), 1);
 }
 
+// -- the splice sits in front of the ROOT's closing tag ----------------------
+// The writer used to find that tag by string search: the rightmost
+// `</…>` with a plain name and only whitespace, comments, and
+// processing instructions after it. An end tag inside an UNTERMINATED
+// trailing comment or processing instruction has nothing after it, so
+// it won the splice and the appended relationship landed where no
+// reader would ever see it. And a tail the search did not recognise
+// made the writer rebuild the sidecar from its parsed entries,
+// discarding the tail and every comment, prefix and unknown attribute
+// with it.
+
+/// The package whose document sidecar is `rels` (and which has no
+/// windows part), saved once through the writer: (as built, as saved).
+fn save_with_document_rels(rels: &str) -> (Vec<u8>, Vec<u8>) {
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(&doc, &mut saved).unwrap();
+    (bytes, saved.into_inner())
+}
+
+/// Whether the OPENER resolves the windows relationship the writer
+/// added to a saved package's document sidecar.
+fn opener_resolves_windows(saved: &[u8]) -> bool {
+    vsdx::opc::Package::from_reader(std::io::Cursor::new(saved))
+        .unwrap()
+        .rel_target("visio/document.xml", "windows")
+        .is_some()
+}
+
+/// The saved sidecar against the stored one: the head before the
+/// root's closing tag and the `tail` after it keep their bytes, and
+/// one windows entry sits between.
+fn assert_spliced_before_root_end(out: &str, rels: &str, tail: &str) {
+    let end = format!("</Relationships>{tail}");
+    let head = rels.strip_suffix(&end).unwrap();
+    assert!(
+        out.starts_with(head) && out.ends_with(&end) && out.len() >= head.len() + end.len(),
+        "everything but the entry keeps its bytes: {out}"
+    );
+    let inserted = &out[head.len()..out.len() - end.len()];
+    assert!(
+        inserted.starts_with("<Relationship ")
+            && inserted.ends_with("/>")
+            && inserted.matches("<Relationship").count() == 1
+            && inserted.contains("relationships/windows\""),
+        "one windows entry is spliced in: {out}"
+    );
+}
+
 #[test]
-fn a_rebuilt_sidecar_keeps_external_target_mode() {
-    // Round 10: when the tail defeats the surgical splice (trailing
-    // junk here), the fallback rebuild re-serializes — and used to
-    // drop `TargetMode="External"`, internalizing an external
-    // hyperlink target.
-    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+fn an_unterminated_tail_cannot_capture_the_append() {
+    // Each tail is cut off before its close and holds an end tag with
+    // nothing after it.
+    for tail in ["<!-- </Relationships>", "<?tool </Relationships>"] {
+        let rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>{tail}"#
+        );
+        let (bytes, saved) = save_with_document_rels(&rels);
+        let out = extract_part(&saved, "visio/_rels/document.xml.rels");
+        assert_spliced_before_root_end(&out, &rels, tail);
+        assert!(
+            opener_resolves_windows(&saved),
+            "{tail}: the appended relationship is read: {out}"
+        );
+        assert_eq!(
+            rules(&validate_bytes(&saved)),
+            rules(&validate_bytes(&bytes)),
+            "{tail}: the save adds no defect and hides none"
+        );
+    }
+}
+
+#[test]
+fn trailing_markup_after_the_root_is_kept_as_stored() {
+    // What follows the root's closing tag is not the writer's to
+    // judge: stray text, or a processing instruction whose content
+    // looks like markup, stays byte for byte and the entry goes in
+    // front of the real closing tag.
+    for tail in ["junk", "<?tool export </Relationships> later ?>"] {
+        let rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
 <Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/a" TargetMode="External"/>
-</Relationships>junk"#;
+</Relationships>{tail}"#
+        );
+        let (bytes, saved) = save_with_document_rels(&rels);
+        let out = extract_part(&saved, "visio/_rels/document.xml.rels");
+        assert_spliced_before_root_end(&out, &rels, tail);
+        assert!(opener_resolves_windows(&saved), "{tail}: {out}");
+        assert_eq!(
+            rules(&validate_bytes(&saved)),
+            rules(&validate_bytes(&bytes)),
+            "{tail}: the save adds no defect and hides none"
+        );
+    }
+}
+
+#[test]
+fn a_rebuilt_sidecar_keeps_external_target_mode() {
+    // Round 10: when there is no closing tag to splice in front of — a
+    // sidecar truncated BEFORE its root closes here — the fallback
+    // rebuild re-serializes, and used to drop `TargetMode="External"`,
+    // internalizing an external hyperlink target.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/a" TargetMode="External"/>"#;
     let bytes = build_pkg(vec![
         (
             "[Content_Types].xml".into(),

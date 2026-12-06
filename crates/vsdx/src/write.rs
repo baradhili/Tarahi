@@ -654,8 +654,9 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                     };
                     // SURGICAL first (round 9): splice the entry into
                     // the stored bytes so comments, prefix spellings,
-                    // and unknown attributes survive; rebuild only when
-                    // the tail defeats the splice.
+                    // and unknown attributes survive; rebuild only
+                    // when the sidecar has no closing tag to splice
+                    // in front of.
                     let new_bytes = stored
                         .and_then(|bytes| append_rel_surgically(bytes, &entry))
                         .unwrap_or_else(|| {
@@ -1120,18 +1121,19 @@ fn push_rel_entry(e: &quick_xml::events::BytesStart<'_>, out: &mut Vec<RelEntry>
 
 /// Splice one `<Relationship …/>` in front of the root's closing tag,
 /// keeping every other byte of the stored sidecar (round 9 on #361;
-/// round 10 tightened the tail and namespace rules): the splice point
-/// is the LAST end tag whose remainder is only whitespace, comments,
-/// and processing instructions — a legal trailing comment CONTAINING
-/// `</Relationships>` must not capture the splice — and the child is
-/// emitted in the prefix the root itself binds the OPC relationships
-/// namespace to (unprefixed under a default binding, prefixed
-/// otherwise), or a prefixed-root sidecar would gain a child in no
-/// namespace the opener reads. `None` when no defensible splice point
-/// or root exists (the caller rebuilds).
+/// round 10 tightened the tail and namespace rules). The splice point
+/// is where the XML reader finds the ROOT's closing tag — never an end
+/// tag that merely looks like one inside a comment or a processing
+/// instruction, terminated or not — and whatever follows that tag stays
+/// as stored, chrome or not. The child is emitted in the prefix the
+/// root itself binds the OPC relationships namespace to (unprefixed
+/// under a default binding, prefixed otherwise), or a prefixed-root
+/// sidecar would gain a child in no namespace the opener reads. `None`
+/// when the sidecar has no closing tag to splice in front of (the
+/// caller rebuilds).
 fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
     let text = String::from_utf8_lossy(bytes);
-    let prefix = rels_opc_prefix(&text)?;
+    let (prefix, root_end) = rels_root(&text)?;
     let qname = if prefix.is_empty() {
         "Relationship".to_string()
     } else {
@@ -1148,70 +1150,59 @@ fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
         esc_attr(&entry.type_),
         esc_attr(&entry.target)
     );
-    // Rightmost end tag with a plain name and only chrome after it.
-    let mut at = text.len();
-    while let Some(i) = text[..at].rfind("</") {
-        let close = &text[i + 2..];
-        let end = close.find('>')?;
-        let name = close[..end].trim_end();
-        let plain_name = !name.is_empty()
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'));
-        if plain_name && trailing_is_chrome(&close[end + 1..]) {
-            let mut out = String::with_capacity(text.len() + rel.len());
-            out.push_str(&text[..i]);
-            out.push_str(&rel);
-            out.push_str(&text[i..]);
-            return Some(out.into_bytes());
-        }
-        at = i;
-    }
-    None
+    let mut out = String::with_capacity(text.len() + rel.len());
+    out.push_str(&text[..root_end]);
+    out.push_str(&rel);
+    out.push_str(&text[root_end..]);
+    Some(out.into_bytes())
 }
 
-/// Whether only whitespace, comments, and processing instructions
-/// follow a candidate root close (round 10): a trailing comment may
-/// itself contain `</Relationships>`, and that inner tag must not
-/// win the splice.
-fn trailing_is_chrome(rest: &str) -> bool {
-    let mut s = rest.trim_start();
-    while !s.is_empty() {
-        if let Some(t) = s.strip_prefix("<!--") {
-            match t.find("-->") {
-                Some(i) => s = t[i + 3..].trim_start(),
-                None => return false,
-            }
-        } else if let Some(t) = s.strip_prefix("<?") {
-            match t.find("?>") {
-                Some(i) => s = t[i + 2..].trim_start(),
-                None => return false,
-            }
-        } else {
-            return false;
-        }
-    }
-    true
-}
-
-/// The prefix the rels ROOT binds the OPC relationships namespace to
-/// ("" for a default binding). `None` when the first element is not
-/// an OPC rels root — the caller rebuilds.
-fn rels_opc_prefix(text: &str) -> Option<String> {
+/// The rels ROOT of a stored sidecar: the prefix it binds the OPC
+/// relationships namespace to ("" for a default binding) and the byte
+/// offset of its closing tag. `None` when the first element is not an
+/// OPC rels root, when that root is self-closing (no closing tag to
+/// splice in front of), or when the input ends or fails to parse
+/// before the reader meets the root's closing tag — the caller
+/// rebuilds.
+fn rels_root(text: &str) -> Option<(String, usize)> {
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(text);
     let mut buf = Vec::new();
-    loop {
+    let prefix = loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                return match classify_rels_element(&e, &[]) {
+            Ok(Event::Start(e)) => {
+                break match classify_rels_element(&e, &[]) {
                     RelClass::Root(bindings) => bindings
                         .iter()
                         .find(|(_, uri)| uri == REL_NS)
                         .map(|(p, _)| p.clone()),
                     _ => None,
-                };
+                }?;
+            }
+            Ok(Event::Empty(_)) | Ok(Event::Eof) | Err(_) => return None,
+            _ => {}
+        }
+    };
+    // One level inside the root: the first end tag that brings the
+    // depth back to zero is its own. End tags inside comments and
+    // processing instructions never count — the reader does not emit
+    // them as end tags.
+    let mut depth = 1usize;
+    loop {
+        buf.clear();
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Start(_)) => depth += 1,
+            Ok(Event::End(_)) => {
+                depth -= 1;
+                if depth == 0 {
+                    // `buffer_position` sits just past the tag's `>`,
+                    // and an end tag holds no `<`, so the tag's own `<`
+                    // is the last one before that.
+                    let end = usize::try_from(r.buffer_position()).ok()?;
+                    let start = text[..end].rfind('<')?;
+                    return text[start..].starts_with("</").then_some((prefix, start));
+                }
             }
             Ok(Event::Eof) | Err(_) => return None,
             _ => {}
