@@ -1739,15 +1739,27 @@ fn reconcile_page_parts(
         // orphaning the other entry's binding. Names compare under
         // OPC equivalence.
         match entries
-            .iter_mut()
-            .find(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part))
+            .iter()
+            .position(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part))
         {
-            Some(e) => {
-                if rids.iter().any(|r| r != &rid && r == &e.id) {
+            Some(i) => {
+                let held = entries[i].id.clone();
+                if rids.iter().any(|r| r != &rid && r == &held) {
                     continue;
                 }
-                if e.id != rid {
-                    e.id = rid;
+                // Nor onto an id another SURVIVING entry already holds
+                // for a different target: the sidecar would carry two
+                // relationships under one id, and the opener resolves
+                // the first.
+                if entries
+                    .iter()
+                    .enumerate()
+                    .any(|(j, e)| j != i && e.id == rid)
+                {
+                    continue;
+                }
+                if entries[i].id != rid {
+                    entries[i].id = rid;
                     rels_changed = true;
                 }
             }
@@ -1892,15 +1904,25 @@ fn reconcile_master_parts(
             continue;
         }
         match entries
-            .iter_mut()
-            .find(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part))
+            .iter()
+            .position(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part))
         {
-            Some(e) => {
-                if rids.iter().any(|r| r != &rid && r == &e.id) {
+            Some(i) => {
+                let held = entries[i].id.clone();
+                if rids.iter().any(|r| r != &rid && r == &held) {
                     continue;
                 }
-                if e.id != rid {
-                    e.id = rid;
+                // Nor onto an id another surviving entry already holds
+                // (see the pages loop).
+                if entries
+                    .iter()
+                    .enumerate()
+                    .any(|(j, e)| j != i && e.id == rid)
+                {
+                    continue;
+                }
+                if entries[i].id != rid {
+                    entries[i].id = rid;
                     rels_changed = true;
                 }
             }

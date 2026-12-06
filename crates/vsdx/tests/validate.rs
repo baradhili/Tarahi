@@ -5201,3 +5201,53 @@ fn an_override_naming_a_master_under_another_case_is_reused() {
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
+
+// -- a rebind takes no id another entry holds -------------------------------
+
+#[test]
+fn an_id_another_entry_holds_is_not_assigned_by_a_rebind() {
+    // Two pages share page1.xml through rId1 and rId2; rId9 names a
+    // page9.xml that is not stored. In session the second page's part
+    // becomes page9.xml, whose entry is rId9. Rebinding rId9 to that
+    // page's own rId2 would have given the sidecar two entries under
+    // rId2, the first still pointing at page1.xml — and the opener
+    // resolves the first. Another surviving entry already holds the id
+    // for a different target, so nothing is rebound and the sidecar
+    // keeps its bytes.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page9.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES_TWO.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.pages[1].part, "visio/pages/page1.xml",
+        "the second page opens page1.xml through rId2"
+    );
+    doc.pages[1].part = "visio/pages/page9.xml".to_string();
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "no entry is rebound onto an id another entry holds"
+    );
+    assert!(
+        extract_part(&saved, "visio/pages/page9.xml").contains("PageContents"),
+        "the page's part is still materialized"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
