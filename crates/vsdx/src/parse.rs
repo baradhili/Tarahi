@@ -232,14 +232,7 @@ fn find_main_part(pkg: &Package) -> Option<String> {
     if pkg.part("visio/document.xml").is_some() {
         return Some("visio/document.xml".into());
     }
-    for name in pkg.part_names() {
-        if let Some(ct) = pkg.content_type_of(name) {
-            if ct.starts_with("application/vnd.ms-visio.") && ct.ends_with(".main+xml") {
-                return Some(name.to_string());
-            }
-        }
-    }
-    None
+    pkg.main_part_by_content_type()
 }
 
 // ---------------------------------------------------------------------------

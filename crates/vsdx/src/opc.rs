@@ -128,28 +128,26 @@ impl Package {
             .map(Vec::as_slice)
     }
 
+    /// A part's effective content type, read by `effective_content_type`.
     pub fn content_type_of(&self, part: &str) -> Option<String> {
-        let part = part.trim_start_matches('/');
-        if let Some(t) = self.overrides.get(part) {
-            return Some(t.clone());
-        }
-        // Override PartNames compare case-insensitively (round 9 on
-        // #361, OPC part-name equivalence — and the validator's own
-        // main-part mirror already folded): the exact hit stays first
-        // so the common path never scans, but a manifest declaring
-        // `/A.xml` must type the stored `a.xml`, or the opener and
-        // the validator could select DIFFERENT main parts.
-        if let Some(t) = self
-            .overrides
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(part))
-            .map(|(_, v)| v)
-        {
-            return Some(t.clone());
-        }
-        part.rsplit('.')
-            .next()
-            .and_then(|ext| self.defaults.get(&ext.to_ascii_lowercase()).cloned())
+        effective_content_type(&self.defaults, &self.overrides, part).map(str::to_owned)
+    }
+
+    /// The opener's LAST resort for the main document part — the
+    /// document relationship and the conventional `visio/document.xml`
+    /// path come first (`find_main_part` in `parse.rs`): the first
+    /// part, in sorted order, whose effective content type is the
+    /// Visio main-document type. The validator's structural discovery
+    /// walks the same parts through [`main_document_verdict`], over
+    /// these same maps, so it protects what this selects.
+    pub(crate) fn main_part_by_content_type(&self) -> Option<String> {
+        self.part_names()
+            .into_iter()
+            .find(|name| {
+                self.content_type_of(name)
+                    .is_some_and(|ct| is_main_document_type(&ct))
+            })
+            .map(str::to_owned)
     }
 
     /// Relationships declared for `part` (looks up `<dir>/_rels/<name>.rels`).
@@ -214,9 +212,110 @@ fn resolve_relative(base_dir: &str, target: &str) -> String {
     stack.join("/")
 }
 
-type TypeMaps = (HashMap<String, String>, HashMap<String, String>);
+/// A part's effective content type as the OPENER reads it: the exact
+/// Override, else the first Override whose PartName folds to the part
+/// (OPC names compare ASCII-case-insensitively), else the extension
+/// Default. The extension is everything after the last dot — the
+/// whole name when there is none. ONE lookup for both readers: the
+/// validator's main-part mirror goes through it too, instead of a
+/// copy of these rules that could type a part differently.
+fn effective_content_type<'a>(
+    defaults: &'a HashMap<String, String>,
+    overrides: &'a HashMap<String, String>,
+    part: &str,
+) -> Option<&'a str> {
+    let part = part.trim_start_matches('/');
+    if let Some(t) = overrides.get(part) {
+        return Some(t);
+    }
+    // Override PartNames compare case-insensitively (round 9 on #361,
+    // OPC part-name equivalence): the exact hit stays first so the
+    // common path never scans, but a manifest declaring `/A.xml` must
+    // type the stored `a.xml`. Case-variant declarations that
+    // DISAGREE are settled by map order here — which is why
+    // [`main_document_verdict`] counts that case as in doubt.
+    overrides
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(part))
+        .map(|(_, t)| t.as_str())
+        .or_else(|| {
+            part.rsplit('.')
+                .next()
+                .and_then(|ext| defaults.get(&ext.to_ascii_lowercase()))
+                .map(String::as_str)
+        })
+}
 
-fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
+/// The Visio main-document content types (`…visio.drawing.main+xml`
+/// and its siblings).
+pub(crate) fn is_main_document_type(ct: &str) -> bool {
+    ct.starts_with("application/vnd.ms-visio.") && ct.ends_with(".main+xml")
+}
+
+/// How the OPENER's content-type walk can judge a part against the
+/// main-document type — over every reading [`effective_content_type`]
+/// can give it.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum MainVerdict {
+    /// No reading takes it as the main document part.
+    No,
+    /// Overrides fold to the part and DISAGREE, with no exact one to
+    /// settle them: the opener returns whichever its map visits first,
+    /// so the part is its main document part on one read and not on
+    /// the next.
+    Contested,
+    /// Every reading takes it as the main document part.
+    Yes,
+}
+
+/// [`MainVerdict`] for one part, by the opener's own reading of the
+/// manifest ([`parse_content_types`]). The validator protects a
+/// `Contested` part exactly as a `Yes` one: repair must never drop a
+/// part the opener may open as the main document.
+pub(crate) fn main_document_verdict(
+    defaults: &HashMap<String, String>,
+    overrides: &HashMap<String, String>,
+    part: &str,
+) -> MainVerdict {
+    use MainVerdict::{Contested, No, Yes};
+    let part = part.trim_start_matches('/');
+    let verdict = |ct: &str| if is_main_document_type(ct) { Yes } else { No };
+    // An exact Override settles the lookup.
+    if let Some(ct) = overrides.get(part) {
+        return verdict(ct);
+    }
+    let folding: Vec<&String> = overrides
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case(part))
+        .map(|(_, ct)| ct)
+        .collect();
+    match folding.first() {
+        // Nothing folds to the part: the Default is the last reading.
+        None => effective_content_type(defaults, overrides, part).map_or(No, verdict),
+        // Disagreeing case-variant Overrides.
+        Some(ct)
+            if folding
+                .iter()
+                .any(|other| verdict(other.as_str()) != verdict(ct.as_str())) =>
+        {
+            Contested
+        }
+        Some(ct) => verdict(ct.as_str()),
+    }
+}
+
+/// The manifest's extension Defaults and part Overrides.
+pub(crate) type TypeMaps = (HashMap<String, String>, HashMap<String, String>);
+
+/// The `[Content_Types].xml` declarations as the OPENER reads them —
+/// and, the validator's main-part mirror sharing it, the one reading
+/// protection follows. Lenient, as this reader always was: the root
+/// element is not examined, a `Default`/`Override` is known by its
+/// bare (unprefixed) name whatever its namespace or depth, and an
+/// element carrying an `Extension` is a Default. An XML error fails
+/// the OPEN (the caller's `?`), so a manifest this rejects has no
+/// main part left to protect.
+pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
 

@@ -1257,19 +1257,26 @@ fn rels_name_for(part: &str) -> String {
 /// pages/masters indexes, with `clean` saying every rels part it
 /// consulted parsed (a malformed root rels yields an unreliable set,
 /// and repair must not drop anything on it). The main part carries
-/// the same fallbacks `parse::find_main_part` uses — the `/document`
-/// relationship, then the conventional `visio/document.xml` path,
-/// then a `.main+xml` content type — so repair never drops a part
-/// the opener would still open (CodeRabbit round 3). Every recorded
-/// name is the archive's STORED spelling — discovery resolves
-/// case-insensitively (OPC part-name equivalence) and protection
-/// must compare against what the archive actually holds, not the
-/// relationship's own casing (round 4).
+/// the opener's own fallbacks (`parse::find_main_part`) — the
+/// `/document` relationship, then the conventional `visio/document.xml`
+/// path, then the content-type walk — so repair never drops a part the
+/// opener would still open (CodeRabbit round 3). Where that walk's
+/// pick is in doubt, every part the opener could take is protected
+/// too ([`Structural::also_structural`]). Every recorded name is the
+/// archive's STORED spelling — discovery resolves case-insensitively
+/// (OPC part-name equivalence) and protection must compare against
+/// what the archive actually holds, not the relationship's own casing
+/// (round 4).
 #[derive(Default)]
 struct Structural {
     doc: Option<String>,
     pages: Option<String>,
     masters: Option<String>,
+    /// Further STRUCTURAL parts the opener could read in place of the
+    /// three above: when its content-type walk can stop at more than
+    /// one main document part, every other part it may stop at, and
+    /// the pages/masters index each of those resolves.
+    also_structural: BTreeSet<String>,
     /// Page/master CONTENT parts linked from their index rels (round
     /// 4) — the role that types a coverage repair, ahead of the path
     /// conventions. Stored-spelling names.
@@ -1285,9 +1292,15 @@ struct Structural {
 impl Structural {
     /// Every protected part name.
     fn protected(&self) -> BTreeSet<String> {
-        [self.doc.clone(), self.pages.clone(), self.masters.clone()]
-            .into_iter()
-            .flatten()
+        self.also_structural
+            .iter()
+            .cloned()
+            .chain(
+                [&self.doc, &self.pages, &self.masters]
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            )
             .collect()
     }
 }
@@ -1344,34 +1357,23 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
         doc = ci.get("visio/document.xml").cloned();
     }
     if doc.is_none() {
-        // The opener's last fallback walks the parts IN SORTED ORDER
-        // and takes the first whose EFFECTIVE content type (Override
-        // first, extension Default second — round 8) is the main
-        // document type; this mirror only looked at overrides, so a
-        // Default-typed main part could be dropped.
-        if let Manifest::Ready((defaults, overrides)) = &read_manifest(parts) {
-            let ci_overrides: BTreeMap<String, &String> = overrides
-                .iter()
-                .map(|(pn, ct)| (pn.trim_start_matches('/').to_ascii_lowercase(), ct))
-                .collect();
-            doc = parts.keys().find_map(|name| {
-                let is_main = ci_overrides
-                    .get(&name.to_ascii_lowercase())
-                    .map(|t| t.as_str())
-                    .or_else(|| {
-                        part_ext(name)
-                            .and_then(|e| defaults.get(&e.to_ascii_lowercase()))
-                            .map(String::as_str)
-                    })
-                    .map(|t| t.starts_with("application/vnd.ms-visio.") && t.ends_with(".main+xml"))
-                    .unwrap_or(false);
-                if is_main {
-                    ci.get(&name.to_ascii_lowercase()).cloned()
-                } else {
-                    None
-                }
-            });
+        // The opener's LAST resort is its content-type walk, read
+        // through the opener's own manifest parser.
+        let mains = opener_main_parts(parts);
+        // A pick in doubt protects every part the opener could stop
+        // at, and the index each of those resolves — not just the
+        // first.
+        for other in mains.iter().skip(1) {
+            let rels = rels_name_for(other);
+            out.also_structural.insert(other.clone());
+            if let Some(text) = stored_part(parts, &ci, &rels).and_then(|raw| decode_xml(raw).ok())
+            {
+                let (pages, masters) = indexes_from_rels(&ci, &rels, &text);
+                out.also_structural.extend(pages);
+                out.also_structural.extend(masters);
+            }
         }
+        doc = mains.first().cloned();
     }
     let Some(doc) = doc else {
         return out;
@@ -1394,29 +1396,9 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
             out.clean = false;
             return out;
         }
-        for rel in relationships_raw(&doc_text) {
-            // Opener-visible entries only (round 10 — see the root
-            // loop): `Package::rel_target` resolves through the
-            // opener's reader.
-            if rel.external || !rel.opener_reads {
-                continue;
-            }
-            let suffix = rel.ty.rsplit('/').next().unwrap_or("");
-            let target = resolve_rel_target(&rels_base_dir(&doc_rels), &rel.target);
-            let Some(stored) = ci.get(&target.to_ascii_lowercase()) else {
-                continue;
-            };
-            // FIRST existing target wins — the opener's own
-            // `Package::rel_target` takes the first typed
-            // relationship, so protection must land on the index the
-            // opener actually reads, not the last one (CodeRabbit
-            // round 6).
-            match suffix {
-                "pages" if out.pages.is_none() => out.pages = Some(stored.clone()),
-                "masters" if out.masters.is_none() => out.masters = Some(stored.clone()),
-                _ => {}
-            }
-        }
+        let (pages, masters) = indexes_from_rels(&ci, &doc_rels, &doc_text);
+        out.pages = pages;
+        out.masters = masters;
     }
     // Page/master content roles straight from the index
     // relationships (round 4): a page at ANY path carries the
@@ -1425,6 +1407,77 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
     out.page_parts = index_roles(parts, &ci, out.pages.as_ref(), "page");
     out.master_parts = index_roles(parts, &ci, out.masters.as_ref(), "master");
     out
+}
+
+/// Every main document part the OPENER's content-type walk may stop
+/// at: its parts in sorted order up to and including the first one
+/// certainly typed as the main document (the walk never reaches past
+/// a certain one). A part whose case-variant Overrides disagree comes
+/// before that point and is listed too — the opener stops at it or
+/// passes over it, by which declaration its map visits first.
+///
+/// The manifest is read by the opener's own parser, whatever the
+/// validator's stricter reader makes of it: a package the opener
+/// opens is a package whose main part needs protecting. Empty when
+/// that parser rejects the manifest — the opener cannot open then,
+/// and there is no main part left to protect.
+fn opener_main_parts(parts: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    use crate::opc::MainVerdict;
+    let Some(raw) = parts.get("[Content_Types].xml") else {
+        return Vec::new();
+    };
+    // The same lossy text the opener hands its parser.
+    let Ok((defaults, overrides)) = crate::opc::parse_content_types(&String::from_utf8_lossy(raw))
+    else {
+        return Vec::new();
+    };
+    let mut mains = Vec::new();
+    for name in parts.keys() {
+        match crate::opc::main_document_verdict(&defaults, &overrides, name) {
+            MainVerdict::No => continue,
+            MainVerdict::Contested => mains.push(name.clone()),
+            MainVerdict::Yes => {
+                mains.push(name.clone());
+                break;
+            }
+        }
+    }
+    mains
+}
+
+/// The pages and masters indexes the OPENER resolves from a main
+/// part's relationships (`Package::rel_target`'s selection): the FIRST
+/// internal entry of each type that its reader reads, in stored
+/// spelling, and only when the part is in the package.
+fn indexes_from_rels(
+    ci: &BTreeMap<String, String>,
+    doc_rels: &str,
+    text: &str,
+) -> (Option<String>, Option<String>) {
+    let (mut pages, mut masters) = (None, None);
+    for rel in relationships_raw(text) {
+        // Opener-visible entries only (round 10 — see the root loop
+        // of `index_parts`): `Package::rel_target` resolves through
+        // the opener's reader.
+        if rel.external || !rel.opener_reads {
+            continue;
+        }
+        let suffix = rel.ty.rsplit('/').next().unwrap_or("");
+        let target = resolve_rel_target(&rels_base_dir(doc_rels), &rel.target);
+        let Some(stored) = ci.get(&target.to_ascii_lowercase()) else {
+            continue;
+        };
+        // FIRST existing target wins — the opener's own
+        // `Package::rel_target` takes the first typed relationship,
+        // so protection must land on the index the opener actually
+        // reads, not the last one (CodeRabbit round 6).
+        match suffix {
+            "pages" if pages.is_none() => pages = Some(stored.clone()),
+            "masters" if masters.is_none() => masters = Some(stored.clone()),
+            _ => {}
+        }
+    }
+    (pages, masters)
 }
 
 /// A part lookup that resolves through the case-folded inventory

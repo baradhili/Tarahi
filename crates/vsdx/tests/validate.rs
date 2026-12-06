@@ -2102,6 +2102,246 @@ fn a_default_typed_main_part_is_still_protected() {
     );
 }
 
+// -- the main-part mirror reads the manifest the way the OPENER does -------
+// The opener's last resort for the main document part is a
+// content-type walk over a manifest read by its OWN reader: any root,
+// a `Default`/`Override` known by its bare name in any namespace and
+// at any depth, and — when case-variant Overrides fold to one part —
+// whichever its map visits first. The validator's mirror ran its
+// STRICT parse, and only on a manifest that parse called ready, and
+// settled a fold by sort order. So a manifest the opener read fine
+// could leave the part it opens as the main document, or the index
+// behind it, outside the protected set.
+
+/// A root rels that names no document: both readers reach the
+/// content-type walk.
+const LINK_ONLY_ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/externalLink" Target="https://example.com/none" TargetMode="External"/>
+</Relationships>"#;
+
+#[test]
+fn a_manifest_without_its_namespace_still_protects_the_openers_main_part() {
+    // The opener's reader asks no namespace: a `<Types>` root that
+    // lost its declaration still types its parts there. The
+    // validator's own reader calls the manifest malformed, and its
+    // mirror ran only on a READY one — nothing was protected, and the
+    // drop scan, on name-based membership, saw the main part itself
+    // as droppable.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types>
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/drawing.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let malformed_doc = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<DecoyMarker></VisioDocument>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+        ("visio/drawing.xml".into(), malformed_doc.into()),
+        ("visio/_rels/drawing.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    // Still reported: the mirror borrows the opener's reading to
+    // protect, and does not make the manifest well-formed.
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"opc-content-types-malformed"),
+        "the manifest is the validator's own diagnosis"
+    );
+    let err = vsdx::parse::parse_bytes(&bytes).unwrap_err().to_string();
+    assert!(
+        err.contains("DecoyMarker"),
+        "the opener reads the manifest and selects this part: {err}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "the opener's main part is protected: {applied:?}"
+    );
+    assert_eq!(fixed, bytes, "nothing applied, nothing rewritten");
+}
+
+#[test]
+fn an_override_in_another_namespace_still_types_the_openers_main_part() {
+    // The opener knows a declaration by its bare name: this Override
+    // sits in a foreign namespace, which the validator's reader
+    // rightly refuses — but the opener types `drawing.vdoc` as the
+    // main document from it all the same, and the malformed pages
+    // index behind that part was droppable.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/drawing.vdoc" ContentType="application/vnd.ms-visio.drawing.main+xml" xmlns="http://example.com/other"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let malformed_pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<Page ID='0'></Pages>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+        ("visio/drawing.vdoc".into(), DOCUMENT.into()),
+        ("visio/_rels/drawing.vdoc.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), malformed_pages.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"opc-content-type-missing"),
+        "the validator's own reader still refuses the declaration"
+    );
+    let err = vsdx::parse::parse_bytes(&bytes).unwrap_err().to_string();
+    assert!(
+        err.contains("</Page>"),
+        "the opener opens this main part and reads its index: {err}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "the index behind the opener's main part is protected: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/pages.xml"),
+        malformed_pages,
+        "the protected index keeps its bytes"
+    );
+}
+
+#[test]
+fn contested_case_variant_overrides_protect_every_main_part_the_opener_could_take() {
+    // Two Overrides fold to the stored `visio/A.xml` and disagree.
+    // With no exact declaration the opener returns whichever its map
+    // visits first — `A.xml` is its main document part on one read
+    // and `b.xml` on the next. Both are protected, and so is the
+    // pages index `b.xml` resolves. The mirror's folded map kept one
+    // declaration, whichever spelling sorted last, and so protected
+    // just that reading.
+    let malformed_a = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<DecoyMarker></VisioDocument>"#;
+    let malformed_pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<Page ID='0'></Pages>"#;
+    for (upper, lower) in [
+        (
+            "application/vnd.ms-visio.drawing.main+xml",
+            "application/xml",
+        ),
+        (
+            "application/xml",
+            "application/vnd.ms-visio.drawing.main+xml",
+        ),
+    ] {
+        let ct = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/A.XML" ContentType="{upper}"/>
+<Override PartName="/visio/a.xml" ContentType="{lower}"/>
+<Override PartName="/visio/b.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#
+        );
+        let bytes = build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into_bytes()),
+            ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+            ("visio/A.xml".into(), malformed_a.into()),
+            ("visio/b.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/b.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), malformed_pages.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels(false).into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ]);
+        // Which reading the opener takes is not ours to choose; each
+        // fails on its own part.
+        let err = vsdx::parse::parse_bytes(&bytes).unwrap_err().to_string();
+        assert!(
+            err.contains("DecoyMarker") || err.contains("</Page>"),
+            "one of the two readings: {err}"
+        );
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+            "both readings are protected ({upper}): {applied:?}"
+        );
+        for (part, original) in [
+            ("visio/A.xml", malformed_a),
+            ("visio/b.xml", DOCUMENT),
+            ("visio/pages/pages.xml", malformed_pages),
+        ] {
+            assert_eq!(
+                extract_part(&fixed, part),
+                original,
+                "{part} keeps its bytes"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_certain_first_main_part_leaves_the_next_main_typed_part_droppable() {
+    // The protection is only as wide as the opener's doubt: when the
+    // walk's first main-typed part is certain, the opener never
+    // reaches the next, and a malformed one stays droppable.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/a.vdoc" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/z.vdoc" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let malformed = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<DecoyMarker></VisioDocument>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+        ("visio/a.vdoc".into(), DOCUMENT.into()),
+        ("visio/_rels/a.vdoc.rels".into(), DOC_RELS.into()),
+        ("visio/z.vdoc".into(), malformed.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.doc_part, "visio/a.vdoc",
+        "the first main part is certain"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/z.vdoc"),
+        "the part the opener never reaches is dropped: {applied:?}"
+    );
+    assert!(
+        !zip_names(&fixed).iter().any(|n| n == "visio/z.vdoc"),
+        "the malformed part is gone"
+    );
+    assert_eq!(extract_part(&fixed, "visio/a.vdoc"), DOCUMENT);
+}
+
 #[test]
 fn directory_zip_entries_are_not_parts() {
     // Round 8 opc.rs: `visio/pages/` stored as a directory entry is
