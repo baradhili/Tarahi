@@ -5590,3 +5590,126 @@ fn materialized_row_keeps_its_own_ix_through_the_effective_merge() {
         "the numeric edit wrote the row it materialized"
     );
 }
+
+/// CodeRabbit round 5: a NUMERIC address never crosses spellings —
+/// row IX is not an identity across `Property`/`Prop`, so the row-seed
+/// lookup must not let a legacy row at the same IX stand in for the
+/// canonical row the edit addresses. With an empty local
+/// `Property@0`, a local `Prop@0` carrying `B` at row IX 1, and the
+/// master's `Property@0` carrying `A` at row IX 1, editing
+/// `Property@0` by IX used to seed and write a FORK of the unrelated
+/// `B` while `A` kept its old value.
+#[test]
+fn a_numeric_row_edit_never_seeds_from_the_alias_spelling() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance: an EMPTY canonical section (so the edit
+    // materializes its row) beside a legacy row at the same row IX.
+    let mut instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(906),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    instance
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![],
+            ..vsdx::model::Section::default()
+        }));
+    instance
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![vsdx::model::Row {
+                ix: 1,
+                n: Some("B".into()),
+                cells: vec![("Value".to_string(), vsdx::model::Cell::value("b"))],
+                ..vsdx::model::Row::default()
+            }],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // The master's canonical row at IX 1 is A.
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 906,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: {
+                let mut sheet = vsdx::model::Sheet::default();
+                sheet
+                    .children
+                    .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                        name: "Property".into(),
+                        ix: 0,
+                        rows: vec![vsdx::model::Row {
+                            ix: 1,
+                            n: Some("A".into()),
+                            cells: vec![("Value".to_string(), vsdx::model::Cell::value("a"))],
+                            ..vsdx::model::Row::default()
+                        }],
+                        ..vsdx::model::Section::default()
+                    }));
+                sheet
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // Edit canonical row IX 1 — the master's A — numerically.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Property",
+        0,
+        dc_core::commands::RowSel::Ix(1),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let canonical = sh
+        .sheet
+        .section("Property", 0)
+        .expect("the canonical section carries the edit");
+    assert_eq!(
+        canonical.rows.len(),
+        1,
+        "one row materialized: {:?}",
+        canonical.rows
+    );
+    assert_eq!(
+        canonical.rows[0].n.as_deref(),
+        Some("A"),
+        "the row the IX addresses — the master's canonical A — seeds, not the legacy B"
+    );
+    assert_eq!(canonical.rows[0].ix, 1);
+    assert_eq!(
+        canonical.rows[0].cell("Value").and_then(|c| c.v.clone()),
+        Some("edited".into()),
+        "the edit wrote the row it addressed"
+    );
+    // The unrelated legacy row stays where it lived, untouched.
+    assert_eq!(
+        sh.sheet
+            .section("Prop", 0)
+            .and_then(|s| s.named_row("B"))
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone()),
+        Some("b".into()),
+        "the legacy row at the same IX is a different row — no fork, no edit"
+    );
+}

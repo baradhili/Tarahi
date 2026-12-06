@@ -976,12 +976,44 @@ impl crate::Command for SetRowCell {
             if let Some(a) = alias {
                 seed_names.push(a);
             }
-            let row = seeded_row(&sh.sheet, &seed_names, self.section_ix, &self.row)
-                .or_else(|| {
-                    let src = doc.instance_source(sh, &chain)?;
-                    seeded_row(&src.sheet, &seed_names, self.section_ix, &self.row)
-                })
-                .cloned();
+            // A NAMED edit resolves under either spelling — the name
+            // IS the row's identity. A NUMERIC address resolves in
+            // the REQUESTED spelling only (CodeRabbit round 5): row
+            // IX is not an identity across spellings, and a legacy
+            // row at the same IX is an unrelated row — an edit of
+            // the master's canonical `Property.A` at IX 1 used to
+            // seed and fork the local legacy `Prop.B` that happened
+            // to sit at IX 1. Once the numeric row resolves and
+            // carries a NAME, aliases reconcile by that name (a
+            // local row of the name, either spelling, is the same
+            // row and its local override seeds).
+            let row = match &self.row {
+                RowSel::Named(_) => seeded_row(&sh.sheet, &seed_names, self.section_ix, &self.row)
+                    .or_else(|| {
+                        let src = doc.instance_source(sh, &chain)?;
+                        seeded_row(&src.sheet, &seed_names, self.section_ix, &self.row)
+                    })
+                    .cloned(),
+                RowSel::Ix(_) => {
+                    let own = [self.section.as_str()];
+                    seeded_row(&sh.sheet, &own, self.section_ix, &self.row)
+                        .or_else(|| {
+                            let src = doc.instance_source(sh, &chain)?;
+                            seeded_row(&src.sheet, &own, self.section_ix, &self.row)
+                        })
+                        .and_then(|r| {
+                            let n = r.n.as_deref()?;
+                            seeded_row(
+                                &sh.sheet,
+                                &seed_names,
+                                self.section_ix,
+                                &RowSel::Named(n.to_string()),
+                            )
+                            .or(Some(r))
+                        })
+                        .cloned()
+                }
+            };
             // The master root's shape-data rows at the write IX,
             // canonical spelling first — the claim order every reader
             // resolves a row name by (Find's `shadowed` walk, the
