@@ -3340,20 +3340,39 @@ fn an_added_master_leaves_an_unrecognized_manifest_as_stored() {
 
 #[test]
 fn a_repair_pruned_page_rel_keeps_its_honest_warning_through_a_save() {
-    // Round 9 (the round-8 narrative question): after repair PRUNES
-    // a dangling page rel, reopening leaves the page EMPTY (its
-    // index entry selects an id nothing defines) and a save does NOT
-    // invent contents — the unresolved-id warning survives the save
-    // as the honest report, and no ERROR ever appears.
+    // Round 9 (the round-8 narrative question): the dangling rel
+    // repair prunes is the one the pages index selects — rId1,
+    // defined, pointing at an unstored page9.xml. Before repair that
+    // is a dangling TARGET and nothing more: the id is defined, and
+    // the unresolved-id warning is absent. The prune leaves the page
+    // EMPTY (its index entry now selects an id nothing defines): the
+    // warning is repair's own honest report of what it removed, a
+    // save does NOT invent contents — it survives the save — and no
+    // ERROR ever appears.
     let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page9.xml"/>
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page9.xml"/>
 </Relationships>"#;
-    let pkg = Pkg {
-        pages_rels: rels.to_string(),
-        ..Pkg::default()
-    };
-    let bytes = pkg_bytes(&pkg);
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(true).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        rules(&diags).contains(&"opc-dangling-rel"),
+        "the index's own rel dangles: {diags:?}"
+    );
+    assert!(
+        !rules(&diags).contains(&"opc-index-rel-unresolved"),
+        "the id is defined until the prune: {diags:?}"
+    );
     let (repaired, applied) = repair_package(&bytes);
     assert!(
         applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
