@@ -414,44 +414,18 @@ impl App {
     }
 
     /// #361 tests: the synchronous Open-and-Repair landing — the
-    /// worker's exact repair fallback (plain parse, then repair +
-    /// re-parse on failure) without the flight, and the report
-    /// landing poll_loading performs.
+    /// flight's own repair fallback and report landing
+    /// ([`super::doc::repair_fallback`], [`App::land_repairs`]) without
+    /// the flight, so the tests exercise the code the flight runs.
     #[doc(hidden)]
     pub fn debug_load_repair_sync_for_test(&mut self, path: &std::path::Path) {
         let result = vsdx::parse::parse(path).map_err(|e| format!("{e:#}"));
-        let (result, repairs) = if result.is_err() {
-            let salvaged = vsdx::validate::read_package_bytes(path)
-                .ok()
-                .and_then(|bytes| {
-                    let (fixed, applied) = vsdx::validate::repair_package(&bytes);
-                    (!applied.is_empty()).then_some((fixed, applied))
-                });
-            match salvaged {
-                Some((fixed, applied)) => (
-                    vsdx::parse::parse_bytes(&fixed).map_err(|e| format!("{e:#}")),
-                    applied,
-                ),
-                None => (result, Vec::new()),
-            }
-        } else {
-            (result, Vec::new())
-        };
+        let (result, repairs) = super::doc::repair_fallback(path, result, |fixed| {
+            vsdx::parse::parse_bytes(fixed).map_err(|e| format!("{e:#}"))
+        });
         let loaded = self.finish_load(path.to_path_buf(), result, None);
-        if loaded && !repairs.is_empty() {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
-            self.status =
-                crate::i18n::strs().msg_opened_file_with_repairs(name, repairs.len() as i32);
-            // The repairs live only in memory — the document lands
-            // dirty like the async flight's landing (CodeRabbit).
-            self.dirty = true;
-            self.repair_report = Some(RepairReport {
-                path: path.to_path_buf(),
-                applied: repairs,
-            });
+        if loaded {
+            self.land_repairs(path, repairs);
         }
     }
 

@@ -3,6 +3,42 @@
 
 use super::*;
 
+/// #361: the Open-and-Repair fallback — ONLY a failed plain parse runs
+/// it (Visio's Open and Repair repairs on failure, it never rewrites a
+/// healthy file's open). The safe repairs apply to the package bytes —
+/// read under the validator's read limit, never an unbounded read of a
+/// file that already failed to parse — and the fixed package re-parses
+/// through `reparse`; the applied list rides the result for the report
+/// dialog, SUCCESSFUL or not (a repair that still fails keeps its
+/// error, and the report never shows — nothing opened). A file it
+/// cannot read keeps its original parse error.
+///
+/// One function for the async flight and the synchronous test landing
+/// alike: the flight guards its re-parse against a panic through the
+/// callback, and the tests exercise this very code.
+pub(super) fn repair_fallback(
+    path: &std::path::Path,
+    result: Result<vsdx::Document, String>,
+    reparse: impl FnOnce(&[u8]) -> Result<vsdx::Document, String>,
+) -> (
+    Result<vsdx::Document, String>,
+    Vec<vsdx::validate::AppliedRepair>,
+) {
+    if result.is_ok() {
+        return (result, Vec::new());
+    }
+    let salvaged = vsdx::validate::read_package_bytes(path)
+        .ok()
+        .and_then(|bytes| {
+            let (fixed, applied) = vsdx::validate::repair_package(&bytes);
+            (!applied.is_empty()).then_some((fixed, applied))
+        });
+    match salvaged {
+        Some((fixed, applied)) => (reparse(&fixed), applied),
+        None => (result, Vec::new()),
+    }
+}
+
 impl App {
     pub(super) fn load(&mut self, path: PathBuf) {
         // Visio semantics: File→Open of a stencil lands it in the
@@ -76,46 +112,26 @@ impl App {
                     ))
                 })
                 .map_err(|e| format!("{e:#}"));
-            // #361: the repair fallback — ONLY a failed plain parse
-            // runs it (Visio's Open and Repair repairs on failure, it
-            // never rewrites a healthy file's open). The safe repairs
-            // apply to the package bytes and the fixed package
-            // re-parses; the applied list rides the result for the
-            // report dialog, SUCCESSFUL or not (a repair that still
-            // fails keeps its error, and the report never shows —
-            // nothing opened).
-            let (result, repairs) = if repair && result.is_err() {
-                // The bytes come through the validator's bounded
-                // reader — its read limit — never an unbounded read of
-                // a file that already failed to parse. A file it
-                // cannot read keeps its original parse error.
-                let salvaged = vsdx::validate::read_package_bytes(&worker_path)
-                    .ok()
-                    .and_then(|bytes| {
-                        let (fixed, applied) = vsdx::validate::repair_package(&bytes);
-                        (!applied.is_empty()).then_some((fixed, applied))
-                    });
-                match salvaged {
-                    Some((fixed, applied)) => {
-                        let fixed = std::panic::AssertUnwindSafe(fixed);
-                        let second =
-                            std::panic::catch_unwind(move || vsdx::parse::parse_bytes(&fixed))
-                                .unwrap_or_else(|p| {
-                                    Err(anyhow::anyhow!(
-                                        "the repaired parse panicked: {}",
-                                        p.downcast_ref::<String>()
-                                            .cloned()
-                                            .or_else(|| {
-                                                p.downcast_ref::<&str>().map(|s| s.to_string())
-                                            })
-                                            .unwrap_or_else(|| "unknown panic".into())
-                                    ))
-                                })
-                                .map_err(|e| format!("{e:#}"));
-                        (second, applied)
-                    }
-                    None => (result, Vec::new()),
-                }
+            // #361: only the Open-and-Repair flight carries the
+            // fallback. Its re-parse is guarded like the first — a
+            // panic must surface as a failed open (#242) — through
+            // the callback; the fallback itself is the one the
+            // synchronous tests exercise.
+            let (result, repairs) = if repair {
+                repair_fallback(&worker_path, result, |fixed| {
+                    let fixed = std::panic::AssertUnwindSafe(fixed);
+                    std::panic::catch_unwind(move || vsdx::parse::parse_bytes(&fixed))
+                        .unwrap_or_else(|p| {
+                            Err(anyhow::anyhow!(
+                                "the repaired parse panicked: {}",
+                                p.downcast_ref::<String>()
+                                    .cloned()
+                                    .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                                    .unwrap_or_else(|| "unknown panic".into())
+                            ))
+                        })
+                        .map_err(|e| format!("{e:#}"))
+                })
             } else {
                 (result, Vec::new())
             };
@@ -135,6 +151,35 @@ impl App {
             repairs: Vec::new(),
             new_name,
         });
+    }
+
+    /// #361: land the repairs an Open-and-Repair flight applied — the
+    /// dialog lists every applied repair and the status names the
+    /// count. The repairs exist only IN MEMORY (the file on disk is
+    /// untouched), so the document lands DIRTY — like a #213 restore,
+    /// closing it asks to save instead of silently dropping the
+    /// salvage, and AutoRecover sees it (CodeRabbit). Returns the
+    /// status note written, for the flight whose render-completion
+    /// drain must let it stand; nothing lands with no repair to show.
+    pub(super) fn land_repairs(
+        &mut self,
+        path: &std::path::Path,
+        repairs: Vec<vsdx::validate::AppliedRepair>,
+    ) -> Option<String> {
+        if repairs.is_empty() {
+            return None;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        self.status = crate::i18n::strs().msg_opened_file_with_repairs(name, repairs.len() as i32);
+        self.dirty = true;
+        self.repair_report = Some(RepairReport {
+            path: path.to_path_buf(),
+            applied: repairs,
+        });
+        Some(self.status.clone())
     }
 
     /// The shared open-completion path: the #224 worker's landing and
@@ -375,37 +420,17 @@ impl App {
             let new_name = load.new_name.clone();
             let repairs = std::mem::take(&mut load.repairs);
             let loaded = self.finish_load(path.clone(), result, new_name);
-            // #361: a LANDED repair flight surfaces its report — the
-            // dialog lists every applied repair, and the status names
-            // the count (a failed repair never gets here; its error
-            // status stands). The repairs exist only IN MEMORY (the
-            // file on disk is untouched), so the document lands DIRTY
-            // — like a #213 restore, closing it asks to save instead
-            // of silently dropping the salvage, and AutoRecover sees
-            // it (CodeRabbit).
-            let mut repair_status = None;
-            if loaded && !repairs.is_empty() {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
-                self.status = crate::i18n::strs()
-                    .msg_opened_file_with_repairs(name.clone(), repairs.len() as i32);
-                repair_status = Some(self.status.clone());
-                self.dirty = true;
-                self.repair_report = Some(RepairReport {
-                    path: path.clone(),
-                    applied: repairs,
-                });
-            }
+            // #361: a LANDED repair flight surfaces its report. The
+            // completion status rides the flight so the repair
+            // landing's counted note survives the drain (CodeRabbit:
+            // the drain used to rewrite every status to the plain
+            // opened note).
+            let repair_status = loaded.then(|| self.land_repairs(&path, repairs)).flatten();
             // The first render is the heavy half (every shape rasters +
             // lands): keep the scrim up until the layer store drains
             // (#242 — "run until render is complete"). A FAILED open
             // must not enter it — its drain would overwrite the error
-            // status with "opened …" (#218 review). The completion
-            // status rides the flight so a repair landing's counted
-            // note survives the drain (CodeRabbit: the drain used to
-            // rewrite every status to the plain opened note).
+            // status with "opened …" (#218 review).
             if loaded {
                 // self.path, not the flight's path: a RESTORE's landing
                 // (#213) presents the original file, so the scrim's
