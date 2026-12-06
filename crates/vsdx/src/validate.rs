@@ -1593,14 +1593,19 @@ fn stored_part<'a>(
         .and_then(|stored| parts.get(stored))
 }
 
-/// The parts an index's ENTRIES open, in stored spelling — the
-/// relationship Id each entry selects, resolved exactly the way the
-/// opener resolves it (`parse.rs` looks the Id up among the sidecar's
-/// internal relationships and never consults the Type), so a typed
-/// sidecar entry NO entry selects — a leftover from a deleted page —
-/// confers nothing and its target keeps no role. Empty when the
-/// index or its rels is absent or not reliably readable (the path
-/// fallbacks type those parts instead).
+/// The parts an index's ENTRIES can open, in stored spelling — every
+/// PRESENT target of a relationship Id an entry selects, resolved the
+/// way the opener resolves it (`parse.rs` looks the Id up among the
+/// sidecar's internal relationships and never consults the Type).
+/// The loader opens the FIRST same-Id match, and repair's prune
+/// removes entries one at a time, so a later same-Id target can be
+/// PROMOTED to that first match — every present target of a selected
+/// Id carries the role, and a malformed one anywhere in the chain
+/// drops instead of surfacing unscanned after the prune (CodeRabbit
+/// on #487). A typed sidecar entry whose Id NO entry selects — a
+/// leftover from a deleted page — confers nothing and its target
+/// keeps no role. Empty when the index or its rels is absent or not
+/// reliably readable (the path fallbacks type those parts instead).
 fn index_roles(
     parts: &BTreeMap<String, Vec<u8>>,
     ci: &BTreeMap<String, String>,
@@ -1633,15 +1638,23 @@ fn index_roles(
     }
     let base = rels_base_dir(&rels);
     // Opener-visible internal entries only (round 10 — see the root
-    // loop of `index_parts`); the FIRST match on each Id is the
-    // opener's own `find`.
+    // loop of `index_parts`). Every PRESENT target of a selected Id
+    // carries the role, not just the loader's first match: the prune
+    // removes entries one by one (an absent target here, a dropped
+    // part there), and each removal promotes the NEXT same-Id entry
+    // to the loader's pick — a malformed part shadowed behind
+    // another used to surface unscanned there (CodeRabbit on #487).
+    // Typing the whole chain keeps the post-prune first match a
+    // healthy page or nothing; absent targets stay out (`ci` fails
+    // to resolve them), and payloads of ids no entry selects keep no
+    // role.
     let rels: Vec<_> = relationships_raw(&text)
         .into_iter()
         .filter(|rel| rel.opener_reads && !rel.external)
         .collect();
     selected
         .iter()
-        .filter_map(|rid| rels.iter().find(|rel| rel.id == *rid))
+        .flat_map(|rid| rels.iter().filter(|rel| rel.id == *rid))
         .map(|rel| resolve_rel_target(&base, &rel.target).to_ascii_lowercase())
         .filter_map(|t| ci.get(&t).cloned())
         .collect()

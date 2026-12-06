@@ -4997,6 +4997,121 @@ fn a_secondary_main_parts_pages_index_keeps_the_plural_type() {
 }
 
 #[test]
+fn a_shared_id_chain_never_surfaces_a_malformed_shadowed_page() {
+    // CodeRabbit on #487: two sidecar entries can share one Id, and
+    // the page loader opens the FIRST match. Repair's prune removes
+    // entries one at a time, so pruning the first (its target absent
+    // from the package) PROMOTED the next same-Id entry — a
+    // malformed part the drop scan had left untyped (not the first
+    // match, no role) — to the loader's pick, and the repaired
+    // package still failed to open. Every PRESENT target of a
+    // selected Id now carries the role: a malformed page anywhere in
+    // the chain drops, and the post-prune first match is a healthy
+    // page or nothing. Payloads of ids no entry selects still keep
+    // no role (rId2 → notes.xml is kept whatever happens to rId1).
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+</Types>"#;
+    let page_ty = "http://schemas.microsoft.com/visio/2010/relationships/page";
+    /// One shared-Id chain shape: the two rId1 entries, the parts the
+    /// package stores beside them, and the shape count the repaired
+    /// page opens with.
+    struct Chain<'a> {
+        rels: String,
+        extra: Vec<(&'a str, Vec<u8>)>,
+        expect_shapes: usize,
+    }
+    let variants = vec![
+        Chain {
+            // The chain's first target is ABSENT: its prune promotes
+            // the shadowed malformed page to the loader's pick — it
+            // drops with the chain rule, and the page opens EMPTY.
+            rels: format!(
+                r#"<Relationship Id="rId1" Type="{page_ty}" Target="gone.xml"/>
+<Relationship Id="rId1" Type="{page_ty}" Target="shadow.xml"/>"#
+            ),
+            extra: vec![(
+                "visio/pages/shadow.xml",
+                MALFORMED_PAGE1.as_bytes().to_vec(),
+            )],
+            expect_shapes: 0,
+        },
+        Chain {
+            // The chain's first target IS the malformed page; the
+            // healthy page behind it survives as the loader's pick.
+            rels: format!(
+                r#"<Relationship Id="rId1" Type="{page_ty}" Target="shadow.xml"/>
+<Relationship Id="rId1" Type="{page_ty}" Target="page1.xml"/>"#
+            ),
+            extra: vec![
+                (
+                    "visio/pages/shadow.xml",
+                    MALFORMED_PAGE1.as_bytes().to_vec(),
+                ),
+                ("visio/pages/page1.xml", PAGE1.as_bytes().to_vec()),
+            ],
+            expect_shapes: 1,
+        },
+    ];
+    for v in variants {
+        let pages_rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+{}
+<Relationship Id="rId2" Type="{page_ty}" Target="notes.xml"/>
+</Relationships>"#,
+            v.rels
+        );
+        let mut parts: Vec<(String, Vec<u8>)> = vec![
+            ("[Content_Types].xml".into(), ct.into()),
+            ("_rels/.rels".into(), ROOT_RELS.into()),
+            ("visio/document.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels.into_bytes(),
+            ),
+            (
+                "visio/pages/notes.xml".into(),
+                b"plain text, not markup".to_vec(),
+            ),
+        ];
+        parts.extend(v.extra.into_iter().map(|(n, b)| (n.to_string(), b)));
+        let bytes = build_pkg(parts);
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            applied
+                .iter()
+                .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/shadow.xml"),
+            "the malformed page in the selected chain drops: {applied:?}"
+        );
+        assert!(
+            !applied
+                .iter()
+                .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/notes.xml"),
+            "an unselected payload is never dropped: {applied:?}"
+        );
+        assert_eq!(
+            extract_part(&fixed, "visio/pages/notes.xml"),
+            "plain text, not markup",
+            "the unselected payload keeps its bytes"
+        );
+        let doc = vsdx::parse::parse_bytes(&fixed)
+            .unwrap_or_else(|e| panic!("the repaired package opens: {e:#}"));
+        assert_eq!(doc.pages.len(), 1, "the page survives");
+        assert_eq!(
+            doc.pages[0].shapes.len(),
+            v.expect_shapes,
+            "the post-prune first match is a healthy page or nothing"
+        );
+    }
+}
+
+#[test]
 fn a_contested_override_pair_keeps_the_part_and_reports_the_dispute() {
     // `PAYLOAD.xml` is declared twice, in case variants that disagree
     // (one says binary, one XML), and neither spelling matches the
