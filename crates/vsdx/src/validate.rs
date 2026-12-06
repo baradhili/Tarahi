@@ -1507,6 +1507,19 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
     // conventions are only the fallback.
     out.page_parts = index_roles(parts, &ci, out.pages.as_ref(), "Page");
     out.master_parts = index_roles(parts, &ci, out.masters.as_ref(), "Master");
+    // Secondary indexes select contents too (CodeRabbit on #487): the
+    // opener can stop at the secondary main part and follow ITS page
+    // and master relationships, so their entries' targets join the
+    // content roles — union with the primary sets; unselected targets
+    // keep no role either way.
+    for index in out.also_pages.clone() {
+        out.page_parts
+            .extend(index_roles(parts, &ci, Some(&index), "Page"));
+    }
+    for index in out.also_masters.clone() {
+        out.master_parts
+            .extend(index_roles(parts, &ci, Some(&index), "Master"));
+    }
     out
 }
 

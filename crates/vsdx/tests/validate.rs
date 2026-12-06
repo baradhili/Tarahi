@@ -4953,7 +4953,11 @@ fn a_secondary_main_parts_pages_index_keeps_the_plural_type() {
     // got `application/octet-stream` where the deleted `.xml` name
     // branch had said `pages+xml`. The secondary main part's /pages
     // relationship establishes the role; the coverage repair now
-    // types it with the primary index's plural type.
+    // types it with the primary index's plural type. And the
+    // secondary index's OWN entry selects contents the same way the
+    // primary's does (round 2 on the same finding): an uncovered
+    // `page1.xml` it selects carries the page role — the opener can
+    // stop at the secondary main and follow the page relationship.
     let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -4967,15 +4971,24 @@ fn a_secondary_main_parts_pages_index_keeps_the_plural_type() {
 </Relationships>"#;
     let alt_index = r#"<?xml version="1.0" encoding="utf-8"?>
 <Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<Rel r:id='rId1'/>
+</Page>
 </Pages>"#;
+    let alt_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+</Relationships>"#;
     let bytes = build_pkg(vec![
         ("[Content_Types].xml".into(), ct.into()),
         ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
         ("visio/A.xml".into(), DOCUMENT.into()),
         ("visio/b.xml".into(), DOCUMENT.into()),
         ("visio/_rels/b.xml.rels".into(), b_rels.into()),
-        // Uncovered: nothing in the manifest names it.
+        // Uncovered: nothing in the manifest names them.
         ("visio/pages/alt.xml".into(), alt_index.into()),
+        ("visio/pages/_rels/alt.xml.rels".into(), alt_rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
     ]);
     let (fixed, applied) = repair_package(&bytes);
     let covered = applied
@@ -4989,10 +5002,19 @@ fn a_secondary_main_parts_pages_index_keeps_the_plural_type() {
             .contains("application/vnd.ms-visio.pages+xml"),
         "the secondary index keeps the plural pages type: {covered:?}"
     );
+    let page = applied
+        .iter()
+        .find(|r| r.part == "visio/pages/page1.xml")
+        .expect("the page the secondary index selects is covered");
+    assert_eq!(page.rule_id, "opc-content-type-missing");
+    assert!(
+        page.message.contains("application/vnd.ms-visio.page+xml"),
+        "the secondary index's entry carries the page role: {page:?}"
+    );
     assert_eq!(
-        extract_part(&fixed, "visio/pages/alt.xml"),
-        alt_index,
-        "the index keeps its bytes"
+        extract_part(&fixed, "visio/pages/page1.xml"),
+        PAGE1,
+        "the page keeps its bytes"
     );
 }
 
