@@ -1604,9 +1604,10 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // (round 10): `read_manifest` accepts a prefix-parseable stream,
     // but its trailing garbage means the declarations were read on
     // faith — an Override typing a binary `payload.dat` as XML from
-    // such a manifest must not make the part droppable, and the
-    // manifest-rebuild gate below already refuses to rewrite it. The
-    // drop scan falls back to NAME-based membership instead.
+    // such a manifest must not make a part droppable, and the
+    // manifest-rebuild gate below already refuses to rewrite it.
+    // Under it the drop scan asks a relationship, not the part's name
+    // (see the filter below).
     let manifest_wf = matches!(&manifest, Manifest::Ready(_))
         && parts
             .get("[Content_Types].xml")
@@ -1655,7 +1656,20 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
                 // droppable salvage, a `payload.xml` typed octet-stream
                 // is binary — and the rels check is case-insensitive
                 // (`pages.xml.RELS` is a sidecar, round 6).
-                if !part_is_xml(name, &membership)
+                //
+                // Under an UNRELIABLE manifest neither the manifest nor
+                // the part's name is evidence of an XML role: an
+                // unlinked `payload.xml`, declared octet-stream by the
+                // very manifest that cannot be trusted, used to be
+                // dropped on its name alone. Only a relationship typed
+                // page or master — read from the index rels, never the
+                // manifest — vouches for a part there.
+                let xml_role = if manifest_wf {
+                    part_is_xml(name, &membership)
+                } else {
+                    structural.page_parts.contains(name) || structural.master_parts.contains(name)
+                };
+                if !xml_role
                     || is_rels_part(name)
                     || name == "[Content_Types].xml"
                     || protected.contains(name)

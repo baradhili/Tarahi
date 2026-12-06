@@ -4107,6 +4107,70 @@ fn a_malformed_manifest_is_not_evidence_for_dropping_a_part() {
 }
 
 #[test]
+fn an_xml_name_under_an_unreliable_manifest_is_no_evidence_for_a_drop() {
+    // The other half of that rule: with the manifest unreliable, the
+    // drop scan fell back to NAME-based membership — so an unlinked
+    // `payload.xml`, declared octet-stream in the very manifest that
+    // could not be trusted, was judged malformed and dropped on its
+    // name alone, while the diagnostic scan, reading that manifest's
+    // prefix, took the same part for binary and reported nothing. A
+    // name under an unreliable manifest is no evidence of an XML
+    // role; a relationship typed page or master — read from the
+    // index rels, not the manifest — is.
+    let ct = format!(
+        "{}trailing garbage",
+        content_types(false).replace(
+            "</Types>",
+            r#"<Override PartName="/visio/payload.xml" ContentType="application/octet-stream"/></Types>"#
+        )
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        (
+            "visio/pages/page1.xml".into(),
+            MALFORMED_PAGE1.as_bytes().to_vec(),
+        ),
+        (
+            "visio/payload.xml".into(),
+            MALFORMED_PAGE1.as_bytes().to_vec(),
+        ),
+    ]);
+    let diags = validate_bytes(&bytes);
+    for part in ["[Content_Types].xml", "visio/pages/page1.xml"] {
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.rule_id == "xml-malformed" && d.part == part),
+            "{part} is reported: {diags:?}"
+        );
+    }
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/page1.xml"),
+        "the index-linked page is dropped on its relationship's word: {applied:?}"
+    );
+    assert!(
+        !applied.iter().any(|r| r.part == "visio/payload.xml"),
+        "a name alone never drops a part: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/payload.xml"),
+        MALFORMED_PAGE1,
+        "the part keeps its bytes"
+    );
+}
+
+#[test]
 fn a_poisoned_trailing_comment_does_not_capture_the_append() {
     // Round 10: a legal trailing comment CONTAINING
     // `</Relationships>` used to win the splice — the appended
