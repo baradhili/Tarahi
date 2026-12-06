@@ -261,6 +261,11 @@ fn paint_page_shapes(
             continue;
         }
         if !sel.is_empty() && !sel.contains(&shape.id) {
+            // A selection may name NESTED members (group-edit mode):
+            // their subtrees render through the ancestor chain — at
+            // their page positions, without the group's own ink or
+            // unselected siblings (#466 round 3).
+            render_selected_members(doc, h, &page.part, shape, sel, Some(&fields), svg);
             continue;
         }
         // A jumping connector renders inside page-space clips that cut

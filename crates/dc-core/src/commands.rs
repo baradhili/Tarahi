@@ -999,12 +999,15 @@ impl crate::Command for SetRowCell {
                     // shadow rows the sheet already carries under the
                     // OTHER spelling (round 2 review): a materialized
                     // canonical `Property.Y=42` would win over a local
-                    // legacy `Prop.Y=7` by canonical precedence, though
-                    // the edit never touched Y. Every materialized row
-                    // whose name the sheet already carries (either
-                    // spelling, any IX — the effective-row order) keeps
-                    // the LOCAL row, tombstones included: a local
-                    // deletion stays deleted under the new spelling.
+                    // legacy `Prop.Y=7` at the same IX by canonical
+                    // precedence, though the edit never touched Y. A
+                    // materialized row keeps the LOCAL row of the same
+                    // name at the SAME section IX (either spelling —
+                    // Find keys rows by (IX, name), so an override
+                    // from another IX would clobber an unrelated
+                    // target; local review round 3), tombstones
+                    // included: a local deletion stays deleted under
+                    // the new spelling.
                     if matches!(self.section.as_str(), "Prop" | "Property") {
                         for row in &mut sec.rows {
                             let Some(name) = row.n.as_deref() else {
@@ -1013,6 +1016,7 @@ impl crate::Command for SetRowCell {
                             if let Some(local) = s
                                 .shape_data_sections()
                                 .iter()
+                                .filter(|other| other.ix == self.section_ix)
                                 .flat_map(|sec| sec.rows.iter())
                                 .find(|r| r.n.as_deref() == Some(name))
                             {

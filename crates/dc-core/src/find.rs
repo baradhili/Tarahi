@@ -378,27 +378,11 @@ fn row_value_matches(
     // caller orders the spellings canonical-first so a `Property` row
     // shadows a same-name legacy `Prop` row (#433).
     for section in sections {
-        scan_rows(
-            &shape.sheet,
-            section,
-            needle,
-            opts,
-            true,
-            &mut shadowed,
-            &mut out,
-        );
+        scan_rows(&shape.sheet, section, needle, opts, &mut shadowed, &mut out);
     }
     if let Some(src) = doc.instance_source(shape, ancestors) {
         for section in sections {
-            scan_rows(
-                &src.sheet,
-                section,
-                needle,
-                opts,
-                false,
-                &mut shadowed,
-                &mut out,
-            );
+            scan_rows(&src.sheet, section, needle, opts, &mut shadowed, &mut out);
         }
     }
     out
@@ -435,16 +419,17 @@ fn resolve_shape_data_row(
 }
 
 /// One sheet's rows of a named section, in section-IX then row order.
-/// `shadow` records row names (the local pass) so the master's
-/// same-named rows drop out; both passes CLAIM the key they emit
-/// (#433: the claim order is the scan order — local rows first, the
-/// canonical spelling before the legacy one).
+/// Every pass CLAIMS the keys its rows reach — live rows through the
+/// emit path, tombstones through the deleted branch — so the master's
+/// same-named rows drop out behind the instance's, and a legacy twin
+/// drops out behind a canonical claim of either kind (#433: the
+/// claim order is the scan order — local rows first, the canonical
+/// spelling before the legacy one).
 fn scan_rows(
     sheet: &vsdx::model::Sheet,
     section: &str,
     needle: &str,
     opts: &FindOptions,
-    shadow: bool,
     shadowed: &mut HashSet<(i64, String)>,
     out: &mut Vec<(i64, String, usize, usize)>,
 ) {
@@ -454,14 +439,17 @@ fn scan_rows(
                 continue;
             };
             if row.is_deleted() {
-                // A LOCAL tombstone deletes the master's row too
-                // (#293: Visio honors `Del` on open) — record the
-                // (IX, name) so the inherited pass skips it. A
-                // deleted MASTER row is simply gone (only the local
-                // pass reaches this branch's record).
-                if shadow {
-                    shadowed.insert((sec.ix, name.to_string()));
-                }
+                // A tombstone CLAIMS its (IX, name) on every pass
+                // (#293: Visio honors `Del` on open; local review
+                // round 3): a local one deletes the master's row, and
+                // an inherited CANONICAL one suppresses the master's
+                // legacy twin of the same name — prop_rows already
+                // hides exactly that row, and Find must agree or a
+                // replace resurrects the deleted field through the
+                // other spelling. Claim order is the scan order, so a
+                // LIVE row that reached the key first stays
+                // authoritative — a tombstone cannot un-claim it.
+                shadowed.insert((sec.ix, name.to_string()));
                 continue;
             }
             let Some(value) = value_of(row) else {
@@ -690,30 +678,41 @@ fn resolve_cell(
         }
         None
     };
-    // A LOCAL TOMBSTONE is terminal (#293, the matcher's rule): the
-    // row is deleted in the effective view, and the inherited
-    // fallback must not resurrect it into a replace write
-    // (CodeRabbit round on phase 3). Under several spellings the
-    // FIRST one carrying the row decides, exactly the matcher's
-    // claim order (#433 round 2): a deleted canonical row is
-    // terminal, while a live canonical row leaves a legacy tombstone
-    // behind it moot. A local row without a Value (F='Inh') is
-    // invisible to the claim and falls through.
+    // A tombstone is terminal (#293, the matcher's rule): the row is
+    // deleted in the effective view, and the inherited fallback must
+    // not resurrect it into a replace write (CodeRabbit round on
+    // phase 3). The DECIDING row is the first one carrying the name
+    // in the claim order — local sheet first, then the master root,
+    // the canonical spelling before the legacy one within each
+    // (#433 round 2; local review round 3 extended the walk past the
+    // local sheet: an inherited canonical tombstone must suppress the
+    // master's legacy twin exactly as the matcher and prop_rows do,
+    // or a stale hand-fed match would splice the deleted field back
+    // in through the other spelling). A row without a Value (F='Inh')
+    // is invisible to the claim and falls through.
+    let chain = crate::scope::shape_chain(doc, page, shape).ok()?;
+    let ancestors: Vec<_> = chain.into_iter().filter(|c| c.id != shape).collect();
+    let master_sheet = doc.instance_source(sh, &ancestors).map(|src| &src.sheet);
     let mut tombstoned = false;
-    for section in sections {
-        if let Some(sec) = sh.sheet.section(section, section_ix) {
-            if let Some(r) = sec.rows.iter().find(|r| r.n.as_deref() == Some(row)) {
-                tombstoned = r.is_deleted();
-                break;
+    for sheet in std::iter::once(&sh.sheet).chain(master_sheet) {
+        let mut decided = false;
+        for section in sections {
+            if let Some(sec) = sheet.section(section, section_ix) {
+                if let Some(r) = sec.rows.iter().find(|r| r.n.as_deref() == Some(row)) {
+                    tombstoned = r.is_deleted();
+                    decided = true;
+                    break;
+                }
             }
+        }
+        if decided {
+            break;
         }
     }
     if tombstoned {
         return None;
     }
     hit(&sh.sheet).or_else(|| {
-        let chain = crate::scope::shape_chain(doc, page, shape).ok()?;
-        let ancestors: Vec<_> = chain.into_iter().filter(|c| c.id != shape).collect();
         let src = doc.instance_source(sh, &ancestors)?;
         hit(&src.sheet)
     })

@@ -953,39 +953,52 @@ fn local_legacy_row_shadows_master_property_in_match_and_replace() {
     );
 }
 
+/// A shape carrying one Owner row under EACH spelling, in separate
+/// sections at the same IX — the real #433 sheet shape (local review
+/// round 3: the old fixture renamed the section and pushed both rows
+/// into ONE section, so spelling precedence was never exercised).
+fn both_spelled_shape(canonical: Row, legacy: Row) -> Shape {
+    let mut sheet = Sheet::default();
+    sheet.children.push(section("Property", vec![canonical]));
+    sheet.children.push(section("Prop", vec![legacy]));
+    Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        sheet,
+        ..Shape::default()
+    }
+}
+
 /// #433 CodeRabbit round 2: a tombstone decides only when the FIRST
 /// spelling carrying the row is the deleted one — a live canonical
 /// row renders a legacy tombstone moot (and vice versa), exactly the
 /// matcher's claim order.
 #[test]
 fn tombstone_precedence_follows_the_spelling_claim_order() {
-    let mut shape = rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]);
-    // Canonical live row … plus a legacy tombstone of the same name.
-    let tombstone = deleted_value_row("Owner", "gone");
-    for child in shape.sheet.children.iter_mut() {
-        if let vsdx::model::SheetChild::Section(sec) = child {
-            if sec.name == "Prop" {
-                sec.name = "Property".into();
-                sec.rows.push(tombstone.clone());
-            }
-        }
-    }
+    // Live canonical row beside a legacy tombstone: the LIVE value
+    // matches (local review round 3: the assertion used to search the
+    // tombstone's cached value, which stays empty even if the live
+    // row were wrongly suppressed too).
+    let shape = both_spelled_shape(
+        value_row("Owner", "Ada hit"),
+        deleted_value_row("Owner", "gone"),
+    );
     let ed = ed_with_shapes(vec![shape]);
     let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
     assert_eq!(matches.len(), 1, "the live canonical row matches");
-    // A canonical TOMBSTONE with a legacy live row is terminal.
-    let mut shape = rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]);
-    let tombstone = deleted_value_row("Owner", "gone");
-    for child in shape.sheet.children.iter_mut() {
-        if let vsdx::model::SheetChild::Section(sec) = child {
-            if sec.name == "Prop" {
-                sec.rows.insert(0, tombstone.clone());
-            }
-        }
-    }
-    let ed = ed_with_shapes(vec![shape]);
     assert!(
         find_matches(&ed.doc, "gone", FindScope::AllPages, &all_targets()).is_empty(),
+        "the moot legacy tombstone never matches"
+    );
+    // A canonical TOMBSTONE with a legacy live row is terminal: the
+    // live legacy value is gone from the effective view.
+    let shape = both_spelled_shape(
+        deleted_value_row("Owner", "gone"),
+        value_row("Owner", "Zoe hit"),
+    );
+    let ed = ed_with_shapes(vec![shape]);
+    assert!(
+        find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets()).is_empty(),
         "the canonical tombstone deletes the row in the effective view"
     );
 }
@@ -995,19 +1008,10 @@ fn tombstone_precedence_follows_the_spelling_claim_order() {
 /// one bucket once.
 #[test]
 fn both_spellings_of_one_row_match_once() {
-    let mut shape = rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]);
-    // Re-spell to canonical, then add a legacy twin carrying the
-    // needle too — a sheet authored under both spellings.
-    let mut legacy = value_row("Owner", "Zoe hit");
-    legacy.ix = 0;
-    for child in shape.sheet.children.iter_mut() {
-        if let vsdx::model::SheetChild::Section(sec) = child {
-            if sec.name == "Prop" {
-                sec.name = "Property".into();
-                sec.rows.push(legacy.clone());
-            }
-        }
-    }
+    // One row name under BOTH spellings — separate sections, same IX
+    // (local review round 3: the twin used to live in the renamed
+    // canonical section itself).
+    let shape = both_spelled_shape(value_row("Owner", "Ada hit"), value_row("Owner", "Zoe hit"));
     let mut ed = ed_with_shapes(vec![shape]);
     let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
     assert_eq!(
