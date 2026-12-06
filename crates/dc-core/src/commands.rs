@@ -1176,6 +1176,36 @@ impl crate::Command for SetRowCell {
                 let mut row = inherited_row.unwrap_or_default();
                 if let RowSel::Ix(ix) = &self.row {
                     row.ix = *ix;
+                    // The serialized form follows the typed one
+                    // (CodeRabbit round 6): aliases reconcile by NAME,
+                    // so the seed can be a same-named local row of the
+                    // other spelling at ANOTHER row IX, and its parsed
+                    // `IX` attribute would otherwise save verbatim —
+                    // the row reopened at the seed's IX and the
+                    // requested address had moved. An empty attr list
+                    // stays empty (the writer synthesizes IX from
+                    // `row.ix`, present iff nonzero); a parsed list
+                    // carries the same rule — updated in place so the
+                    // attribute order and every other attribute, the
+                    // name included, are preserved.
+                    if !row.attrs.is_empty() {
+                        match row.attrs.iter().position(|(k, _)| k == "IX") {
+                            Some(at) if *ix == 0 => {
+                                row.attrs.remove(at);
+                            }
+                            Some(at) => row.attrs[at].1 = ix.to_string(),
+                            None if *ix != 0 => {
+                                // The writer's own attribute order: T, IX, N.
+                                let at = row
+                                    .attrs
+                                    .iter()
+                                    .position(|(k, _)| k != "T")
+                                    .unwrap_or(row.attrs.len());
+                                row.attrs.insert(at, ("IX".to_string(), ix.to_string()));
+                            }
+                            None => {}
+                        }
+                    }
                 }
                 if let RowSel::Named(n) = &self.row {
                     row.n = Some(n.clone());

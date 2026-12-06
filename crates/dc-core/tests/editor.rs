@@ -2296,6 +2296,164 @@ fn an_unnamed_numeric_row_keeps_its_inherited_seed() {
     );
 }
 
+/// CodeRabbit round 6: a numeric edit's INSERTED seed lands at the
+/// requested IX in both forms — the typed `ix` and the serialized
+/// `IX` attribute. Aliases reconcile by NAME, so the seed can be a
+/// same-named local row of the other spelling sitting at ANOTHER row
+/// IX; insertion set only `row.ix` and left the seed's own `IX`
+/// attribute verbatim, so the saved row reopened at the seed's IX and
+/// the requested address had silently moved. The seed's name and
+/// metadata are preserved.
+#[test]
+fn an_inserted_numeric_seed_lands_at_the_requested_ix_in_both_forms() {
+    let row = |n: &str, attrs: &[(&str, &str)], value: &str, r#type: &str| vsdx::model::Row {
+        n: Some(n.into()),
+        attrs: attrs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        cells: vec![
+            ("Value".to_string(), vsdx::model::Cell::value(value)),
+            ("Type".to_string(), vsdx::model::Cell::value(r#type)),
+        ],
+        ..vsdx::model::Row::default()
+    };
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let sid = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance: a local canonical section (unrelated row, so no
+    // materialization — the edit INSERTS) beside legacy rows A and B:
+    // A parsed with an explicit IX, B the usual named form with none.
+    let mut sheet = vsdx::model::Sheet::default();
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![row("Z", &[("N", "Z")], "z", "0")],
+            ..vsdx::model::Section::default()
+        }));
+    let mut legacy_a = row("A", &[("IX", "1"), ("N", "A")], "local-a", "1");
+    legacy_a.ix = 1;
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![legacy_a, row("B", &[("N", "B")], "local-b", "2")],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: vsdx::model::Shape {
+            id: sid,
+            master: Some(909),
+            sheet,
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    // The master's canonical rows: A at row IX 7, B at row IX 8.
+    let mut master_a = row("A", &[("IX", "7"), ("N", "A")], "master-a", "4");
+    master_a.ix = 7;
+    let mut master_b = row("B", &[("IX", "8"), ("N", "B")], "master-b", "4");
+    master_b.ix = 8;
+    let mut msheet = vsdx::model::Sheet::default();
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![master_a, master_b],
+            ..vsdx::model::Section::default()
+        }));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 909,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    for (ix, value) in [(7, "edited-a"), (8, "edited-b")] {
+        ed.apply(dc_core::SetRowCell::new(
+            dc_core::Scope::Shape { page, shape: sid },
+            "Property",
+            0,
+            dc_core::commands::RowSel::Ix(ix),
+            "Value",
+            vsdx::model::Cell::value(value),
+        ))
+        .unwrap();
+    }
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid).unwrap();
+    let section = sh.sheet.section("Property", 0).expect("local section");
+    for (ix, name, value, r#type) in [(7, "A", "edited-a", "1"), (8, "B", "edited-b", "2")] {
+        let inserted = section
+            .row_by_ix(ix)
+            .unwrap_or_else(|| panic!("row {name} at IX {ix}"));
+        assert_eq!(inserted.n.as_deref(), Some(name), "the seed's name");
+        assert_eq!(
+            inserted.attrs.iter().find(|(k, _)| k == "IX"),
+            Some(&("IX".to_string(), ix.to_string())),
+            "the serialized IX agrees with the typed one ({name})"
+        );
+        assert!(
+            inserted.attrs.iter().any(|(k, v)| k == "N" && v == name),
+            "the seed's N attribute is preserved ({name})"
+        );
+        assert_eq!(
+            inserted.cell("Value").and_then(|c| c.v.clone()).as_deref(),
+            Some(value),
+            "the edit wrote ({name})"
+        );
+        assert_eq!(
+            inserted.cell("Type").and_then(|c| c.v.clone()).as_deref(),
+            Some(r#type),
+            "the SEED's metadata is preserved — the local override's ({name})"
+        );
+        assert_eq!(
+            section
+                .rows
+                .iter()
+                .filter(|r| r.n.as_deref() == Some(name))
+                .count(),
+            1,
+            "one row per name ({name})"
+        );
+    }
+    // End to end: the saved rows reopen at the IX the edit requested.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("numeric-seed-ix.vsdx");
+    ed.save_as(&out).unwrap();
+    let re = vsdx::parse::parse(&out).unwrap();
+    let reopened = vsdx::model::find_shape_by_id(&re.pages[0].shapes, sid).unwrap();
+    let section = reopened
+        .sheet
+        .section("Property", 0)
+        .expect("reopened section");
+    assert_eq!(
+        section
+            .row_by_ix(7)
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone())
+            .as_deref(),
+        Some("edited-a"),
+        "A reopens at IX 7"
+    );
+    assert_eq!(
+        section
+            .row_by_ix(8)
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone())
+            .as_deref(),
+        Some("edited-b"),
+        "B reopens at IX 8"
+    );
+}
+
 /// A Macro whose child fails must leave the document untouched.
 #[derive(Debug)]
 struct Failing;
