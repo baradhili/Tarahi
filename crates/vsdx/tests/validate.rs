@@ -1572,6 +1572,73 @@ fn an_undecodable_relationship_value_leaves_the_sidecar_untouched() {
 }
 
 #[test]
+fn an_entry_the_opener_does_not_read_confers_no_role() {
+    // `index_roles` typed a part by any internal relationship of the
+    // page kind that named it — read by the opener or not. An entry
+    // without an Id is nothing to the opener, yet its target took the
+    // page role and a coverage repair typed it a page.
+    //
+    // Roles now follow the opener's eligibility: the unread entry's
+    // target is typed by the extension fallbacks like any other part,
+    // while an entry with an EMPTY Id — read all the same — still
+    // confers its role (the control).
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="unread.dat"/>
+<Relationship Id="" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="empty-id.dat"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.as_bytes().to_vec(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/unread.dat".into(), PAGE1.into()),
+        ("visio/pages/empty-id.dat".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(
+        diags
+            .iter()
+            .filter(|d| d.rule_id == "opc-content-type-missing")
+            .count(),
+        2,
+        "both .dat parts are uncovered: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert_eq!(
+        applied
+            .iter()
+            .filter(|r| r.rule_id == "opc-content-type-missing")
+            .count(),
+        2,
+        "both gain an override: {applied:?}"
+    );
+    let manifest = extract_part(&fixed, "[Content_Types].xml");
+    assert!(
+        manifest.contains(
+            r#"<Override PartName="/visio/pages/unread.dat" ContentType="application/octet-stream"/>"#
+        ),
+        "an entry the opener does not read types nothing: {manifest}"
+    );
+    assert!(
+        manifest.contains(
+            r#"<Override PartName="/visio/pages/empty-id.dat" ContentType="application/vnd.ms-visio.page+xml"/>"#
+        ),
+        "an empty Id is read and confers the role: {manifest}"
+    );
+}
+
+#[test]
 fn an_extension_declared_xml_page_is_scanned_and_salvageable() {
     // Effective type over name (round 5): an index-linked page at
     // `sheet.dat` whose Override declares page XML gets the

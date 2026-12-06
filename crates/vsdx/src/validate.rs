@@ -1537,7 +1537,14 @@ fn index_roles(
     let base = rels_base_dir(&rels);
     relationships_raw(&text)
         .iter()
-        .filter(|rel| !rel.external && rel.ty.rsplit('/').next() == Some(suffix))
+        // Opener-visible entries only (round 10 — see the root loop of
+        // `index_parts`): a role is what the OPENER makes of a part,
+        // and an entry it does not read — one without an Id — makes it
+        // nothing. An entry with an EMPTY Id is read and confers its
+        // role.
+        .filter(|rel| {
+            rel.opener_reads && !rel.external && rel.ty.rsplit('/').next() == Some(suffix)
+        })
         .map(|rel| resolve_rel_target(&base, &rel.target).to_ascii_lowercase())
         .filter_map(|t| ci.get(&t).cloned())
         .collect()
