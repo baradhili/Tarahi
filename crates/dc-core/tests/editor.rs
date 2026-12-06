@@ -5713,3 +5713,101 @@ fn a_numeric_row_edit_never_seeds_from_the_alias_spelling() {
         "the legacy row at the same IX is a different row — no fork, no edit"
     );
 }
+
+/// CodeRabbit round 5: preserving a serialized `IX` on a SYNTHETIC
+/// effective row must not strip the row's name from the save. A
+/// synthetic row (empty attrs) serializes its typed fields — pushing a
+/// bare `IX` attribute made the list non-empty, so `push_section`
+/// wrote it verbatim and the row lost its `N` on reopen; name-based
+/// lookup (Find, the dialog) then missed the edited row entirely.
+#[test]
+fn an_ix_preserved_onto_a_synthetic_row_keeps_its_serialized_name() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    let instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(908),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // The master: a PARSED legacy row (attrs serialize its IX) beside
+    // the SYNTHETIC canonical row that is effective for the name.
+    let parsed = vsdx::model::Row {
+        ix: 1,
+        n: Some("X".into()),
+        attrs: vec![("IX".to_string(), "1".to_string())],
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value("hit"))],
+        ..vsdx::model::Row::default()
+    };
+    let synthetic = vsdx::model::Row {
+        n: Some("X".into()),
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value("42"))],
+        ..vsdx::model::Row::default()
+    };
+    let mut msheet = vsdx::model::Sheet::default();
+    for (name, row) in [("Property", synthetic), ("Prop", parsed)] {
+        msheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: name.into(),
+                ix: 0,
+                rows: vec![row],
+                ..vsdx::model::Section::default()
+            }));
+    }
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 908,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // Edit the legacy row — the materialization copies the effective
+    // canonical contents into it, keeping its serialized IX.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Prop",
+        0,
+        dc_core::commands::RowSel::Named("X".into()),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let row = sh
+        .sheet
+        .section("Prop", 0)
+        .and_then(|s| s.named_row("X"))
+        .expect("the row is named in memory");
+    assert!(row.attrs.contains(&("N".to_string(), "X".to_string())));
+    assert!(row.attrs.contains(&("IX".to_string(), "1".to_string())));
+    // End to end: the saved package keeps the name — a reopen still
+    // finds the edited row by name.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("ix-name.vsdx");
+    ed.save_as(&out).unwrap();
+    let re = vsdx::parse::parse(&out).unwrap();
+    let reopened = vsdx::model::find_shape_by_id(&re.pages[0].shapes, shape_id).unwrap();
+    assert_eq!(
+        reopened
+            .sheet
+            .section("Prop", 0)
+            .and_then(|s| s.named_row("X"))
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone()),
+        Some("edited".into()),
+        "the edited row survives the save/reopen cycle with its name"
+    );
+}

@@ -1105,9 +1105,33 @@ impl crate::Command for SetRowCell {
                                 src.ix = row.ix;
                                 match row.attrs.iter().find(|(k, _)| k == "IX") {
                                     Some((_, v)) => {
-                                        match src.attrs.iter_mut().find(|(k, _)| k == "IX") {
-                                            Some(a) => a.1 = v.clone(),
-                                            None => src.attrs.push(("IX".to_string(), v.clone())),
+                                        if src.attrs.is_empty() {
+                                            // A SYNTHETIC row serializes its
+                                            // typed fields — the destination's
+                                            // IX rides the row's own T/N in
+                                            // that synthesized form (CodeRabbit
+                                            // round 5). A bare IX list made
+                                            // the attrs non-empty, so the
+                                            // writer emitted them verbatim and
+                                            // the row lost its N on reopen;
+                                            // name-based lookup then missed
+                                            // the edited row entirely.
+                                            let mut attrs = Vec::with_capacity(3);
+                                            if let Some(t) = &src.t {
+                                                attrs.push(("T".to_string(), t.clone()));
+                                            }
+                                            attrs.push(("IX".to_string(), v.clone()));
+                                            if let Some(n) = &src.n {
+                                                attrs.push(("N".to_string(), n.clone()));
+                                            }
+                                            src.attrs = attrs;
+                                        } else {
+                                            match src.attrs.iter_mut().find(|(k, _)| k == "IX") {
+                                                Some(a) => a.1 = v.clone(),
+                                                None => {
+                                                    src.attrs.push(("IX".to_string(), v.clone()))
+                                                }
+                                            }
                                         }
                                     }
                                     None => src.attrs.retain(|(k, _)| k != "IX"),
