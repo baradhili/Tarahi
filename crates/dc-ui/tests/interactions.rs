@@ -9652,6 +9652,90 @@ fn second_picture_gets_a_unique_relationship() {
     assert_ne!(media[0], media[1]);
 }
 
+/// A blank-vsdx copy with a stored media part spelled `IMAGE1.png`:
+/// under OPC name equivalence it holds `image1.png`.
+fn upper_case_media_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dc-core/assets/blank.vsdx");
+    let path = dir.join("upper-case-media.vsdx");
+    let in_pkg = vsdx::Package::open(&src).unwrap();
+    let file = std::fs::File::create(&path).unwrap();
+    let mut w = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default();
+    for name in in_pkg.part_names() {
+        w.start_file(name, opts).unwrap();
+        std::io::Write::write_all(&mut w, in_pkg.part(name).unwrap()).unwrap();
+    }
+    w.start_file("visio/media/IMAGE1.png", opts).unwrap();
+    std::io::Write::write_all(&mut w, tiny_png(10).as_slice()).unwrap();
+    w.finish().unwrap();
+    path
+}
+
+/// An 8×8 PNG of one solid colour.
+fn tiny_png(red: u8) -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([red, 40, 40, 255]));
+    let mut b = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png)
+        .unwrap();
+    b
+}
+
+/// OPC part names compare ASCII-case-insensitively: a stored
+/// `IMAGE1.png` holds the name `image1.png`. The allocator matched
+/// `image` case-sensitively and took one past the highest number it
+/// saw, so the new picture's part was the stored part's own name.
+#[test]
+fn a_picture_takes_no_media_name_a_stored_part_holds_under_opc_equivalence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = upper_case_media_fixture(tmp.path());
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut h = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            App::with_doc(&doc),
+        );
+    h.run();
+    h.run();
+    h.state_mut().debug_insert_picture_bytes(&tiny_png(30));
+    h.run();
+    h.run();
+    let media = h.state().debug_media_parts();
+    assert_eq!(
+        media,
+        ["visio/media/image2.png"],
+        "the stored part keeps its name"
+    );
+}
+
+/// With nothing stored or pending, the first picture takes
+/// `image1.png` and the next the first name after it.
+#[test]
+fn pictures_take_the_first_free_media_name() {
+    let mut h = harness_with_blank();
+    h.run();
+    h.run();
+    h.state_mut().debug_insert_picture_bytes(&tiny_png(30));
+    h.run();
+    let deselect = h.state().debug_canvas_rect().left_top() + egui::vec2(40.0, 40.0);
+    click_at(&mut h, deselect, egui::PointerButton::Primary);
+    h.run();
+    h.state_mut().debug_insert_picture_bytes(&tiny_png(220));
+    h.run();
+    h.run();
+    let media = h.state().debug_media_parts();
+    assert_eq!(
+        media,
+        ["visio/media/image1.png", "visio/media/image2.png"],
+        "the first free names, in order"
+    );
+}
+
 /// GitHub #71: 2016 dialog parity — the "Use relative paths"
 /// toggle stores an inside-the-directory Address relative (a
 /// Browse… pick lands as its relative form), the Sub-address

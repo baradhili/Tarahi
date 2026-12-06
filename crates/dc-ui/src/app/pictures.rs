@@ -172,12 +172,14 @@ impl App {
         sh.sheet
             .children
             .push(vsdx::model::SheetChild::Section(geo));
-        // Media part + rel id: next free across the package and
-        // already-added media; the rid must not collide with the
-        // page part's existing rels.
+        // Media part + rel id. The part is the FIRST
+        // `visio/media/imageN.{ext}` that no stored part and no
+        // picture already inserted holds — names comparing under OPC
+        // equivalence, so a stored `IMAGE1.png` reserves `image1.png`.
+        // The rid must not collide with the page part's existing rels.
         let page = ed.doc.pages.iter().find(|p| p.id == page_id).expect("page");
         let part = page.part.clone();
-        let n = ed
+        let taken: Vec<String> = ed
             .doc
             .extra_media
             .iter()
@@ -194,17 +196,11 @@ impl App {
                     })
                     .unwrap_or_default(),
             )
-            .filter_map(|name| {
-                name.rsplit('/')
-                    .next()
-                    .and_then(|f| f.strip_prefix("image"))
-                    .and_then(|rest| rest.split('.').next())
-                    .and_then(|n| n.parse::<u32>().ok())
-            })
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let media_part = format!("visio/media/image{n}.{ext}");
+            .collect();
+        let media_part = (1u32..)
+            .map(|n| format!("visio/media/image{n}.{ext}"))
+            .find(|candidate| !taken.iter().any(|t| t.eq_ignore_ascii_case(candidate)))
+            .expect("a media part name is always free");
         let rid_n = ed
             .doc
             .package
