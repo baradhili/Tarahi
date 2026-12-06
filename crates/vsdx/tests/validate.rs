@@ -4408,3 +4408,262 @@ fn a_master_entry_naming_an_external_relationship_warns() {
     assert!(applied.is_empty(), "got: {applied:?}");
     assert_eq!(fixed, bytes);
 }
+
+// -- an external relationship is not a part link ------------------------------
+//
+// The page and master reconciles drew their removal candidates from
+// EVERY source relationship's resolved target, externals included — a
+// URL, or a relative reference to something OUTSIDE the package, pushed
+// through the part-path resolver as though it named a part. Three
+// consequences, one root: a save pruned every external relationship from
+// the index's sidecar; an external whose target text merely RESEMBLED a
+// package path deleted the real part of that name with its Override;
+// and an external sharing a removed page's path left with it. Removal
+// candidates are now the INTERNAL page/master links alone.
+
+/// The pages index with a second entry selecting `rId2`.
+const PAGES_TWO: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+<Page ID='1' NameU='Page-2' Name='Page-2'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId2'/>
+</Page>
+</Pages>"#;
+
+#[test]
+fn external_relationships_survive_a_save_whatever_their_target_looks_like() {
+    // Three externals on the pages sidecar: a page link the index still
+    // selects (that page opens empty and keeps its honest warning), a
+    // hyperlink, and a page link whose target text names a real part the
+    // index does not reference.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="https://example.invalid/page.xml" TargetMode="External"/>
+<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/help" TargetMode="External"/>
+<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="../pages/extra.xml" TargetMode="External"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/pages/extra.xml" ContentType="application/vnd.ms-visio.page+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES_TWO.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/extra.xml".into(), PAGE1.into()),
+    ]);
+    let saved = save_doc(&vsdx::parse::parse_bytes(&bytes).unwrap());
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "the sidecar keeps every external entry, byte for byte"
+    );
+    assert_eq!(
+        extract_part(&saved, "visio/pages/extra.xml"),
+        PAGE1,
+        "a part an external target merely names is no removal"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/pages/extra.xml").as_deref(),
+        Some("application/vnd.ms-visio.page+xml"),
+        "its Override stays declared"
+    );
+    assert_eq!(
+        rules(&validate_bytes(&saved)),
+        rules(&validate_bytes(&bytes)),
+        "the save adds no defect and hides none: {:?}",
+        validate_bytes(&saved)
+    );
+}
+
+#[test]
+fn a_pages_relationship_of_another_type_owns_no_page_content() {
+    // An INTERNAL relationship of another type on the pages sidecar — a
+    // hyperlink to a part of the package here — names a real part that
+    // is no page. It used to be a removal candidate like any external:
+    // the part went with its Override and the entry was pruned. Only a
+    // page link owns a page part.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="../media/image1.png"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/media/image1.png" ContentType="image/png"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        (
+            "visio/media/image1.png".into(),
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+        ),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(diags.is_empty(), "the fixture is healthy: {diags:?}");
+    let saved = save_doc(&vsdx::parse::parse_bytes(&bytes).unwrap());
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "the sidecar keeps the entry, byte for byte"
+    );
+    assert_eq!(
+        extract_part_bytes(&saved, "visio/media/image1.png"),
+        b"\x89PNG\r\n\x1a\n",
+        "the part it names is no removal"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "its Override stays declared"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+#[test]
+fn an_external_relationship_outlives_the_page_whose_path_its_target_shares() {
+    // Page 2 leaves the model: its part goes and its relationship is
+    // pruned. The external entry beside it, whose target text resolves
+    // to that same path, is another relationship entirely and stays.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page2.xml"/>
+<Relationship Id="rId8" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="../pages/page2.xml" TargetMode="External"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/pages/page2.xml" ContentType="application/vnd.ms-visio.page+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES_TWO.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/page2.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 2);
+    doc.pages.remove(1);
+    let saved = save_doc(&doc);
+    assert!(
+        !zip_names(&saved)
+            .iter()
+            .any(|n| n == "visio/pages/page2.xml"),
+        "the removed page's part is gone: {:?}",
+        zip_names(&saved)
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/pages/pages.xml");
+    assert!(
+        entries
+            .iter()
+            .any(|(id, _, _, external)| id == "rId8" && *external),
+        "the external entry stays: {entries:?}"
+    );
+    assert!(
+        !entries.iter().any(|(id, ..)| id == "rId2"),
+        "the removed page's relationship is pruned: {entries:?}"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/pages/page2.xml").as_deref(),
+        None,
+        "its Override leaves with the part"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 1);
+}
+
+#[test]
+fn an_external_master_relationship_survives_a_save() {
+    // The masters reconcile had the same shape: the one internal link
+    // kept, the external dropped from the rebuilt sidecar.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Master ID='7' NameU='Master box' r:id='rId1'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
+<Relationship Id="rId8" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="https://example.invalid/master.xml" TargetMode="External"/>
+</Relationships>"#;
+    let master1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<MasterContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+</Shape>
+</Shapes>
+</MasterContents>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/><Override PartName="/visio/masters/master1.xml" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+        ("visio/masters/master1.xml".into(), master1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(diags.is_empty(), "the fixture is healthy: {diags:?}");
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.masters.len(), 1);
+    assert_eq!(doc.masters[0].part, "visio/masters/master1.xml");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "visio/masters/_rels/masters.xml.rels"),
+        masters_rels,
+        "the sidecar keeps the external entry, byte for byte"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}

@@ -1628,10 +1628,19 @@ fn reconcile_page_parts(
         // nor part grows the relationship list.
         .filter(|(_, p)| !folds_contains(&src_targets, &p.part) || pkg.part(&p.part).is_none())
         .collect();
-    let removed: Vec<String> = src_targets
+    // A removal candidate is an INTERNAL page link alone — the one kind
+    // of relationship whose target is a page part. An external
+    // relationship is not a part link: its target is a URL or a
+    // reference OUTSIDE the package, and resolving it as a path used to
+    // delete the real part its text happened to name (with its
+    // Override) and to prune the entry itself. A relationship of
+    // another type owns no page content either.
+    let page_link = rel_type("page");
+    let removed: Vec<String> = src_entries
         .iter()
+        .filter(|e| !e.external && e.type_ == page_link)
+        .map(|e| resolve_target(&index_dir, &e.target))
         .filter(|t| !folds_contains(&model_parts, t))
-        .cloned()
         .collect();
 
     if added.is_empty() && removed.is_empty() {
@@ -1674,9 +1683,14 @@ fn reconcile_page_parts(
     );
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
+        // External relationships stay whatever their target says: one
+        // whose text shares a removed page's path is another
+        // relationship, not that page's link.
         .filter(|e| {
-            let t = resolve_target(&index_dir, &e.target);
-            !removed.iter().any(|r| r.eq_ignore_ascii_case(&t))
+            e.external || {
+                let t = resolve_target(&index_dir, &e.target);
+                !removed.iter().any(|r| r.eq_ignore_ascii_case(&t))
+            }
         })
         .cloned()
         .collect();
@@ -1805,10 +1819,15 @@ fn reconcile_master_parts(
         // ZIP part does not is materialized, not skipped.
         .filter(|(_, m)| !folds_contains(&src_targets, &m.part) || pkg.part(&m.part).is_none())
         .collect();
-    let removed: Vec<String> = src_targets
+    // Same as pages: a removal candidate is an INTERNAL master link
+    // alone; an external relationship, or one of another type, owns no
+    // master part however much its target resembles a package path.
+    let master_link = rel_type("master");
+    let removed: Vec<String> = src_entries
         .iter()
+        .filter(|e| !e.external && e.type_ == master_link)
+        .map(|e| resolve_target(&index_dir, &e.target))
         .filter(|t| !folds_contains(&model_parts, t))
-        .cloned()
         .collect();
 
     if added.is_empty() && removed.is_empty() {
@@ -1839,9 +1858,12 @@ fn reconcile_master_parts(
     );
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
+        // External relationships stay, as in the pages loop.
         .filter(|e| {
-            let t = resolve_target(&index_dir, &e.target);
-            !removed.iter().any(|r| r.eq_ignore_ascii_case(&t))
+            e.external || {
+                let t = resolve_target(&index_dir, &e.target);
+                !removed.iter().any(|r| r.eq_ignore_ascii_case(&t))
+            }
         })
         .cloned()
         .collect();
