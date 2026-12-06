@@ -522,27 +522,39 @@ fn override_declarations(
 }
 
 /// The Override type in evidence for `name`. The declaration whose
-/// PartName matches EXACTLY speaks first; otherwise only a SINGLE
+/// PartName matches EXACTLY speaks first; otherwise a SINGLE
 /// declaration folding to the name does (OPC names compare
 /// ASCII-case-insensitively, so one case-variant Override still types
-/// its part). Declarations that fold together with no exact match
-/// are contested and say nothing: a folded map used to keep whichever
-/// spelling sorted last, so one of two disagreeing declarations
-/// could type a part as XML — and make a malformed payload droppable
-/// — over the other's word that it is binary.
+/// its part), and so does a group whose declarations AGREE on one
+/// distinct type (case-folded — media types are case-insensitive
+/// tokens): it speaks with one voice whatever spellings it carries,
+/// and a group that agreed used to leave its part untyped — a
+/// malformed one escaped the scan (CodeRabbit on #487). Only a
+/// DISAGREEING group is contested and says nothing: a folded map
+/// used to keep whichever spelling sorted last, so one of two
+/// disagreeing declarations could type a part as XML — and make a
+/// malformed payload droppable — over the other's word that it is
+/// binary.
 fn override_type_for<'a>(
     declarations: &BTreeMap<String, Vec<(&'a str, &'a str)>>,
     name: &str,
 ) -> Option<&'a str> {
     let group = declarations.get(&name.to_ascii_lowercase())?;
-    group
-        .iter()
-        .find(|(pn, _)| *pn == name)
-        .or(match group.as_slice() {
-            [only] => Some(only),
-            _ => None,
-        })
-        .map(|(_, ct)| *ct)
+    if let Some((_, ct)) = group.iter().find(|(pn, _)| *pn == name) {
+        return Some(ct);
+    }
+    match group.as_slice() {
+        [only] => Some(only.1),
+        _ => {
+            let mut types: Vec<String> = group
+                .iter()
+                .map(|(_, ct)| ct.to_ascii_lowercase())
+                .collect();
+            types.sort_unstable();
+            types.dedup();
+            (types.len() == 1).then(|| group[0].1)
+        }
+    }
 }
 
 /// Whether a part belongs in the XML scan (and the repair drop
@@ -1677,9 +1689,13 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // to open. But the sniff that typed every uncovered part also
     // typed `visio/pages/notes.xml` page XML by its PATH — a part
     // nothing links — and a plain-text payload was droppable on that
-    // guess. Only a page/master part its index rels link vouches for
-    // a part here; the part's own declaration already spoke (or
-    // contested) in the manifest verdict above.
+    // guess. Only a page/master part its index rels link, or the
+    // core-properties part the package rels name (CodeRabbit on #487
+    // — the coverage pass types that one core-properties+xml, and a
+    // role the repair types XML but never drops makes a malformed
+    // part a SECOND repair's deletion), vouches for a part here; the
+    // part's own declaration already spoke (or contested) in the
+    // manifest verdict above.
     if let Manifest::Ready((defaults, overrides)) = &drop_manifest {
         let ci_overrides = override_index(overrides);
         for name in parts.keys() {
@@ -1688,7 +1704,12 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
             if !covered && name != "[Content_Types].xml" {
                 membership.insert(
                     name.to_ascii_lowercase(),
-                    structural.page_parts.contains(name) || structural.master_parts.contains(name),
+                    structural.page_parts.contains(name)
+                        || structural.master_parts.contains(name)
+                        || structural
+                            .core_properties
+                            .as_deref()
+                            .is_some_and(|c| c.eq_ignore_ascii_case(name)),
                 );
             }
         }

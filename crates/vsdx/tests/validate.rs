@@ -4920,6 +4920,95 @@ fn a_contested_override_pair_keeps_the_part_and_reports_the_dispute() {
     );
 }
 
+#[test]
+fn agreeing_case_variant_overrides_type_their_part() {
+    // Two declarations fold to one part name and AGREE (CodeRabbit on
+    // #487) — the group speaks with one voice, whatever spellings it
+    // carries and whatever case the media type itself sits in, so a
+    // malformed payload is reported and dropped. Only a DISAGREEING
+    // group is contested; agreement used to leave the part untyped
+    // and its malformed payload escaped the scan.
+    let bytes = pkg_bytes_with_payload_overrides(
+        "visio/pages/PAYLOAD.DAT",
+        &[
+            ("/visio/pages/Payload.dat", "application/xml"),
+            ("/visio/pages/payload.dat", "Application/XML"),
+        ],
+    );
+    assert_eq!(
+        rules(&validate_bytes(&bytes)),
+        ["xml-malformed"],
+        "the agreeing group types the part: no dispute, no gap"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/PAYLOAD.DAT"),
+        "got: {applied:?}"
+    );
+    assert!(
+        zip_names(&fixed)
+            .iter()
+            .all(|n| !n.eq_ignore_ascii_case("visio/pages/PAYLOAD.DAT")),
+        "the part is gone"
+    );
+    assert!(validate_bytes(&fixed).is_empty(), "the repair is complete");
+}
+
+#[test]
+fn an_uncovered_malformed_core_properties_part_drops_in_one_pass() {
+    // The package rels NAME the core-properties part — a relationship
+    // the opener follows — so the role vouches for the XML drop the
+    // way an index link does (CodeRabbit on #487): an uncovered
+    // MALFORMED one drops in the same pass. Without the role here the
+    // coverage repair typed it core-properties+xml, validation
+    // reported the part the repair kept, and a SECOND repair deleted
+    // the unchanged part on the type the first pass invented.
+    let root_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        // Uncovered (no core override) and malformed — unclosed.
+        ("docProps/core.xml".into(), b"<cp:coreProperties>".to_vec()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "docProps/core.xml"),
+        "the malformed core part drops on its relationship's word: {applied:?}"
+    );
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.part == "docProps/core.xml" && r.rule_id != "xml-malformed"),
+        "no coverage is assigned to a part the same pass drops: {applied:?}"
+    );
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        remaining.iter().all(|d| d.severity != Severity::Error),
+        "one repair opens: {remaining:?}"
+    );
+    let doc = vsdx::parse::parse_bytes(&fixed)
+        .unwrap_or_else(|e| panic!("the repaired package opens: {e:#}"));
+    assert_eq!(doc.pages.len(), 1, "the drawing survives without it");
+}
+
 // -- an index entry naming an EXTERNAL relationship ------------------------
 
 #[test]
