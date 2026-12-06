@@ -141,7 +141,7 @@ fn render_page_full(
     if sel.is_empty() {
         paint_backgrounds(doc, page, h, &mut svg);
     }
-    paint_page_shapes(doc, page, hidden, sel, skip_text, "", &mut svg);
+    paint_page_shapes(doc, page, hidden, sel, skip_text, None, &mut svg);
     let _ = writeln!(svg, "</svg>");
     Ok(svg)
 }
@@ -154,9 +154,10 @@ fn render_page_full(
 /// background's border to a smaller/larger foreground page ([MS-Learn]
 /// "Add a page border or title": the shared background keeps its
 /// size), so a size mismatch shows exactly as it does in Visio. Each
-/// page renders with its own field context and jump settings. The
-/// chain is cycle-guarded (by page ID); a `BackPage` naming no page
-/// stops the walk.
+/// page renders with its own paper, shape tree and jump settings; a
+/// background's page-identity text fields read the foreground it
+/// paints under ([`paint_page_shapes`]). The chain is cycle-guarded
+/// (by page ID); a `BackPage` naming no page stops the walk.
 ///
 /// Layer visibility does NOT cross the chain (round 2 review): the
 /// foreground's hidden layer row indexes are indexes into ITS layer
@@ -195,13 +196,9 @@ fn paint_backgrounds(doc: &Document, page: &vsdx::Page, h: f64, svg: &mut String
         if dy != 0.0 {
             let _ = writeln!(svg, r#"<g transform="translate(0, {dy})">"#);
         }
-        // Composed pages share ONE SVG document: the jump-clip ids
-        // must not collide between the foreground and a background
-        // carrying a jumping connector of the same shape ID, so every
-        // background qualifies its clip ids with its page ID
-        // (#435 CodeRabbit round; the direct page render keeps the
-        // historical unqualified ids).
-        paint_page_shapes(doc, bg, &[], &[], None, &format!("p{}-", bg.id), svg);
+        // The displayed foreground rides along: the background's
+        // page-identity fields read it.
+        paint_page_shapes(doc, bg, &[], &[], None, Some(page), svg);
         if dy != 0.0 {
             let _ = writeln!(svg, "</g>");
         }
@@ -210,14 +207,17 @@ fn paint_backgrounds(doc: &Document, page: &vsdx::Page, h: f64, svg: &mut String
 
 /// One page's ink (fields context, jump computation, shape walk) —
 /// the shared body of every page render, foreground or background
-/// (#435 factored it out of [`render_page_full`]).
+/// (#435 factored it out of [`render_page_full`]). `shown` is the
+/// foreground this page paints UNDER (`None`: the page is the one
+/// displayed) — a background keeps its own paper, shape tree and jump
+/// settings, but its page-identity text fields read `shown`.
 fn paint_page_shapes(
     doc: &Document,
     page: &vsdx::Page,
     hidden: &[i64],
     sel: &[i64],
     skip_text: Option<i64>,
-    clip_qualifier: &str,
+    shown: Option<&vsdx::Page>,
     svg: &mut String,
 ) {
     let w = num(page.sheet().and_then(|s| s.cell("PageWidth"))).unwrap_or(8.5);
@@ -232,7 +232,17 @@ fn paint_page_shapes(
     // review): the shared `Sheet.N!` layer caches per CONTEXT, so a
     // per-shape context rebuilt it for every root — the quadratic
     // cost the shared layer exists to remove.
-    let fields = crate::fields::FieldsCtx::for_page(doc, page);
+    //
+    // A background's context keeps the background's paper and shape
+    // tree but takes the DISPLAYED foreground's page identity
+    // (CodeRabbit round 4): Visio resolves `PAGENUMBER()`/`PAGENAME()`
+    // placed on a background for each foreground it paints under
+    // ([MS-Learn] "Visio background secrets"), so two foregrounds
+    // sharing one background each show their own number and name.
+    let fields = match shown {
+        Some(fg) => crate::fields::FieldsCtx::for_background(doc, page, fg),
+        None => crate::fields::FieldsCtx::for_page(doc, page),
+    };
     // #187: line jumps — Visio prints hops. They are computed BEFORE
     // the ink so each jumping connector can be cut where it hops: the
     // line is clipped open around every hop and the arc alone bridges
@@ -256,6 +266,15 @@ fn paint_page_shapes(
         crate::geom::page_jumps(doc, page, hidden)
     } else {
         Vec::new()
+    };
+    // Composed pages share ONE SVG document: the jump-clip ids must
+    // not collide between the foreground and a background carrying a
+    // jumping connector of the same shape ID, so a background
+    // qualifies its clip ids with its page ID (#435 CodeRabbit round;
+    // the direct page render keeps the historical unqualified ids).
+    let clip_qualifier = match shown {
+        Some(_) => format!("p{}-", page.id),
+        None => String::new(),
     };
     for shape in &page.shapes {
         if hidden_member(shape) {

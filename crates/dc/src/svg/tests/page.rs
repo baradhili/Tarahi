@@ -281,3 +281,176 @@ fn background_shapes_ignore_foreground_layer_visibility() {
         "the background's own layer 0 shape still paints"
     );
 }
+
+/// A text shape whose one field reads `formula`, formatted by
+/// `format` when given — the Insert Field authoring.
+fn field_shape(id: i64, formula: &str, format: Option<&str>) -> Shape {
+    let mut s = shape_at(id, (4.0, 8.0), 2.0, 0.5, 0.0);
+    let mut cells = vec![(
+        "Value".to_string(),
+        Cell {
+            f: Some(formula.to_string()),
+            ..Cell::default()
+        },
+    )];
+    if let Some(f) = format {
+        cells.push((
+            "Format".to_string(),
+            Cell {
+                f: Some(f.to_string()),
+                ..Cell::default()
+            },
+        ));
+    }
+    s.sheet.children.push(SheetChild::Section(Section {
+        name: "Field".into(),
+        rows: vec![Row {
+            ix: 0,
+            cells,
+            ..Row::default()
+        }],
+        ..Section::default()
+    }));
+    s.sheet.text_raw = Some("<fld IX='0'/>".into());
+    s.sheet.text = Some(String::new());
+    s
+}
+
+/// A shape carrying one shape-data row `Label` — a `Sheet.N!`
+/// cross-reference's target — and its own text.
+fn labelled_shape(id: i64, label: &str, text: &str) -> Shape {
+    let mut s = shape_at(id, (2.0, 4.0), 1.0, 1.0, 0.0);
+    s.sheet.children.push(SheetChild::Section(Section {
+        name: "Prop".into(),
+        rows: vec![Row {
+            n: Some("Label".into()),
+            cells: vec![("Value".to_string(), Cell::value(label))],
+            ..Row::default()
+        }],
+        ..Section::default()
+    }));
+    s.sheet.text = Some(text.into());
+    s
+}
+
+/// CodeRabbit round 4: a shared background's page-identity fields read
+/// the DISPLAYED foreground. Visio resolves a field placed on a
+/// background for each foreground the background paints under
+/// ([MS-Learn] "Visio background secrets"), so two foregrounds sharing
+/// one background each show their own page name and number — not the
+/// background's. Everything else about the background's fields stays
+/// its own: its shape tree answers `Sheet.N!` (the foregrounds carry a
+/// DIFFERENT shape 2), and its ISO-A paper sets the display units.
+#[test]
+fn background_identity_fields_read_the_displayed_foreground() {
+    let page =
+        |id: i64, name: &str, attrs: &[(&str, &str)], w: &str, h: &str, shapes: Vec<Shape>| {
+            let mut sheet = Sheet::default();
+            sheet.set_cell("PageWidth", Cell::value(w));
+            sheet.set_cell("PageHeight", Cell::value(h));
+            vsdx::Page {
+                id,
+                name: name.into(),
+                attrs: attrs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+                children: vec![IndexChild::Sheet {
+                    tag: "PageSheet".into(),
+                    sheet,
+                }],
+                shapes,
+                part: format!("visio/pages/page{id}.xml"),
+                ..vsdx::Page::default()
+            }
+        };
+    // An A4 background (ISO-A paper → metric display units), stored
+    // ahead of its foregrounds the way Visio stores one.
+    let background = page(
+        4,
+        "VBackground-1",
+        &[("Background", "1")],
+        "8.27",
+        "11.69",
+        vec![
+            field_shape(1, "PAGENAME()", None),
+            field_shape(3, "PAGENUMBER()", None),
+            field_shape(4, "Sheet.2!Prop.Label", None),
+            // One inch, formatted with its unit: metric paper renders
+            // it in millimeters.
+            field_shape(5, "1", Some("FIELDPICTURE(1)")),
+            labelled_shape(2, "BG-SIBLING", "bg-sibling"),
+        ],
+    );
+    let flow = page(
+        0,
+        "Flow",
+        &[("BackPage", "4")],
+        "8.5",
+        "11",
+        vec![labelled_shape(2, "FG-ONE", "fg-one")],
+    );
+    let swim = page(
+        1,
+        "Swim",
+        &[("BackPage", "4")],
+        "8.5",
+        "11",
+        vec![labelled_shape(2, "FG-TWO", "fg-two")],
+    );
+    let doc = Document {
+        pages: vec![background, flow.clone(), swim.clone()],
+        ..Document::default()
+    };
+
+    let svg = render_page(&doc, &flow).unwrap();
+    assert!(
+        svg.contains(">Flow<"),
+        "the page name reads the foreground: {svg}"
+    );
+    assert!(
+        svg.contains(">1<"),
+        "the page number is the foreground's: {svg}"
+    );
+    assert!(
+        !svg.contains(">VBackground-1<"),
+        "the background's own identity never shows: {svg}"
+    );
+    assert!(
+        svg.contains(">BG-SIBLING<"),
+        "Sheet.2! resolves the BACKGROUND's shape 2: {svg}"
+    );
+    assert!(
+        svg.contains(">25 mm.<"),
+        "the background's A4 paper keeps metric units: {svg}"
+    );
+    assert!(
+        !svg.contains(">FG-ONE<"),
+        "the background's Sheet.2! never reaches the foreground's shape 2: {svg}"
+    );
+    assert!(
+        !svg.contains(">3<"),
+        "the background's own Visio number (third, after both foregrounds) never shows: {svg}"
+    );
+
+    let svg = render_page(&doc, &swim).unwrap();
+    assert!(
+        svg.contains(">Swim<"),
+        "the second foreground's name: {svg}"
+    );
+    assert!(svg.contains(">2<"), "the second foreground's number: {svg}");
+    assert!(
+        svg.contains(">BG-SIBLING<") && !svg.contains(">FG-TWO<"),
+        "the background's shape tree still answers Sheet.2!: {svg}"
+    );
+    assert!(svg.contains(">25 mm.<"), "{svg}");
+    assert!(!svg.contains(">3<"), "{svg}");
+
+    // The export shares the body: both exports used to show the
+    // background's number (3) and name.
+    let export = render_page_export(&doc, &flow, false).unwrap();
+    assert!(
+        export.contains(">Flow<") && export.contains(">1<"),
+        "{export}"
+    );
+}

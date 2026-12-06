@@ -48,6 +48,23 @@ pub struct FieldsCtx<'a> {
 impl<'a> FieldsCtx<'a> {
     /// The context of a page render.
     pub fn for_page(doc: &Document, page: &'a Page) -> FieldsCtx<'a> {
+        Self::for_layer(doc, page, page)
+    }
+
+    /// The context of a BACKGROUND page composed under the foreground
+    /// `shown` (CodeRabbit round 4, #466): the page-identity fields —
+    /// `PAGENUMBER()`, `PAGENAME()` — read the foreground the viewer
+    /// sees, as they do in Visio (two foregrounds sharing one
+    /// background each show their own number and name), while the
+    /// paper's units and the `Sheet.N!` sibling tree stay the
+    /// background's own.
+    pub fn for_background(doc: &Document, bg: &'a Page, shown: &'a Page) -> FieldsCtx<'a> {
+        Self::for_layer(doc, bg, shown)
+    }
+
+    /// `page` supplies the layer — the paper's units and the `Sheet.N!`
+    /// sibling tree — and `identity` the page-identity fields.
+    fn for_layer(doc: &Document, page: &'a Page, identity: &'a Page) -> FieldsCtx<'a> {
         // Visio's numbering — foregrounds first, backgrounds after
         // (#435, `visio_page_order`) — so a rendered `PAGENUMBER()`
         // agrees with the export/page-order numbering instead of the
@@ -56,11 +73,11 @@ impl<'a> FieldsCtx<'a> {
         let page_number = doc
             .visio_page_order()
             .into_iter()
-            .position(|i| doc.pages[i].id == page.id)
+            .position(|i| doc.pages[i].id == identity.id)
             .map(|i| (i + 1) as f64);
         FieldsCtx {
             page_number,
-            page_name: Some(page.name.clone()),
+            page_name: Some(identity.name.clone()),
             doc_last_save: doc_last_save(doc),
             doc_creation: doc_element(doc, "dcterms:created"),
             facts: doc_facts(doc),
