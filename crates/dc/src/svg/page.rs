@@ -64,12 +64,19 @@ pub fn render_page_scoped(
 /// (a full-page render cropped to the selection bounds used to pick
 /// up background ink under the selection). Page chrome drops like an
 /// export; the white page fill stays so the raster flavors keep
-/// their paper.
+/// their paper. An EMPTY selection is no picture and is refused
+/// (CodeRabbit round 4): `render_page_full` reads an empty slice as
+/// its whole-page sentinel, so the check lives here, at the public
+/// entry point — a direct caller used to get the background chain
+/// and every shape back.
 pub fn render_page_selection(
     doc: &Document,
     page: &vsdx::Page,
     sel: &[i64],
 ) -> anyhow::Result<String> {
+    if sel.is_empty() {
+        anyhow::bail!("render_page_selection: an empty selection captures nothing");
+    }
     render_page_full(doc, page, &[], sel, None, false, true)
 }
 

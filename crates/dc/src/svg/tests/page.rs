@@ -115,6 +115,31 @@ fn render_page_selection_excludes_backgrounds_and_unselected_shapes() {
     assert!(full.contains("BACKGROUND INK") && full.contains("sel-b"));
 }
 
+/// CodeRabbit round 4: an EMPTY selection is no picture. The public
+/// selection entry point used to fall into `render_page_full`'s
+/// empty-slice whole-page sentinel and hand a direct caller the
+/// background chain and every shape (the GUI's Copy-as-Picture callers
+/// guard the empty selection before calling). The sentinel itself is
+/// untouched: the whole-page entry points still read an empty slice
+/// as "everything".
+#[test]
+fn render_page_selection_refuses_an_empty_selection() {
+    let (doc, page) = back_page_doc("FOREGROUND INK", "BACKGROUND INK", Some("5"), None, None);
+    let err = render_page_selection(&doc, &page, &[])
+        .expect_err("an empty selection has no picture to capture");
+    assert!(
+        err.to_string().contains("empty selection"),
+        "the error names the cause: {err}"
+    );
+    // The whole-page sentinel still composes the background and every
+    // shape.
+    let full = render_page(&doc, &page).unwrap();
+    assert!(
+        full.contains("BACKGROUND INK") && full.contains("FOREGROUND INK"),
+        "the whole-page render is unchanged"
+    );
+}
+
 /// Round 2 review (F9): a background omitting `PageHeight` resolves
 /// to the renderer's 11" default in BOTH the origin translate and the
 /// ink walk — the translate used to fall back to the foreground's
