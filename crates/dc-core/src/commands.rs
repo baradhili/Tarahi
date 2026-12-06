@@ -915,9 +915,10 @@ impl crate::Command for SetRowCell {
         // an instance with ANY local sections hides the master root's
         // row, and the materialized row landed empty (no Prompt, no
         // unit attribute, no sibling cells).
-        let (inherited_sec, inherited_row): (
+        let (inherited_sec, inherited_row, inherited_siblings): (
             Option<vsdx::model::Section>,
             Option<vsdx::model::Row>,
+            Vec<vsdx::model::Row>,
         ) = (|| {
             let Scope::Shape {
                 page: page_id,
@@ -981,9 +982,24 @@ impl crate::Command for SetRowCell {
                     seeded_row(&src.sheet, &seed_names, self.section_ix, &self.row)
                 })
                 .cloned();
-            Some((sec, row))
+            // The master root's shape-data rows at the write IX,
+            // canonical spelling first — the claim order every reader
+            // resolves a row name by (Find's `shadowed` walk, the
+            // dialog's `prop_rows`).
+            let siblings = doc
+                .instance_source(sh, &chain)
+                .map(|src| {
+                    src.sheet
+                        .shape_data_sections()
+                        .iter()
+                        .filter(|other| other.ix == self.section_ix)
+                        .flat_map(|sec| sec.rows.iter().cloned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some((sec, row, siblings))
         })()
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, Vec::new()));
 
         let s = sheet_mut(doc, &self.scope)?;
         let has_section = s.children.iter().any(|c| {
@@ -1007,20 +1023,31 @@ impl crate::Command for SetRowCell {
                     // from another IX would clobber an unrelated
                     // target; local review round 3), tombstones
                     // included: a local deletion stays deleted under
-                    // the new spelling.
+                    // the new spelling. With no local row, the
+                    // INHERITED row that was EFFECTIVE for that name
+                    // seeds the copy (CodeRabbit round 4): materializing
+                    // the legacy section a write resolved in used to
+                    // surface the twins the canonical spelling
+                    // shadowed — a copied legacy `Prop.Y=7` won over
+                    // the canonical `Property.Y=42` behind it, though
+                    // the edit never touched Y. `inherited_siblings`
+                    // walks canonical first, so the row every reader
+                    // displayed — or the tombstone that hid it — is
+                    // the one that lands.
                     if matches!(self.section.as_str(), "Prop" | "Property") {
                         for row in &mut sec.rows {
                             let Some(name) = row.n.as_deref() else {
                                 continue;
                             };
-                            if let Some(local) = s
+                            let effective = s
                                 .shape_data_sections()
                                 .iter()
                                 .filter(|other| other.ix == self.section_ix)
                                 .flat_map(|sec| sec.rows.iter())
-                                .find(|r| r.n.as_deref() == Some(name))
-                            {
-                                *row = local.clone();
+                                .chain(inherited_siblings.iter())
+                                .find(|r| r.n.as_deref() == Some(name));
+                            if let Some(effective) = effective {
+                                *row = effective.clone();
                             }
                         }
                     }

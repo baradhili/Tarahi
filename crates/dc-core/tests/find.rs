@@ -1600,3 +1600,130 @@ fn inherited_replacement_materializes_in_the_displayed_row_s_section() {
         Some("unrelated".into())
     );
 }
+
+/// CodeRabbit round 4: a match whose row resolves in the master's
+/// LEGACY section materializes that section — and used to surface the
+/// legacy twins the canonical spelling had shadowed. The master carries
+/// `Property@0: Y=42` beside `Prop@0: X="hit", Y=7`, so the effective Y
+/// is 42 (canonical first). Replacing X writes `Prop` (the section the
+/// row resolved in); a blank instance has no local row for the merge to
+/// keep, so the materialized section must carry the INHERITED row that
+/// was effective for Y — the canonical one, metadata included — not the
+/// legacy twin the edit never touched. Both the single replace and
+/// Replace All.
+#[test]
+fn inherited_replacement_keeps_the_effective_inherited_siblings() {
+    let canonical_y = Row {
+        n: Some("Y".into()),
+        cells: vec![
+            ("Value".into(), Cell::value("42")),
+            ("Type".into(), Cell::value("4")),
+        ],
+        ..Row::default()
+    };
+    let mut msheet = Sheet::default();
+    msheet.children.push(section("Property", vec![canonical_y]));
+    msheet.children.push(section(
+        "Prop",
+        vec![value_row("X", "hit"), value_row("Y", "7")],
+    ));
+    let mut ed = Editor::new(Document {
+        // Two blank instances: the single replace edits the first,
+        // Replace All the second.
+        pages: vec![page(0, vec![instance(9, 5), instance(10, 5)])],
+        masters: vec![Master {
+            id: 5,
+            name_u: Some("M".into()),
+            shapes: vec![Shape {
+                id: 1,
+                sheet: msheet,
+                ..Shape::default()
+            }],
+            ..Master::default()
+        }],
+        ..Document::default()
+    });
+    let opts = FindOptions {
+        targets: FindTargets {
+            shape_data: true,
+            ..FindTargets::default()
+        },
+        ..FindOptions::default()
+    };
+    // The effective view: the shapes a value shows on.
+    let showing = |ed: &Editor, needle: &str| -> Vec<i64> {
+        find_matches(&ed.doc, needle, FindScope::AllPages, &opts)
+            .iter()
+            .map(|m| m.shape)
+            .collect()
+    };
+    // What one edited instance carries after its X was replaced.
+    let assert_kept = |ed: &Editor, id: i64| {
+        let sec = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, id)
+            .unwrap()
+            .sheet
+            .section("Prop", 0)
+            .expect("the row materialized in the section it resolved in");
+        assert_eq!(
+            sec.named_row("X")
+                .unwrap()
+                .cell("Value")
+                .unwrap()
+                .v
+                .as_deref(),
+            Some("new"),
+            "the edit itself wrote"
+        );
+        let y = sec.named_row("Y").expect("Y materialized with the section");
+        assert_eq!(
+            y.cell("Value").unwrap().v.as_deref(),
+            Some("42"),
+            "the EFFECTIVE inherited row seeds the sibling — the shadowed legacy twin stays shadowed"
+        );
+        assert_eq!(
+            y.cell("Type").unwrap().v.as_deref(),
+            Some("4"),
+            "the sibling is the whole effective row, metadata included"
+        );
+    };
+    assert_eq!(
+        showing(&ed, "42"),
+        vec![9, 10],
+        "the canonical Y is effective on both instances"
+    );
+    assert_eq!(
+        showing(&ed, "7"),
+        Vec::<i64>::new(),
+        "the legacy twin is shadowed"
+    );
+    assert_eq!(showing(&ed, "hit"), vec![9, 10]);
+
+    // The single replace: X resolves in the master's legacy section.
+    let hits = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts);
+    let cmd = replace_command(&ed.doc, &hits[0], "new").expect("command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    assert_kept(&ed, 9);
+    assert_eq!(showing(&ed, "42"), vec![9, 10], "Y still reads 42 on both");
+    assert_eq!(
+        showing(&ed, "7"),
+        Vec::<i64>::new(),
+        "the legacy twin stays shadowed"
+    );
+    assert_eq!(
+        showing(&ed, "hit"),
+        vec![10],
+        "only the second instance still carries the needle"
+    );
+
+    // Replace All: the same selection rule on the second instance.
+    let hits = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts);
+    let (mac, count) = replace_all_command(&ed.doc, &hits, "new");
+    assert_eq!(count, 1);
+    ed.history
+        .apply(Box::new(mac.unwrap()), &mut ed.doc)
+        .unwrap();
+    assert_kept(&ed, 10);
+    assert_eq!(showing(&ed, "42"), vec![9, 10]);
+    assert_eq!(showing(&ed, "7"), Vec::<i64>::new());
+    assert!(showing(&ed, "hit").is_empty());
+}

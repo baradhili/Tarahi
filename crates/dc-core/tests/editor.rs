@@ -5366,3 +5366,121 @@ fn inherited_edit_seeds_the_displayed_row_s_metadata() {
         "the DISPLAYED (canonical) row's Format seeds"
     );
 }
+
+/// CodeRabbit round 4: with no LOCAL row to keep, the row that was
+/// EFFECTIVE before the write seeds the materialized sibling. The
+/// master carries the canonical `Property@0: Y=42` (and a canonical
+/// tombstone) beside the legacy `Prop@0: X, Y=7` (with a live legacy
+/// twin of the tombstoned row), so Y reads 42 and `Gone` is deleted; a
+/// write that materializes the legacy section — the one the displayed
+/// X resolves in — used to surface the shadowed twins. The whole
+/// effective row lands, metadata and tombstones included.
+#[test]
+fn materialized_section_keeps_the_effective_inherited_rows() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // A BLANK instance: nothing local for the merge to keep.
+    let instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(904),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    let row = |n: &str, v: &str| vsdx::model::Row {
+        n: Some(n.into()),
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value(v))],
+        ..vsdx::model::Row::default()
+    };
+    let mut y = row("Y", "42");
+    y.cells
+        .push(("Type".to_string(), vsdx::model::Cell::value("4")));
+    let gone = vsdx::model::Row {
+        attrs: vec![("Del".to_string(), "1".to_string())],
+        ..row("Gone", "canonical")
+    };
+    let mut msheet = vsdx::model::Sheet::default();
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![y, gone],
+            ..vsdx::model::Section::default()
+        }));
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![row("X", "hit"), row("Y", "7"), row("Gone", "legacy")],
+            ..vsdx::model::Section::default()
+        }));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 904,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // The dialog's write target for the inherited X: the displayed
+    // row's own origin — the master's legacy section.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Prop",
+        0,
+        dc_core::commands::RowSel::Named("X".into()),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let sec = sh
+        .sheet
+        .section("Prop", 0)
+        .expect("the legacy section materialized");
+    let value = |n: &str| {
+        sec.named_row(n)
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone())
+    };
+    assert_eq!(
+        value("X").as_deref(),
+        Some("edited"),
+        "the edit itself wrote"
+    );
+    assert_eq!(
+        value("Y").as_deref(),
+        Some("42"),
+        "the effective canonical Y seeds the sibling — the shadowed legacy 7 stays shadowed"
+    );
+    assert_eq!(
+        sec.named_row("Y")
+            .unwrap()
+            .cell("Type")
+            .unwrap()
+            .v
+            .as_deref(),
+        Some("4"),
+        "the whole effective row lands, metadata included"
+    );
+    assert!(
+        sec.named_row("Gone").unwrap().is_deleted(),
+        "the canonical tombstone hides the live legacy twin"
+    );
+    assert!(
+        sh.sheet.sections_named("Property").is_empty(),
+        "no canonical fork materializes"
+    );
+}
