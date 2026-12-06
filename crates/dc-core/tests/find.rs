@@ -894,6 +894,268 @@ fn replace_command_writes_cell_values_through_set_row_cell() {
     );
 }
 
+/// #433 CodeRabbit round: a LOCAL legacy `Prop` row shadows the
+/// master's canonical `Property` row of the same name in the matches
+/// AND in the replace's resolution — the splice must edit the value
+/// that matched, and the write lands in the local row's own section.
+#[test]
+fn local_legacy_row_shadows_master_property_in_match_and_replace() {
+    let mut ed = ed_with_shapes(vec![
+        rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]),
+        instance(2, 7),
+    ]);
+    // The master's row is canonical-spelled and would be found if the
+    // resolver preferred the inherited canonical section over the
+    // local legacy one.
+    let mut master_row = rich_shape(
+        5,
+        None,
+        None,
+        vec![value_row("Owner", "master hit value")],
+        vec![],
+    );
+    for child in master_row.sheet.children.iter_mut() {
+        if let vsdx::model::SheetChild::Section(sec) = child {
+            if sec.name == "Prop" {
+                sec.name = "Property".into();
+            }
+        }
+    }
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![master_row],
+        ..vsdx::model::Master::default()
+    });
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
+    let shape_data: Vec<_> = matches
+        .iter()
+        .filter(|m| m.target.class() == FindTargetClass::ShapeData)
+        .collect();
+    assert_eq!(shape_data.len(), 2, "one row per shape: {matches:?}");
+    // Shape 1's match is its LOCAL legacy row; shape 2's is the
+    // master's inherited canonical row.
+    let cmd = replace_command(&ed.doc, &matches[0], "miss").expect("cell command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Prop")[0]
+            .named_row("Owner")
+            .unwrap()
+            .cell("Value")
+            .unwrap()
+            .v,
+        Some("Ada miss".to_string()),
+        "the LOCAL legacy row is spliced"
+    );
+    assert!(
+        sh.sheet.sections_named("Property").is_empty(),
+        "no canonical fork materializes"
+    );
+}
+
+/// A shape carrying one Owner row under EACH spelling, in separate
+/// sections at the same IX — the real #433 sheet shape (local review
+/// round 3: the old fixture renamed the section and pushed both rows
+/// into ONE section, so spelling precedence was never exercised).
+fn both_spelled_shape(canonical: Row, legacy: Row) -> Shape {
+    let mut sheet = Sheet::default();
+    sheet.children.push(section("Property", vec![canonical]));
+    sheet.children.push(section("Prop", vec![legacy]));
+    Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        sheet,
+        ..Shape::default()
+    }
+}
+
+/// #433 CodeRabbit round 2: a tombstone decides only when the FIRST
+/// spelling carrying the row is the deleted one — a live canonical
+/// row renders a legacy tombstone moot (and vice versa), exactly the
+/// matcher's claim order.
+#[test]
+fn tombstone_precedence_follows_the_spelling_claim_order() {
+    // Live canonical row beside a legacy tombstone: the LIVE value
+    // matches (local review round 3: the assertion used to search the
+    // tombstone's cached value, which stays empty even if the live
+    // row were wrongly suppressed too).
+    let shape = both_spelled_shape(
+        value_row("Owner", "Ada hit"),
+        deleted_value_row("Owner", "gone"),
+    );
+    let ed = ed_with_shapes(vec![shape]);
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
+    assert_eq!(matches.len(), 1, "the live canonical row matches");
+    assert!(
+        find_matches(&ed.doc, "gone", FindScope::AllPages, &all_targets()).is_empty(),
+        "the moot legacy tombstone never matches"
+    );
+    // A canonical TOMBSTONE with a legacy live row is terminal: the
+    // live legacy value is gone from the effective view.
+    let shape = both_spelled_shape(
+        deleted_value_row("Owner", "gone"),
+        value_row("Owner", "Zoe hit"),
+    );
+    let ed = ed_with_shapes(vec![shape]);
+    assert!(
+        find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets()).is_empty(),
+        "the canonical tombstone deletes the row in the effective view"
+    );
+}
+
+/// #433 CodeRabbit round: one row name under BOTH spellings on one
+/// sheet matches ONCE — the canonical row — and Replace All splices
+/// one bucket once.
+#[test]
+fn both_spellings_of_one_row_match_once() {
+    // One row name under BOTH spellings — separate sections, same IX
+    // (local review round 3: the twin used to live in the renamed
+    // canonical section itself).
+    let shape = both_spelled_shape(value_row("Owner", "Ada hit"), value_row("Owner", "Zoe hit"));
+    let mut ed = ed_with_shapes(vec![shape]);
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
+    assert_eq!(
+        matches.len(),
+        1,
+        "the canonical row claims the name: {matches:?}"
+    );
+    let (mac, count) = replace_all_command(&ed.doc, &matches, "HIT");
+    assert_eq!(count, 1, "one span, spliced once");
+    ed.history
+        .apply(Box::new(mac.unwrap()), &mut ed.doc)
+        .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Property")[0]
+            .named_row("Owner")
+            .unwrap()
+            .cell("Value")
+            .unwrap()
+            .v,
+        Some("Ada HIT".to_string()),
+        "the canonical row is the one spliced"
+    );
+}
+
+/// #433 CodeRabbit round: a legacy row edited beside canonical
+/// sections stays in its own section — its Type/Format cells ride
+/// along, and no bare Value-only fork appears under `Property`.
+#[test]
+fn replace_edits_a_legacy_row_in_place_beside_canonical_sections() {
+    let mut sheet = vsdx::model::Sheet::default();
+    // Canonical section at a NONZERO IX (a sheet can carry Property
+    // at IX 0 and IX 2) with an unrelated row.
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 2,
+            rows: vec![value_row("Other", "unrelated")],
+            ..vsdx::model::Section::default()
+        }));
+    // The legacy row carries metadata a fork would strand.
+    let mut state = value_row("State", "A hit");
+    state
+        .cells
+        .push(("Type".into(), vsdx::model::Cell::value("4")));
+    state
+        .cells
+        .push(("Format".into(), vsdx::model::Cell::value("A;B")));
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![state],
+            ..vsdx::model::Section::default()
+        }));
+    let mut ed = ed_with_shapes(vec![vsdx::model::Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        sheet,
+        ..vsdx::model::Shape::default()
+    }]);
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &all_targets());
+    assert_eq!(matches.len(), 1);
+    let cmd = replace_command(&ed.doc, &matches[0], "X").expect("cell command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    let prop = &sh.sheet.sections_named("Prop")[0];
+    let row = prop.named_row("State").unwrap();
+    assert_eq!(
+        row.cell("Value").unwrap().v,
+        Some("A X".to_string()),
+        "the legacy row is spliced in place"
+    );
+    assert_eq!(
+        row.cell("Type").and_then(|c| c.v.clone()),
+        Some("4".to_string()),
+        "the row's metadata rides along"
+    );
+    assert!(
+        sh.sheet
+            .sections_named("Property")
+            .iter()
+            .all(|sec| sec.named_row("State").is_none()),
+        "no Value-only Property.State fork"
+    );
+}
+
+/// #433: the corpus spelling `Property` finds and replaces exactly
+/// like the legacy `Prop` the older fixtures carry — and both the
+/// single replace and the Replace All sweep write back into the
+/// canonical section.
+#[test]
+fn find_and_replace_reads_the_corpus_property_spelling() {
+    let mut shape = rich_shape(1, None, None, vec![value_row("Owner", "Ada hit")], vec![]);
+    for child in shape.sheet.children.iter_mut() {
+        if let vsdx::model::SheetChild::Section(sec) = child {
+            if sec.name == "Prop" {
+                sec.name = "Property".into();
+            }
+        }
+    }
+    let mut ed = ed_with_shapes(vec![shape]);
+    let opts = FindOptions {
+        targets: FindTargets::all(),
+        ..FindOptions::default()
+    };
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts);
+    assert_eq!(matches.len(), 1, "the Property spelling is searched");
+    let cmd = replace_command(&ed.doc, &matches[0], "miss").expect("cell command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Property")[0]
+            .named_row("Owner")
+            .unwrap()
+            .cell("Value")
+            .unwrap()
+            .v,
+        Some("Ada miss".to_string()),
+        "the single replace writes the canonical section"
+    );
+    // The Replace All sweep resolves and writes the same way.
+    let matches = find_matches(&ed.doc, "miss", FindScope::AllPages, &opts);
+    assert_eq!(matches.len(), 1);
+    let (mac, count) = replace_all_command(&ed.doc, &matches, "HIT");
+    assert_eq!(count, 1);
+    ed.history
+        .apply(Box::new(mac.unwrap()), &mut ed.doc)
+        .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 1).unwrap();
+    assert_eq!(
+        sh.sheet.sections_named("Property")[0]
+            .named_row("Owner")
+            .unwrap()
+            .cell("Value")
+            .unwrap()
+            .v,
+        Some("Ada HIT".to_string()),
+        "the sweep writes the canonical section"
+    );
+}
+
 #[test]
 fn replace_all_is_one_undo_across_shapes_and_spans() {
     let mut ed = ed_with_shapes(vec![
@@ -996,6 +1258,70 @@ fn replace_command_refuses_a_tombstoned_row() {
         },
     };
     assert!(replace_command(&d, &m, "gamma").is_none());
+}
+
+/// CodeRabbit round 4: a row with no effective value does not CLAIM a
+/// name (the matcher's rule), so a placeholder must not stop the
+/// resolver's tombstone walk either. A local canonical `F='Inh'`
+/// placeholder used to decide the walk "live" before the legacy
+/// tombstone of the same name was ever seen; the value lookup then
+/// skipped both local rows and returned the master's, and a stale
+/// hand-fed match wrote the master's value into the locally deleted
+/// field. Fresh searches never produce that match — the tombstone
+/// claims the key first — so only a stale one reaches the resolver.
+#[test]
+fn placeholder_row_does_not_bypass_a_tombstone_in_the_resolver() {
+    let master_shape = rich_shape(1, None, None, vec![value_row("Owner", "beta")], vec![]);
+    let placeholder = Row {
+        n: Some("Owner".into()),
+        cells: vec![(
+            "Value".into(),
+            Cell {
+                v: Some("old".into()),
+                f: Some("Inh".into()),
+                ..Cell::default()
+            },
+        )],
+        ..Row::default()
+    };
+    // The instance: the canonical placeholder beside a legacy tombstone.
+    let mut inst = both_spelled_shape(placeholder, deleted_value_row("Owner", "gone"));
+    inst.id = 9;
+    inst.master = Some(5);
+    let d = Document {
+        pages: vec![page(0, vec![inst])],
+        masters: vec![Master {
+            id: 5,
+            name_u: Some("M".into()),
+            shapes: vec![master_shape],
+            ..Master::default()
+        }],
+        ..Document::default()
+    };
+    // The matcher's view: the tombstone claims the key, so neither the
+    // placeholder's stale cache nor the master's value is searchable.
+    assert!(
+        find_matches(&d, "beta", FindScope::AllPages, &all_targets()).is_empty(),
+        "the tombstone deletes the row in the matcher's effective view"
+    );
+    assert!(
+        find_matches(&d, "old", FindScope::AllPages, &all_targets()).is_empty(),
+        "the placeholder's stale cache never matches"
+    );
+    let m = FindMatch {
+        page: 0,
+        shape: 9,
+        target: FindTarget::ShapeData {
+            section: 0,
+            row: "Owner".into(),
+            start: 0,
+            len: 4,
+        },
+    };
+    assert!(
+        replace_command(&d, &m, "gamma").is_none(),
+        "the placeholder does not shield the tombstone from a stale match"
+    );
 }
 
 // -- PR review round: section IX, Inh caches, cell fidelity, seed --
@@ -1253,4 +1579,310 @@ fn replace_seeds_from_the_master_s_escaped_plain_text() {
     ed.history.undo(&mut ed.doc).unwrap();
     let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 9).unwrap();
     assert!(sh.sheet.text_raw.is_none() && sh.sheet.text.is_none());
+}
+
+/// Round 2 review (F4): an INHERITED match writes the section it
+/// resolved in — the master's canonical-first row the user SAW — not
+/// the sheet's own legacy section; the materialized row keeps the
+/// displayed row's metadata (Type/Format), and the cross-spelling
+/// merge keeps the instance's unrelated legacy row effective.
+#[test]
+fn inherited_replacement_materializes_in_the_displayed_row_s_section() {
+    let owner_row = |canonical: bool| Row {
+        n: Some("Owner".into()),
+        cells: vec![
+            (
+                "Value".into(),
+                Cell::value(if canonical { "hit alpha" } else { "hit beta" }),
+            ),
+            (
+                "Type".into(),
+                Cell::value(if canonical { "4" } else { "1" }),
+            ),
+        ],
+        ..Row::default()
+    };
+    let mut inst = rich_shape(9, None, None, vec![value_row("Other", "unrelated")], vec![]);
+    inst.master = Some(5);
+    let mut msheet = Sheet::default();
+    msheet.children.push(SheetChild::Section(Section {
+        name: "Property".into(),
+        rows: vec![owner_row(true)],
+        ..Section::default()
+    }));
+    msheet.children.push(SheetChild::Section(Section {
+        name: "Prop".into(),
+        rows: vec![owner_row(false)],
+        ..Section::default()
+    }));
+    let d = Document {
+        pages: vec![page(0, vec![inst])],
+        masters: vec![Master {
+            id: 5,
+            name_u: Some("M".into()),
+            shapes: vec![Shape {
+                id: 1,
+                sheet: msheet,
+                ..Shape::default()
+            }],
+            ..Master::default()
+        }],
+        ..Document::default()
+    };
+    let mut ed = Editor::new(d);
+    let opts = FindOptions {
+        targets: FindTargets::all(),
+        ..FindOptions::default()
+    };
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts);
+    assert_eq!(
+        matches.len(),
+        1,
+        "the canonical row displays once — the legacy twin is shadowed"
+    );
+    let cmd = replace_command(&ed.doc, &matches[0], "new").expect("command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 9).unwrap();
+    let sec = sh
+        .sheet
+        .section("Property", 0)
+        .expect("the row materialized in the DISPLAYED (canonical) section");
+    let row = sec.named_row("Owner").unwrap();
+    assert_eq!(row.cell("Value").unwrap().v.as_deref(), Some("new alpha"));
+    assert_eq!(
+        row.cell("Type").unwrap().v.as_deref(),
+        Some("4"),
+        "the displayed row's metadata seeds the materialization"
+    );
+    // The instance's unrelated legacy row stays where it lived.
+    assert_eq!(
+        sh.sheet
+            .section("Prop", 0)
+            .and_then(|s| s.named_row("Other"))
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone()),
+        Some("unrelated".into())
+    );
+}
+
+/// CodeRabbit round 4: a match whose row resolves in the master's
+/// LEGACY section materializes that section — and used to surface the
+/// legacy twins the canonical spelling had shadowed. The master carries
+/// `Property@0: Y=42` beside `Prop@0: X="hit", Y=7`, so the effective Y
+/// is 42 (canonical first). Replacing X writes `Prop` (the section the
+/// row resolved in); a blank instance has no local row for the merge to
+/// keep, so the materialized section must carry the INHERITED row that
+/// was effective for Y — the canonical one, metadata included — not the
+/// legacy twin the edit never touched. Both the single replace and
+/// Replace All.
+#[test]
+fn inherited_replacement_keeps_the_effective_inherited_siblings() {
+    let canonical_y = Row {
+        n: Some("Y".into()),
+        cells: vec![
+            ("Value".into(), Cell::value("42")),
+            ("Type".into(), Cell::value("4")),
+        ],
+        ..Row::default()
+    };
+    let mut msheet = Sheet::default();
+    msheet.children.push(section("Property", vec![canonical_y]));
+    msheet.children.push(section(
+        "Prop",
+        vec![value_row("X", "hit"), value_row("Y", "7")],
+    ));
+    let mut ed = Editor::new(Document {
+        // Two blank instances: the single replace edits the first,
+        // Replace All the second.
+        pages: vec![page(0, vec![instance(9, 5), instance(10, 5)])],
+        masters: vec![Master {
+            id: 5,
+            name_u: Some("M".into()),
+            shapes: vec![Shape {
+                id: 1,
+                sheet: msheet,
+                ..Shape::default()
+            }],
+            ..Master::default()
+        }],
+        ..Document::default()
+    });
+    let opts = FindOptions {
+        targets: FindTargets {
+            shape_data: true,
+            ..FindTargets::default()
+        },
+        ..FindOptions::default()
+    };
+    // The effective view: the shapes a value shows on.
+    let showing = |ed: &Editor, needle: &str| -> Vec<i64> {
+        find_matches(&ed.doc, needle, FindScope::AllPages, &opts)
+            .iter()
+            .map(|m| m.shape)
+            .collect()
+    };
+    // What one edited instance carries after its X was replaced.
+    let assert_kept = |ed: &Editor, id: i64| {
+        let sec = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, id)
+            .unwrap()
+            .sheet
+            .section("Prop", 0)
+            .expect("the row materialized in the section it resolved in");
+        assert_eq!(
+            sec.named_row("X")
+                .unwrap()
+                .cell("Value")
+                .unwrap()
+                .v
+                .as_deref(),
+            Some("new"),
+            "the edit itself wrote"
+        );
+        let y = sec.named_row("Y").expect("Y materialized with the section");
+        assert_eq!(
+            y.cell("Value").unwrap().v.as_deref(),
+            Some("42"),
+            "the EFFECTIVE inherited row seeds the sibling — the shadowed legacy twin stays shadowed"
+        );
+        assert_eq!(
+            y.cell("Type").unwrap().v.as_deref(),
+            Some("4"),
+            "the sibling is the whole effective row, metadata included"
+        );
+    };
+    assert_eq!(
+        showing(&ed, "42"),
+        vec![9, 10],
+        "the canonical Y is effective on both instances"
+    );
+    assert_eq!(
+        showing(&ed, "7"),
+        Vec::<i64>::new(),
+        "the legacy twin is shadowed"
+    );
+    assert_eq!(showing(&ed, "hit"), vec![9, 10]);
+
+    // The single replace: X resolves in the master's legacy section.
+    let hits = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts);
+    let cmd = replace_command(&ed.doc, &hits[0], "new").expect("command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    assert_kept(&ed, 9);
+    assert_eq!(showing(&ed, "42"), vec![9, 10], "Y still reads 42 on both");
+    assert_eq!(
+        showing(&ed, "7"),
+        Vec::<i64>::new(),
+        "the legacy twin stays shadowed"
+    );
+    assert_eq!(
+        showing(&ed, "hit"),
+        vec![10],
+        "only the second instance still carries the needle"
+    );
+
+    // Replace All: the same selection rule on the second instance.
+    let hits = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts);
+    let (mac, count) = replace_all_command(&ed.doc, &hits, "new");
+    assert_eq!(count, 1);
+    ed.history
+        .apply(Box::new(mac.unwrap()), &mut ed.doc)
+        .unwrap();
+    assert_kept(&ed, 10);
+    assert_eq!(showing(&ed, "42"), vec![9, 10]);
+    assert_eq!(showing(&ed, "7"), Vec::<i64>::new());
+    assert!(showing(&ed, "hit").is_empty());
+}
+
+/// CodeRabbit round 5: the materialization merge copies the row every
+/// reader DISPLAYS — and a reader claims a name with a tombstone or an
+/// effective value, never with a placeholder. A canonical `F='Inh'`
+/// `Property.X` (no effective value) beside a live legacy `Prop.X`
+/// with Type and Format: Find matches the LEGACY row, and its Replace
+/// materializes `Prop` — the merge used to copy the canonical
+/// placeholder over X, so the write of `Value` alone left the matched
+/// row's Type and Format behind.
+#[test]
+fn a_placeholder_sibling_never_seeds_the_materialized_row() {
+    let placeholder = Row {
+        n: Some("X".into()),
+        cells: vec![(
+            "Value".into(),
+            Cell {
+                v: Some("old".into()),
+                f: Some("Inh".into()),
+                ..Cell::default()
+            },
+        )],
+        ..Row::default()
+    };
+    let legacy = Row {
+        n: Some("X".into()),
+        cells: vec![
+            ("Value".into(), Cell::value("hit")),
+            ("Type".into(), Cell::value("4")),
+            ("Format".into(), Cell::value("A;B")),
+        ],
+        ..Row::default()
+    };
+    let mut msheet = Sheet::default();
+    msheet.children.push(SheetChild::Section(Section {
+        name: "Property".into(),
+        rows: vec![placeholder],
+        ..Section::default()
+    }));
+    msheet.children.push(SheetChild::Section(Section {
+        name: "Prop".into(),
+        rows: vec![legacy],
+        ..Section::default()
+    }));
+    let mut ed = Editor::new(Document {
+        pages: vec![page(0, vec![instance(9, 6)])],
+        masters: vec![Master {
+            id: 6,
+            name_u: Some("M".into()),
+            shapes: vec![Shape {
+                id: 1,
+                sheet: msheet,
+                ..Shape::default()
+            }],
+            ..Master::default()
+        }],
+        ..Document::default()
+    });
+    let opts = FindOptions {
+        targets: FindTargets {
+            shape_data: true,
+            ..FindTargets::default()
+        },
+        ..FindOptions::default()
+    };
+    // The effective view: the legacy row claims X; the placeholder's
+    // stale cache never matches.
+    assert_eq!(
+        find_matches(&ed.doc, "hit", FindScope::AllPages, &opts).len(),
+        1
+    );
+    assert!(
+        find_matches(&ed.doc, "old", FindScope::AllPages, &opts).is_empty(),
+        "the placeholder's stale cache never matches"
+    );
+    let m = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts)[0].clone();
+    let cmd = replace_command(&ed.doc, &m, "new").expect("command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let row = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 9)
+        .unwrap()
+        .sheet
+        .section("Prop", 0)
+        .and_then(|s| s.named_row("X"))
+        .expect("the row materialized where it resolved");
+    assert_eq!(row.cell("Value").unwrap().v.as_deref(), Some("new"));
+    assert_eq!(
+        row.cell("Type").and_then(|c| c.v.clone()).as_deref(),
+        Some("4"),
+        "the MATCHED row's metadata survives the replace"
+    );
+    assert_eq!(
+        row.cell("Format").and_then(|c| c.v.clone()).as_deref(),
+        Some("A;B"),
+        "the matched row's Format survives too"
+    );
 }

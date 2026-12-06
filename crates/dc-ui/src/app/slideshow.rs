@@ -147,10 +147,10 @@ impl App {
     }
 
     /// Paint the show over the whole screen (#130 display spec):
-    /// black letterbox, the page's background chain (deepest first,
-    /// the same underlay order the canvas composes) and the page
-    /// itself, each through the TextureCache page path at the show's
-    /// fit ppi. A raster still in flight paints the white paper
+    /// black letterbox, the white paper, and ONE composed page raster
+    /// — the page over its full background chain, exactly as the
+    /// export renders it — through the TextureCache page path at the
+    /// show's fit ppi. A raster still in flight paints the white paper
     /// placeholder (deterministic under the sync-raster test seam).
     /// A click jumps the hit shape's first SubAddress hyperlink
     /// (GOTOPAGE); any other click advances.
@@ -178,65 +178,23 @@ impl App {
         let rect = Rect::from_center_size(screen.center(), size);
         let ppi = (rect.width() / geom.w_in as f32).max(1.0);
         // The sheet's white paper — the permanent backdrop the page
-        // layers compose over (they render INK ONLY, transparent, so
-        // background ink shows beneath the foreground page; review
-        // round 1) and the placeholder while a raster is in flight
-        // (the canvas `show` None path's rule).
+        // texture composes over (it renders ink only, transparent,
+        // and — since #435 — carries the page's full background chain
+        // composed beneath it, exactly as the export renders it) and
+        // the placeholder while a raster is in flight (the canvas
+        // `show` None path's rule). One composed texture, not the
+        // pre-#435 layering: painting the chain as separate textures
+        // AND composing it into the page texture painted every
+        // background twice — a 50%-transparent background fill showed
+        // at 75% coverage (round 2 review).
         ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
-
-        // The background chain, deepest first — the #113 walk the
-        // canvas underlays use (cycle-guarded, depth-capped).
-        let mut chain: Vec<i64> = Vec::new();
-        let mut cur = self.page_id().and_then(|id| self.back_page_of(id));
-        while let Some(id) = cur {
-            if chain.contains(&id) || chain.len() >= 8 {
-                break;
-            }
-            chain.push(id);
-            cur = self.ed.as_ref().and_then(|ed| {
-                let p = ed.doc.pages.iter().find(|p| p.id == id)?;
-                p.attrs
-                    .iter()
-                    .find(|(k, _)| k == "BackPage")
-                    .and_then(|(_, v)| v.parse::<i64>().ok())
-            });
-        }
-        for id in chain.iter().rev() {
-            let Some(bg) = self
-                .ed
-                .as_ref()
-                .and_then(|ed| ed.doc.pages.iter().find(|p| p.id == *id))
-            else {
-                continue;
-            };
-            let (bw, bh) = (
-                bg.sheet()
-                    .and_then(|s| s.cell("PageWidth"))
-                    .and_then(|c| c.numeric())
-                    .unwrap_or(8.5),
-                bg.sheet()
-                    .and_then(|s| s.cell("PageHeight"))
-                    .and_then(|c| c.numeric())
-                    .unwrap_or(11.0),
-            );
-            // Natural size, origin at the sheet's BOTTOM-LEFT — the
-            // canvas underlay mapping (identical pixels when the
-            // pages share size, the norm; an oversized background
-            // extends up and right past the sheet, clipped to it).
-            let brect = Rect::from_min_size(
-                egui::pos2(rect.left(), rect.bottom() - bh as f32 * ppi),
-                egui::vec2(bw as f32 * ppi, bh as f32 * ppi),
-            );
-            let (part, pid) = (bg.part.clone(), bg.id);
-            self.slideshow_page_texture(ui, &part, Some(pid), bw, ppi, brect, rect);
-        }
         let part = self.ed.as_ref().map(|ed| {
             ed.doc.pages[self.page_idx.min(ed.doc.pages.len().saturating_sub(1))]
                 .part
                 .clone()
         });
         if let Some(part) = part {
-            self.slideshow_page_texture(ui, &part, None, geom.w_in, ppi, rect, rect);
+            self.slideshow_page_texture(ui, &part, geom.w_in, ppi, rect, rect);
         }
 
         // Input: one click surface over the whole screen. A hit on a
@@ -278,20 +236,17 @@ impl App {
 
     /// One page raster through the TextureCache page path (#130):
     /// the export render in its TRANSPARENT flavor (chrome-free,
-    /// ink-only — the sheet's white paper is painted once beneath
-    /// the layers so background ink composes under the foreground
-    /// page; review round 1) keyed `show-<part>` at the show's ppi,
-    /// painted into `r` clipped to the fitted page `clip` (an
-    /// oversized background page must not ink the letterbox).
-    /// `page_id` names the page to render (None = the current one —
-    /// the background underlays name their own).
-    /// (8 placement args, like `TextureCache::get`'s raster contract.)
+    /// ink-only, the page composed over its background chain since
+    /// #435 — the sheet's white paper is painted once beneath it;
+    /// review round 1) keyed `show-<part>` at the show's ppi, painted
+    /// into `r` clipped to the fitted page `clip` (an oversized
+    /// background page must not ink the letterbox).
+    /// (7 placement args, like `TextureCache::get`'s raster contract.)
     #[allow(clippy::too_many_arguments)]
     fn slideshow_page_texture(
         &mut self,
         ui: &mut Ui,
         part: &str,
-        page_id: Option<i64>,
         w_in: f64,
         ppi: f32,
         r: Rect,
@@ -304,12 +259,7 @@ impl App {
             .tex
             .get(ui.ctx(), &mut self.pool, w_in, &key, version, ppi, || {
                 let ed = self.ed.as_ref().unwrap();
-                let page = match page_id {
-                    Some(id) => ed.doc.pages.iter().find(|p| p.id == id).unwrap_or(
-                        &ed.doc.pages[page_idx.min(ed.doc.pages.len().saturating_sub(1))],
-                    ),
-                    None => &ed.doc.pages[page_idx.min(ed.doc.pages.len().saturating_sub(1))],
-                };
+                let page = &ed.doc.pages[page_idx.min(ed.doc.pages.len().saturating_sub(1))];
                 dc::svg::render_page_export(&ed.doc, page, true)
             });
         if let Ok(Some(tex)) = got {

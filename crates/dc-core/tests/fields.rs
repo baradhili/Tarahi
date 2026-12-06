@@ -367,6 +367,36 @@ fn user_row_edit_touches_referencing_field_shapes() {
     );
 }
 
+/// #433 CodeRabbit round: editing a row of the canonical `Property`
+/// section must find the dependents of the `Prop.`-prefixed refs —
+/// formulas say `Prop.Name` whatever the XML section is spelled.
+#[test]
+fn property_section_edit_touches_prop_referencing_field_shapes() {
+    let mut ed = doc_with_shapes();
+    ed.apply(InsertField::new(
+        Scope::Shape { page: 0, shape: 2 },
+        "Sheet.1!Prop.Label",
+        FieldInsert::End,
+    ))
+    .unwrap();
+    // Shape 1's shape data authored the CORPUS way.
+    let cmd = SetRowCell::new(
+        Scope::Shape { page: 0, shape: 1 },
+        "Property",
+        0,
+        RowSel::Named("Label".into()),
+        "Value",
+        vsdx::model::Cell::value("Changed"),
+    );
+    let t = cmd.touched(&ed.doc);
+    assert!(
+        t.shapes
+            .iter()
+            .any(|x| x.shape == 2 && x.touch == Touch::Ink),
+        "the Prop.-referencing field shape re-renders: {t:?}"
+    );
+}
+
 #[test]
 fn cross_shape_field_damage_rolls_up() {
     // A field on shape 2 reads shape 1's User row: editing shape 1's

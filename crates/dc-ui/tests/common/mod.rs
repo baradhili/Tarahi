@@ -6,6 +6,104 @@
 // Every test binary compiles this module on its own and uses a
 // different subset — dead-code is structural, not drift.
 #![allow(dead_code)]
+
+use std::sync::OnceLock;
+
+/// Build a kittest [`egui_kittest::Harness`] the way every suite in
+/// this crate does, but on ONE process-wide wgpu instance/device
+/// instead of a fresh one per harness (chains ending in `build_ui`;
+/// see [`kittest_harness_state`] for the `build_ui_state` form).
+///
+/// Each default harness lazily creates its own wgpu instance, adapter,
+/// and device at first render; libtest then runs a binary's tests in
+/// parallel, so a suite with several rendering tests brings up several
+/// concurrent software-Vulkan (lavapipe) devices in one process. That
+/// is the crash class behind the hosted-runner SIGSEGV flakes CI has
+/// retried since PR #299 — and on the Ubuntu 26.04 runner image
+/// (Mesa 26.2.4) it became near-deterministic: every `test (ubuntu)`
+/// attempt since 2026-12-05 died mid-binary with signal 11 (PR #466
+/// and main alike, different binaries, no libtest summary). One shared
+/// device — the multi-window pattern eframe itself uses — removes the
+/// per-test instance churn entirely; each harness still gets its own
+/// CPU-side renderer on that device.
+pub fn kittest_harness() -> egui_kittest::HarnessBuilder {
+    harness_builder(egui_kittest::Harness::builder())
+}
+
+/// [`kittest_harness`] for chains that end in `build_ui_state`: the
+/// state type parameter must come from the call site (it is inferred
+/// from the state argument, exactly as with `Harness::builder()`).
+pub fn kittest_harness_state<State>() -> egui_kittest::HarnessBuilder<State> {
+    harness_builder(egui_kittest::Harness::<State>::builder())
+}
+
+fn harness_builder<State>(
+    builder: egui_kittest::HarnessBuilder<State>,
+) -> egui_kittest::HarnessBuilder<State> {
+    // Fully lazy: nothing GPU-touching runs until a test actually
+    // renders, exactly like the default LazyRenderer this replaces.
+    builder.renderer(egui_kittest::LazyRenderer::new(|| {
+        egui_kittest::wgpu::WgpuTestRenderer::from_setup(harness_wgpu_setup())
+    }))
+}
+
+/// The wgpu setup every harness renders on: one shared
+/// instance/adapter/device/queue per process on the thread-safe
+/// native backends (Vulkan/Metal/DX12), or kittest's per-harness
+/// default when no such adapter answered (a GL-only machine — GL
+/// contexts are not safely concurrent in wgpu, and separate
+/// per-harness contexts are exactly the pre-sharing behavior that
+/// worked there).
+fn harness_wgpu_setup() -> egui_wgpu::WgpuSetup {
+    static SHARED: OnceLock<Option<egui_wgpu::WgpuSetupExisting>> = OnceLock::new();
+    match SHARED
+        .get_or_init(|| {
+            // kittest's default setup — CPU-preferring adapter
+            // selection, headless, no display handle — narrowed to
+            // PRIMARY backends. GL must stay out of the shared
+            // instance: egui_wgpu re-enumerates `Backends::all()` per
+            // RenderState, and on an instance that carries GL that
+            // churns EGL contexts per harness — concurrent
+            // eglMakeCurrent on one instance is the race observed
+            // locally. An instance built without GL never enumerates
+            // GL adapters, so sharing stays Vulkan/Metal/DX12-only.
+            let mut setup = egui_kittest::wgpu::default_wgpu_setup();
+            if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
+                create.instance_descriptor.backends &= egui_wgpu::wgpu::Backends::PRIMARY;
+            }
+            // RenderState::create runs the CreateNew path once; its
+            // throwaway renderer is dropped unused and only the four
+            // Arc-backed GPU handles survive in the shared setup.
+            try_create_render_state(setup).map(|state| egui_wgpu::WgpuSetupExisting {
+                instance: state.instance.clone(),
+                adapter: state.adapter.clone(),
+                device: state.device.clone(),
+                queue: state.queue.clone(),
+            })
+        })
+        .clone()
+    {
+        Some(existing) => egui_wgpu::WgpuSetup::Existing(existing),
+        None => egui_kittest::wgpu::default_wgpu_setup(),
+    }
+}
+
+/// kittest's `create_render_state` without the panic: `None` when no
+/// adapter answered for the setup's backends (the GL-only fallback
+/// signal).
+fn try_create_render_state(setup: egui_wgpu::WgpuSetup) -> Option<egui_wgpu::RenderState> {
+    let instance = pollster::block_on(setup.new_instance());
+    pollster::block_on(egui_wgpu::RenderState::create(
+        &egui_wgpu::WgpuConfiguration {
+            wgpu_setup: setup,
+            ..Default::default()
+        },
+        &instance,
+        None,
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ))
+    .ok()
+}
 /// A synthetic document: `n_shapes` text-bearing rectangles on a grid
 /// (shape 1 sits at the page center so a center click selects it) and
 /// `n_masters` stencil masters, packaged as a minimal .vsdx.
@@ -486,4 +584,96 @@ pub fn strip_bidi(s: &str) -> String {
     s.chars()
         .filter(|c| !matches!(c, '\u{2066}'..='\u{2069}'))
         .collect()
+}
+
+/// The #433 tombstone fixture (round 2 review): one page, one shape
+/// whose sheet carries a DELETED canonical `Property.Owner` (with a
+/// stale cached Value) beside a LIVE legacy `Prop.Owner` — the
+/// canonical tombstone must claim the name and suppress the legacy
+/// row everywhere (dialog, fields) — plus a live canonical `Title`
+/// row proving live canonical rows still display.
+pub fn shape_data_tombstone_package(dir: &std::path::Path) -> std::path::PathBuf {
+    let shape = r#"<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+<Cell N='PinX' V='4.25'/><Cell N='PinY' V='8'/>
+<Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+<Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+<Section N='Geometry' IX='0'>
+<Row T='MoveTo' IX='1'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row>
+<Row T='LineTo' IX='2'><Cell N='X' V='2'/><Cell N='Y' V='0'/></Row>
+<Row T='LineTo' IX='3'><Cell N='X' V='2'/><Cell N='Y' V='1'/></Row>
+<Row T='LineTo' IX='4'><Cell N='X' V='0'/><Cell N='Y' V='1'/></Row>
+<Row T='LineTo' IX='5'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row>
+</Section>
+<Section N='Property' IX='0'>
+<Row N='Owner' Del='1'><Cell N='Value' V='removed'/></Row>
+<Row N='Title'><Cell N='Value' V='live title'/></Row>
+</Section>
+<Section N='Prop' IX='0'>
+<Row N='Owner'><Cell N='Value' V='legacy-live'/></Row>
+</Section>
+<Text>shape 1</Text>
+</Shape>"#;
+    let page1 = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+{shape}</Shapes>
+</PageContents>"#
+    );
+    let document = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<StyleSheets><StyleSheet ID='0' NameU='No Style'>
+  <Cell N='LineWeight' V='0.01041666666666667'/><Cell N='LineColor' V='0'/>
+  <Cell N='FillForegnd' V='1'/><Cell N='FillPattern' V='1'/>
+</StyleSheet></StyleSheets>
+</VisioDocument>"#;
+    let pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/><Cell N='PageHeight' V='11'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+</Pages>"#;
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+</Types>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>"#;
+    let page_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+</Relationships>"#;
+
+    let path = dir.join("tombstone.vsdx");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut w = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types.into()),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("visio/document.xml".into(), document.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), pages.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), page_rels.into()),
+        ("visio/pages/page1.xml".into(), page1),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
+    }
+    w.finish().unwrap();
+    path
 }

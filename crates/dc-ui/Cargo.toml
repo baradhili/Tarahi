@@ -155,7 +155,12 @@ fluent-typed = { version = "0.10", features = ["build"] }
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+# egui-wgpu + pollster: the shared-device kittest setup in
+# tests/common (same versions the egui 0.38 family already pins
+# through eframe/kittest).
+egui-wgpu = "0.38"
 egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
+pollster = "1"
 regex = "1" 
 tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }

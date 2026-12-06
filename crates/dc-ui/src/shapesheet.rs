@@ -380,7 +380,9 @@ fn section_rank(name: &str) -> i32 {
         "LayerMembership" => 120,
         "LineGradient" => 210,
         "FillGradient" => 220,
-        "Prop" => 280,
+        // One rank for both shape-data spellings (#433): `Property`
+        // is the corpus name, `Prop` the dialog's legacy one.
+        "Prop" | "Property" => 280,
         "SmartTags" => 290,
         "Hyperlinks" => 300,
         "Actions" => 310,
@@ -423,7 +425,7 @@ fn section_display_name(n: &str, ix: i64) -> String {
         "LayerMembership" => strs.msg_ss_section_layer_membership(),
         "FillGradient" => strs.msg_ss_section_fill_gradient_stops(),
         "LineGradient" => strs.msg_ss_section_line_gradient_stops(),
-        "Prop" => strs.msg_ss_section_shape_data(),
+        "Prop" | "Property" => strs.msg_ss_section_shape_data(),
         "SmartTags" => strs.msg_ss_section_smart_tags(),
         "Field" => strs.msg_ss_section_text_fields(),
         "Control" => strs.msg_ss_section_control_points(),
@@ -848,7 +850,10 @@ fn row_label(section: &str, row: &Row) -> (String, bool) {
     if let Some(n) = &row.n {
         let prefix = match section {
             "User" => "User.",
-            "Prop" => "Prop.",
+            // Visio's ShapeSheet row label is `Prop.name` for BOTH
+            // XML spellings (#433) — `Prop.` is the formula prefix,
+            // not the section name.
+            "Prop" | "Property" => "Prop.",
             _ => "",
         };
         return (format!("{prefix}{n}"), true);

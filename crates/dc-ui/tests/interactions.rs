@@ -3,6 +3,8 @@
 //! act on it (delete / duplicate), and double-click into text editing
 //! (EventDblClick, GitHub #20).
 
+mod common;
+
 use dc_ui::app::App;
 use egui::Pos2;
 use egui_kittest::kittest::Queryable;
@@ -41,7 +43,7 @@ fn find_harness_with_width(w: f32) -> Harness<'static, App> {
     // Goldens/steps must be machine-independent: pin text to the
     // embedded Carlito rather than this machine's installed fonts.
     dc_ui::svgimg::pin_determinism_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(w, 800.0))
         // #203 review: the settle-gate repaint (#124 item 6.2) keeps
         // frames alive until the zoom bucket holds after open — give
@@ -63,7 +65,7 @@ fn find_harness_with_width(w: f32) -> Harness<'static, App> {
 /// then need more steps to settle the same frames).
 fn dblclick_harness_with_blank() -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_step_dt(0.05)
         .with_max_steps(30)
@@ -84,7 +86,7 @@ fn backstage_export_writes_the_picked_file() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("exported.png");
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_ui_state(
@@ -560,7 +562,7 @@ fn right_click_menu_duplicate_creates_shape() {
 /// tests need room for the full menu below the anchor.
 fn tall_harness_with_blank() -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 1100.0))
         .build_ui_state(
             |ui, app: &mut App| {
@@ -2181,7 +2183,7 @@ fn page_switch_commits_the_text_edit() {
 /// just the installed Visio-light ones.
 fn open_menu_harness(dark: bool) -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             move |ui, app: &mut App| {
@@ -2434,7 +2436,7 @@ fn context_menu_snapshot_dark_visuals() {
 /// supplied by the caller.
 fn backstage_harness(app: App) -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {
@@ -2564,7 +2566,7 @@ fn resizing_a_flattened_group_commits_the_cache_refresh() {
     }
 
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {
@@ -3834,7 +3836,7 @@ fn hyperlink_dialog_edits_master_inherited_rows() {
     let tmp = tempfile::tempdir().unwrap();
     let doc = hyperlink_master_fixture(tmp.path());
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {
@@ -8500,7 +8502,7 @@ fn multi_document_open_adds_and_switches() {
         w.finish().unwrap();
     }
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {
@@ -9113,7 +9115,7 @@ fn master_based_container_recognition_and_highlight() {
     let tmp = tempfile::tempdir().unwrap();
     let path = container_instance_fixture(tmp.path());
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_ui_state(
@@ -10726,7 +10728,7 @@ fn options_settings_save_failure_warns_and_a_retry_persists() {
 fn theme_harness_with_blank() -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
     let mut first_frame = true;
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_ui_state(
@@ -10862,7 +10864,7 @@ fn comment_avatar_initials_fit_the_circle() {
     // hands the Context out (the fit measures through its fonts).
     let ctx_cell = std::rc::Rc::new(std::cell::RefCell::new(Option::<egui::Context>::None));
     let cell = ctx_cell.clone();
-    let mut h = egui_kittest::Harness::builder()
+    let mut h = common::kittest_harness()
         .with_size(egui::vec2(200.0, 100.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -11266,7 +11268,7 @@ fn size_position_window_edits_a_line_length() {
 #[test]
 fn layout_and_routing_dialog_writes_jump_cells() {
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_ui_state(
@@ -11764,5 +11766,40 @@ fn replace_dialog_stale_current_and_forward_resume() {
         h.state().debug_shape_plain_text(c).as_deref(),
         Some("gamma token"),
         "a stale current match never splices after a query change"
+    );
+}
+
+/// Round 2 review (F3): a DELETED canonical `Property.Owner` claims
+/// its name ahead of a live legacy `Prop.Owner` — the Shape Data
+/// dialog's effective view shows no Owner field (the tombstone is
+/// terminal, exactly as Find's claim order treats it), while a LIVE
+/// canonical row keeps displaying.
+#[test]
+fn shape_data_tombstone_claims_its_name_over_a_live_legacy_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = common::shape_data_tombstone_package(dir.path());
+    let app = App::with_doc(&path);
+    assert!(app.debug_doc_open(), "the fixture document opens");
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut h = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            app,
+        );
+    h.run();
+    assert_eq!(
+        h.state().debug_prop_value_for_test(1, "Owner"),
+        None,
+        "the canonical tombstone suppresses the live legacy row (and its own cache)"
+    );
+    assert_eq!(
+        h.state().debug_prop_value_for_test(1, "Title"),
+        Some("live title".into()),
+        "a live canonical row still displays"
     );
 }

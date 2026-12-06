@@ -15,7 +15,7 @@ pub fn render_page_export(
     page: &vsdx::Page,
     transparent: bool,
 ) -> anyhow::Result<String> {
-    render_page_full(doc, page, &[], None, None, false, !transparent)
+    render_page_full(doc, page, &[], &[], None, false, !transparent)
 }
 
 /// [`render_page`] with hidden layer members: shapes whose
@@ -27,7 +27,7 @@ pub fn render_page_with(
     page: &vsdx::Page,
     hidden: &[i64],
 ) -> anyhow::Result<String> {
-    render_page_opts(doc, page, hidden, None, None)
+    render_page_opts(doc, page, hidden, &[], None)
 }
 
 /// [`render_page`] with one shape's TEXT suppressed (GitHub #22): the
@@ -41,7 +41,7 @@ pub fn render_page_no_text(
     hidden: &[i64],
     skip_text_shape: i64,
 ) -> anyhow::Result<String> {
-    render_page_opts(doc, page, hidden, None, Some(skip_text_shape))
+    render_page_opts(doc, page, hidden, &[], Some(skip_text_shape))
 }
 
 /// [`render_page_with`] restricted to one top-level shape's subtree —
@@ -54,29 +54,54 @@ pub fn render_page_scoped(
     hidden: &[i64],
     only: i64,
 ) -> anyhow::Result<String> {
-    render_page_opts(doc, page, hidden, Some(only), None)
+    render_page_opts(doc, page, hidden, &[only], None)
+}
+
+/// [`render_page`] restricted to a SELECTION's subtrees — the GUI's
+/// Copy-as-Picture capture (#466 round 2): the picture is the
+/// selected shapes' own ink, so neither the page's background chain
+/// nor any non-selected top-level shape may leak into the crop
+/// (a full-page render cropped to the selection bounds used to pick
+/// up background ink under the selection). Page chrome drops like an
+/// export; the white page fill stays so the raster flavors keep
+/// their paper. An EMPTY selection is no picture and is refused
+/// (CodeRabbit round 4): `render_page_full` reads an empty slice as
+/// its whole-page sentinel, so the check lives here, at the public
+/// entry point — a direct caller used to get the background chain
+/// and every shape back.
+pub fn render_page_selection(
+    doc: &Document,
+    page: &vsdx::Page,
+    sel: &[i64],
+) -> anyhow::Result<String> {
+    if sel.is_empty() {
+        anyhow::bail!("render_page_selection: an empty selection captures nothing");
+    }
+    render_page_full(doc, page, &[], sel, None, false, true)
 }
 
 fn render_page_opts(
     doc: &Document,
     page: &vsdx::Page,
     hidden: &[i64],
-    only: Option<i64>,
+    sel: &[i64],
     skip_text: Option<i64>,
 ) -> anyhow::Result<String> {
-    render_page_full(doc, page, hidden, only, skip_text, true, true)
+    render_page_full(doc, page, hidden, sel, skip_text, true, true)
 }
 
 /// [`render_page_opts`] with the page chrome gated: `border` drops the
 /// gray sheet frame, `background` drops the white page fill — the
 /// file exports (#35) produce the ink only (Visio's own SVG/PDF/PNG
 /// exports carry no sheet chrome), while the canvas and `dc render`
-/// keep the full picture.
+/// keep the full picture. `sel` scopes the shape walk to those
+/// top-level shapes' subtrees (empty = the whole page — and only a
+/// whole-page render composes the background chain).
 fn render_page_full(
     doc: &Document,
     page: &vsdx::Page,
     hidden: &[i64],
-    only: Option<i64>,
+    sel: &[i64],
     skip_text: Option<i64>,
     border: bool,
     background: bool,
@@ -110,6 +135,93 @@ fn render_page_full(
             r##"<rect x="0" y="0" width="{w}" height="{h}" fill="#ffffff"/>"##,
         );
     }
+    // The page's background chain paints under its own ink (#435) —
+    // scoped renders (a selection, a group-edit subtree) draw those
+    // subtrees, not the page, and never compose the chain.
+    if sel.is_empty() {
+        paint_backgrounds(doc, page, h, &mut svg);
+    }
+    paint_page_shapes(doc, page, hidden, sel, skip_text, None, &mut svg);
+    let _ = writeln!(svg, "</svg>");
+    Ok(svg)
+}
+
+/// The background chain under a page (#435): Visio paints a page's
+/// `BackPage` beneath it — and that page's own background, deepest
+/// first — so a foreground page exports (and renders) over its
+/// background instead of beside it. The background paints in its OWN
+/// page units aligned at the page origin — Visio does not refit a
+/// background's border to a smaller/larger foreground page ([MS-Learn]
+/// "Add a page border or title": the shared background keeps its
+/// size), so a size mismatch shows exactly as it does in Visio. Each
+/// page renders with its own paper, shape tree and jump settings; a
+/// background's page-identity text fields read the foreground it
+/// paints under ([`paint_page_shapes`]). The chain is cycle-guarded
+/// (by page ID); a `BackPage` naming no page stops the walk.
+///
+/// Layer visibility does NOT cross the chain (round 2 review): the
+/// foreground's hidden layer row indexes are indexes into ITS layer
+/// section — filtering background shapes by them would hide a
+/// background shape whose own `LayerMember` happens to match a hidden
+/// foreground index. Backgrounds paint whole, every layer.
+fn paint_backgrounds(doc: &Document, page: &vsdx::Page, h: f64, svg: &mut String) {
+    let mut chain: Vec<&vsdx::Page> = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(page.id);
+    let mut cur = page;
+    while let Some(id) = cur.back_page_id() {
+        let Some(next) = doc.page_by_id(id) else {
+            break;
+        };
+        if !visited.insert(next.id) {
+            break; // a corrupt BackPage cycle ends the chain
+        }
+        chain.push(next);
+        cur = next;
+    }
+    // Deepest background first: it is the farthest paper.
+    for bg in chain.iter().rev() {
+        // The SAME height default `paint_page_shapes` resolves the
+        // background with (11") — a background omitting PageHeight
+        // used to fall back to the FOREGROUND's height here, and the
+        // two disagreed: the translate said one origin, the ink
+        // flipped around another (round 2 review).
+        let bh = num(bg.sheet().and_then(|s| s.cell("PageHeight"))).unwrap_or(11.0);
+        // Both pages render y-down off the TOP-left while Visio
+        // measures y-up off the BOTTOM-left, each flipped around its
+        // own height — the translate realigns the background's
+        // bottom-left (its page origin) with the foreground's. Equal
+        // sizes (the usual case) reduce to no offset at all.
+        let dy = h - bh;
+        if dy != 0.0 {
+            let _ = writeln!(svg, r#"<g transform="translate(0, {dy})">"#);
+        }
+        // The displayed foreground rides along: the background's
+        // page-identity fields read it.
+        paint_page_shapes(doc, bg, &[], &[], None, Some(page), svg);
+        if dy != 0.0 {
+            let _ = writeln!(svg, "</g>");
+        }
+    }
+}
+
+/// One page's ink (fields context, jump computation, shape walk) —
+/// the shared body of every page render, foreground or background
+/// (#435 factored it out of [`render_page_full`]). `shown` is the
+/// foreground this page paints UNDER (`None`: the page is the one
+/// displayed) — a background keeps its own paper, shape tree and jump
+/// settings, but its page-identity text fields read `shown`.
+fn paint_page_shapes(
+    doc: &Document,
+    page: &vsdx::Page,
+    hidden: &[i64],
+    sel: &[i64],
+    skip_text: Option<i64>,
+    shown: Option<&vsdx::Page>,
+    svg: &mut String,
+) {
+    let w = num(page.sheet().and_then(|s| s.cell("PageWidth"))).unwrap_or(8.5);
+    let h = num(page.sheet().and_then(|s| s.cell("PageHeight"))).unwrap_or(11.0);
     let hidden_member = |s: &Shape| -> bool {
         s.sheet
             .cell("LayerMember")
@@ -120,7 +232,17 @@ fn render_page_full(
     // review): the shared `Sheet.N!` layer caches per CONTEXT, so a
     // per-shape context rebuilt it for every root — the quadratic
     // cost the shared layer exists to remove.
-    let fields = crate::fields::FieldsCtx::for_page(doc, page);
+    //
+    // A background's context keeps the background's paper and shape
+    // tree but takes the DISPLAYED foreground's page identity
+    // (CodeRabbit round 4): Visio resolves `PAGENUMBER()`/`PAGENAME()`
+    // placed on a background for each foreground it paints under
+    // ([MS-Learn] "Visio background secrets"), so two foregrounds
+    // sharing one background each show their own number and name.
+    let fields = match shown {
+        Some(fg) => crate::fields::FieldsCtx::for_background(doc, page, fg),
+        None => crate::fields::FieldsCtx::for_page(doc, page),
+    };
     // #187: line jumps — Visio prints hops. They are computed BEFORE
     // the ink so each jumping connector can be cut where it hops: the
     // line is clipped open around every hop and the arc alone bridges
@@ -128,8 +250,8 @@ fn render_page_full(
     // part of the line — the background shows through beneath it, no
     // paper-white gap painted, no under-line redraw; the old overlay's
     // white dash sat on every non-white background, #322). Scoped
-    // renders (`only`) draw one shape's subtree — page-wide jumps
-    // would drag in crossings from connectors outside the scope. The
+    // renders (`sel`) draw those subtrees — page-wide jumps would
+    // drag in crossings from connectors outside the scope. The
     // page's Show-Line-Jumps switch gates them (#251), and a resolved
     // radius of 0 (an explicit LineJumpFactorX=0, #294 review)
     // computes no hops at all.
@@ -140,10 +262,19 @@ fn render_page_full(
     // override hops even on a curved page), and the per-shape strip
     // radii below reuse it.
     let page_ext = crate::geom::page_route_ext(doc, page);
-    let jumps = if only.is_none() && page.line_jumps_shown() && (radius > 0.0 || radius_y > 0.0) {
+    let jumps = if sel.is_empty() && page.line_jumps_shown() && (radius > 0.0 || radius_y > 0.0) {
         crate::geom::page_jumps(doc, page, hidden)
     } else {
         Vec::new()
+    };
+    // Composed pages share ONE SVG document: the jump-clip ids must
+    // not collide between the foreground and a background carrying a
+    // jumping connector of the same shape ID, so a background
+    // qualifies its clip ids with its page ID (#435 CodeRabbit round;
+    // the direct page render keeps the historical unqualified ids).
+    let clip_qualifier = match shown {
+        Some(_) => format!("p{}-", page.id),
+        None => String::new(),
     };
     for shape in &page.shapes {
         if hidden_member(shape) {
@@ -155,10 +286,13 @@ fn render_page_full(
         if shape.type_.as_deref() == Some("Guide") {
             continue;
         }
-        if let Some(only) = only {
-            if shape.id != only {
-                continue;
-            }
+        if !sel.is_empty() && !sel.contains(&shape.id) {
+            // A selection may name NESTED members (group-edit mode):
+            // their subtrees render through the ancestor chain — at
+            // their page positions, without the group's own ink or
+            // unselected siblings (#466 round 3).
+            render_selected_members(doc, h, &page.part, shape, sel, Some(&fields), svg);
+            continue;
         }
         // A jumping connector renders inside page-space clips that cut
         // it open around its hops (#324 phase 3). One clip PER HOP,
@@ -172,9 +306,9 @@ fn render_page_full(
         let cuts: Vec<&crate::geom::Jump> = jumps.iter().filter(|j| j.jumper == shape.id).collect();
         for (k, j) in cuts.iter().enumerate() {
             let id = if k == 0 {
-                format!("dc-jumpcut{}", shape.id)
+                format!("dc-jumpcut{clip_qualifier}{}", shape.id)
             } else {
-                format!("dc-jumpcut{}-{}", shape.id, k)
+                format!("dc-jumpcut{clip_qualifier}{}-{k}", shape.id)
             };
             // The slot sizes with the hop's own half-chord (the axis
             // radius the ENGINE picked — the more-horizontal line may
@@ -214,7 +348,7 @@ fn render_page_full(
             None,
             Some(&fields),
             // The overlay covers a full-page render only; scoped
-            // (`only`) renders draw no jump group (#251, #294 review) —
+            // (`sel`) renders draw no jump group (#251, #294 review) —
             // but the ink strips with the page's radius either way: a
             // stored arc is stale decoration even in a scoped view.
             // The exception is PER CONNECTOR (#346): a shape whose
@@ -226,7 +360,7 @@ fn render_page_full(
             // each connector's effective extension — not the page
             // blanket — keeps the straight overrides on a curved page
             // hopping AND stripping (CodeRabbit on the WS-C/B6 round).
-            if only.is_none() {
+            if sel.is_empty() {
                 let mut chain = vec![shape];
                 if let Some(root) = shape
                     .master
@@ -243,7 +377,7 @@ fn render_page_full(
             } else {
                 (0.0, 0.0)
             },
-            &mut svg,
+            svg,
         );
         for _ in &cuts {
             let _ = writeln!(svg, "</g>");
@@ -260,7 +394,7 @@ fn render_page_full(
         if !cuts.is_empty() {
             let _ = writeln!(svg, r#"<g data-dc="line-jumps">"#);
             for j in &cuts {
-                append_jump_scaled(&mut svg, h, j);
+                append_jump_scaled(svg, h, j);
             }
             let _ = writeln!(svg, "</g>");
         }
@@ -286,11 +420,9 @@ fn render_page_full(
                 false,
                 None,
                 Some(&fields),
-                &mut svg,
+                svg,
             );
             let _ = writeln!(svg, "</g>");
         }
     }
-    let _ = writeln!(svg, "</svg>");
-    Ok(svg)
 }

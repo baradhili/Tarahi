@@ -3,13 +3,15 @@
 //! WM_CLOSE) and File → Close must ask before a dirty document is
 //! lost; a clean document closes silently.
 
+mod common;
+
 use dc_ui::app::App;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
 fn harness_with(app: App) -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {

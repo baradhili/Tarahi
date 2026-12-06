@@ -4,7 +4,6 @@
 //! Fixtures are generated in code (repo policy: no Microsoft content).
 
 use dc_ui::app::App;
-use egui_kittest::Harness;
 
 mod common;
 
@@ -16,7 +15,7 @@ fn filled_shapes_hide_the_grid() {
     // text centered.
     let path = common::shell_fixture(dir.path());
     let app = App::with_doc(&path);
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1400.0, 1000.0))
         .build_ui_state(
             |ui, app: &mut App| {

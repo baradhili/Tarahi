@@ -146,6 +146,114 @@ fn render_page_flag_selects_one_page_and_rejects_out_of_range() {
 }
 
 // ---------------------------------------------------------------------------
+// #435: Visio page numbering — foreground pages first, backgrounds
+// after, whatever the <Page> order in pages.xml; a foreground page
+// renders over its BackPage.
+// ---------------------------------------------------------------------------
+
+/// The pageorder.vsdx shape: a background page stored FIRST in the
+/// file, the foreground naming it as `BackPage` — Visio's own file
+/// order when a stencil background created the page ahead of the
+/// drawing.
+fn background_doc(dir: &Path, name: &str) -> PathBuf {
+    let mut ed = dc_core::Editor::new_blank();
+    let fg_page = ed.doc.pages[0].id;
+    let text_rect = |ed: &mut dc_core::Editor, page: i64, text: &str| {
+        let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+        let mut shape = vsdx::model::Shape {
+            id: shape_id,
+            type_: Some("Shape".into()),
+            ..vsdx::model::Shape::default()
+        };
+        shape.sheet.set_cell("PinX", vsdx::model::Cell::value("4"));
+        shape.sheet.set_cell("PinY", vsdx::model::Cell::value("8"));
+        // A width/height the wrap fits both words on one line — the
+        // export asserts the contiguous text.
+        shape.sheet.set_cell("Width", vsdx::model::Cell::value("6"));
+        shape
+            .sheet
+            .set_cell("Height", vsdx::model::Cell::value("1"));
+        shape
+            .sheet
+            .set_cell("LocPinX", vsdx::model::Cell::value("3"));
+        shape
+            .sheet
+            .set_cell("LocPinY", vsdx::model::Cell::value("0.5"));
+        ed.apply(dc_core::AddShape {
+            page,
+            parent: None,
+            shape,
+        })
+        .unwrap();
+        ed.apply(dc_core::commands::SetText::new(
+            dc_core::Scope::Shape {
+                page,
+                shape: shape_id,
+            },
+            text,
+        ))
+        .unwrap();
+    };
+    text_rect(&mut ed, fg_page, "CONTROL");
+    ed.apply(dc_core::commands::AddPage::new("VBackground-1"))
+        .unwrap();
+    let bg_page = ed.doc.pages.last().unwrap().id;
+    text_rect(&mut ed, bg_page, "BACKGROUND PAGE");
+    // Background='1' on the background, BackPage on the foreground,
+    // and the background stored FIRST — the file order Visio writes.
+    let mut bg = ed.doc.pages.pop().unwrap();
+    bg.attrs.push(("Background".into(), "1".into()));
+    let fg = &mut ed.doc.pages[0];
+    fg.attrs.push(("BackPage".into(), bg.id.to_string()));
+    ed.doc.pages.insert(0, bg);
+    let path = dir.join(name);
+    ed.save_as(&path).unwrap();
+    path
+}
+
+#[test]
+fn inspect_numbers_pages_like_visio() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = background_doc(tmp.path(), "pageorder.vsdx");
+    let out = run(tmp.path(), &["inspect", arg(&doc)]);
+    let stdout = ok(&out);
+    assert!(
+        stdout.contains("page 1 (Page-1)") && stdout.contains("foreground"),
+        "Visio page 1 is the drawing: {stdout}"
+    );
+    assert!(
+        stdout.contains("page 2 (VBackground-1)") && stdout.contains("background"),
+        "the background follows, whatever the file order: {stdout}"
+    );
+}
+
+#[test]
+fn export_page_1_is_the_foreground_over_its_background() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = background_doc(tmp.path(), "pageorder.vsdx");
+    let out = run(
+        tmp.path(),
+        &["export", arg(&doc), "-o", "p1.svg", "--pages", "1"],
+    );
+    let stdout = ok(&out);
+    assert!(stdout.contains("wrote p1.svg"), "stdout: {stdout}");
+    let svg = std::fs::read_to_string(tmp.path().join("p1.svg")).unwrap();
+    let fg = svg.find("CONTROL").expect("the drawing's text");
+    let bg = svg
+        .find("BACKGROUND PAGE")
+        .expect("the BackPage ink under the drawing");
+    assert!(bg < fg, "background beneath foreground ink: {svg}");
+    // Page 2 is the background alone: its own text, no CONTROL.
+    run(
+        tmp.path(),
+        &["export", arg(&doc), "-o", "p2.svg", "--pages", "2"],
+    );
+    let svg = std::fs::read_to_string(tmp.path().join("p2.svg")).unwrap();
+    assert!(svg.contains("BACKGROUND PAGE"));
+    assert!(!svg.contains("CONTROL"), "page 2 carries no foreground ink");
+}
+
+// ---------------------------------------------------------------------------
 // roundtrip --verify (item 3): the PASS path runs end-to-end through
 // the binary and its output re-opens. (The verify-FAILURE legs compare
 // writer output against its own input; without a fault-injection seam

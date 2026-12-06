@@ -12,7 +12,7 @@ fn build(path: &std::path::Path) -> egui_kittest::Harness<'_, App> {
     // Goldens must render identically on every machine (same rule as
     // shell.rs).
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = egui_kittest::Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_ui_state(

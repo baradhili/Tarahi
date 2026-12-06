@@ -299,14 +299,13 @@ impl App {
             });
         }
         let (bx0, by0, bx1, by1) = b?;
-        // Hide every other shape.
-        let hidden: Vec<i64> = page
-            .shapes
-            .iter()
-            .map(|s| s.id)
-            .filter(|id| !sel.contains(id))
-            .collect();
-        let svg = dc::svg::render_page_with(&ed.doc, page, &hidden).ok()?;
+        // The picture is the SELECTION's own ink: render just the
+        // selected subtrees (round 2 review — a full-page render
+        // cropped to the bounds used to pick up background ink and
+        // any overlapping non-selected shape; the old shape-id hide
+        // list was a no-op, render hidden lists carry LAYER row
+        // indexes, not shape ids).
+        let svg = dc::svg::render_page_selection(&ed.doc, page, &sel).ok()?;
         let tree = crate::svgimg::parse_svg(&svg, crate::perf::Kind::Thumb).ok()?;
         // Raster the whole page, capped, then crop the selection.
         let max_side = 4096.0;
@@ -480,13 +479,9 @@ impl App {
             });
         }
         let (bx0, by0, bx1, by1) = b?;
-        let hidden: Vec<i64> = page
-            .shapes
-            .iter()
-            .map(|s| s.id)
-            .filter(|id| !sel.contains(id))
-            .collect();
-        let svg = dc::svg::render_page_with(&ed.doc, page, &hidden).ok()?;
+        // As `picture_png`: the selection's subtrees alone — no
+        // background ink, no non-selected shapes in the crop.
+        let svg = dc::svg::render_page_selection(&ed.doc, page, &sel).ok()?;
         // Rebuild the ROOT element around the selection's box (page
         // y-up → the svg's y-down frame), padding a hair to keep
         // strokes intact. The root is written fresh — token-stripping

@@ -215,6 +215,16 @@ fn push_shape(out: &mut String, s: &Shape) {
         push_raws(out);
         push_subs(out);
     } else {
+        // A parsed shape that had no `<Text>` element records no Text
+        // step, so a text set afterwards (#393 — `SetText` on a group
+        // or foreign shape with children but no text of its own) would
+        // never be written: the replay below only emits at a Text step.
+        // The schema order puts `<Text>` before the raw children and
+        // sub-shapes, so a missing step paints the text ahead of the
+        // recorded flow.
+        if !s.flow.contains(&ShapeFlow::Text) {
+            push_text(out);
+        }
         for step in &s.flow {
             match step {
                 ShapeFlow::Text => push_text(out),
@@ -932,7 +942,12 @@ fn parse_rels(bytes: &[u8]) -> Vec<RelEntry> {
     loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.name().as_ref() == "Relationship" => {
+            // Local-name match (#434): prefixed `<ns0:Relationship>`
+            // entries are the same relationships (Python ElementTree
+            // rewrites), only spelled with a prefix.
+            Ok(Event::Start(e)) | Ok(Event::Empty(e))
+                if e.local_name().as_ref() == "Relationship" =>
+            {
                 let mut id = String::new();
                 let mut type_ = String::new();
                 let mut target = String::new();

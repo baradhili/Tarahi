@@ -934,3 +934,79 @@ fn a_curved_page_still_hops_straight_override_connectors() {
         "the inherited-curved pair never hops: {svg}"
     );
 }
+
+/// #435 CodeRabbit round: a foreground page and its background can
+/// both carry a jumping connector of the SAME shape ID — SVG ids are
+/// document-wide, so the composed render qualifies every background
+/// clip id with its page ID while the direct page keeps the
+/// historical unqualified ids.
+#[test]
+fn composed_pages_qualify_background_jump_clip_ids() {
+    let connector = |id: i64, pin: (f64, f64), w: f64, h: f64| {
+        let mut s = shape_at(id, pin, w, h, 0.0);
+        s.sheet.set_cell("ObjType", Cell::value("2"));
+        let line = |ix: i64, x: f64, y: f64| Row {
+            t: Some("LineTo".into()),
+            ix,
+            cells: vec![
+                ("X".to_string(), Cell::value(format!("{x}"))),
+                ("Y".to_string(), Cell::value(format!("{y}"))),
+            ],
+            ..Row::default()
+        };
+        let mut sec = Section {
+            name: "Geometry".into(),
+            ix: 0,
+            ..Section::default()
+        };
+        sec.rows = vec![
+            Row {
+                t: Some("MoveTo".into()),
+                ix: 1,
+                cells: vec![
+                    ("X".to_string(), Cell::value("0")),
+                    ("Y".to_string(), Cell::value("0")),
+                ],
+                ..Row::default()
+            },
+            line(2, w, h),
+        ];
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let cross = || {
+        vec![
+            connector(1, (3.0, 5.0), 4.0, 0.0),
+            connector(2, (3.0, 5.0), 0.0, 4.0),
+        ]
+    };
+    let (doc, fg) = page_fixture(cross());
+    let mut bg = Page {
+        id: 7,
+        name: "VBackground-1".into(),
+        attrs: vec![("Background".into(), "1".into())],
+        shapes: cross(),
+        ..fg.clone()
+    };
+    bg.attrs.retain(|(k, _)| k != "BackPage");
+    let mut fg = fg;
+    fg.attrs.push(("BackPage".into(), "7".into()));
+    let doc = Document {
+        pages: vec![bg, fg.clone()],
+        ..doc
+    };
+    let svg = render_page(&doc, &doc.pages[1]).unwrap();
+    assert!(
+        svg.contains(r#"<clipPath id="dc-jumpcut1""#),
+        "the foreground keeps the historical ids: {svg}"
+    );
+    assert!(
+        svg.contains(r#"<clipPath id="dc-jumpcutp7-1""#),
+        "the background's clips carry its page ID: {svg}"
+    );
+    assert_eq!(
+        svg.matches(r#"clip-path="url(#dc-jumpcut1)""#).count(),
+        1,
+        "exactly one unqualified reference — no cross-page capture"
+    );
+}

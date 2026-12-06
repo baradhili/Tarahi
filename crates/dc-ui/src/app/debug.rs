@@ -1349,8 +1349,9 @@ impl App {
             .cell(cell)
             .and_then(|c| c.v.clone())
     }
-    /// kittest: give a placed shape a Prop row through the command
-    /// layer (#30) — one undo step, like a real authoring edit.
+    /// kittest: give a placed shape a shape-data row through the
+    /// command layer (#30) — one undo step, like a real authoring
+    /// edit, into the canonical `Property` section (#433).
     #[doc(hidden)]
     pub fn debug_add_prop_row_for_test(
         &mut self,
@@ -1374,7 +1375,7 @@ impl App {
             vec![
                 Box::new(dc_core::SetRowCell::new(
                     scope.clone(),
-                    "Prop",
+                    vsdx::model::SHAPE_DATA_SECTIONS[0],
                     0,
                     row.clone(),
                     "Type",
@@ -1382,7 +1383,7 @@ impl App {
                 )),
                 Box::new(dc_core::SetRowCell::new(
                     scope.clone(),
-                    "Prop",
+                    vsdx::model::SHAPE_DATA_SECTIONS[0],
                     0,
                     row.clone(),
                     "Format",
@@ -1390,7 +1391,7 @@ impl App {
                 )),
                 Box::new(dc_core::SetRowCell::new(
                     scope,
-                    "Prop",
+                    vsdx::model::SHAPE_DATA_SECTIONS[0],
                     0,
                     row,
                     "Value",

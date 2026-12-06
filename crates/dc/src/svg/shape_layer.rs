@@ -183,10 +183,6 @@ fn render_shape_layer_inner(
     Ok((sizes, svg))
 }
 
-/// Render a shape in absolute page coordinates: the XForm transform
-/// wraps geometry, master mirroring, sub-shape recursion, and the
-/// text block.
-#[allow(clippy::too_many_arguments)] // the walk carries its whole environment
 /// The page-level transform context `render_shape`'s head derives: the
 /// emitted `<g transform>` string plus the width/height and flip signs
 /// `emit_text` needs. Shared with `render_page_full`, which re-opens
@@ -241,7 +237,58 @@ pub(crate) fn shape_xform(doc: &Document, s: &Shape, chain: &[&Shape], page_h: f
     }
 }
 
-#[allow(clippy::too_many_arguments)] // the walk carries its whole environment
+/// Render the SELECTED members inside one unselected top-level
+/// group — the selection capture's nested path (#466 round 3): a
+/// selection may name group members (group-edit mode), and their ink
+/// must land at its page position without the group's own ink or
+/// unselected siblings. Each member's subtree renders inside the
+/// ancestor chain's composite transform (`ancestors_affine` maps the
+/// parent's local SVG frame to the page's — exactly where the full
+/// group walk paints it).
+pub(crate) fn render_selected_members<'a>(
+    doc: &'a Document,
+    page_h: f64,
+    part: &str,
+    root: &'a Shape,
+    sel: &[i64],
+    fields: Option<&crate::fields::FieldsCtx<'_>>,
+    out: &mut String,
+) {
+    #[allow(clippy::too_many_arguments)] // mirrors the render walk's context
+    fn walk<'a>(
+        doc: &'a Document,
+        page_h: f64,
+        part: &str,
+        anc: &[&'a Shape],
+        s: &'a Shape,
+        sel: &[i64],
+        fields: Option<&crate::fields::FieldsCtx<'_>>,
+        out: &mut String,
+    ) {
+        let mut chain: Vec<&'a Shape> = anc.to_vec();
+        chain.push(s);
+        if sel.contains(&s.id) {
+            let m = ancestors_affine(doc, &chain, page_h);
+            let _ = writeln!(
+                out,
+                r#"<g transform="matrix({:.6} {:.6} {:.6} {:.6} {:.6} {:.6})">"#,
+                m.a, m.b, m.c, m.d, m.e, m.f
+            );
+            render_shape_local(doc, s, anc, part, None, None, None, fields, out);
+            let _ = writeln!(out, "</g>");
+            return; // the member's subtree is rendered — no descent
+        }
+        for sub in &s.sub_shapes {
+            walk(doc, page_h, part, &chain, sub, sel, fields, out);
+        }
+    }
+    walk(doc, page_h, part, &[], root, sel, fields, out);
+}
+
+/// Render a shape in absolute page coordinates: the XForm transform
+/// wraps geometry, master mirroring, sub-shape recursion, and the
+/// text block.
+#[allow(clippy::too_many_arguments)] // the render walk carries its whole environment
 pub(crate) fn render_shape<'a>(
     doc: &'a Document,
     s: &'a Shape,

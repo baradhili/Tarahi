@@ -71,6 +71,22 @@ fn section_row<'a>(
     sec.rows.get(ri)
 }
 
+/// The inherited row a materializing write seeds from, under the
+/// write section's name first and its shape-data alias second (#433).
+fn seeded_row<'a>(
+    sheet: &'a vsdx::model::Sheet,
+    names: &[&str],
+    section_ix: i64,
+    row: &RowSel,
+) -> Option<&'a vsdx::model::Row> {
+    for name in names {
+        if let Some(r) = section_row(sheet, name, section_ix, row) {
+            return Some(r);
+        }
+    }
+    None
+}
+
 /// Set a cell inside a section row (replace preserving position, or push).
 pub fn set_row_cell(
     sheet: &mut vsdx::model::Sheet,
@@ -811,14 +827,16 @@ impl crate::Command for SetRowCell {
                     },
                     None => crate::TouchList::page(*page),
                 };
-                // #267 live re-evaluation: a User/Prop row edit feeds
-                // field formulas — every field-bearing shape on the
-                // page whose (own or master) Field rows reference the
-                // edited row re-renders. A substring walk over the
+                // #267 live re-evaluation: a User/shape-data row edit
+                // feeds field formulas — every field-bearing shape on
+                // the page whose (own or master) Field rows reference
+                // the edited row re-renders. A substring walk over the
                 // page's shapes; the corpus's `Sheet.5!Prop.*` refs
                 // make a full dependency graph unnecessary (issue
-                // ruling).
-                if matches!(self.section.as_str(), "User" | "Prop") {
+                // ruling). Both shape-data spellings trigger (#433):
+                // the dialog writes the canonical `Property`, the
+                // legacy `Prop` sections stay editable.
+                if matches!(self.section.as_str(), "User" | "Prop" | "Property") {
                     // An IX-selected edit changes the same row a named
                     // edit would — resolve the row's name (including
                     // the inherited row a first edit materializes
@@ -858,7 +876,17 @@ impl crate::Command for SetRowCell {
                         })(),
                     };
                     if let Some(name) = row_name {
-                        let refs = format!("{}.{}", self.section, name);
+                        // Formulas reference shape data through the
+                        // `Prop.` prefix whatever the XML section is
+                        // spelled (#433 CodeRabbit round: a
+                        // `Property`-section edit used to search
+                        // `Property.Name` and miss every dependent).
+                        let prefix = if matches!(self.section.as_str(), "Prop" | "Property") {
+                            "Prop"
+                        } else {
+                            self.section.as_str()
+                        };
+                        let refs = format!("{prefix}.{name}");
                         for t in field_dependents(doc, *page, *shape, &refs) {
                             list.merge(t);
                         }
@@ -887,9 +915,10 @@ impl crate::Command for SetRowCell {
         // an instance with ANY local sections hides the master root's
         // row, and the materialized row landed empty (no Prompt, no
         // unit attribute, no sibling cells).
-        let (inherited_sec, inherited_row): (
+        let (inherited_sec, inherited_row, inherited_siblings): (
             Option<vsdx::model::Section>,
             Option<vsdx::model::Row>,
+            Vec<vsdx::model::Row>,
         ) = (|| {
             let Scope::Shape {
                 page: page_id,
@@ -901,24 +930,112 @@ impl crate::Command for SetRowCell {
             let page = doc.pages.iter().find(|p| p.id == *page_id)?;
             let sh = crate::scope::find_shape(&page.shapes, *shape_id)?;
             let chain = crate::scope::shape_chain(doc, *page_id, *shape_id).ok()?;
+            // #433: a shape-data write seeds from the inherited row
+            // under EITHER spelling — the write section is where the
+            // sheet's shape data lives (a legacy `Prop` section
+            // beside a canonical `Property` master), while the
+            // inherited row may live under the other name. The alias
+            // is consulted only after the write section's own name.
+            let alias = match self.section.as_str() {
+                "Property" => Some("Prop"),
+                "Prop" => Some("Property"),
+                _ => None,
+            };
+            let sec_of = |name: &str| {
+                doc.effective_section(sh, &chain, name, self.section_ix)
+                    .cloned()
+                    .map(|mut sec| {
+                        if sec.name != self.section {
+                            // Materializing the other spelling's
+                            // section under its own name would create
+                            // the wrong section — the rows carry over
+                            // under the write's name. The rename must
+                            // reach the serialized form too:
+                            // `push_section` writes the parsed `N`
+                            // attribute when the section carries one,
+                            // so the alias's `N` would resurrect the
+                            // old spelling on save (round 2 review).
+                            // Update it in place, every other
+                            // attribute and their order preserved.
+                            sec.name = self.section.clone();
+                            if let Some(n) = sec.attrs.iter_mut().find(|(k, _)| k == "N") {
+                                n.1 = self.section.clone();
+                            }
+                        }
+                        sec
+                    })
+            };
             // Section seed: the instance's own section when it has
             // one, else the master root's.
-            let sec = doc
-                .effective_section(sh, &chain, &self.section, self.section_ix)
-                .cloned();
+            let sec = sec_of(&self.section).or_else(|| alias.and_then(sec_of));
             // Row seed: a chain walk of its own — the instance's
             // section can exist WITHOUT the row (the row still
             // lives on the master root), so deriving the row from
             // the section seed would stop at the instance section.
-            let row = section_row(&sh.sheet, &self.section, self.section_ix, &self.row)
-                .or_else(|| {
-                    let src = doc.instance_source(sh, &chain)?;
-                    section_row(&src.sheet, &self.section, self.section_ix, &self.row)
+            let mut seed_names = vec![self.section.as_str()];
+            if let Some(a) = alias {
+                seed_names.push(a);
+            }
+            // A NAMED edit resolves under either spelling — the name
+            // IS the row's identity. A NUMERIC address resolves in
+            // the REQUESTED spelling only (CodeRabbit round 5): row
+            // IX is not an identity across spellings, and a legacy
+            // row at the same IX is an unrelated row — an edit of
+            // the master's canonical `Property.A` at IX 1 used to
+            // seed and fork the local legacy `Prop.B` that happened
+            // to sit at IX 1. Once the numeric row resolves and
+            // carries a NAME, aliases reconcile by that name (a
+            // local row of the name, either spelling, is the same
+            // row and its local override seeds); an UNNAMED row
+            // (Geometry, Character, …) is its own seed as resolved —
+            // name reconciliation applies to named rows only
+            // (CodeRabbit round 6: discarding the resolved row for
+            // want of a name materialized geometry rows empty).
+            let row = match &self.row {
+                RowSel::Named(_) => seeded_row(&sh.sheet, &seed_names, self.section_ix, &self.row)
+                    .or_else(|| {
+                        let src = doc.instance_source(sh, &chain)?;
+                        seeded_row(&src.sheet, &seed_names, self.section_ix, &self.row)
+                    })
+                    .cloned(),
+                RowSel::Ix(_) => {
+                    let own = [self.section.as_str()];
+                    seeded_row(&sh.sheet, &own, self.section_ix, &self.row)
+                        .or_else(|| {
+                            let src = doc.instance_source(sh, &chain)?;
+                            seeded_row(&src.sheet, &own, self.section_ix, &self.row)
+                        })
+                        .and_then(|r| match r.n.as_deref() {
+                            Some(n) => seeded_row(
+                                &sh.sheet,
+                                &seed_names,
+                                self.section_ix,
+                                &RowSel::Named(n.to_string()),
+                            )
+                            .or(Some(r)),
+                            None => Some(r),
+                        })
+                        .cloned()
+                }
+            };
+            // The master root's shape-data rows at the write IX,
+            // canonical spelling first — the claim order every reader
+            // resolves a row name by (Find's `shadowed` walk, the
+            // dialog's `prop_rows`).
+            let siblings = doc
+                .instance_source(sh, &chain)
+                .map(|src| {
+                    src.sheet
+                        .shape_data_sections()
+                        .iter()
+                        .filter(|other| other.ix == self.section_ix)
+                        .flat_map(|sec| sec.rows.iter().cloned())
+                        .collect()
                 })
-                .cloned();
-            Some((sec, row))
+                .unwrap_or_default();
+            Some((sec, row, siblings))
         })()
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, Vec::new()));
 
         let s = sheet_mut(doc, &self.scope)?;
         let has_section = s.children.iter().any(|c| {
@@ -929,7 +1046,106 @@ impl crate::Command for SetRowCell {
             // section would shadow the master's other rows (rich-text
             // runs, multiple Character rows) once it exists locally.
             let sec = match inherited_sec {
-                Some(sec) => sec,
+                Some(mut sec) => {
+                    // …but for shape data the full copy must not
+                    // shadow rows the sheet already carries under the
+                    // OTHER spelling (round 2 review): a materialized
+                    // canonical `Property.Y=42` would win over a local
+                    // legacy `Prop.Y=7` at the same IX by canonical
+                    // precedence, though the edit never touched Y. A
+                    // materialized row keeps the LOCAL row of the same
+                    // name at the SAME section IX (either spelling —
+                    // Find keys rows by (IX, name), so an override
+                    // from another IX would clobber an unrelated
+                    // target; local review round 3), tombstones
+                    // included: a local deletion stays deleted under
+                    // the new spelling. With no local row, the
+                    // INHERITED row that was EFFECTIVE for that name
+                    // seeds the copy (CodeRabbit round 4): materializing
+                    // the legacy section a write resolved in used to
+                    // surface the twins the canonical spelling
+                    // shadowed — a copied legacy `Prop.Y=7` won over
+                    // the canonical `Property.Y=42` behind it, though
+                    // the edit never touched Y. `inherited_siblings`
+                    // walks canonical first, so the row every reader
+                    // displayed — or the tombstone that hid it — is
+                    // the one that lands. A row CLAIMS its name the
+                    // way every reader does (CodeRabbit round 5): a
+                    // tombstone, or a row with an effective value — a
+                    // value-less `F='Inh'` placeholder never claims,
+                    // so it must not seed either (copying it over a
+                    // live legacy row dropped the matched row's
+                    // Type/Format when the write touched Value alone).
+                    if matches!(self.section.as_str(), "Prop" | "Property") {
+                        for row in &mut sec.rows {
+                            let Some(name) = row.n.as_deref() else {
+                                continue;
+                            };
+                            let claims = |r: &vsdx::model::Row| {
+                                r.n.as_deref() == Some(name)
+                                    && (r.is_deleted() || crate::find::value_of(r).is_some())
+                            };
+                            let effective = s
+                                .shape_data_sections()
+                                .iter()
+                                .filter(|other| other.ix == self.section_ix)
+                                .flat_map(|sec| sec.rows.iter())
+                                .chain(inherited_siblings.iter())
+                                .find(|r| claims(r));
+                            if let Some(effective) = effective {
+                                // The copy carries CONTENT — cells, name,
+                                // deletion — never ADDRESSING: the
+                                // destination row keeps its own row IX
+                                // and serialized `IX` attribute (local
+                                // CodeRabbit round). A copied canonical
+                                // IX used to turn a legacy row into
+                                // that IX, so the very numeric
+                                // `RowSel::Ix` edit materializing the
+                                // section stopped finding its row,
+                                // appended a seeded twin, and wrote
+                                // into the duplicate the effective
+                                // view then shadowed.
+                                let mut src = effective.clone();
+                                src.ix = row.ix;
+                                match row.attrs.iter().find(|(k, _)| k == "IX") {
+                                    Some((_, v)) => {
+                                        if src.attrs.is_empty() {
+                                            // A SYNTHETIC row serializes its
+                                            // typed fields — the destination's
+                                            // IX rides the row's own T/N in
+                                            // that synthesized form (CodeRabbit
+                                            // round 5). A bare IX list made
+                                            // the attrs non-empty, so the
+                                            // writer emitted them verbatim and
+                                            // the row lost its N on reopen;
+                                            // name-based lookup then missed
+                                            // the edited row entirely.
+                                            let mut attrs = Vec::with_capacity(3);
+                                            if let Some(t) = &src.t {
+                                                attrs.push(("T".to_string(), t.clone()));
+                                            }
+                                            attrs.push(("IX".to_string(), v.clone()));
+                                            if let Some(n) = &src.n {
+                                                attrs.push(("N".to_string(), n.clone()));
+                                            }
+                                            src.attrs = attrs;
+                                        } else {
+                                            match src.attrs.iter_mut().find(|(k, _)| k == "IX") {
+                                                Some(a) => a.1 = v.clone(),
+                                                None => {
+                                                    src.attrs.push(("IX".to_string(), v.clone()))
+                                                }
+                                            }
+                                        }
+                                    }
+                                    None => src.attrs.retain(|(k, _)| k != "IX"),
+                                }
+                                *row = src;
+                            }
+                        }
+                    }
+                    sec
+                }
                 None => vsdx::model::Section {
                     name: self.section.clone(),
                     ix: self.section_ix,
@@ -960,6 +1176,36 @@ impl crate::Command for SetRowCell {
                 let mut row = inherited_row.unwrap_or_default();
                 if let RowSel::Ix(ix) = &self.row {
                     row.ix = *ix;
+                    // The serialized form follows the typed one
+                    // (CodeRabbit round 6): aliases reconcile by NAME,
+                    // so the seed can be a same-named local row of the
+                    // other spelling at ANOTHER row IX, and its parsed
+                    // `IX` attribute would otherwise save verbatim —
+                    // the row reopened at the seed's IX and the
+                    // requested address had moved. An empty attr list
+                    // stays empty (the writer synthesizes IX from
+                    // `row.ix`, present iff nonzero); a parsed list
+                    // carries the same rule — updated in place so the
+                    // attribute order and every other attribute, the
+                    // name included, are preserved.
+                    if !row.attrs.is_empty() {
+                        match row.attrs.iter().position(|(k, _)| k == "IX") {
+                            Some(at) if *ix == 0 => {
+                                row.attrs.remove(at);
+                            }
+                            Some(at) => row.attrs[at].1 = ix.to_string(),
+                            None if *ix != 0 => {
+                                // The writer's own attribute order: T, IX, N.
+                                let at = row
+                                    .attrs
+                                    .iter()
+                                    .position(|(k, _)| k != "T")
+                                    .unwrap_or(row.attrs.len());
+                                row.attrs.insert(at, ("IX".to_string(), ix.to_string()));
+                            }
+                            None => {}
+                        }
+                    }
                 }
                 if let RowSel::Named(n) = &self.row {
                     row.n = Some(n.clone());
@@ -2376,9 +2622,10 @@ impl crate::Command for ChangeShape {
                 })
                 .collect()
         };
-        // "Prop" rides along until #433 unifies the two authoring
-        // spellings (the dialog/debug path writes Prop, the corpus and
-        // the CLI cell router write Property). "User" rows are the
+        // Both shape-data spellings carry (#433): `Property` is the
+        // corpus and CLI-router name the dialog now writes too;
+        // `Prop` is the legacy spelling dialog-authored documents
+        // carry from before the unification. "User" rows are the
         // value source for carried text fields (User.Label). EVERY
         // matching section copies — a sheet can carry e.g. Property
         // at IX 0 and IX 2.

@@ -14,8 +14,9 @@ impl PixelImage for image::RgbaImage {
     }
 }
 
+mod common;
+
 use dc_ui::ribbon::{big, content_row, Action, Group, Icon, RibbonButton};
-use egui_kittest::Harness;
 
 fn ink(img: &impl PixelImage) -> usize {
     let (w, h) = img.dims();
@@ -30,7 +31,7 @@ fn ink(img: &impl PixelImage) -> usize {
 
 #[test]
 fn icon_paints_pixels_standalone() {
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness()
         .with_size(egui::vec2(200.0, 120.0))
         .build_ui(|ui| {
             Icon::Paste.paint(
@@ -54,7 +55,7 @@ fn icon_paints_pixels_inside_content_row() {
         )],
     )];
     // Bare content row (no theme, no panel chrome).
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness()
         .with_size(egui::vec2(400.0, 120.0))
         .build_ui(|ui| {
             content_row(ui, &groups, &mut |_a| {}, &mut |_| {}, &mut |_, _| {});
@@ -72,7 +73,7 @@ fn icon_paints_pixels_inside_content_row() {
     // Same row inside the shell's chrome: theme installed and a panel
     // frame around it (folded in from the former theme+panel test; the
     // theme path is what every full-shell harness exercises).
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness()
         .with_size(egui::vec2(400.0, 120.0))
         .build_ui(|ui| {
             dc_ui::theme::install(ui.ctx());
@@ -123,7 +124,7 @@ fn developer_wave_icons_rasterize() {
             dc_ui::icontex::texture(&ctx, name, egui::Color32::WHITE).is_some(),
             "{icon:?}: texture lookup/rasterization failed"
         );
-        let mut h = Harness::builder()
+        let mut h = common::kittest_harness()
             .with_size(egui::vec2(120.0, 120.0))
             .build_ui(move |ui| {
                 icon.paint(
@@ -146,7 +147,7 @@ fn developer_wave_icons_rasterize() {
 fn icon_paints_in_full_shell() {
     // The whole app over the synthetic fixture, Home tab.
     let mut app = dc_ui::app::App::with_blank();
-    let mut h = egui_kittest::Harness::builder()
+    let mut h = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install(ui.ctx());
@@ -179,7 +180,7 @@ fn icon_paints_in_full_shell() {
 #[test]
 fn play_icon_rasterizes_green() {
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness()
         .with_size(egui::vec2(200.0, 120.0))
         .build_ui(|ui| {
             dc_ui::theme::install(ui.ctx());
@@ -214,7 +215,7 @@ fn play_icon_rasterizes_in_full_shell_view_tab() {
     dc_ui::svgimg::pin_determinism_for_tests();
     let mut app = dc_ui::app::App::with_blank();
     app.set_tab_for_test(dc_ui::ribbon::Tab::View);
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);

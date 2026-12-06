@@ -131,14 +131,28 @@ fn parse_package(pkg: Package) -> Result<Document> {
     doc.pages_part = pages_part.clone();
     for entry in entries {
         // Stencil pages have no page part at all (empty `<Page>` with an
-        // inline sheet); keep them with an empty shape tree.
-        let part_name = index_rid(&entry.attrs, &entry.children)
-            .and_then(|rid| {
-                rels.iter()
-                    .find(|(r, _, _)| *r == rid)
-                    .map(|(_, _, t)| t.clone())
-            })
-            .unwrap_or_default();
+        // inline sheet); keep them with an empty shape tree. A page
+        // whose rId names no relationship (#434) is a broken index —
+        // say so instead of silently opening an empty page.
+        let part_name = match index_rid(&entry.attrs, &entry.children) {
+            None => String::new(),
+            Some(rid) => match rels.iter().find(|(r, _, _)| *r == rid) {
+                Some((_, _, t)) => t.clone(),
+                None => {
+                    let name = attr(&entry.attrs, "NameU")
+                        .or_else(|| attr(&entry.attrs, "Name"))
+                        .unwrap_or("Page");
+                    let rels_part = match pages_part.rsplit_once('/') {
+                        Some((dir, file)) => format!("{dir}/_rels/{file}.rels"),
+                        None => format!("_rels/{pages_part}.rels"),
+                    };
+                    eprintln!(
+                        "vsdx::parse: page {name:?} references relationship {rid:?}, which {rels_part} does not define — the page opens empty"
+                    );
+                    String::new()
+                }
+            },
+        };
         let (contents_attrs, _part_sheet, shapes, contents_raw) = match pkg.part(&part_name) {
             Some(raw) => {
                 let pxml = String::from_utf8_lossy(raw).into_owned();

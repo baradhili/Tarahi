@@ -2193,6 +2193,267 @@ fn set_row_cell_materializes_row_seeded_from_master_root() {
     assert!(user.named_row("msvStructureType").is_some());
 }
 
+/// CodeRabbit round 6: an UNNAMED numeric row keeps its inherited
+/// seed. A numeric address resolves in the requested section and
+/// reconciles aliases by NAME — but Geometry/Character rows carry
+/// none, and discarding the resolved row when it had no name
+/// materialized an EMPTY row for them: an edit of one cell of a
+/// master-only geometry row lost every other inherited cell (the
+/// row type included).
+#[test]
+fn an_unnamed_numeric_row_keeps_its_inherited_seed() {
+    let geo = |ix: i64, t: &str, x: &str, y: &str| vsdx::model::Row {
+        t: Some(t.into()),
+        ix,
+        cells: vec![
+            ("X".to_string(), vsdx::model::Cell::value(x)),
+            ("Y".to_string(), vsdx::model::Cell::value(y)),
+        ],
+        ..vsdx::model::Row::default()
+    };
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let sid = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance: a local Geometry section holding rows IX 0 and 1.
+    let mut sheet = vsdx::model::Sheet::default();
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Geometry".into(),
+            ix: 0,
+            rows: vec![geo(0, "MoveTo", "0", "0"), geo(1, "LineTo", "1", "1")],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: vsdx::model::Shape {
+            id: sid,
+            master: Some(907),
+            sheet,
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    // The master root's Geometry carries two more rows; IX 3 is the
+    // edit's target, IX 2 must not materialize.
+    let mut msheet = vsdx::model::Sheet::default();
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Geometry".into(),
+            ix: 0,
+            rows: vec![
+                geo(0, "MoveTo", "0", "0"),
+                geo(1, "LineTo", "1", "1"),
+                geo(2, "LineTo", "2", "1"),
+                geo(3, "LineTo", "2", "2"),
+            ],
+            ..vsdx::model::Section::default()
+        }));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 907,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // Edit ONE cell of the master-only row IX 3, numerically.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape { page, shape: sid },
+        "Geometry",
+        0,
+        dc_core::commands::RowSel::Ix(3),
+        "X",
+        vsdx::model::Cell::value("9"),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid).unwrap();
+    let section = sh.sheet.section("Geometry", 0).expect("local section");
+    let row = section
+        .row_by_ix(3)
+        .expect("the addressed row materialized");
+    assert_eq!(
+        row.t.as_deref(),
+        Some("LineTo"),
+        "the row TYPE seeds from the master"
+    );
+    assert_eq!(
+        row.cell("X").and_then(|c| c.v.clone()).as_deref(),
+        Some("9"),
+        "the edit wrote its cell"
+    );
+    assert_eq!(
+        row.cell("Y").and_then(|c| c.v.clone()).as_deref(),
+        Some("2"),
+        "the untouched cell keeps its inherited value"
+    );
+    assert!(
+        section.row_by_ix(2).is_none(),
+        "only the addressed row materialized"
+    );
+}
+
+/// CodeRabbit round 6: a numeric edit's INSERTED seed lands at the
+/// requested IX in both forms — the typed `ix` and the serialized
+/// `IX` attribute. Aliases reconcile by NAME, so the seed can be a
+/// same-named local row of the other spelling sitting at ANOTHER row
+/// IX; insertion set only `row.ix` and left the seed's own `IX`
+/// attribute verbatim, so the saved row reopened at the seed's IX and
+/// the requested address had silently moved. The seed's name and
+/// metadata are preserved.
+#[test]
+fn an_inserted_numeric_seed_lands_at_the_requested_ix_in_both_forms() {
+    let row = |n: &str, attrs: &[(&str, &str)], value: &str, r#type: &str| vsdx::model::Row {
+        n: Some(n.into()),
+        attrs: attrs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        cells: vec![
+            ("Value".to_string(), vsdx::model::Cell::value(value)),
+            ("Type".to_string(), vsdx::model::Cell::value(r#type)),
+        ],
+        ..vsdx::model::Row::default()
+    };
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let sid = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance: a local canonical section (unrelated row, so no
+    // materialization — the edit INSERTS) beside legacy rows A and B:
+    // A parsed with an explicit IX, B the usual named form with none.
+    let mut sheet = vsdx::model::Sheet::default();
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![row("Z", &[("N", "Z")], "z", "0")],
+            ..vsdx::model::Section::default()
+        }));
+    let mut legacy_a = row("A", &[("IX", "1"), ("N", "A")], "local-a", "1");
+    legacy_a.ix = 1;
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![legacy_a, row("B", &[("N", "B")], "local-b", "2")],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: vsdx::model::Shape {
+            id: sid,
+            master: Some(909),
+            sheet,
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    // The master's canonical rows: A at row IX 7, B at row IX 8.
+    let mut master_a = row("A", &[("IX", "7"), ("N", "A")], "master-a", "4");
+    master_a.ix = 7;
+    let mut master_b = row("B", &[("IX", "8"), ("N", "B")], "master-b", "4");
+    master_b.ix = 8;
+    let mut msheet = vsdx::model::Sheet::default();
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![master_a, master_b],
+            ..vsdx::model::Section::default()
+        }));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 909,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    for (ix, value) in [(7, "edited-a"), (8, "edited-b")] {
+        ed.apply(dc_core::SetRowCell::new(
+            dc_core::Scope::Shape { page, shape: sid },
+            "Property",
+            0,
+            dc_core::commands::RowSel::Ix(ix),
+            "Value",
+            vsdx::model::Cell::value(value),
+        ))
+        .unwrap();
+    }
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid).unwrap();
+    let section = sh.sheet.section("Property", 0).expect("local section");
+    for (ix, name, value, r#type) in [(7, "A", "edited-a", "1"), (8, "B", "edited-b", "2")] {
+        let inserted = section
+            .row_by_ix(ix)
+            .unwrap_or_else(|| panic!("row {name} at IX {ix}"));
+        assert_eq!(inserted.n.as_deref(), Some(name), "the seed's name");
+        assert_eq!(
+            inserted.attrs.iter().find(|(k, _)| k == "IX"),
+            Some(&("IX".to_string(), ix.to_string())),
+            "the serialized IX agrees with the typed one ({name})"
+        );
+        assert!(
+            inserted.attrs.iter().any(|(k, v)| k == "N" && v == name),
+            "the seed's N attribute is preserved ({name})"
+        );
+        assert_eq!(
+            inserted.cell("Value").and_then(|c| c.v.clone()).as_deref(),
+            Some(value),
+            "the edit wrote ({name})"
+        );
+        assert_eq!(
+            inserted.cell("Type").and_then(|c| c.v.clone()).as_deref(),
+            Some(r#type),
+            "the SEED's metadata is preserved — the local override's ({name})"
+        );
+        assert_eq!(
+            section
+                .rows
+                .iter()
+                .filter(|r| r.n.as_deref() == Some(name))
+                .count(),
+            1,
+            "one row per name ({name})"
+        );
+    }
+    // End to end: the saved rows reopen at the IX the edit requested.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("numeric-seed-ix.vsdx");
+    ed.save_as(&out).unwrap();
+    let re = vsdx::parse::parse(&out).unwrap();
+    let reopened = vsdx::model::find_shape_by_id(&re.pages[0].shapes, sid).unwrap();
+    let section = reopened
+        .sheet
+        .section("Property", 0)
+        .expect("reopened section");
+    assert_eq!(
+        section
+            .row_by_ix(7)
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone())
+            .as_deref(),
+        Some("edited-a"),
+        "A reopens at IX 7"
+    );
+    assert_eq!(
+        section
+            .row_by_ix(8)
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone())
+            .as_deref(),
+        Some("edited-b"),
+        "B reopens at IX 8"
+    );
+}
+
 /// A Macro whose child fails must leave the document untouched.
 #[derive(Debug)]
 struct Failing;
@@ -4968,5 +5229,846 @@ fn change_shape_post_apply_touch_keeps_released_connectors() {
         touched.shapes.iter().any(|t| t.shape == 2),
         "the released connector's layer is still invalidated post-apply: {:?}",
         touched.shapes
+    );
+}
+
+/// #433 CodeRabbit round 2: a shape-data write that materializes an
+/// inherited row seeds it from the master's row under EITHER spelling
+/// — a legacy `Prop` write beside a typed canonical `Property` master
+/// keeps the inherited Type/Format instead of landing a bare row.
+#[test]
+fn shape_data_write_seeds_the_inherited_row_across_spellings() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance carries ONLY a legacy section (an unrelated row) —
+    // the write section for its shape data is the legacy one.
+    let mut instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(901),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    instance
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![vsdx::model::Row {
+                n: Some("Other".into()),
+                cells: vec![("Value".to_string(), vsdx::model::Cell::value("unrelated"))],
+                ..vsdx::model::Row::default()
+            }],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // The master's row is CANONICAL-spelled and typed.
+    let mut state = vsdx::model::Row {
+        n: Some("State".into()),
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value("A"))],
+        ..vsdx::model::Row::default()
+    };
+    state
+        .cells
+        .push(("Type".to_string(), vsdx::model::Cell::value("4")));
+    state
+        .cells
+        .push(("Format".to_string(), vsdx::model::Cell::value("A;B")));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 901,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: {
+                let mut sheet = vsdx::model::Sheet::default();
+                sheet
+                    .children
+                    .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                        name: "Property".into(),
+                        ix: 0,
+                        rows: vec![state],
+                        ..vsdx::model::Section::default()
+                    }));
+                sheet
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // The write targets the instance's legacy section (the dialog's
+    // shape_data_section_for_write rule).
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Prop",
+        0,
+        dc_core::commands::RowSel::Named("State".into()),
+        "Value",
+        vsdx::model::Cell::value("B".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let row = sh.sheet.sections_named("Prop")[0]
+        .named_row("State")
+        .expect("the row materialized in the write section");
+    assert_eq!(row.cell("Value").unwrap().v, Some("B".to_string()));
+    assert_eq!(
+        row.cell("Type").and_then(|c| c.v.clone()),
+        Some("4".to_string()),
+        "the inherited Type seeds across the spelling split"
+    );
+    assert_eq!(
+        row.cell("Format").and_then(|c| c.v.clone()),
+        Some("A;B".to_string()),
+        "the inherited Format seeds across the spelling split"
+    );
+}
+
+/// Round 2 review (F1): a section cloned from the alias spelling and
+/// renamed for the write must carry the rename into its SERIALIZED
+/// form — `push_section` writes the parsed `N` attribute when the
+/// section has one, so a `Property` write materialized from a parsed
+/// legacy `Prop` section used to save right back as another `Prop`.
+#[test]
+fn alias_section_materialization_renames_the_serialized_n() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // A PARSED legacy section at the write IX — attrs carry its
+    // serialized form.
+    let mut instance = vsdx::model::Shape {
+        id: shape_id,
+        ..vsdx::model::Shape::default()
+    };
+    instance
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 2,
+            attrs: vec![
+                ("N".to_string(), "Prop".to_string()),
+                ("IX".to_string(), "2".to_string()),
+            ],
+            rows: vec![vsdx::model::Row {
+                n: Some("State".into()),
+                cells: vec![("Value".to_string(), vsdx::model::Cell::value("A"))],
+                ..vsdx::model::Row::default()
+            }],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // A canonical write at that IX: the section materializes from
+    // the parsed legacy twin, renamed.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Property",
+        2,
+        dc_core::commands::RowSel::Named("Other".into()),
+        "Value",
+        vsdx::model::Cell::value("B".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let materialized = sh
+        .sheet
+        .children
+        .iter()
+        .find_map(|c| match c {
+            vsdx::model::SheetChild::Section(s) if s.name == "Property" => Some(s),
+            _ => None,
+        })
+        .expect("the canonical section materialized");
+    assert_eq!(materialized.ix, 2);
+    assert_eq!(
+        materialized.attrs.iter().find(|(k, _)| k == "N"),
+        Some(&("N".to_string(), "Property".to_string())),
+        "the serialized N attribute carries the rename (round 2 review)"
+    );
+    // The legacy row's cells seeded across the spelling split and the
+    // other attributes survived.
+    assert!(materialized
+        .attrs
+        .contains(&("IX".to_string(), "2".to_string())));
+}
+
+/// Round 2 review (F2): materializing the FULL inherited section must
+/// not shadow rows the sheet already carries under the other spelling
+/// — a copied master `Property.Y=42` used to win over a local legacy
+/// `Prop.Y=7` by canonical precedence, though the edit never touched
+/// Y. The materialized section keeps every already-local row.
+#[test]
+fn materialized_section_keeps_local_rows_of_other_spellings() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance: canonical section at IX 0 (an unrelated row) and
+    // a legacy Y=7 at IX 1.
+    let mut instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(902),
+        ..vsdx::model::Shape::default()
+    };
+    for (name, ix, row_name, v) in [
+        ("Property", 0i64, "Other", "unrelated"),
+        ("Prop", 1, "Y", "7"),
+    ] {
+        instance
+            .sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: name.into(),
+                ix,
+                rows: vec![vsdx::model::Row {
+                    n: Some(row_name.into()),
+                    cells: vec![("Value".to_string(), vsdx::model::Cell::value(v))],
+                    ..vsdx::model::Row::default()
+                }],
+                ..vsdx::model::Section::default()
+            }));
+    }
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // The master's canonical section at IX 1 carries X AND Y=42.
+    let master_row = |n: &str, v: &str| vsdx::model::Row {
+        n: Some(n.into()),
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value(v))],
+        ..vsdx::model::Row::default()
+    };
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 902,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: {
+                let mut sheet = vsdx::model::Sheet::default();
+                sheet
+                    .children
+                    .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                        name: "Property".into(),
+                        ix: 1,
+                        rows: vec![master_row("X", "hit"), master_row("Y", "42")],
+                        ..vsdx::model::Section::default()
+                    }));
+                sheet
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // Edit the inherited X — the write target is the section the
+    // match resolved in (the master's canonical Property@1).
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Property",
+        1,
+        dc_core::commands::RowSel::Named("X".into()),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let sec = sh
+        .sheet
+        .sections_named("Property")
+        .into_iter()
+        .find(|s| s.ix == 1)
+        .expect("the section materialized");
+    let y = sec
+        .rows
+        .iter()
+        .find(|r| r.n.as_deref() == Some("Y"))
+        .expect("Y materialized with the section");
+    assert_eq!(
+        y.cell("Value").and_then(|c| c.v.clone()),
+        Some("7".to_string()),
+        "the LOCAL legacy row wins the materialized section — the master's 42 never shadows it"
+    );
+    let x = sec
+        .rows
+        .iter()
+        .find(|r| r.n.as_deref() == Some("X"))
+        .expect("X materialized");
+    assert_eq!(
+        x.cell("Value").and_then(|c| c.v.clone()),
+        Some("edited".to_string()),
+        "the edit itself wrote"
+    );
+}
+
+/// Round 2 review (F4): an inherited edit seeds from the row the user
+/// SAW — the write target is the displayed row's own section, so with
+/// the master carrying BOTH spellings of a row (different Type and
+/// Format) the materialized row keeps the canonical twin's metadata,
+/// not the legacy-first seed order's.
+#[test]
+fn inherited_edit_seeds_the_displayed_row_s_metadata() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance carries only an unrelated legacy row.
+    let mut instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(903),
+        ..vsdx::model::Shape::default()
+    };
+    instance
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            rows: vec![vsdx::model::Row {
+                n: Some("Other".into()),
+                cells: vec![("Value".to_string(), vsdx::model::Cell::value("unrelated"))],
+                ..vsdx::model::Row::default()
+            }],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // The master carries Owner under BOTH spellings, distinct
+    // metadata; the canonical one is the row every read displays.
+    let owner = |spell: bool| vsdx::model::Row {
+        n: Some("Owner".into()),
+        cells: vec![
+            ("Value".to_string(), vsdx::model::Cell::value("inherited")),
+            (
+                "Type".to_string(),
+                vsdx::model::Cell::value(if spell { "4" } else { "1" }),
+            ),
+            (
+                "Format".to_string(),
+                vsdx::model::Cell::value(if spell { "A;B" } else { "X;Y" }),
+            ),
+        ],
+        ..vsdx::model::Row::default()
+    };
+    let mut msheet = vsdx::model::Sheet::default();
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            rows: vec![owner(true)],
+            ..vsdx::model::Section::default()
+        }));
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            rows: vec![owner(false)],
+            ..vsdx::model::Section::default()
+        }));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 903,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // The dialog's write target for an inherited row: the displayed
+    // row's own origin — the master's CANONICAL section.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Property",
+        0,
+        dc_core::commands::RowSel::Named("Owner".into()),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let row = sh.sheet.sections_named("Property")[0]
+        .rows
+        .iter()
+        .find(|r| r.n.as_deref() == Some("Owner"))
+        .expect("the row materialized");
+    assert_eq!(
+        row.cell("Value").and_then(|c| c.v.clone()),
+        Some("edited".into())
+    );
+    assert_eq!(
+        row.cell("Type").and_then(|c| c.v.clone()),
+        Some("4".to_string()),
+        "the DISPLAYED (canonical) row's Type seeds — not the legacy twin's"
+    );
+    assert_eq!(
+        row.cell("Format").and_then(|c| c.v.clone()),
+        Some("A;B".to_string()),
+        "the DISPLAYED (canonical) row's Format seeds"
+    );
+}
+
+/// CodeRabbit round 4: with no LOCAL row to keep, the row that was
+/// EFFECTIVE before the write seeds the materialized sibling. The
+/// master carries the canonical `Property@0: Y=42` (and a canonical
+/// tombstone) beside the legacy `Prop@0: X, Y=7` (with a live legacy
+/// twin of the tombstoned row), so Y reads 42 and `Gone` is deleted; a
+/// write that materializes the legacy section — the one the displayed
+/// X resolves in — used to surface the shadowed twins. The whole
+/// effective row lands, metadata and tombstones included.
+#[test]
+fn materialized_section_keeps_the_effective_inherited_rows() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // A BLANK instance: nothing local for the merge to keep.
+    let instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(904),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    let row = |n: &str, v: &str| vsdx::model::Row {
+        n: Some(n.into()),
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value(v))],
+        ..vsdx::model::Row::default()
+    };
+    let mut y = row("Y", "42");
+    y.cells
+        .push(("Type".to_string(), vsdx::model::Cell::value("4")));
+    let gone = vsdx::model::Row {
+        attrs: vec![("Del".to_string(), "1".to_string())],
+        ..row("Gone", "canonical")
+    };
+    let mut msheet = vsdx::model::Sheet::default();
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![y, gone],
+            ..vsdx::model::Section::default()
+        }));
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![row("X", "hit"), row("Y", "7"), row("Gone", "legacy")],
+            ..vsdx::model::Section::default()
+        }));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 904,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // The dialog's write target for the inherited X: the displayed
+    // row's own origin — the master's legacy section.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Prop",
+        0,
+        dc_core::commands::RowSel::Named("X".into()),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let sec = sh
+        .sheet
+        .section("Prop", 0)
+        .expect("the legacy section materialized");
+    let value = |n: &str| {
+        sec.named_row(n)
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone())
+    };
+    assert_eq!(
+        value("X").as_deref(),
+        Some("edited"),
+        "the edit itself wrote"
+    );
+    assert_eq!(
+        value("Y").as_deref(),
+        Some("42"),
+        "the effective canonical Y seeds the sibling — the shadowed legacy 7 stays shadowed"
+    );
+    assert_eq!(
+        sec.named_row("Y")
+            .unwrap()
+            .cell("Type")
+            .unwrap()
+            .v
+            .as_deref(),
+        Some("4"),
+        "the whole effective row lands, metadata included"
+    );
+    assert!(
+        sec.named_row("Gone").unwrap().is_deleted(),
+        "the canonical tombstone hides the live legacy twin"
+    );
+    assert!(
+        sh.sheet.sections_named("Property").is_empty(),
+        "no canonical fork materializes"
+    );
+}
+
+/// Local CodeRabbit round (the round-4 merge): copying the EFFECTIVE
+/// row into a materialized sibling copies its CONTENT, never its
+/// addressing — the destination row keeps its own row IX and
+/// serialized `IX` attribute. The master's canonical `Property.X`
+/// carries row IX 7 beside the legacy `Prop.X` at row IX 1; a numeric
+/// `RowSel::Ix(1)` edit materializing the legacy section used to let
+/// the copied canonical IX turn the row into IX 7, so the very edit
+/// that materialized it stopped finding it, appended a seeded IX-1
+/// twin, and wrote into the duplicate — the effective view then
+/// showed the unedited value.
+#[test]
+fn materialized_row_keeps_its_own_ix_through_the_effective_merge() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // A BLANK instance: the edit materializes the whole section.
+    let instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(905),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // Parsed-form rows, each serializing its own IX.
+    let row = |ix: i64, v: &str| vsdx::model::Row {
+        ix,
+        n: Some("X".into()),
+        attrs: vec![("IX".to_string(), ix.to_string())],
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value(v))],
+        ..vsdx::model::Row::default()
+    };
+    let mut msheet = vsdx::model::Sheet::default();
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![row(7, "42")],
+            ..vsdx::model::Section::default()
+        }));
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![row(1, "hit")],
+            ..vsdx::model::Section::default()
+        }));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 905,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // A NUMERIC edit of the legacy row: it materializes the legacy
+    // section, whose X must keep row IX 1 for the edit to find it.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Prop",
+        0,
+        dc_core::commands::RowSel::Ix(1),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let sec = sh
+        .sheet
+        .section("Prop", 0)
+        .expect("the legacy section materialized");
+    let x_rows: Vec<_> = sec
+        .rows
+        .iter()
+        .filter(|r| r.n.as_deref() == Some("X"))
+        .collect();
+    assert_eq!(
+        x_rows.len(),
+        1,
+        "no IX-forced duplicate row: {:?}",
+        sec.rows
+    );
+    let x = x_rows[0];
+    assert_eq!(x.ix, 1, "the destination row keeps its own IX");
+    assert_eq!(
+        x.attrs.iter().find(|(k, _)| k == "IX"),
+        Some(&("IX".to_string(), "1".to_string())),
+        "the serialized IX attribute is the destination's own"
+    );
+    assert_eq!(
+        x.cell("Value").and_then(|c| c.v.clone()),
+        Some("edited".into()),
+        "the numeric edit wrote the row it materialized"
+    );
+}
+
+/// CodeRabbit round 5: a NUMERIC address never crosses spellings —
+/// row IX is not an identity across `Property`/`Prop`, so the row-seed
+/// lookup must not let a legacy row at the same IX stand in for the
+/// canonical row the edit addresses. With an empty local
+/// `Property@0`, a local `Prop@0` carrying `B` at row IX 1, and the
+/// master's `Property@0` carrying `A` at row IX 1, editing
+/// `Property@0` by IX used to seed and write a FORK of the unrelated
+/// `B` while `A` kept its old value.
+#[test]
+fn a_numeric_row_edit_never_seeds_from_the_alias_spelling() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance: an EMPTY canonical section (so the edit
+    // materializes its row) beside a legacy row at the same row IX.
+    let mut instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(906),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    instance
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Property".into(),
+            ix: 0,
+            rows: vec![],
+            ..vsdx::model::Section::default()
+        }));
+    instance
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Prop".into(),
+            ix: 0,
+            rows: vec![vsdx::model::Row {
+                ix: 1,
+                n: Some("B".into()),
+                cells: vec![("Value".to_string(), vsdx::model::Cell::value("b"))],
+                ..vsdx::model::Row::default()
+            }],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // The master's canonical row at IX 1 is A.
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 906,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: {
+                let mut sheet = vsdx::model::Sheet::default();
+                sheet
+                    .children
+                    .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                        name: "Property".into(),
+                        ix: 0,
+                        rows: vec![vsdx::model::Row {
+                            ix: 1,
+                            n: Some("A".into()),
+                            cells: vec![("Value".to_string(), vsdx::model::Cell::value("a"))],
+                            ..vsdx::model::Row::default()
+                        }],
+                        ..vsdx::model::Section::default()
+                    }));
+                sheet
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // Edit canonical row IX 1 — the master's A — numerically.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Property",
+        0,
+        dc_core::commands::RowSel::Ix(1),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let canonical = sh
+        .sheet
+        .section("Property", 0)
+        .expect("the canonical section carries the edit");
+    assert_eq!(
+        canonical.rows.len(),
+        1,
+        "one row materialized: {:?}",
+        canonical.rows
+    );
+    assert_eq!(
+        canonical.rows[0].n.as_deref(),
+        Some("A"),
+        "the row the IX addresses — the master's canonical A — seeds, not the legacy B"
+    );
+    assert_eq!(canonical.rows[0].ix, 1);
+    assert_eq!(
+        canonical.rows[0].cell("Value").and_then(|c| c.v.clone()),
+        Some("edited".into()),
+        "the edit wrote the row it addressed"
+    );
+    // The unrelated legacy row stays where it lived, untouched.
+    assert_eq!(
+        sh.sheet
+            .section("Prop", 0)
+            .and_then(|s| s.named_row("B"))
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone()),
+        Some("b".into()),
+        "the legacy row at the same IX is a different row — no fork, no edit"
+    );
+}
+
+/// CodeRabbit round 5: preserving a serialized `IX` on a SYNTHETIC
+/// effective row must not strip the row's name from the save. A
+/// synthetic row (empty attrs) serializes its typed fields — pushing a
+/// bare `IX` attribute made the list non-empty, so `push_section`
+/// wrote it verbatim and the row lost its `N` on reopen; name-based
+/// lookup (Find, the dialog) then missed the edited row entirely.
+#[test]
+fn an_ix_preserved_onto_a_synthetic_row_keeps_its_serialized_name() {
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let shape_id = dc_core::commands::next_shape_id(&ed.doc, page);
+    let instance = vsdx::model::Shape {
+        id: shape_id,
+        master: Some(908),
+        type_: Some("Shape".into()),
+        ..vsdx::model::Shape::default()
+    };
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: instance,
+    })
+    .unwrap();
+    // The master: a PARSED legacy row (attrs serialize its IX) beside
+    // the SYNTHETIC canonical row that is effective for the name.
+    let parsed = vsdx::model::Row {
+        ix: 1,
+        n: Some("X".into()),
+        attrs: vec![("IX".to_string(), "1".to_string())],
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value("hit"))],
+        ..vsdx::model::Row::default()
+    };
+    let synthetic = vsdx::model::Row {
+        n: Some("X".into()),
+        cells: vec![("Value".to_string(), vsdx::model::Cell::value("42"))],
+        ..vsdx::model::Row::default()
+    };
+    let mut msheet = vsdx::model::Sheet::default();
+    for (name, row) in [("Property", synthetic), ("Prop", parsed)] {
+        msheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: name.into(),
+                ix: 0,
+                rows: vec![row],
+                ..vsdx::model::Section::default()
+            }));
+    }
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 908,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // Edit the legacy row — the materialization copies the effective
+    // canonical contents into it, keeping its serialized IX.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape {
+            page,
+            shape: shape_id,
+        },
+        "Prop",
+        0,
+        dc_core::commands::RowSel::Named("X".into()),
+        "Value",
+        vsdx::model::Cell::value("edited".to_string()),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, shape_id).unwrap();
+    let row = sh
+        .sheet
+        .section("Prop", 0)
+        .and_then(|s| s.named_row("X"))
+        .expect("the row is named in memory");
+    assert!(row.attrs.contains(&("N".to_string(), "X".to_string())));
+    assert!(row.attrs.contains(&("IX".to_string(), "1".to_string())));
+    // End to end: the saved package keeps the name — a reopen still
+    // finds the edited row by name.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("ix-name.vsdx");
+    ed.save_as(&out).unwrap();
+    let re = vsdx::parse::parse(&out).unwrap();
+    let reopened = vsdx::model::find_shape_by_id(&re.pages[0].shapes, shape_id).unwrap();
+    assert_eq!(
+        reopened
+            .sheet
+            .section("Prop", 0)
+            .and_then(|s| s.named_row("X"))
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone()),
+        Some("edited".into()),
+        "the edited row survives the save/reopen cycle with its name"
     );
 }

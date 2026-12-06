@@ -31,7 +31,7 @@ pub use master::Master;
 pub use page::Page;
 pub use raw::{Attrs, RawEl};
 pub use shape::{find_shape_by_id, find_shape_by_id_mut, find_shape_by_name_u, Shape, ShapeFlow};
-pub use sheet::{IndexChild, Sheet, SheetChild};
+pub use sheet::{IndexChild, Sheet, SheetChild, SHAPE_DATA_SECTIONS};
 pub use snap_glue::{glue_bits, snap_bits, DocSnapGlue};
 pub use style::{builtin_defaults, StyleSheet};
 

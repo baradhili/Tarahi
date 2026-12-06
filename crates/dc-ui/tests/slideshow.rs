@@ -149,7 +149,7 @@ fn harness_with(path: &std::path::Path) -> Harness<'static, App> {
     // The show's page raster must land in the same pass (the spec's
     // placeholder rule is exercised by the raster_async suite).
     dc_ui::svgimg::force_sync_raster_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_ui_state(
