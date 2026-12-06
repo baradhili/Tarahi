@@ -76,6 +76,12 @@ struct RawRel {
     ty: String,
     target: String,
     external: bool,
+    /// Whether the OPENER reads this entry — the shared eligibility
+    /// rule ([`crate::opc::RelAttrs::is_read`]). A string field is
+    /// empty for a MISSING attribute and for a present-but-empty one
+    /// alike; the opener tells them apart (`Id=""` is read), so the
+    /// verdict is recorded off the shared reader.
+    opener_reads: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -688,16 +694,16 @@ fn index_rel_rules(parts: &BTreeMap<String, Vec<u8>>, out: &mut Vec<Diagnostic>)
             .map(|raw| {
                 relationships_raw(&decode_xml(raw).unwrap_or_default())
                     .into_iter()
-                    // Only INTERNAL entries the OPENER accepts define
-                    // an id (round 9): `read_rel_attrs` requires Id
-                    // AND Type AND Target, so an entry missing one is
-                    // dropped there, and the pages and masters reads
-                    // skip external entries — an id the opener will
-                    // not resolve must not count as defined here, or
-                    // a page that opens EMPTY would pass unwarned.
-                    .filter(|r| {
-                        !r.external && !r.id.is_empty() && !r.ty.is_empty() && !r.target.is_empty()
-                    })
+                    // Only INTERNAL entries the OPENER reads define
+                    // an id: an index entry selects by string
+                    // equality, so `r:id=''` resolves an entry with
+                    // `Id=""` (present-but-empty passes the shared
+                    // rule, a missing attribute does not), and the
+                    // pages and masters reads skip external entries.
+                    // An id the opener will not resolve must not
+                    // count as defined here, or a page that opens
+                    // EMPTY would pass unwarned.
+                    .filter(|r| !r.external && r.opener_reads)
                     .map(|r| r.id)
                     .collect()
             })
@@ -853,27 +859,17 @@ fn rel_from(
     if local != "Relationship" || crate::opc::resolve_ns(qname, &bindings).as_deref() != Some(ns) {
         return None;
     }
-    let mut rel = RawRel {
-        id: String::new(),
-        ty: String::new(),
-        target: String::new(),
-        external: false,
-    };
-    for a in e.attributes().flatten() {
-        let value = || {
-            a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                .map(|v| v.into_owned())
-                .unwrap_or_default()
-        };
-        match a.key.as_ref() {
-            "Id" => rel.id = value(),
-            "Type" => rel.ty = value(),
-            "Target" => rel.target = value(),
-            "TargetMode" => rel.external = value().eq_ignore_ascii_case("external"),
-            _ => {}
-        }
-    }
-    Some(rel)
+    // The attributes come off the opener's own reader, so an entry
+    // the opener does not read is not eligible here either.
+    let attrs = crate::opc::RelAttrs::read(e);
+    let opener_reads = attrs.is_read();
+    Some(RawRel {
+        id: attrs.id.unwrap_or_default(),
+        ty: attrs.ty.unwrap_or_default(),
+        target: attrs.target.unwrap_or_default(),
+        external: attrs.external,
+        opener_reads,
+    })
 }
 
 /// XML well-formedness per XML part (quick-xml scan) — `part_is_xml`
@@ -1318,12 +1314,13 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
         }
         for rel in relationships_raw(&root_text) {
             // Only entries the OPENER reads participate in selection
-            // (round 10): `read_rel_attrs` requires Id AND Type AND
-            // Target, so an id-less decoy first in document order
+            // (round 10): an id-LESS decoy first in document order
             // must not claim the protection the opener never gives
             // it — `Package::rel_target` and `find_main_part` both
-            // skip it.
-            if rel.id.is_empty() || rel.ty.is_empty() || rel.target.is_empty() {
+            // skip it. An entry with an EMPTY Id is read there all
+            // the same and selects the part the opener opens, so it
+            // carries the protection.
+            if !rel.opener_reads {
                 continue;
             }
             // The opener's document spelling test is
@@ -1400,8 +1397,8 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
         for rel in relationships_raw(&doc_text) {
             // Opener-visible entries only (round 10 — see the root
             // loop): `Package::rel_target` resolves through the
-            // opener's reader, which requires Id AND Type AND Target.
-            if rel.external || rel.id.is_empty() || rel.ty.is_empty() || rel.target.is_empty() {
+            // opener's reader.
+            if rel.external || !rel.opener_reads {
                 continue;
             }
             let suffix = rel.ty.rsplit('/').next().unwrap_or("");

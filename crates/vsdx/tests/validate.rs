@@ -3003,6 +3003,200 @@ fn an_idless_pages_relationship_does_not_divert_protection() {
     );
 }
 
+// -- an EMPTY Id is not a missing one ---------------------------------------
+// The opener reads an entry whose Id, Type and Target are all PRESENT
+// — `Id=""` included — and drops only an entry with an attribute
+// absent. Discovery's `is_empty()` checks could not tell the two
+// apart. An entry with an empty Id named the main part or the index
+// the opener opens yet got no protection, and repair dropped it; a
+// page selecting it through `r:id=''` opens with its shapes yet was
+// reported as opening empty.
+
+#[test]
+fn an_empty_id_document_relationship_selects_the_opener_main_part() {
+    // `find_main_part` takes the first typed internal entry, `Id=""`
+    // included, so this decoy IS the main part the opener opens.
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/decoy.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#;
+    let malformed_decoy = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<DecoyMarker></VisioDocument>"#;
+    // The decoy carries its coverage, so dropping it would be the ONE
+    // repair this package has to offer.
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/decoy.xml" ContentType="application/xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("visio/decoy.xml".into(), malformed_decoy.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    // The opener selects the decoy — its parse failure names the
+    // decoy's own markup, not the healthy document's.
+    let err = vsdx::parse::parse_bytes(&bytes).unwrap_err().to_string();
+    assert!(
+        err.contains("DecoyMarker"),
+        "the empty-Id entry selects the main part: {err}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "the opener's main part is protected: {applied:?}"
+    );
+    assert_eq!(fixed, bytes, "nothing applied, nothing rewritten");
+}
+
+#[test]
+fn a_missing_id_document_relationship_still_selects_nothing() {
+    // The other half of the rule: a MISSING Id stays unread. The
+    // opener's `find_main_part` skips this entry, so it must not claim
+    // the protection either — the complete entry's malformed document
+    // stays the protected main part.
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/decoy.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#;
+    let malformed_doc = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<StyleSheets></VisioDocument>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), root_rels.into()),
+        (
+            "visio/decoy.xml".into(),
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<DecoyMarker></VisioDocument>"#
+                .into(),
+        ),
+        ("visio/document.xml".into(), malformed_doc.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let err = vsdx::parse::parse_bytes(&bytes).unwrap_err().to_string();
+    assert!(
+        err.contains("StyleSheets") && !err.contains("DecoyMarker"),
+        "the REAL part was selected: {err}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        "the opener's main part is protected: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/document.xml"),
+        malformed_doc,
+        "the protected part keeps its bytes"
+    );
+}
+
+#[test]
+fn an_empty_id_pages_relationship_selects_the_opener_index() {
+    // The index level: `rel_target` takes the first internal `/pages`
+    // entry, `Id=""` included, so the empty-Id entry's target is the
+    // index the opener reads. Discovery skipped the entry and left
+    // the malformed index droppable while protecting the healthy decoy
+    // behind it.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/decoy.xml"/>
+</Relationships>"#;
+    let malformed_pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<Page ID='0'></Pages>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/pages/decoy.xml" ContentType="application/vnd.ms-visio.pages+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/decoy.xml".into(), PAGES.into()),
+        ("visio/pages/pages.xml".into(), malformed_pages.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    // The opener resolves the empty-Id entry — its parse failure names
+    // pages/pages.xml (the decoy is healthy and would open).
+    let err = vsdx::parse::parse_bytes(&bytes).unwrap_err().to_string();
+    assert!(
+        err.contains("</Page>"),
+        "the malformed REAL index was selected (the decoy is healthy): {err}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.is_empty(),
+        "the opener's index is protected: {applied:?}"
+    );
+    assert_eq!(fixed, bytes, "nothing applied, nothing rewritten");
+}
+
+#[test]
+fn an_empty_id_page_relationship_resolves_an_empty_index_rid() {
+    // An index entry selects its relationship by string equality, so
+    // `r:id=''` names the entry with `Id=""` and the opener opens the
+    // page with its shapes. The defined-id set skipped the entry and
+    // reported a page that opens FINE as empty.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+</Relationships>"#;
+    let pages = PAGES.replace(r#"<Rel r:id='rId1'/>"#, r#"<Rel r:id=''/>"#);
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), pages.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.pages[0].shapes.len(),
+        1,
+        "the opener resolves the empty id"
+    );
+    let diags = validate_bytes(&bytes);
+    assert!(
+        !rules(&diags).contains(&"opc-index-rel-unresolved"),
+        "the entry the opener resolves is defined: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "{applied:?}");
+    assert_eq!(fixed, bytes);
+}
+
 #[test]
 fn a_malformed_manifest_is_not_evidence_for_dropping_a_part() {
     // Round 10: `read_manifest` accepts a prefix-parseable stream —

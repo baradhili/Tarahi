@@ -362,57 +362,80 @@ fn rel_element(e: &quick_xml::events::BytesStart, root_bindings: &[(String, Stri
     local == "Relationship" && resolve_ns(qname, &in_scope).as_deref() == Some(OPC_RELS_NS)
 }
 
-/// Read one relationship entry's Id/Type/Target into `out`.
-/// `TargetMode="External"` marks the relationship external (round 8
-/// on #361, matching the validator): its target is a URL kept
-/// as-is — the old type-substring check sent a hyperlink's
-/// `https://…` target through the package path resolver.
+/// One `<Relationship>` element's attributes as the OPENER reads them
+/// — the reader the validator shares, so the two select the same
+/// entries. `None` is a MISSING attribute; `Some("")` is one present
+/// and empty: the opener resolves `Id=""` and drops only an entry
+/// with an attribute absent.
+#[derive(Debug, Default)]
+pub(crate) struct RelAttrs {
+    pub(crate) id: Option<String>,
+    pub(crate) ty: Option<String>,
+    pub(crate) target: Option<String>,
+    /// `TargetMode="External"` (round 8 on #361, matching the
+    /// validator): the target is a URL kept as-is — the old
+    /// type-substring check sent a hyperlink's `https://…` target
+    /// through the package path resolver.
+    pub(crate) external: bool,
+}
+
+impl RelAttrs {
+    /// Read the relationship attributes off one element.
+    pub(crate) fn read(e: &quick_xml::events::BytesStart) -> Self {
+        let mut attrs = Self::default();
+        for a in e.attributes().flatten() {
+            let value = || {
+                a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .ok()
+                    .map(|v| v.into_owned())
+            };
+            match a.key.as_ref() {
+                "Id" => attrs.id = value(),
+                "Type" => attrs.ty = value(),
+                "Target" => attrs.target = value(),
+                "TargetMode" => {
+                    attrs.external = value().is_some_and(|v| v.eq_ignore_ascii_case("external"))
+                }
+                _ => {}
+            }
+        }
+        attrs
+    }
+
+    /// The eligibility rule both readers share: an entry is read when
+    /// its Id, Type and Target are all PRESENT — an empty value
+    /// passes, a missing attribute does not.
+    pub(crate) fn is_read(&self) -> bool {
+        self.id.is_some() && self.ty.is_some() && self.target.is_some()
+    }
+
+    /// The entry's Id, Type, Target and externality — `None` for an
+    /// entry the opener does not read.
+    pub(crate) fn into_entry(self) -> Option<(String, String, String, bool)> {
+        if !self.is_read() {
+            return None;
+        }
+        Some((self.id?, self.ty?, self.target?, self.external))
+    }
+}
+
+/// Read one relationship entry into `out`: only an entry the shared
+/// reader says the opener reads ([`RelAttrs::is_read`]) gets a
+/// target resolved.
 fn read_rel_attrs(
     e: &quick_xml::events::BytesStart,
     base_dir: &str,
     out: &mut Vec<(String, String, String, bool)>,
 ) {
-    let mut id = None;
-    let mut ty = None;
-    let mut target = None;
-    let mut external = false;
-    for a in e.attributes().flatten() {
-        match a.key.as_ref() {
-            "Id" => {
-                id = a
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .ok()
-                    .map(|v| v.into_owned())
-            }
-            "Type" => {
-                ty = a
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .ok()
-                    .map(|v| v.into_owned())
-            }
-            "Target" => {
-                target = a
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .ok()
-                    .map(|v| v.into_owned())
-            }
-            "TargetMode" => {
-                external = a
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .ok()
-                    .is_some_and(|v| v.eq_ignore_ascii_case("external"))
-            }
-            _ => {}
-        }
-    }
-    if let (Some(id), Some(ty), Some(target)) = (id, ty, target) {
-        let abs = if external {
-            target.to_string()
-        } else {
-            resolve_relative(base_dir, &target)
-        };
-        out.push((id, ty, abs, external));
-    }
+    let Some((id, ty, target, external)) = RelAttrs::read(e).into_entry() else {
+        return;
+    };
+    let abs = if external {
+        target.to_string()
+    } else {
+        resolve_relative(base_dir, &target)
+    };
+    out.push((id, ty, abs, external));
 }
 
 /// The `xmlns`/`xmlns:p` declarations of one element, as (prefix,
