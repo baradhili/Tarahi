@@ -191,8 +191,10 @@ impl Package {
 /// A target beginning with `/` is PACKAGE-ROOT-relative (OPC): the
 /// owning part's directory does not apply to it (round 4 on #361 —
 /// the validator resolved these root-relative while the opener
-/// double-resolved `visio/` + `/visio/pages/page1.xml`).
-fn resolve_relative(base_dir: &str, target: &str) -> String {
+/// double-resolved `visio/` + `/visio/pages/page1.xml`). The writer
+/// resolves targets through this function too, so a save names the
+/// part the opener opens.
+pub(crate) fn resolve_relative(base_dir: &str, target: &str) -> String {
     let root_relative = target.starts_with('/');
     let target = target.trim_start_matches('/');
     let mut stack: Vec<&str> = if base_dir.is_empty() || root_relative {

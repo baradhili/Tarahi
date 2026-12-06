@@ -1214,23 +1214,13 @@ fn insert_claiming(parts: &mut BTreeMap<String, Vec<u8>>, key: &str, bytes: Vec<
 }
 
 /// Resolve a rels `Target` (relative to the part owning the rels) to a
-/// package part name.
+/// package part name — through the opener's own resolver, so the writer
+/// and the opener agree on which part a target names. A package-ROOT-
+/// relative target (`/visio/pages/page1.xml`) lands on that part; a
+/// copy of these rules without that case resolved it against the owning
+/// part's directory a second time, and a removal missed the part.
 fn resolve_target(index_dir: &str, target: &str) -> String {
-    let mut stack: Vec<&str> = if index_dir.is_empty() {
-        Vec::new()
-    } else {
-        index_dir.split('/').collect()
-    };
-    for seg in target.split('/') {
-        match seg {
-            "." | "" => {}
-            ".." => {
-                stack.pop();
-            }
-            s => stack.push(s),
-        }
-    }
-    stack.join("/")
+    crate::opc::resolve_relative(index_dir, target)
 }
 
 /// Serialize a sidecar from `entries`. Only an entry the opener reads

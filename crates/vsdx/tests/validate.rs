@@ -5251,3 +5251,63 @@ fn an_id_another_entry_holds_is_not_assigned_by_a_rebind() {
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
+
+// -- a root-relative target names the part the opener opens ---------------------
+
+#[test]
+fn a_root_relative_target_is_the_part_the_opener_opens() {
+    // `Target="/visio/pages/page2.xml"` is package-root-relative. The
+    // writer resolved it against the index part's directory as well —
+    // under `visio/pages/visio/pages/` — so the page looked changed on a
+    // no-edit save and its sidecar was rewritten, and a removal deleted
+    // neither the part nor its Override.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="/visio/pages/page2.xml"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/pages/page2.xml" ContentType="application/vnd.ms-visio.page+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES_TWO.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/page2.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages[1].part, "visio/pages/page2.xml");
+    // A no-edit save leaves the sidecar byte-identical.
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "an unchanged page keeps its sidecar"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the no-edit save is clean: {diags:?}");
+    // Removing the page deletes the part and its Override.
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    doc.pages.remove(1);
+    let saved = save_doc(&doc);
+    assert!(
+        !zip_names(&saved)
+            .iter()
+            .any(|n| n == "visio/pages/page2.xml"),
+        "the removed page's part is gone: {:?}",
+        zip_names(&saved)
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/pages/page2.xml").as_deref(),
+        None,
+        "its Override leaves with it"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
