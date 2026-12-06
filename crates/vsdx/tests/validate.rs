@@ -4440,6 +4440,18 @@ const PAGES_TWO: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 </Page>
 </Pages>"#;
 
+/// A healthy master contents part: the master analog of `PAGE1`.
+const MASTER1_CONTENTS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<MasterContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+</Shape>
+</Shapes>
+</MasterContents>"#;
+
 #[test]
 fn external_relationships_survive_a_save_whatever_their_target_looks_like() {
     // Three externals on the pages sidecar: a page link the index still
@@ -4621,16 +4633,6 @@ fn an_external_master_relationship_survives_a_save() {
 <Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
 <Relationship Id="rId8" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="https://example.invalid/master.xml" TargetMode="External"/>
 </Relationships>"#;
-    let master1 = r#"<?xml version="1.0" encoding="utf-8"?>
-<MasterContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
-<Shapes>
-<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
-  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
-  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
-  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
-</Shape>
-</Shapes>
-</MasterContents>"#;
     let ct = content_types(false).replace(
         "</Types>",
         r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/><Override PartName="/visio/masters/master1.xml" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
@@ -4651,7 +4653,7 @@ fn an_external_master_relationship_survives_a_save() {
             "visio/masters/_rels/masters.xml.rels".into(),
             masters_rels.into(),
         ),
-        ("visio/masters/master1.xml".into(), master1.into()),
+        ("visio/masters/master1.xml".into(), MASTER1_CONTENTS.into()),
     ]);
     let diags = validate_bytes(&bytes);
     assert!(diags.is_empty(), "the fixture is healthy: {diags:?}");
@@ -4663,6 +4665,355 @@ fn an_external_master_relationship_survives_a_save() {
         extract_part(&saved, "visio/masters/_rels/masters.xml.rels"),
         masters_rels,
         "the sidecar keeps the external entry, byte for byte"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+// -- an incomplete relationship is never rebuilt -------------------------------
+//
+// The opener reads an entry whose Id, Type and Target are all PRESENT
+// and drops one with an attribute absent. The writer's rels reader
+// flattened the two, so a rebuild re-emitted an entry the opener had
+// refused — with a synthesized attribute the source never carried, which
+// made the opener ACCEPT it after the save — under an id the floor had
+// not reserved. A rebuild now omits what the opener does not read, and
+// the index serializer and the rels reconciliation draw their floor
+// from one function: the opener's own list.
+
+/// A page the model added on top of a parsed document: a copy of the
+/// first with a part of its own, a fresh index ID and name, and the rId
+/// the caller names — `dc`'s add-page gives the page its own `<Rel
+/// r:id>`; `None` is the in-code-built page that takes a synthesized one.
+fn push_added_page(doc: &mut vsdx::model::Document, part: &str, own_rid: Option<&str>) {
+    let mut page = doc.pages[0].clone();
+    page.id = 1;
+    page.name = "Page-2".to_string();
+    page.part = part.to_string();
+    page.children
+        .retain(|c| !matches!(c, vsdx::model::IndexChild::Rel(_)));
+    page.attrs
+        .retain(|(k, _)| !(k.len() > 2 && k.ends_with(":id")));
+    for (k, v) in page.attrs.iter_mut() {
+        match k.as_str() {
+            "ID" => *v = "1".to_string(),
+            "NameU" | "Name" => *v = "Page-2".to_string(),
+            _ => {}
+        }
+    }
+    if let Some(rid) = own_rid {
+        page.children.push(vsdx::model::IndexChild::Rel(vec![(
+            "r:id".to_string(),
+            rid.to_string(),
+        )]));
+    }
+    doc.pages.push(page);
+}
+
+#[test]
+fn an_incomplete_relationship_is_not_rebuilt_under_an_allocated_id() {
+    // rId2 has no Type, so the opener does not read the entry and its id
+    // is free: a page that brings rId2 as its own, or one that takes the
+    // synthesized binding, gets it. (`dc`'s add-page scans the stored
+    // text, steps past the entry to rId3, and writes that — the third
+    // case.) The rebuilt sidecar used to re-emit the incomplete entry
+    // with a synthesized `Type=""` the source never carried: under the
+    // same id as the new page, the opener — reading both — resolved the
+    // page through the first and it opened empty; under another, the
+    // entry simply became one the opener accepts, aimed at a part that
+    // does not exist.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Target="x"/>
+</Relationships>"#;
+    for (own_rid, id) in [
+        (Some("rId2"), "rId2"),
+        (None, "rId2"),
+        (Some("rId3"), "rId3"),
+    ] {
+        let bytes = build_pkg(vec![
+            (
+                "[Content_Types].xml".into(),
+                content_types(false).into_bytes(),
+            ),
+            ("_rels/.rels".into(), ROOT_RELS.into()),
+            ("visio/document.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ]);
+        let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+        push_added_page(&mut doc, "visio/pages/page2.xml", own_rid);
+        let saved = save_doc(&doc);
+        let out = extract_part(&saved, "visio/pages/_rels/pages.xml.rels");
+        assert!(
+            !out.contains(r#"Type="""#),
+            "no attribute is synthesized for an entry the source lacks (own rid {own_rid:?}): {out}"
+        );
+        assert_eq!(
+            out.matches(&format!(r#"Id="{id}""#)).count(),
+            1,
+            "one entry holds the new page's id (own rid {own_rid:?}): {out}"
+        );
+        assert!(out.contains(r#"Target="page2.xml""#), "{out}");
+        let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+        assert_eq!(reopened.pages.len(), 2);
+        assert_eq!(
+            reopened.pages[1].part, "visio/pages/page2.xml",
+            "the new page reaches its part (own rid {own_rid:?})"
+        );
+        assert!(!reopened.pages[1].shapes.is_empty(), "and opens its shapes");
+        let diags = validate_bytes(&saved);
+        assert!(
+            diags.is_empty(),
+            "the saved package is clean (own rid {own_rid:?}): {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn the_index_and_sidecar_share_one_floor_for_an_entry_with_an_empty_type() {
+    // rId9 carries an EMPTY Type: present, so the opener reads the entry
+    // and the index serializer floors over its id. The sidecar's floor
+    // counted only entries with every value non-empty, saw rId1 alone,
+    // and bound the same page as rId2 while the index named rId10 — the
+    // page opened empty after the save.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId9" Type="" Target="x"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_added_page(&mut doc, "visio/pages/page2.xml", None);
+    let saved = save_doc(&doc);
+    let index = extract_part(&saved, "visio/pages/pages.xml");
+    assert!(
+        index.contains(r#"<Rel r:id="rId10"/>"#),
+        "the index floors over the opener's list: {index}"
+    );
+    let out = extract_part(&saved, "visio/pages/_rels/pages.xml.rels");
+    assert!(
+        out.contains(
+            r#"<Relationship Id="rId10" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page2.xml"/>"#
+        ),
+        "the sidecar binds the page under the SAME id: {out}"
+    );
+    // The entry itself is re-emitted as stored, its empty Type included:
+    // the opener reads it.
+    assert!(
+        out.contains(r#"<Relationship Id="rId9" Type="" Target="x"/>"#),
+        "{out}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages[1].part, "visio/pages/page2.xml");
+}
+
+#[test]
+fn an_incomplete_master_relationship_is_not_rebuilt_under_an_allocated_id() {
+    // The masters reconcile, same shape as the pages one.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Master ID='7' NameU='Master box' r:id='rId1'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
+<Relationship Id="rId2" Target="x"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/><Override PartName="/visio/masters/master1.xml" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+        ("visio/masters/master1.xml".into(), MASTER1_CONTENTS.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    doc.masters.push(vsdx::model::Master {
+        id: 8,
+        name_u: Some("Square".into()),
+        attrs: vec![("ID".into(), "8".into()), ("NameU".into(), "Square".into())],
+        part: "visio/masters/master2.xml".into(),
+        contents_attrs: vec![
+            (
+                "xmlns".into(),
+                "http://schemas.microsoft.com/office/visio/2012/main".into(),
+            ),
+            (
+                "xmlns:r".into(),
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships".into(),
+            ),
+        ],
+        ..vsdx::model::Master::default()
+    });
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "visio/masters/_rels/masters.xml.rels");
+    assert!(
+        !out.contains(r#"Type="""#),
+        "no attribute is synthesized for an entry the source lacks: {out}"
+    );
+    assert_eq!(
+        out.matches(r#"Id="rId2""#).count(),
+        1,
+        "one entry holds the allocated id: {out}"
+    );
+    assert!(out.contains(r#"Target="master2.xml""#), "{out}");
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 2);
+    assert_eq!(reopened.masters[1].part, "visio/masters/master2.xml");
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+#[test]
+fn a_rebuilt_document_sidecar_omits_an_incomplete_entry() {
+    // No closing tag to splice in front of, so the windows relationship
+    // forces the document sidecar's rebuild. The entry without a Type
+    // used to come back as `Type=""` — accepted by an opener that had
+    // refused it.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId8" Target="x"/>"#;
+    let (bytes, saved) = save_with_document_rels(rels);
+    let out = extract_part(&saved, "visio/_rels/document.xml.rels");
+    assert!(
+        !out.contains(r#"Type="""#),
+        "the entry the opener does not read is not rebuilt: {out}"
+    );
+    assert!(
+        out.contains(r#"Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml""#),
+        "the read entry is kept: {out}"
+    );
+    assert!(opener_resolves_windows(&saved), "{out}");
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the rebuilt sidecar is clean: {diags:?}");
+    assert!(
+        rules(&validate_bytes(&bytes)).len() > rules(&diags).len(),
+        "the fixture really was broken"
+    );
+}
+
+#[test]
+fn a_spliced_relationship_reserves_the_id_of_a_stored_incomplete_entry() {
+    // The other path: the sidecar closes, so the windows relationship is
+    // SPLICED and every stored byte stays — the entry without a Type
+    // included, under its own id. The new entry steps past it: here it
+    // is emitted, so it reserves.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId3" Target="x"/>
+</Relationships>"#;
+    let (bytes, saved) = save_with_document_rels(rels);
+    let out = extract_part(&saved, "visio/_rels/document.xml.rels");
+    assert_spliced_before_root_end(&out, rels, "");
+    assert!(
+        out.contains(r#"<Relationship Id="rId4" Type="http://schemas.microsoft.com/visio/2010/relationships/windows""#),
+        "the new id steps past every stored entry: {out}"
+    );
+    assert!(opener_resolves_windows(&saved), "{out}");
+    assert_eq!(
+        rules(&validate_bytes(&saved)),
+        rules(&validate_bytes(&bytes)),
+        "the save adds no defect and hides none"
+    );
+}
+
+#[test]
+fn a_media_rebuild_omits_an_incomplete_entry_and_binds_the_picture() {
+    // A page part's sidecar with a read entry and one without a Type. A
+    // picture inserted on the page is allocated the id the opener leaves
+    // free — rId2 — and the media rebuild used to find the incomplete
+    // entry "already holding" it: the image relationship was skipped and
+    // the incomplete entry re-emitted under the picture's r:id.
+    let page_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/help" TargetMode="External"/>
+<Relationship Id="rId2" Target="x"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/_rels/page1.xml.rels".into(), page_rels.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    doc.extra_media.push(vsdx::model::MediaRef {
+        part: "visio/media/image1.png".into(),
+        bytes: b"\x89PNG\r\n\x1a\n".to_vec(),
+        page: doc.pages[0].id,
+        rid: "rId2".into(),
+        ext: "png".into(),
+    });
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "visio/pages/_rels/page1.xml.rels");
+    assert!(
+        out.contains(r#"<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image1.png"/>"#),
+        "the picture keeps its id: {out}"
+    );
+    assert!(
+        !out.contains(r#"Type="""#),
+        "no attribute is synthesized for an entry the source lacks: {out}"
+    );
+    assert!(
+        out.contains(r#"Target="https://example.invalid/help" TargetMode="External""#),
+        "the read entry is kept: {out}"
+    );
+    assert_eq!(
+        extract_part_bytes(&saved, "visio/media/image1.png"),
+        b"\x89PNG\r\n\x1a\n",
+        "the picture's part is written"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        // The opener's target is resolved against the owning part.
+        pkg.rel_target("visio/pages/page1.xml", "image").as_deref(),
+        Some("visio/media/image1.png"),
+        "the opener resolves the picture to its part"
     );
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");

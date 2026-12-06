@@ -352,6 +352,23 @@ fn rels_rid_floor<'a>(ids: impl Iterator<Item = &'a str>) -> u32 {
         .unwrap_or(0)
 }
 
+/// The floor every rId of one index is synthesized past: the highest
+/// numeric rId among the relationships the OPENER reads on the index
+/// part. The index serializer and the rels reconciliation both allocate
+/// from this one function, so an entry the model adds is bound under
+/// ONE id in both. It is the opener's list and nothing else — an entry
+/// the opener does not read reserves nothing, since a rebuild never
+/// re-emits it; an entry it does read reserves its id even when a value
+/// is empty (`Type=""`), since the rebuild re-emits that entry as
+/// stored.
+fn index_rid_floor(pkg: &crate::opc::Package, index_part: &str) -> u32 {
+    rels_rid_floor(
+        pkg.relationships(index_part)
+            .iter()
+            .map(|(id, _, _, _)| id.as_str()),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Part serializers
 // ---------------------------------------------------------------------------
@@ -594,15 +611,7 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
         parts.insert(doc.doc_part.clone(), document_xml(doc).into_bytes());
         parts.insert(
             doc.pages_part.clone(),
-            pages_index_xml_floored(
-                doc,
-                rels_rid_floor(
-                    pkg.relationships(&doc.pages_part)
-                        .iter()
-                        .map(|(id, _, _, _)| id.as_str()),
-                ),
-            )
-            .into_bytes(),
+            pages_index_xml_floored(doc, index_rid_floor(pkg, &doc.pages_part)).into_bytes(),
         );
         for p in &doc.pages {
             if !p.part.is_empty() && pkg.part(&p.part).is_some() {
@@ -612,15 +621,7 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
         if let Some(mp) = effective_masters_part(doc) {
             parts.insert(
                 mp.clone(),
-                masters_index_xml_floored(
-                    doc,
-                    rels_rid_floor(
-                        pkg.relationships(&mp)
-                            .iter()
-                            .map(|(id, _, _, _)| id.as_str()),
-                    ),
-                )
-                .into_bytes(),
+                masters_index_xml_floored(doc, index_rid_floor(pkg, &mp)).into_bytes(),
             );
             // A synthesized index (the package shipped without a masters
             // part) also needs its document relationship — the fresh
@@ -639,6 +640,8 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                 };
                 let have_masters = entries.iter().any(|e| e.type_ == rel_type("masters"));
                 if !have_masters {
+                    // Past EVERY stored entry, an incomplete one too: the
+                    // splice keeps them all under their own ids.
                     let next = 1 + entries
                         .iter()
                         .filter_map(|e| {
@@ -651,6 +654,7 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                         type_: rel_type("masters"),
                         target: relative_target(&dir_of(&doc.doc_part), &mp),
                         external: false,
+                        read: true,
                     };
                     // SURGICAL first (round 9): splice the entry into
                     // the stored bytes so comments, prefix spellings,
@@ -1000,10 +1004,17 @@ struct RelEntry {
     /// `TargetMode="External"` (round 10): rebuilds re-emit it — a
     /// rebuilt sidecar used to internalize an external hyperlink.
     external: bool,
+    /// Whether the OPENER reads the entry — Id, Type and Target all
+    /// PRESENT, an empty value included. An entry it does not read is
+    /// never rebuilt: re-emitting one meant synthesizing the attribute
+    /// the source lacks, and the opener then accepted an entry it had
+    /// refused. `true` for every entry the writer creates.
+    read: bool,
 }
 
-/// Parse a `.rels` part into its `<Relationship>` entries.
-/// Parse a `.rels` part into its `<Relationship>` entries.
+/// Parse a `.rels` part into its `<Relationship>` entries — every one
+/// the document holds, each marked with whether the opener reads it
+/// ([`RelEntry::read`]).
 /// Namespace-aware (round 9 on #361): the exact-name match missed a
 /// `<rel:Relationship>` under a prefixed root, so the have-checks
 /// read an EMPTY list and an append wrote the sidecar without the
@@ -1077,45 +1088,19 @@ fn classify_rels_element(
     }
 }
 
+/// Read one entry through the reader the opener and the validator share
+/// ([`crate::opc::RelAttrs`]), so the writer selects what they select.
+/// A missing attribute and an empty value both land as `""` in the
+/// fields; `read` alone says which of the two the source carried.
 fn push_rel_entry(e: &quick_xml::events::BytesStart<'_>, out: &mut Vec<RelEntry>) {
-    let mut id = String::new();
-    let mut type_ = String::new();
-    let mut target = String::new();
-    let mut external = false;
-    for a in e.attributes().flatten() {
-        match a.key.as_ref() {
-            "Id" => {
-                id = a
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .unwrap_or_default()
-                    .into_owned()
-            }
-            "Type" => {
-                type_ = a
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .unwrap_or_default()
-                    .into_owned()
-            }
-            "Target" => {
-                target = a
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .unwrap_or_default()
-                    .into_owned()
-            }
-            "TargetMode" => {
-                external = a
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .unwrap_or_default()
-                    .eq_ignore_ascii_case("external")
-            }
-            _ => {}
-        }
-    }
+    let attrs = crate::opc::RelAttrs::read(e);
+    let read = attrs.is_read();
     out.push(RelEntry {
-        id,
-        type_,
-        target,
-        external,
+        id: attrs.id.unwrap_or_default(),
+        type_: attrs.ty.unwrap_or_default(),
+        target: attrs.target.unwrap_or_default(),
+        external: attrs.external,
+        read,
     });
 }
 
@@ -1243,10 +1228,13 @@ fn resolve_target(index_dir: &str, target: &str) -> String {
     stack.join("/")
 }
 
+/// Serialize a sidecar from `entries`. Only an entry the opener reads
+/// is emitted ([`RelEntry::read`]): an incomplete one would come back
+/// with the attribute the source lacks.
 fn build_rels(entries: &[RelEntry]) -> Vec<u8> {
     let mut out = String::from(decl());
     out.push_str(&format!("<Relationships xmlns=\"{REL_NS}\">"));
-    for e in entries {
+    for e in entries.iter().filter(|e| e.read) {
         let mode = if e.external {
             " TargetMode=\"External\""
         } else {
@@ -1463,6 +1451,8 @@ fn ensure_visio_parts(
         let stored = get_folded(parts, &doc_rels);
         let mut entries = stored.map(|b| parse_rels(b)).unwrap_or_default();
         if !entries.iter().any(|e| e.type_ == rel_type("windows")) {
+            // Past EVERY stored entry, an incomplete one too: the
+            // splice keeps them all under their own ids.
             let next = 1 + entries
                 .iter()
                 .filter_map(|e| e.id.strip_prefix("rId").and_then(|n| n.parse::<u32>().ok()))
@@ -1473,6 +1463,7 @@ fn ensure_visio_parts(
                 type_: rel_type("windows"),
                 target: relative_target(&dir, &windows),
                 external: false,
+                read: true,
             };
             // SURGICAL first (round 9) — see the masters append.
             let new_bytes = stored
@@ -1535,6 +1526,9 @@ fn reconcile_media(
                 None => Vec::new(),
             },
         };
+        // Only what the opener reads: an incomplete entry must not pass
+        // for already holding a picture's id, and is never rebuilt.
+        entries.retain(|e| e.read);
         for m in media {
             if entries.iter().any(|e| e.id == m.rid) {
                 continue;
@@ -1544,6 +1538,7 @@ fn reconcile_media(
                 type_: rel_type("image"),
                 target: relative_target(&dir_of(page_part), &m.part),
                 external: false,
+                read: true,
             });
         }
         parts.insert(rels, build_rels(&entries));
@@ -1595,8 +1590,10 @@ fn reconcile_page_parts(
     let index_dir = dir_of(&doc.pages_part);
     let rels_part = rels_part_of(&doc.pages_part);
 
-    let src_entries = match pkg.part(&rels_part) {
-        Some(bytes) => parse_rels(bytes),
+    // Only what the opener reads: an entry with an attribute absent is
+    // neither a part link nor a binding, and is never rebuilt.
+    let src_entries: Vec<RelEntry> = match pkg.part(&rels_part) {
+        Some(bytes) => parse_rels(bytes).into_iter().filter(|e| e.read).collect(),
         None => Vec::new(),
     };
     let src_targets: Vec<String> = src_entries
@@ -1664,23 +1661,11 @@ fn reconcile_page_parts(
 
     // Pages-index rels: drop removed targets, append new pages' rIds —
     // each page's own `<Rel r:id>` child when it has one, else the same
-    // synthesized rId the index was serialized with (both derive from
-    // [`page_index_rids`], so the index and rels always agree).
-    //
-    // The id floor counts only COMPLETE entries (round 10): the index
-    // serializer floors over the OPENER's relationships, which drop
-    // entries without Id+Type+Target — counting a typeless rId9 here
-    // used to synthesize rId10 in the sidecar beside the index's
-    // rId2, and the page opened empty after save.
-    let rids = page_index_rids(
-        doc,
-        rels_rid_floor(
-            src_entries
-                .iter()
-                .filter(|e| !e.id.is_empty() && !e.type_.is_empty() && !e.target.is_empty())
-                .map(|e| e.id.as_str()),
-        ),
-    );
+    // synthesized rId the index was serialized with. Both writers derive
+    // the rIds from [`page_index_rids`] over ONE floor: the sidecar once
+    // floored over a narrower list of its own and bound a page the index
+    // had named rId10 as rId2.
+    let rids = page_index_rids(doc, index_rid_floor(pkg, &doc.pages_part));
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
         // External relationships stay whatever their target says: one
@@ -1736,6 +1721,7 @@ fn reconcile_page_parts(
                     type_: rel_type("page"),
                     target: relative_target(&index_dir, &page.part),
                     external: false,
+                    read: true,
                 });
                 rels_changed = true;
             }
@@ -1790,8 +1776,9 @@ fn reconcile_master_parts(
     let index_dir = dir_of(mp);
     let rels_part = rels_part_of(mp);
 
-    let src_entries = match pkg.part(&rels_part) {
-        Some(bytes) => parse_rels(bytes),
+    // Only what the opener reads, as in the pages loop.
+    let src_entries: Vec<RelEntry> = match pkg.part(&rels_part) {
+        Some(bytes) => parse_rels(bytes).into_iter().filter(|e| e.read).collect(),
         None => Vec::new(),
     };
     let src_targets: Vec<String> = src_entries
@@ -1844,18 +1831,10 @@ fn reconcile_master_parts(
         }
     }
 
-    // Same agreement requirement as the pages rels: rIds without their
-    // own `<Rel>` child are the ones the index was serialized with.
-    // Same COMPLETE-entry floor as pages (round 10).
-    let rids = master_index_rids(
-        doc,
-        rels_rid_floor(
-            src_entries
-                .iter()
-                .filter(|e| !e.id.is_empty() && !e.type_.is_empty() && !e.target.is_empty())
-                .map(|e| e.id.as_str()),
-        ),
-    );
+    // Same agreement as the pages rels: rIds without their own `<Rel>`
+    // child are the ones the index was serialized with, both writers
+    // drawing the floor from one function.
+    let rids = master_index_rids(doc, index_rid_floor(pkg, mp));
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
         // External relationships stay, as in the pages loop.
@@ -1898,6 +1877,7 @@ fn reconcile_master_parts(
                     type_: rel_type("master"),
                     target: relative_target(&index_dir, &m.part),
                     external: false,
+                    read: true,
                 });
                 rels_changed = true;
             }
