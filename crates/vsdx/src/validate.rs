@@ -515,7 +515,7 @@ fn override_type_for<'a>(
     group
         .iter()
         .find(|(pn, _)| *pn == name)
-        .or_else(|| match group.as_slice() {
+        .or(match group.as_slice() {
             [only] => Some(only),
             _ => None,
         })
