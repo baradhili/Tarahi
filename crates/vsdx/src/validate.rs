@@ -447,25 +447,20 @@ fn name_says_xml(name: &str) -> bool {
 /// XML whatever the name (`sheet.dat` with a page-XML Default is
 /// scanned); an explicit non-XML type keeps a part OUT even with an
 /// XML name (`payload.xml` typed octet-stream is binary). Parts
-/// nothing covers fall back to the name.
+/// nothing covers fall back to the name, and so does a part whose
+/// Override declarations are contested ([`override_type_for`]).
 fn xml_membership(
     parts: &BTreeMap<String, Vec<u8>>,
     manifest: &Manifest,
 ) -> BTreeMap<String, bool> {
     let mut membership = BTreeMap::new();
     if let Manifest::Ready((defaults, overrides)) = manifest {
-        let ci_overrides: BTreeMap<String, &String> = overrides
-            .iter()
-            .map(|(pn, ct)| (pn.trim_start_matches('/').to_ascii_lowercase(), ct))
-            .collect();
+        let ci_overrides = override_declarations(overrides);
         for name in parts.keys() {
-            let declared = ci_overrides
-                .get(&name.to_ascii_lowercase())
-                .map(|t| t.as_str())
-                .or_else(|| {
-                    part_ext(name)
-                        .and_then(|e| defaults.get(&e.to_ascii_lowercase()).map(|t| t.as_str()))
-                });
+            let declared = override_type_for(&ci_overrides, name).or_else(|| {
+                part_ext(name)
+                    .and_then(|e| defaults.get(&e.to_ascii_lowercase()).map(String::as_str))
+            });
             let verdict = match declared {
                 // Media types are case-insensitive tokens, and
                 // `text/xml` is XML exactly like `application/xml`
@@ -480,6 +475,45 @@ fn xml_membership(
         }
     }
     membership
+}
+
+/// The Override declarations grouped by their case-folded PartName,
+/// each keeping its stored spelling: folded name → (spelling, type).
+fn override_declarations(
+    overrides: &BTreeMap<String, String>,
+) -> BTreeMap<String, Vec<(&str, &str)>> {
+    let mut groups: BTreeMap<String, Vec<(&str, &str)>> = BTreeMap::new();
+    for (pn, ct) in overrides {
+        groups
+            .entry(pn.trim_start_matches('/').to_ascii_lowercase())
+            .or_default()
+            .push((pn.as_str(), ct.as_str()));
+    }
+    groups
+}
+
+/// The Override type in evidence for `name`. The declaration whose
+/// PartName matches EXACTLY speaks first; otherwise only a SINGLE
+/// declaration folding to the name does (OPC names compare
+/// ASCII-case-insensitively, so one case-variant Override still types
+/// its part). Declarations that fold together with no exact match
+/// are contested and say nothing: a folded map used to keep whichever
+/// spelling sorted last, so one of two disagreeing declarations
+/// could type a part as XML — and make a malformed payload droppable
+/// — over the other's word that it is binary.
+fn override_type_for<'a>(
+    declarations: &BTreeMap<String, Vec<(&'a str, &'a str)>>,
+    name: &str,
+) -> Option<&'a str> {
+    let group = declarations.get(&name.to_ascii_lowercase())?;
+    group
+        .iter()
+        .find(|(pn, _)| *pn == name)
+        .or_else(|| match group.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        })
+        .map(|(_, ct)| *ct)
 }
 
 /// Whether a part belongs in the XML scan (and the repair drop

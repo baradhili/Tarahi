@@ -3372,3 +3372,153 @@ fn opener_still_resolves_a_folded_name_to_its_one_stored_spelling() {
     );
     assert_eq!(pkg.part("/VISIO/PAGES/PAGE1.XML"), Some(PAGE1.as_bytes()));
 }
+
+// -- contested Override declarations are not drop evidence ----------------
+
+/// The healthy package plus one malformed part whose content type the
+/// given Override declarations (PartName, ContentType — document
+/// order) speak for.
+fn pkg_bytes_with_payload_overrides(stored: &str, declarations: &[(&str, &str)]) -> Vec<u8> {
+    let overrides = declarations
+        .iter()
+        .map(|(pn, ct)| format!(r#"<Override PartName="{pn}" ContentType="{ct}"/>"#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ct = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+{overrides}
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#
+    );
+    build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        (stored.into(), MALFORMED_PAGE1.as_bytes().to_vec()),
+    ])
+}
+
+/// Every entry name of a package, for gone/present assertions.
+fn zip_names(bytes: &[u8]) -> Vec<String> {
+    let mut r = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    (0..r.len())
+        .map(|i| {
+            r.by_index(i)
+                .unwrap()
+                .name()
+                .map(|n| n.into_owned())
+                .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_single_case_variant_override_still_types_its_part() {
+    // One declaration, spelled differently from the stored part, is
+    // not contested: it types the part as XML, so the malformed
+    // payload is reported and dropped.
+    let bytes = pkg_bytes_with_payload_overrides(
+        "visio/pages/payload.dat",
+        &[("/visio/pages/Payload.dat", "application/xml")],
+    );
+    assert_eq!(rules(&validate_bytes(&bytes)), ["xml-malformed"]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/payload.dat"),
+        "got: {applied:?}"
+    );
+    assert!(
+        zip_names(&fixed)
+            .iter()
+            .all(|n| !n.eq_ignore_ascii_case("visio/pages/payload.dat")),
+        "the part is gone"
+    );
+    assert!(validate_bytes(&fixed).is_empty(), "the repair is complete");
+}
+
+#[test]
+fn contested_folded_overrides_are_not_evidence_for_dropping_a_part() {
+    // Two declarations fold to one part name and disagree — one says
+    // binary, the other XML — and the stored spelling matches
+    // neither exactly. The folded index used to keep whichever
+    // spelling sorted last (the XML one), and a malformed binary
+    // payload was droppable on that alone. Contested declarations
+    // say nothing; the part's own name does.
+    let bytes = pkg_bytes_with_payload_overrides(
+        "visio/pages/PAYLOAD.DAT",
+        &[
+            ("/visio/pages/Payload.dat", "application/octet-stream"),
+            ("/visio/pages/payload.dat", "application/xml"),
+        ],
+    );
+    assert!(
+        validate_bytes(&bytes).is_empty(),
+        "a binary name is not scanned"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(fixed, bytes, "nothing applied means nothing rewritten");
+}
+
+#[test]
+fn an_exact_xml_override_match_outranks_its_case_variant_twin() {
+    // Exact-match precedence: the declaration spelling the part's own
+    // name is the evidence, whatever a case-variant twin says. It
+    // says XML, so the malformed part is still droppable.
+    let bytes = pkg_bytes_with_payload_overrides(
+        "visio/pages/payload.dat",
+        &[
+            ("/visio/pages/Payload.dat", "application/octet-stream"),
+            ("/visio/pages/payload.dat", "application/xml"),
+        ],
+    );
+    assert_eq!(rules(&validate_bytes(&bytes)), ["xml-malformed"]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/payload.dat"),
+        "got: {applied:?}"
+    );
+    assert!(
+        zip_names(&fixed)
+            .iter()
+            .all(|n| !n.eq_ignore_ascii_case("visio/pages/payload.dat")),
+        "the part is gone"
+    );
+    assert!(validate_bytes(&fixed).is_empty(), "the repair is complete");
+}
+
+#[test]
+fn an_exact_binary_override_match_outranks_an_xml_case_variant_twin() {
+    // …and the other way round: the exact match says binary, so the
+    // XML twin cannot make the payload droppable — the folded index
+    // used to take the twin's word, because its spelling sorted last.
+    let bytes = pkg_bytes_with_payload_overrides(
+        "visio/pages/Payload.dat",
+        &[
+            ("/visio/pages/Payload.dat", "application/octet-stream"),
+            ("/visio/pages/payload.dat", "application/xml"),
+        ],
+    );
+    assert!(
+        validate_bytes(&bytes).is_empty(),
+        "the exact match says binary: not scanned"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(fixed, bytes, "nothing applied means nothing rewritten");
+}
