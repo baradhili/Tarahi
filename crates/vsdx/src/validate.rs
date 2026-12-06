@@ -664,8 +664,10 @@ fn override_covers(ci: &BTreeSet<String>, part: &str) -> bool {
 /// The #434 defect class as its own rule: an index part's `<Rel
 /// r:id>` entry naming a relationship its `.rels` part does not
 /// define — the page/master opens EMPTY (main's parse semantics), so
-/// a WARNING, never a blocker; the writer's page reconciliation
-/// re-materializes the part on the next save, which clears it.
+/// a WARNING, never a blocker. The warning stays for as long as the
+/// package lives with it: an entry whose relationship is undefined
+/// has no part, the writer skips it, and a save invents no contents
+/// that could clear the warning.
 fn index_rel_rules(parts: &BTreeMap<String, Vec<u8>>, out: &mut Vec<Diagnostic>) {
     let structural = index_parts(parts);
     let ci = ci_index(parts);

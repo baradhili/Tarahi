@@ -248,8 +248,8 @@ fn malformed_page_part_is_dropped_by_repair_and_opens_empty() {
     // The repaired package carries no ERRORS and OPENS — the page
     // survives with an empty shape tree (the stencil-page
     // semantics). The one WARNING is the index's now-unresolved rId
-    // (the #434 class): the writer's page reconciliation
-    // re-materializes the part on the next save, which clears it.
+    // (the #434 class), and it stays: the page has no part, and a
+    // save invents none.
     let remaining = validate_bytes(&fixed);
     assert!(
         remaining.iter().all(|d| d.severity != Severity::Error),
