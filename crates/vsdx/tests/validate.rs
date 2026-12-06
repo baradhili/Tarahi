@@ -3391,8 +3391,13 @@ fn a_bare_document_type_does_not_divert_protection() {
         "the REAL part was selected: {err}"
     );
     let (fixed, applied) = repair_package(&bytes);
+    // The no-drop check names the main part alone: the decoy is
+    // malformed too, and whether repair drops it is not this test's
+    // question.
     assert!(
-        !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/document.xml"),
         "the opener's main part is protected: {applied:?}"
     );
     assert_eq!(
