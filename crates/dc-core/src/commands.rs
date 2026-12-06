@@ -986,7 +986,11 @@ impl crate::Command for SetRowCell {
             // to sit at IX 1. Once the numeric row resolves and
             // carries a NAME, aliases reconcile by that name (a
             // local row of the name, either spelling, is the same
-            // row and its local override seeds).
+            // row and its local override seeds); an UNNAMED row
+            // (Geometry, Character, …) is its own seed as resolved —
+            // name reconciliation applies to named rows only
+            // (CodeRabbit round 6: discarding the resolved row for
+            // want of a name materialized geometry rows empty).
             let row = match &self.row {
                 RowSel::Named(_) => seeded_row(&sh.sheet, &seed_names, self.section_ix, &self.row)
                     .or_else(|| {
@@ -1001,15 +1005,15 @@ impl crate::Command for SetRowCell {
                             let src = doc.instance_source(sh, &chain)?;
                             seeded_row(&src.sheet, &own, self.section_ix, &self.row)
                         })
-                        .and_then(|r| {
-                            let n = r.n.as_deref()?;
-                            seeded_row(
+                        .and_then(|r| match r.n.as_deref() {
+                            Some(n) => seeded_row(
                                 &sh.sheet,
                                 &seed_names,
                                 self.section_ix,
                                 &RowSel::Named(n.to_string()),
                             )
-                            .or(Some(r))
+                            .or(Some(r)),
+                            None => Some(r),
                         })
                         .cloned()
                 }

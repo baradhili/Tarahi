@@ -2193,6 +2193,109 @@ fn set_row_cell_materializes_row_seeded_from_master_root() {
     assert!(user.named_row("msvStructureType").is_some());
 }
 
+/// CodeRabbit round 6: an UNNAMED numeric row keeps its inherited
+/// seed. A numeric address resolves in the requested section and
+/// reconciles aliases by NAME — but Geometry/Character rows carry
+/// none, and discarding the resolved row when it had no name
+/// materialized an EMPTY row for them: an edit of one cell of a
+/// master-only geometry row lost every other inherited cell (the
+/// row type included).
+#[test]
+fn an_unnamed_numeric_row_keeps_its_inherited_seed() {
+    let geo = |ix: i64, t: &str, x: &str, y: &str| vsdx::model::Row {
+        t: Some(t.into()),
+        ix,
+        cells: vec![
+            ("X".to_string(), vsdx::model::Cell::value(x)),
+            ("Y".to_string(), vsdx::model::Cell::value(y)),
+        ],
+        ..vsdx::model::Row::default()
+    };
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let sid = dc_core::commands::next_shape_id(&ed.doc, page);
+    // The instance: a local Geometry section holding rows IX 0 and 1.
+    let mut sheet = vsdx::model::Sheet::default();
+    sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Geometry".into(),
+            ix: 0,
+            rows: vec![geo(0, "MoveTo", "0", "0"), geo(1, "LineTo", "1", "1")],
+            ..vsdx::model::Section::default()
+        }));
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape: vsdx::model::Shape {
+            id: sid,
+            master: Some(907),
+            sheet,
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    // The master root's Geometry carries two more rows; IX 3 is the
+    // edit's target, IX 2 must not materialize.
+    let mut msheet = vsdx::model::Sheet::default();
+    msheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "Geometry".into(),
+            ix: 0,
+            rows: vec![
+                geo(0, "MoveTo", "0", "0"),
+                geo(1, "LineTo", "1", "1"),
+                geo(2, "LineTo", "2", "1"),
+                geo(3, "LineTo", "2", "2"),
+            ],
+            ..vsdx::model::Section::default()
+        }));
+    ed.doc.masters.push(vsdx::model::Master {
+        id: 907,
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            sheet: msheet,
+            ..vsdx::model::Shape::default()
+        }],
+        ..vsdx::model::Master::default()
+    });
+    // Edit ONE cell of the master-only row IX 3, numerically.
+    ed.apply(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape { page, shape: sid },
+        "Geometry",
+        0,
+        dc_core::commands::RowSel::Ix(3),
+        "X",
+        vsdx::model::Cell::value("9"),
+    ))
+    .unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid).unwrap();
+    let section = sh.sheet.section("Geometry", 0).expect("local section");
+    let row = section
+        .row_by_ix(3)
+        .expect("the addressed row materialized");
+    assert_eq!(
+        row.t.as_deref(),
+        Some("LineTo"),
+        "the row TYPE seeds from the master"
+    );
+    assert_eq!(
+        row.cell("X").and_then(|c| c.v.clone()).as_deref(),
+        Some("9"),
+        "the edit wrote its cell"
+    );
+    assert_eq!(
+        row.cell("Y").and_then(|c| c.v.clone()).as_deref(),
+        Some("2"),
+        "the untouched cell keeps its inherited value"
+    );
+    assert!(
+        section.row_by_ix(2).is_none(),
+        "only the addressed row materialized"
+    );
+}
+
 /// A Macro whose child fails must leave the document untouched.
 #[derive(Debug)]
 struct Failing;
