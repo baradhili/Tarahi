@@ -1032,7 +1032,12 @@ fn parse_rels(bytes: &[u8]) -> Vec<RelEntry> {
         match r.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 match classify_rels_element(&e, &bindings) {
-                    RelClass::Root(effective) => bindings = effective,
+                    // Only the document's own root fixes the bindings
+                    // its direct children resolve through, as in the
+                    // opener: a `Relationships` element NESTED in the
+                    // root, re-declaring a namespace, must not change
+                    // how the root's later children read.
+                    RelClass::Root(effective) if depth == 0 => bindings = effective,
                     RelClass::Entry if depth == 1 => push_rel_entry(&e, &mut out),
                     _ => {}
                 }

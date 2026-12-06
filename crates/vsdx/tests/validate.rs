@@ -5023,3 +5023,44 @@ fn a_media_rebuild_omits_an_incomplete_entry_and_binds_the_picture() {
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
+
+// -- the writer reads a sidecar as the opener does -----------------------------
+//
+// The opener takes a sidecar's namespace bindings from its ROOT alone.
+// The writer's reader took them from any element that looked like a
+// root, at any depth.
+
+#[test]
+fn a_nested_relationships_element_cannot_reread_the_roots_children() {
+    // A `Relationships` element nested in the root, bound to the OPC
+    // relationships namespace by a prefix and re-declaring the DEFAULT
+    // namespace as something else. The direct child after it used to
+    // resolve through those nested declarations and was missed by a
+    // rebuild; the opener reads it.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<p:Relationships xmlns:p="http://schemas.openxmlformats.org/package/2006/relationships" xmlns="http://example.invalid/other">
+<p:Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/nested" TargetMode="External"/>
+</p:Relationships>
+<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/a" TargetMode="External"/>"#;
+    let (bytes, saved) = save_with_document_rels(rels);
+    let out = extract_part(&saved, "visio/_rels/document.xml.rels");
+    assert!(
+        out.contains(
+            r#"<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/a" TargetMode="External"/>"#
+        ),
+        "the direct child after the nested element survives the rebuild: {out}"
+    );
+    assert!(
+        !out.contains("example.org/nested"),
+        "a child of the nested element is no relationship of the root: {out}"
+    );
+    assert!(opener_resolves_windows(&saved), "{out}");
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the rebuilt sidecar is clean: {diags:?}");
+    assert!(
+        !validate_bytes(&bytes).is_empty(),
+        "the fixture really was broken"
+    );
+}
