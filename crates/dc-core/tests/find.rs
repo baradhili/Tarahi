@@ -1260,6 +1260,70 @@ fn replace_command_refuses_a_tombstoned_row() {
     assert!(replace_command(&d, &m, "gamma").is_none());
 }
 
+/// CodeRabbit round 4: a row with no effective value does not CLAIM a
+/// name (the matcher's rule), so a placeholder must not stop the
+/// resolver's tombstone walk either. A local canonical `F='Inh'`
+/// placeholder used to decide the walk "live" before the legacy
+/// tombstone of the same name was ever seen; the value lookup then
+/// skipped both local rows and returned the master's, and a stale
+/// hand-fed match wrote the master's value into the locally deleted
+/// field. Fresh searches never produce that match — the tombstone
+/// claims the key first — so only a stale one reaches the resolver.
+#[test]
+fn placeholder_row_does_not_bypass_a_tombstone_in_the_resolver() {
+    let master_shape = rich_shape(1, None, None, vec![value_row("Owner", "beta")], vec![]);
+    let placeholder = Row {
+        n: Some("Owner".into()),
+        cells: vec![(
+            "Value".into(),
+            Cell {
+                v: Some("old".into()),
+                f: Some("Inh".into()),
+                ..Cell::default()
+            },
+        )],
+        ..Row::default()
+    };
+    // The instance: the canonical placeholder beside a legacy tombstone.
+    let mut inst = both_spelled_shape(placeholder, deleted_value_row("Owner", "gone"));
+    inst.id = 9;
+    inst.master = Some(5);
+    let d = Document {
+        pages: vec![page(0, vec![inst])],
+        masters: vec![Master {
+            id: 5,
+            name_u: Some("M".into()),
+            shapes: vec![master_shape],
+            ..Master::default()
+        }],
+        ..Document::default()
+    };
+    // The matcher's view: the tombstone claims the key, so neither the
+    // placeholder's stale cache nor the master's value is searchable.
+    assert!(
+        find_matches(&d, "beta", FindScope::AllPages, &all_targets()).is_empty(),
+        "the tombstone deletes the row in the matcher's effective view"
+    );
+    assert!(
+        find_matches(&d, "old", FindScope::AllPages, &all_targets()).is_empty(),
+        "the placeholder's stale cache never matches"
+    );
+    let m = FindMatch {
+        page: 0,
+        shape: 9,
+        target: FindTarget::ShapeData {
+            section: 0,
+            row: "Owner".into(),
+            start: 0,
+            len: 4,
+        },
+    };
+    assert!(
+        replace_command(&d, &m, "gamma").is_none(),
+        "the placeholder does not shield the tombstone from a stale match"
+    );
+}
+
 // -- PR review round: section IX, Inh caches, cell fidelity, seed --
 // -------------------------------------------------------------------
 

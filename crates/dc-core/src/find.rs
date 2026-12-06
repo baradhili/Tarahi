@@ -681,15 +681,19 @@ fn resolve_cell(
     // A tombstone is terminal (#293, the matcher's rule): the row is
     // deleted in the effective view, and the inherited fallback must
     // not resurrect it into a replace write (CodeRabbit round on
-    // phase 3). The DECIDING row is the first one carrying the name
-    // in the claim order — local sheet first, then the master root,
+    // phase 3). The DECIDING row is the first one CLAIMING the name
+    // in the matcher's order — a tombstone, or a row with an
+    // effective value — local sheet first, then the master root,
     // the canonical spelling before the legacy one within each
     // (#433 round 2; local review round 3 extended the walk past the
     // local sheet: an inherited canonical tombstone must suppress the
     // master's legacy twin exactly as the matcher and prop_rows do,
     // or a stale hand-fed match would splice the deleted field back
     // in through the other spelling). A row without a Value (F='Inh')
-    // is invisible to the claim and falls through.
+    // is invisible to the claim and falls through (CodeRabbit round
+    // 4: a canonical placeholder used to stop the walk "live" before
+    // the legacy tombstone of the same name, and the stale match then
+    // wrote the master's value into the locally deleted field).
     let chain = crate::scope::shape_chain(doc, page, shape).ok()?;
     let ancestors: Vec<_> = chain.into_iter().filter(|c| c.id != shape).collect();
     let master_sheet = doc.instance_source(sh, &ancestors).map(|src| &src.sheet);
@@ -698,7 +702,10 @@ fn resolve_cell(
         let mut decided = false;
         for section in sections {
             if let Some(sec) = sheet.section(section, section_ix) {
-                if let Some(r) = sec.rows.iter().find(|r| r.n.as_deref() == Some(row)) {
+                let claims = |r: &&vsdx::model::Row| {
+                    r.n.as_deref() == Some(row) && (r.is_deleted() || value_of(r).is_some())
+                };
+                if let Some(r) = sec.rows.iter().find(claims) {
                     tombstoned = r.is_deleted();
                     decided = true;
                     break;
