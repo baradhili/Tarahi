@@ -1574,20 +1574,33 @@ fn an_undecodable_relationship_value_leaves_the_sidecar_untouched() {
 #[test]
 fn an_entry_the_opener_does_not_read_confers_no_role() {
     // `index_roles` typed a part by any internal relationship of the
-    // page kind that named it — read by the opener or not. An entry
-    // without an Id is nothing to the opener, yet its target took the
-    // page role and a coverage repair typed it a page.
-    //
-    // Roles now follow the opener's eligibility: the unread entry's
-    // target is typed by the extension fallbacks like any other part,
-    // while an entry with an EMPTY Id — read all the same — still
-    // confers its role (the control).
+    // page kind that named it — read by the opener or not. Roles now
+    // follow the OPENER'S SELECTION, the relationship Id an index
+    // ENTRY carries: a typed sidecar entry no entry selects — an Id
+    // missing, or present but unchosen — is nothing to the opener,
+    // and its target is typed by the extension fallbacks like any
+    // other part, while an entry selecting an EMPTY Id still opens
+    // that relationship (the control).
     let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
 <Relationship Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="unread.dat"/>
 <Relationship Id="" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="empty-id.dat"/>
 </Relationships>"#;
+    // Page-2 selects the empty Id; nothing selects `unread.dat`.
+    let pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+<Page ID='1' NameU='Page-2' Name='Page-2'>
+<Rel r:id=''/>
+</Page>
+</Pages>"#;
     let bytes = build_pkg(vec![
         (
             "[Content_Types].xml".into(),
@@ -1596,7 +1609,7 @@ fn an_entry_the_opener_does_not_read_confers_no_role() {
         ("_rels/.rels".into(), ROOT_RELS.into()),
         ("visio/document.xml".into(), DOCUMENT.into()),
         ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
-        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/pages.xml".into(), pages.into()),
         (
             "visio/pages/_rels/pages.xml.rels".into(),
             rels.as_bytes().to_vec(),
@@ -4848,6 +4861,138 @@ fn an_unlinked_uncovered_xml_part_is_kept_and_its_gap_reported() {
             .iter()
             .any(|d| d.part == "visio/pages/notes.xml" && d.severity == Severity::Error),
         "the kept part carries no error the repair itself invented: {remaining:?}"
+    );
+}
+
+#[test]
+fn a_typed_sidecar_entry_no_index_entry_selects_confers_no_role() {
+    // CodeRabbit on #487: `index_roles` used to scan the sidecar by
+    // relationship TYPE, so a page-typed entry NO entry of the index
+    // selects — a leftover from a deleted page — typed its target page
+    // XML, and an uncovered plain-text `notes.xml` was both typed
+    // `page+xml` by a coverage repair and DROPPED as malformed,
+    // though the opener never reads the entry. The role now comes
+    // from the relationship Id each ENTRY selects (the opener's own
+    // lookup): the unselected target keeps no role, while the
+    // SELECTED uncovered `sheet.dat` page still drops in the same
+    // pass (round 8).
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+</Types>"#;
+    // rId1 is the id PAGES opens its page with (→ sheet.dat); rId2
+    // carries the page Type but no entry names it (→ notes.xml).
+    let pages_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="sheet.dat"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="notes.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), pages_rels.into()),
+        (
+            "visio/pages/sheet.dat".into(),
+            MALFORMED_PAGE1.as_bytes().to_vec(),
+        ),
+        (
+            "visio/pages/notes.xml".into(),
+            b"plain text, not markup".to_vec(),
+        ),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "visio/pages/notes.xml"),
+        "an unselected sidecar entry vouches for nothing: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/sheet.dat"),
+        "the SELECTED uncovered page still drops: {applied:?}"
+    );
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/notes.xml"),
+        "the plain-text part is never dropped: {applied:?}"
+    );
+    let covered = applied
+        .iter()
+        .find(|r| r.part == "visio/pages/notes.xml")
+        .expect("the coverage gap is repaired");
+    assert_eq!(covered.rule_id, "opc-content-type-missing");
+    assert!(
+        covered.message.contains("application/octet-stream"),
+        "no page type for an unselected target: {covered:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/notes.xml"),
+        "plain text, not markup",
+        "the part keeps its bytes"
+    );
+    let doc = vsdx::parse::parse_bytes(&fixed)
+        .unwrap_or_else(|e| panic!("the repaired package opens: {e:#}"));
+    assert_eq!(doc.pages.len(), 1, "the emptied page survives");
+}
+
+#[test]
+fn a_secondary_main_parts_pages_index_keeps_the_plural_type() {
+    // CodeRabbit on #487: with a contested first candidate and a
+    // later definite main part, `index_parts` protects the secondary
+    // part's pages index through `also_structural` — but the coverage
+    // sniff never consulted that set, so an UNCOVERED secondary index
+    // got `application/octet-stream` where the deleted `.xml` name
+    // branch had said `pages+xml`. The secondary main part's /pages
+    // relationship establishes the role; the coverage repair now
+    // types it with the primary index's plural type.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/A.XML" ContentType="application/xml"/>
+<Override PartName="/visio/a.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/b.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+</Types>"#;
+    let b_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/alt.xml"/>
+</Relationships>"#;
+    let alt_index = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+</Pages>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+        ("visio/A.xml".into(), DOCUMENT.into()),
+        ("visio/b.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/b.xml.rels".into(), b_rels.into()),
+        // Uncovered: nothing in the manifest names it.
+        ("visio/pages/alt.xml".into(), alt_index.into()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    let covered = applied
+        .iter()
+        .find(|r| r.part == "visio/pages/alt.xml")
+        .expect("the uncovered secondary index is covered");
+    assert_eq!(covered.rule_id, "opc-content-type-missing");
+    assert!(
+        covered
+            .message
+            .contains("application/vnd.ms-visio.pages+xml"),
+        "the secondary index keeps the plural pages type: {covered:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/alt.xml"),
+        alt_index,
+        "the index keeps its bytes"
     );
 }
 

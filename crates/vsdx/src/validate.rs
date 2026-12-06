@@ -1362,8 +1362,18 @@ struct Structural {
     /// one main document part, every other part it may stop at, and
     /// the pages/masters index each of those resolves.
     also_structural: BTreeSet<String>,
-    /// Page/master CONTENT parts linked from their index rels (round
-    /// 4) — the role that types a coverage repair, ahead of the path
+    /// Pages/masters indexes resolved from a SECONDARY main part's
+    /// relationships (the split of `also_structural` above): the
+    /// relationship from that part establishes the role, so a
+    /// coverage repair types them with the same plural media types as
+    /// the primary indexes (CodeRabbit on #487 — the sniff fell to
+    /// octet-stream where the old `.xml` name branch had said
+    /// `pages+xml`). Stored-spelling names.
+    also_pages: BTreeSet<String>,
+    also_masters: BTreeSet<String>,
+    /// Page/master CONTENT parts their index ENTRIES open — selected
+    /// by relationship Id, the opener's own lookup (round 4) — the
+    /// role that types a coverage repair, ahead of the path
     /// conventions. Stored-spelling names.
     page_parts: BTreeSet<String>,
     master_parts: BTreeSet<String>,
@@ -1454,8 +1464,14 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
             if let Some(text) = stored_part(parts, &ci, &rels).and_then(|raw| decode_xml(raw).ok())
             {
                 let (pages, masters) = indexes_from_rels(&ci, &rels, &text);
-                out.also_structural.extend(pages);
-                out.also_structural.extend(masters);
+                if let Some(p) = pages {
+                    out.also_pages.insert(p.clone());
+                    out.also_structural.insert(p);
+                }
+                if let Some(m) = masters {
+                    out.also_masters.insert(m.clone());
+                    out.also_structural.insert(m);
+                }
             }
         }
         doc = mains.first().cloned();
@@ -1489,8 +1505,8 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
     // relationships (round 4): a page at ANY path carries the
     // singular page type when its index links it — the path
     // conventions are only the fallback.
-    out.page_parts = index_roles(parts, &ci, out.pages.as_ref(), "page");
-    out.master_parts = index_roles(parts, &ci, out.masters.as_ref(), "master");
+    out.page_parts = index_roles(parts, &ci, out.pages.as_ref(), "Page");
+    out.master_parts = index_roles(parts, &ci, out.masters.as_ref(), "Master");
     out
 }
 
@@ -1577,19 +1593,34 @@ fn stored_part<'a>(
         .and_then(|stored| parts.get(stored))
 }
 
-/// The parts an index's rels link with the given relationship
-/// suffix, in stored spelling — empty when the index or its rels is
-/// absent or not reliably readable (the path fallbacks type those
-/// parts instead).
+/// The parts an index's ENTRIES open, in stored spelling — the
+/// relationship Id each entry selects, resolved exactly the way the
+/// opener resolves it (`parse.rs` looks the Id up among the sidecar's
+/// internal relationships and never consults the Type), so a typed
+/// sidecar entry NO entry selects — a leftover from a deleted page —
+/// confers nothing and its target keeps no role. Empty when the
+/// index or its rels is absent or not reliably readable (the path
+/// fallbacks type those parts instead).
 fn index_roles(
     parts: &BTreeMap<String, Vec<u8>>,
     ci: &BTreeMap<String, String>,
     index: Option<&String>,
-    suffix: &str,
+    entry: &str,
 ) -> BTreeSet<String> {
     let Some(index) = index else {
         return BTreeSet::new();
     };
+    // The Ids the index's own entries open with — the opener's
+    // selection; a malformed index opens nothing.
+    let Some(raw_index) = stored_part(parts, ci, index) else {
+        return BTreeSet::new();
+    };
+    let selected: BTreeSet<String> = index_rel_ids(&String::from_utf8_lossy(raw_index), entry)
+        .into_iter()
+        .collect();
+    if selected.is_empty() {
+        return BTreeSet::new();
+    }
     let rels = rels_name_for(index);
     let Some(raw) = stored_part(parts, ci, &rels) else {
         return BTreeSet::new();
@@ -1601,16 +1632,16 @@ fn index_roles(
         return BTreeSet::new();
     }
     let base = rels_base_dir(&rels);
-    relationships_raw(&text)
+    // Opener-visible internal entries only (round 10 — see the root
+    // loop of `index_parts`); the FIRST match on each Id is the
+    // opener's own `find`.
+    let rels: Vec<_> = relationships_raw(&text)
+        .into_iter()
+        .filter(|rel| rel.opener_reads && !rel.external)
+        .collect();
+    selected
         .iter()
-        // Opener-visible entries only (round 10 — see the root loop of
-        // `index_parts`): a role is what the OPENER makes of a part,
-        // and an entry it does not read — one without an Id — makes it
-        // nothing. An entry with an EMPTY Id is read and confers its
-        // role.
-        .filter(|rel| {
-            rel.opener_reads && !rel.external && rel.ty.rsplit('/').next() == Some(suffix)
-        })
+        .filter_map(|rid| rels.iter().find(|rel| rel.id == *rid))
         .map(|rel| resolve_rel_target(&base, &rel.target).to_ascii_lowercase())
         .filter_map(|t| ci.get(&t).cloned())
         .collect()
@@ -1689,7 +1720,9 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // to open. But the sniff that typed every uncovered part also
     // typed `visio/pages/notes.xml` page XML by its PATH — a part
     // nothing links — and a plain-text payload was droppable on that
-    // guess. Only a page/master part its index rels link, or the
+    // guess. Only a page/master part its index ENTRIES select (the
+    // opener's Id lookup — a typed sidecar entry nothing selects
+    // vouches for nothing), or the
     // core-properties part the package rels name (CodeRabbit on #487
     // — the coverage pass types that one core-properties+xml, and a
     // role the repair types XML but never drops makes a malformed
@@ -1739,9 +1772,9 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
                 // the part's name is evidence of an XML role: an
                 // unlinked `payload.xml`, declared octet-stream by the
                 // very manifest that cannot be trusted, used to be
-                // dropped on its name alone. Only a relationship typed
-                // page or master — read from the index rels, never the
-                // manifest — vouches for a part there.
+                // dropped on its name alone. Only a relationship the
+                // index ENTRIES select — read from the index, never
+                // the manifest — vouches for a part there.
                 let xml_role = if manifest_wf {
                     part_is_xml(name, &membership)
                 } else {
@@ -1975,6 +2008,15 @@ fn sniff_content_type(name: &str, structural: &Structural) -> &'static str {
         .as_deref()
         .is_some_and(|m| m.eq_ignore_ascii_case(name))
     {
+        return "application/vnd.ms-visio.masters+xml";
+    }
+    // A SECONDARY main part's indexes carry the same plural types:
+    // their relationship from that part establishes the role
+    // (CodeRabbit on #487 — these fell to octet-stream).
+    if structural.also_pages.contains(name) {
+        return "application/vnd.ms-visio.pages+xml";
+    }
+    if structural.also_masters.contains(name) {
         return "application/vnd.ms-visio.masters+xml";
     }
     if structural.page_parts.contains(name) {
