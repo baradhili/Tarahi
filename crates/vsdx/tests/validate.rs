@@ -2845,6 +2845,11 @@ fn an_override_typing_a_case_variant_part_name_is_folded() {
     // stored `a.xml` while the validator's folded mirror hit it, so
     // the two could select DIFFERENT main parts and repair could
     // drop the one the opener opens.
+    //
+    // The folded override is the ONLY thing that makes `a.xml` a
+    // main part here: no relationship names it. A healthy `a.xml`
+    // opens through that override alone — the control — and the
+    // malformed variant is protected by the same lookup.
     let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -2852,29 +2857,34 @@ fn an_override_typing_a_case_variant_part_name_is_folded() {
 <Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
 <Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
 </Types>"#;
-    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/a.xml"/>
-</Relationships>"#;
-    let malformed_doc = r#"<?xml version="1.0" encoding="utf-8"?>
-<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
-<StyleSheets></VisioDocument>"#;
     let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
 </Relationships>"#;
-    let bytes = build_pkg(vec![
-        ("[Content_Types].xml".into(), ct.into()),
-        ("_rels/.rels".into(), root_rels.into()),
-        ("visio/a.xml".into(), malformed_doc.into()),
-        ("visio/_rels/a.xml.rels".into(), doc_rels.into()),
-        ("visio/pages/pages.xml".into(), PAGES.into()),
-        (
-            "visio/pages/_rels/pages.xml.rels".into(),
-            pages_rels(false).into_bytes(),
-        ),
-        ("visio/pages/page1.xml".into(), PAGE1.into()),
-    ]);
+    let package = |main: &str| {
+        build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into()),
+            ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+            ("visio/a.xml".into(), main.into()),
+            ("visio/_rels/a.xml.rels".into(), doc_rels.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels(false).into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ])
+    };
+    // The control: through the folded override alone the opener takes
+    // `a.xml` as the main part and reads its pages.
+    let healthy = package(DOCUMENT);
+    let doc = vsdx::parse::parse_bytes(&healthy)
+        .unwrap_or_else(|e| panic!("the folded override alone makes a.xml the main part: {e:#}"));
+    assert_eq!(doc.pages.len(), 1, "the control opens with its page");
+    let malformed_doc = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/office/visio/2012/main'>
+<StyleSheets></VisioDocument>"#;
+    let bytes = package(malformed_doc);
     assert!(
         rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
         "the malformed main part is reported"
@@ -2882,7 +2892,7 @@ fn an_override_typing_a_case_variant_part_name_is_folded() {
     let (fixed, applied) = repair_package(&bytes);
     assert!(
         !applied.iter().any(|r| r.rule_id == "xml-malformed"),
-        "the folded override protects the opener's main part: {applied:?}"
+        "the folded override alone protects the opener's main part: {applied:?}"
     );
     assert_eq!(
         extract_part(&fixed, "visio/a.xml"),
