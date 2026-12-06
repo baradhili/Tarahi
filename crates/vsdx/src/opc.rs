@@ -1,6 +1,6 @@
 //! Open Packaging Conventions (OPC) container access over a ZIP file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::path::Path;
 
@@ -14,6 +14,10 @@ pub enum OpcError {
     MissingPart(String),
     #[error("bad relationship XML in {0}")]
     BadRels(String),
+    #[error("two zip entries share one exact name")]
+    DuplicateEntryName,
+    #[error("two entries fold to the same OPC part name {0:?}")]
+    CollidingPartName(String),
 }
 
 /// A parsed OPC package: part bytes plus the content-type map.
@@ -34,7 +38,18 @@ impl Package {
     /// Parse a package from any seekable stream (in-memory templates).
     pub fn from_reader(reader: impl Read + Seek) -> Result<Self, OpcError> {
         let mut archive = zip::ZipArchive::new(reader)?;
+        // The validator's duplicate-name checks (`read_parts` in
+        // validate.rs), mirrored so the opener rejects the archives
+        // it rejects instead of loading a contested part. EXACT
+        // duplicate names collapse inside the archive reader (its
+        // central-directory map is name-keyed), so the fold check in
+        // the loop cannot see them — the archive's own duplicate
+        // count catches the pair first.
+        if archive.has_duplicate_names() {
+            return Err(OpcError::DuplicateEntryName);
+        }
         let mut parts = HashMap::new();
+        let mut seen_folds = HashSet::new();
         // zip 9: file_names() yields Result<Cow<str>, ZipError> (non-UTF-8
         // names can now fail); OPC part names are UTF-8, so propagate. The
         // names are owned before the loop — the iterator borrows the archive
@@ -52,10 +67,20 @@ impl Package {
             if name.ends_with('/') {
                 continue;
             }
+            let key = name.trim_start_matches('/').to_string();
+            // Two entries folding to one OPC part name (`PAGE1.xml`
+            // beside `page1.xml`; OPC names compare ASCII-case-
+            // insensitively) are ONE part with two payloads: the
+            // exact-first lookup picked one, a case-variant query
+            // picked the other at map order. One stored spelling per
+            // folded name keeps `resolve_part`'s match deterministic.
+            if !seen_folds.insert(key.to_ascii_lowercase()) {
+                return Err(OpcError::CollidingPartName(key));
+            }
             let mut f = archive.by_name(&name)?;
             let mut buf = Vec::new();
             f.read_to_end(&mut buf)?;
-            parts.insert(name.trim_start_matches('/').to_string(), buf);
+            parts.insert(key, buf);
         }
         let ct = parts
             .get("[Content_Types].xml")
@@ -78,7 +103,10 @@ impl Package {
     /// first, then the case-insensitive OPC-equivalent match.
     /// Callers that RECORD a part name for the writer resolve
     /// through here, so a save replaces the existing zip entry
-    /// instead of adding a case-variant twin beside it.
+    /// instead of adding a case-variant twin beside it. The package
+    /// holds at most one stored spelling per folded name
+    /// ([`Self::from_reader`] rejects collisions), so the scan has
+    /// at most one match to find.
     pub fn resolve_part(&self, name: &str) -> Option<&str> {
         let name = name.trim_start_matches('/');
         if let Some((stored, _)) = self.parts.get_key_value(name) {

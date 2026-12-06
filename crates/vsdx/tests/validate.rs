@@ -3259,3 +3259,116 @@ fn an_id_still_used_by_another_entry_is_not_rebound() {
     assert_eq!(reopened.pages[0].part, "visio/pages/my-page.xml");
     assert_eq!(reopened.pages[1].part, "visio/pages/my-page.xml");
 }
+
+// -- the opener mirrors the validator's duplicate-name checks -------------
+
+/// The healthy package plus one more entry under another spelling of
+/// `visio/pages/page1.xml`.
+fn pkg_bytes_with_a_page1_twin(twin: &str) -> Vec<u8> {
+    build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        (twin.into(), b"<dup/>".to_vec()),
+    ])
+}
+
+/// A zip whose central directory lists one entry twice. The locked
+/// zip writer refuses duplicate names, so the fixture splices a copy
+/// of one central-directory record by hand (both records point at the
+/// same stored local header).
+fn zip_with_an_exact_duplicate_entry() -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    w.start_file("p1", opts).unwrap();
+    w.write_all(b"one").unwrap();
+    w.start_file("p2", opts).unwrap();
+    w.write_all(b"two").unwrap();
+    let base = w.finish().unwrap().into_inner();
+    // EOCD: signature(4), disk(2) at 4, cd_disk(2) at 6, then
+    // entries_on_this_disk(2) at 8, total_entries(2) at 10,
+    // cd_size(4) at 12, cd_offset(4) at 16, comment_len(2) at 20.
+    let eocd_at = base.len() - 22;
+    let cd_offset =
+        u32::from_le_bytes(base[eocd_at + 16..eocd_at + 20].try_into().unwrap()) as usize;
+    // The FIRST central-directory record: 46 fixed bytes + name.
+    let name_len =
+        u16::from_le_bytes(base[cd_offset + 28..cd_offset + 30].try_into().unwrap()) as usize;
+    let extra_len =
+        u16::from_le_bytes(base[cd_offset + 30..cd_offset + 32].try_into().unwrap()) as usize;
+    let comment_len =
+        u16::from_le_bytes(base[cd_offset + 32..cd_offset + 34].try_into().unwrap()) as usize;
+    let rec_len = 46 + name_len + extra_len + comment_len;
+    let mut bytes = base[..eocd_at].to_vec();
+    bytes.extend_from_slice(&base[cd_offset..cd_offset + rec_len]); // the duplicate
+    let mut eocd = base[eocd_at..].to_vec();
+    // BOTH entry counts move: "on this disk" differing from "total"
+    // reads as a multi-disk archive, which the reader refuses at open
+    // — before any duplicate check runs.
+    eocd[8..10].copy_from_slice(&3u16.to_le_bytes());
+    eocd[10..12].copy_from_slice(&3u16.to_le_bytes());
+    let cd_size =
+        u32::from_le_bytes(base[eocd_at + 12..eocd_at + 16].try_into().unwrap()) + rec_len as u32;
+    eocd[12..16].copy_from_slice(&cd_size.to_le_bytes());
+    bytes.extend_from_slice(&eocd);
+    bytes
+}
+
+#[test]
+fn opener_rejects_entries_folding_to_one_opc_part_name() {
+    // The opener carries the validator's round-5/round-6 rule:
+    // `PAGE1.xml` beside `page1.xml` (or beside `/visio/pages/
+    // page1.xml`) is ONE OPC part with two payloads, and the opener
+    // used to keep both — the exact-first lookup picked one, a
+    // case-variant query picked the other at map order.
+    for twin in ["visio/pages/PAGE1.xml", "/visio/pages/page1.xml"] {
+        let err =
+            vsdx::Package::from_reader(std::io::Cursor::new(pkg_bytes_with_a_page1_twin(twin)))
+                .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                vsdx::opc::OpcError::CollidingPartName(k)
+                    if k.eq_ignore_ascii_case("visio/pages/page1.xml")
+            ),
+            "{twin}: got: {err}"
+        );
+    }
+}
+
+#[test]
+fn opener_rejects_entries_sharing_one_exact_name() {
+    // And the validator's round-9 rule: exact duplicates collapse in
+    // the archive reader before any loop sees them, so only the
+    // archive's own duplicate count can catch them.
+    let err = vsdx::Package::from_reader(std::io::Cursor::new(zip_with_an_exact_duplicate_entry()))
+        .unwrap_err();
+    assert!(
+        matches!(err, vsdx::opc::OpcError::DuplicateEntryName),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn opener_still_resolves_a_folded_name_to_its_one_stored_spelling() {
+    // Rejecting twins must not cost the opener its OPC
+    // case-insensitive match: one stored spelling still answers any
+    // case-variant query, and names itself for the writer.
+    let pkg = vsdx::Package::from_reader(std::io::Cursor::new(pkg_bytes(&Pkg::default()))).unwrap();
+    assert_eq!(
+        pkg.resolve_part("visio/pages/PAGE1.XML"),
+        Some("visio/pages/page1.xml")
+    );
+    assert_eq!(pkg.part("/VISIO/PAGES/PAGE1.XML"), Some(PAGE1.as_bytes()));
+}
