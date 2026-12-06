@@ -179,22 +179,55 @@ impl App {
         // The rid must not collide with the page part's existing rels.
         let page = ed.doc.pages.iter().find(|p| p.id == page_id).expect("page");
         let part = page.part.clone();
+        let pkg = ed.doc.package.as_ref();
         let taken: Vec<String> = ed
             .doc
             .extra_media
             .iter()
             .map(|m| m.part.clone())
             .chain(
-                ed.doc
-                    .package
-                    .as_ref()
-                    .map(|p| {
-                        p.part_names()
-                            .iter()
-                            .map(|s| s.to_string())
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default(),
+                pkg.map(|p| {
+                    p.part_names()
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+            )
+            // #486: a relationship target still OWNS its name when
+            // the part is missing — media parts are package-wide, and
+            // the renderer resolves a shape's picture by part name
+            // through the pending media, so handing a dangling
+            // `image1.png` to a new picture would show the new bytes
+            // under the broken shape (and a save would keep the old
+            // relationship, making the substitution permanent). Every
+            // INTERNAL image relationship of every page and master
+            // part is reserved, stored target or not; the type test
+            // matches the renderer's (`…/image`).
+            .chain(
+                pkg.map(|p| {
+                    ed.doc
+                        .pages
+                        .iter()
+                        .filter(|pg| !pg.part.is_empty())
+                        .map(|pg| pg.part.clone())
+                        .chain(
+                            ed.doc
+                                .masters
+                                .iter()
+                                .filter(|m| !m.part.is_empty())
+                                .map(|m| m.part.clone()),
+                        )
+                        .flat_map(|owner| {
+                            p.relationships(&owner)
+                                .into_iter()
+                                .filter(|(_, ty, _, external)| !external && ty.ends_with("/image"))
+                                .map(|(_, _, target, _)| target)
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
             )
             .collect();
         let media_part = (1u32..)
