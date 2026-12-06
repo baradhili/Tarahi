@@ -147,10 +147,10 @@ impl App {
     }
 
     /// Paint the show over the whole screen (#130 display spec):
-    /// black letterbox, the page's background chain (deepest first,
-    /// the same underlay order the canvas composes) and the page
-    /// itself, each through the TextureCache page path at the show's
-    /// fit ppi. A raster still in flight paints the white paper
+    /// black letterbox, the white paper, and ONE composed page raster
+    /// — the page over its full background chain, exactly as the
+    /// export renders it — through the TextureCache page path at the
+    /// show's fit ppi. A raster still in flight paints the white paper
     /// placeholder (deterministic under the sync-raster test seam).
     /// A click jumps the hit shape's first SubAddress hyperlink
     /// (GOTOPAGE); any other click advances.
@@ -236,11 +236,11 @@ impl App {
 
     /// One page raster through the TextureCache page path (#130):
     /// the export render in its TRANSPARENT flavor (chrome-free,
-    /// ink-only — the sheet's white paper is painted once beneath
-    /// the layers so background ink composes under the foreground
-    /// page; review round 1) keyed `show-<part>` at the show's ppi,
-    /// painted into `r` clipped to the fitted page `clip` (an
-    /// oversized background page must not ink the letterbox).
+    /// ink-only, the page composed over its background chain since
+    /// #435 — the sheet's white paper is painted once beneath it;
+    /// review round 1) keyed `show-<part>` at the show's ppi, painted
+    /// into `r` clipped to the fitted page `clip` (an oversized
+    /// background page must not ink the letterbox).
     /// (7 placement args, like `TextureCache::get`'s raster contract.)
     #[allow(clippy::too_many_arguments)]
     fn slideshow_page_texture(
