@@ -63,8 +63,10 @@ impl Package {
             // skipping them here mirrors the validator's read, which
             // bounds every part's expansion — a directory entry with
             // a stored payload used to decompress OUTSIDE that
-            // budget.
-            if name.ends_with('/') {
+            // budget. The predicate is zip's own `is_dir`, which the
+            // validator asks of the entry: a name ending in `\` is a
+            // directory there as well as `/`.
+            if name.ends_with('/') || name.ends_with('\\') {
                 continue;
             }
             let key = name.trim_start_matches('/').to_string();

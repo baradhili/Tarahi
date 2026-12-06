@@ -2374,6 +2374,41 @@ fn directory_zip_entries_are_not_parts() {
 }
 
 #[test]
+fn an_entry_ending_in_a_backslash_is_a_directory_entry() {
+    // zip's `is_dir` — what the validator's reader asks — takes a
+    // name ending in `\` for a directory as well as `/`. The opener
+    // tested `/` alone, so one such entry was archive chrome to the
+    // validator and a part to the opener: a stored payload was read
+    // as a part the validator never saw.
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    w.start_file("visio\\", opts).unwrap();
+    w.write_all(b"chrome").unwrap();
+    let parts: [(&str, String); 7] = [
+        ("[Content_Types].xml", content_types(false)),
+        ("_rels/.rels", ROOT_RELS.to_string()),
+        ("visio/document.xml", DOCUMENT.to_string()),
+        ("visio/_rels/document.xml.rels", DOC_RELS.to_string()),
+        ("visio/pages/pages.xml", PAGES.to_string()),
+        ("visio/pages/_rels/pages.xml.rels", pages_rels(false)),
+        ("visio/pages/page1.xml", PAGE1.to_string()),
+    ];
+    for (name, data) in &parts {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+    }
+    let bytes = w.finish().unwrap().into_inner();
+    let diags = validate_bytes(&bytes);
+    assert!(diags.is_empty(), "directory entries are chrome: {diags:?}");
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        pkg.part("visio\\"),
+        None,
+        "the opener skips the entries the validator skips"
+    );
+}
+
+#[test]
 fn the_index_rel_warning_names_the_id_the_opener_selects() {
     // Round 8: the opener resolves an index entry by the `r:id` on
     // the ENTRY first and falls back to its `<Rel>` child — the
