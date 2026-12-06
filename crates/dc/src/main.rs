@@ -30,6 +30,18 @@ enum Cmd {
     Info { file: PathBuf },
     /// Show the parsed document model
     Inspect { file: PathBuf },
+    /// Validate a package and optionally repair it (#361): the
+    /// Open-and-Repair diagnosis — OPC integrity, XML
+    /// well-formedness, model references
+    Validate {
+        file: PathBuf,
+        /// Emit a JSON report instead of text
+        #[arg(long)]
+        json: bool,
+        /// Apply the safe repairs and write the fixed package here
+        #[arg(long, value_name = "OUT")]
+        repair: Option<PathBuf>,
+    },
     /// Render pages to SVG
     Render {
         file: PathBuf,
@@ -142,6 +154,7 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Info { file } => info(&file),
         Cmd::Inspect { file } => inspect(&file),
+        Cmd::Validate { file, json, repair } => validate_cmd(&file, json, repair.as_deref()),
         Cmd::Render {
             file,
             out,
@@ -309,6 +322,282 @@ fn inspect(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The Open-and-Repair diagnosis as a CLI (#361): print the
+/// validator's report (text or `--json`), optionally apply the safe
+/// repairs with `--repair OUT` and re-validate the result. Exit code
+/// 1 when error-severity diagnostics remain in whatever report the
+/// command ends on (the repaired one when `--repair` wrote a file).
+fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
+    // ONE read of the input (CodeRabbit round 3): the report and the
+    // repair see the same bytes even if the file changes underneath.
+    // The read is BOUNDED at 1 GiB on the bytes actually read
+    // (round 4) — an over-limit file is rejected without first
+    // landing whole in memory. An unreadable input is a DIAGNOSTIC,
+    // not a bare error (round 5): --json callers get their one
+    // document, and no repair is attempted.
+    let bytes = match vsdx::validate::read_package_bytes(path) {
+        Ok(bytes) => bytes,
+        Err(message) => {
+            let diags = vec![vsdx::validate::Diagnostic {
+                rule_id: "io-read",
+                severity: vsdx::validate::Severity::Error,
+                part: String::new(),
+                message,
+            }];
+            if json {
+                print_validate_json(&diags);
+            } else {
+                print_validate_report(path, &diags);
+            }
+            std::process::exit(1);
+        }
+    };
+    let diags = vsdx::validate::validate_bytes(&bytes);
+    let remaining; // post-repair report, when --repair wrote one
+    let final_diags;
+    if !json {
+        print_validate_report(path, &diags);
+    }
+    if let Some(out) = repair {
+        let (fixed, applied) = vsdx::validate::repair_package(&bytes);
+        // --json keeps stdout ONE parseable document (the FINAL
+        // report array, printed below): the repair chatter goes to
+        // stderr beside it.
+        let note = |message: String| {
+            if json {
+                eprintln!("{message}");
+            } else {
+                println!("{message}");
+            }
+        };
+        if !applied.is_empty() {
+            // Publish only on a complete write (CodeRabbit round 3),
+            // through a PRIVATE staging file (round 4): a fixed
+            // `.repair.tmp` name would collide between two repairs
+            // of the same OUT (one renames it while the other is
+            // still writing) and truncate a pre-existing file. The
+            // staging name is SHORT and OUT-independent (round 7):
+            // suffixing OUT's own basename breaks a 255-byte name.
+            // Exclusive create keeps it this invocation's own; any
+            // failure removes it — OUT is never left beside a
+            // stray or partial copy.
+            let dir = out
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let staging = dir.join(format!(".dc-repair-{}.tmp", std::process::id()));
+            let publish = (|| -> std::io::Result<()> {
+                let mut file = create_private(&staging)?;
+                // Exclusively created — ours from here (CodeRabbit
+                // round 5): cleanup is armed only NOW, so a create
+                // failure (a concurrent invocation's staging file)
+                // never removes a file this invocation did not
+                // create.
+                let written = (|| -> std::io::Result<()> {
+                    std::io::Write::write_all(&mut file, &fixed)?;
+                    // Access controls land AFTER the successful write
+                    // (round 8; round 9 narrowed what is copied):
+                    // staging stays 0600 while the bytes land, and the
+                    // published file keeps OUT's OWNER bits only.
+                    // Group/other bits are never carried onto a file
+                    // this invocation created — and neither are the
+                    // POSIX ACL entries a directory can graft onto new
+                    // files, which a chmod that raises the group bits
+                    // would re-arm (the ACL mask). A repaired file that
+                    // comes out tighter than its predecessor is the
+                    // safe direction; sharing can be re-granted
+                    // deliberately.
+                    #[cfg(unix)]
+                    if let Ok(out_meta) = std::fs::metadata(out) {
+                        use std::os::unix::fs::PermissionsExt;
+                        let owner = out_meta.permissions().mode() & 0o700;
+                        file.set_permissions(std::fs::Permissions::from_mode(owner))?;
+                    }
+                    drop(file);
+                    std::fs::rename(&staging, out)
+                })();
+                if written.is_err() {
+                    let _ = std::fs::remove_file(&staging);
+                }
+                written
+            })();
+            if let Err(e) = publish {
+                // A publication failure still reports in the SELECTED
+                // format (round 6): the original diagnostics plus an
+                // output-error diagnostic — `--json` callers get
+                // their one document instead of empty stdout beside
+                // a stderr error.
+                let mut report = diags.clone();
+                report.push(vsdx::validate::Diagnostic {
+                    rule_id: "output-write",
+                    severity: vsdx::validate::Severity::Error,
+                    part: out.display().to_string(),
+                    message: format!("cannot publish the repaired package: {e}"),
+                });
+                if json {
+                    print_validate_json(&report);
+                } else {
+                    print_validate_report(path, &report);
+                }
+                std::process::exit(1);
+            }
+            note(String::new());
+            note(format!(
+                "repairs applied ({}), wrote {}:",
+                applied.len(),
+                out.display()
+            ));
+            for r in &applied {
+                note(format!("  [{}] {}: {}", r.rule_id, r.part, r.message));
+            }
+            remaining = vsdx::validate::validate_bytes(&fixed);
+            note(format!(
+                "remaining after repair: {} error(s), {} warning(s)",
+                remaining
+                    .iter()
+                    .filter(|d| d.severity == vsdx::validate::Severity::Error)
+                    .count(),
+                remaining
+                    .iter()
+                    .filter(|d| d.severity == vsdx::validate::Severity::Warning)
+                    .count()
+            ));
+            // List WHAT remains (round 6): a dropped page leaves the
+            // index's rId unresolved, and a count alone cannot name
+            // the new warning.
+            for d in &remaining {
+                note(validate_diag_line(d));
+            }
+            final_diags = &remaining;
+        } else {
+            note(String::new());
+            note(format!(
+                "no safe repairs apply; {} left unwritten",
+                out.display()
+            ));
+            final_diags = &diags;
+        }
+    } else {
+        final_diags = &diags;
+    }
+    if json {
+        print_validate_json(final_diags);
+    }
+    if final_diags
+        .iter()
+        .any(|d| d.severity == vsdx::validate::Severity::Error)
+    {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// The JSON report: one array of the diagnostics that decide the
+/// exit code (post-repair when `--repair` wrote a file).
+fn print_validate_json(diags: &[vsdx::validate::Diagnostic]) {
+    use std::fmt::Write as _;
+    let mut out = String::from("[");
+    for (i, d) in diags.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            r#"{{"rule_id":"{}","severity":"{}","part":"{}","message":"{}"}}"#,
+            json_escape(d.rule_id),
+            d.severity.as_str(),
+            json_escape(&d.part),
+            json_escape(&d.message)
+        );
+    }
+    out.push(']');
+    println!("{out}");
+}
+
+/// The text report: a one-line summary, then one line per
+/// diagnostic — severity, rule, part, message.
+fn print_validate_report(path: &Path, diags: &[vsdx::validate::Diagnostic]) {
+    let errors = diags
+        .iter()
+        .filter(|d| d.severity == vsdx::validate::Severity::Error)
+        .count();
+    let warnings = diags
+        .iter()
+        .filter(|d| d.severity == vsdx::validate::Severity::Warning)
+        .count();
+    if diags.is_empty() {
+        println!(
+            "package: {} — clean (OPC package, XML well-formedness, model references)",
+            path.display()
+        );
+        return;
+    }
+    println!(
+        "package: {} — {errors} error(s), {warnings} warning(s)",
+        path.display()
+    );
+    for d in diags {
+        println!("{}", validate_diag_line(d));
+    }
+}
+
+/// One diagnostic as a text line — severity, rule, part, message
+/// (shared by the report and the post-repair listing, round 6).
+fn validate_diag_line(d: &vsdx::validate::Diagnostic) -> String {
+    let part = if d.part.is_empty() {
+        "(package)"
+    } else {
+        &d.part
+    };
+    format!(
+        "{:<7} [{}] {}: {}",
+        d.severity.as_str(),
+        d.rule_id,
+        part,
+        d.message
+    )
+}
+
+/// Exclusive-create a staging file — 0600 on Unix (round 7): a
+/// default-mode staging file replacing a restrictive OUT would
+/// WIDEN who can read the repaired drawing.
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::File::create_new(path)
+    }
+}
+
+/// Escape a string for a JSON string literal (the CLI's `--json`
+/// report is emitted without a JSON dependency).
+fn json_escape(s: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn print_shape(doc: &vsdx::Document, s: &vsdx::Shape, chain: &[&vsdx::Shape], indent: usize) {

@@ -1212,6 +1212,11 @@ impl App {
         let Some(page_id) = self.page_id() else {
             return;
         };
+        // #361: the Open-and-Repair report is modal and this window
+        // renders beneath it — its raw key polls below must stay
+        // inert while the report shows (one Enter committed the draft
+        // and one Escape discarded it behind the report).
+        let report_shows = self.repair_report.is_some();
         let scope = Scope::Shape {
             page: page_id,
             shape: shape_id,
@@ -1252,8 +1257,12 @@ impl App {
                 // draft discards first (a window close on the same key
                 // would lose the layering); Enter commits the draft
                 // (the dialog's default OK button). Skipped while the
-                // in-place text editor owns the keyboard (#22).
-                if self.text_edit.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                // in-place text editor owns the keyboard (#22), and
+                // while the repair report shows (#361).
+                if self.text_edit.is_none()
+                    && !report_shows
+                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
                     if draft.is_some() {
                         draft = None;
                     } else {
@@ -1555,7 +1564,10 @@ impl App {
                     });
                     // #110 audit: Enter is the dialog's OK (Visio's
                     // default button) — commits and closes the draft.
-                    if ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift) {
+                    // Held while the repair report shows (#361).
+                    if !report_shows
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift)
+                    {
                         commit(self);
                         close_draft = true;
                     }

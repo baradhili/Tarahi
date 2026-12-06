@@ -2234,19 +2234,14 @@ impl crate::Command for ImportMaster {
             m.attrs.insert(0, ("ID".to_string(), id.to_string()));
         }
         // Document-unique part name: one past the highest existing
-        // `master{N}.xml` — never a borrowed stencil part name.
-        let next_part = 1 + doc
-            .masters
-            .iter()
-            .filter_map(|m| {
-                let stem = m.part.rsplit('/').next()?;
-                stem.strip_prefix("master")?
-                    .strip_suffix(".xml")?
-                    .parse::<usize>()
-                    .ok()
-            })
-            .max()
-            .unwrap_or(0);
+        // `master{N}.xml` in the model OR the retained package, under
+        // OPC name equivalence — never a borrowed or stored part's name.
+        let next_part = next_numbered_part(
+            doc,
+            "visio/masters/",
+            "master",
+            doc.masters.iter().map(|m| m.part.as_str()),
+        );
         m.part = format!("visio/masters/master{next_part}.xml");
         // The stencil's rIds belong to the stencil's rels, not ours.
         m.children.retain(|c| !matches!(c, IndexChild::Rel(_)));
@@ -4520,36 +4515,53 @@ pub fn next_page_id(doc: &Document) -> i64 {
         .unwrap_or(0)
 }
 
-/// Next free page part name (`visio/pages/pageN.xml`), considering both
-/// modeled pages and parts already present in the retained package.
-pub fn next_page_part(doc: &Document) -> String {
+/// The `{stem}{N}.xml` number a part name carries, under OPC name
+/// equivalence: `PAGE2.XML` holds the name `page2.xml` does.
+fn numbered_part(name: &str, stem: &str) -> Option<usize> {
+    let last = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+    last.strip_prefix(stem)?.strip_suffix(".xml")?.parse().ok()
+}
+
+/// One past the highest `{dir}/{stem}{N}.xml` among the modeled parts
+/// and the parts already present in the retained package — names
+/// comparing under OPC equivalence, so a stored `PAGE2.XML` reserves
+/// `page2.xml` whether anything models it or not.
+fn next_numbered_part<'a>(
+    doc: &Document,
+    dir: &str,
+    stem: &str,
+    modeled: impl Iterator<Item = &'a str>,
+) -> usize {
     let mut max = 0usize;
-    let consider = |name: &str, max: &mut usize| {
-        let stem = name
-            .rsplit('/')
-            .next()
-            .unwrap_or(name)
-            .strip_prefix("page")
-            .and_then(|s| s.strip_suffix(".xml"))
-            .and_then(|s| s.parse::<usize>().ok());
-        if let Some(n) = stem {
-            if n > *max {
-                *max = n;
-            }
+    for part in modeled {
+        if let Some(n) = numbered_part(part, stem) {
+            max = max.max(n);
         }
-    };
-    for p in &doc.pages {
-        consider(&p.part, &mut max);
     }
     if let Some(pkg) = &doc.package {
         for name in pkg.part_names() {
-            if name.starts_with("visio/pages/") && name.ends_with(".xml") && !name.contains("_rels")
-            {
-                consider(name, &mut max);
+            let lower = name.to_ascii_lowercase();
+            if lower.starts_with(dir) && lower.ends_with(".xml") && !lower.contains("_rels") {
+                if let Some(n) = numbered_part(name, stem) {
+                    max = max.max(n);
+                }
             }
         }
     }
-    format!("visio/pages/page{}.xml", max + 1)
+    max + 1
+}
+
+/// Next free page part name (`visio/pages/pageN.xml`), considering both
+/// modeled pages and parts already present in the retained package,
+/// under OPC name equivalence.
+pub fn next_page_part(doc: &Document) -> String {
+    let next = next_numbered_part(
+        doc,
+        "visio/pages/",
+        "page",
+        doc.pages.iter().map(|p| p.part.as_str()),
+    );
+    format!("visio/pages/page{next}.xml")
 }
 
 /// Next free relationship ID for the pages index (`rIdN`), considering

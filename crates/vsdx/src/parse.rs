@@ -68,7 +68,16 @@ fn fresh_empty_package() -> Result<Vec<u8>> {
 fn parse_package(pkg: Package) -> Result<Document> {
     let mut doc = Document::default();
 
+    // Part names recorded for the writer resolve to the archive's
+    // STORED spelling (round 7 on #361): a rel targeting `PAGE1.xml`
+    // opens the stored `page1.xml`, and a later save replaces that
+    // entry instead of adding a case-variant twin the package's own
+    // validator would flag.
     let doc_part = find_main_part(&pkg).context("locating main document part")?;
+    let doc_part = pkg
+        .resolve_part(&doc_part)
+        .map(str::to_owned)
+        .unwrap_or(doc_part);
     let doc_xml = pkg
         .part(&doc_part)
         .with_context(|| format!("reading {doc_part}"))?
@@ -78,9 +87,16 @@ fn parse_package(pkg: Package) -> Result<Document> {
 
     // Masters index → master parts (optional; a drawing may have none).
     if let Some(mp) = pkg.rel_target(&doc_part, "masters") {
+        let mp = pkg.resolve_part(&mp).map(str::to_owned).unwrap_or(mp);
         if let Some(raw) = pkg.part(&mp) {
             let xml = String::from_utf8_lossy(raw).into_owned();
-            let rels = pkg.relationships(&mp);
+            // INTERNAL relationships only resolve parts (round 9):
+            // an external entry's target is a URL, not a part name.
+            let rels: Vec<_> = pkg
+                .relationships(&mp)
+                .into_iter()
+                .filter(|(_, _, _, external)| !external)
+                .collect();
             let (root_attrs, entries) = parse_index_entries(&xml, "Master")?;
             doc.masters_attrs = root_attrs;
             doc.masters_part = Some(mp.clone());
@@ -88,9 +104,15 @@ fn parse_package(pkg: Package) -> Result<Document> {
                 let part_name = index_rid(&entry.attrs, &entry.children)
                     .and_then(|rid| {
                         rels.iter()
-                            .find(|(r, _, _)| *r == rid)
-                            .map(|(_, _, t)| t.clone())
+                            .find(|(r, _, _, _)| *r == rid)
+                            .map(|(_, _, t, _)| t.clone())
                     })
+                    // The recorded name is the STORED spelling; a
+                    // target whose PART is missing keeps the rel's
+                    // own path (round 8) — the writer's
+                    // reconciliation recovers the page there, and an
+                    // empty name used to lose it.
+                    .map(|t| pkg.resolve_part(&t).map(str::to_owned).unwrap_or(t))
                     .unwrap_or_default();
                 let (contents_attrs, contents_sheet, shapes, contents_raw) =
                     match pkg.part(&part_name) {
@@ -120,12 +142,23 @@ fn parse_package(pkg: Package) -> Result<Document> {
     let pages_part = pkg
         .rel_target(&doc_part, "pages")
         .context("package has no pages relationship")?;
+    let pages_part = pkg
+        .resolve_part(&pages_part)
+        .map(str::to_owned)
+        .unwrap_or(pages_part);
     let xml = pkg
         .part(&pages_part)
         .context("reading pages index")?
         .to_vec();
     let xml = String::from_utf8_lossy(&xml).into_owned();
-    let rels = pkg.relationships(&pages_part);
+    // INTERNAL relationships only resolve contents (round 10): an
+    // external rel whose target text happens to name an archive part
+    // must not load that part as the page's contents.
+    let rels: Vec<_> = pkg
+        .relationships(&pages_part)
+        .into_iter()
+        .filter(|(_, _, _, external)| !external)
+        .collect();
     let (root_attrs, entries) = parse_index_entries(&xml, "Page")?;
     doc.pages_attrs = root_attrs;
     doc.pages_part = pages_part.clone();
@@ -136,8 +169,8 @@ fn parse_package(pkg: Package) -> Result<Document> {
         // say so instead of silently opening an empty page.
         let part_name = match index_rid(&entry.attrs, &entry.children) {
             None => String::new(),
-            Some(rid) => match rels.iter().find(|(r, _, _)| *r == rid) {
-                Some((_, _, t)) => t.clone(),
+            Some(rid) => match rels.iter().find(|(r, _, _, _)| *r == rid) {
+                Some((_, _, t, _)) => t.clone(),
                 None => {
                     let name = attr(&entry.attrs, "NameU")
                         .or_else(|| attr(&entry.attrs, "Name"))
@@ -153,6 +186,14 @@ fn parse_package(pkg: Package) -> Result<Document> {
                 }
             },
         };
+        // The recorded name is the STORED spelling; a target
+        // whose PART is missing keeps the rel's own path (round
+        // 8) — the writer's reconciliation recovers the page
+        // there, and an empty name used to lose it.
+        let part_name = pkg
+            .resolve_part(&part_name)
+            .map(str::to_owned)
+            .unwrap_or(part_name);
         let (contents_attrs, _part_sheet, shapes, contents_raw) = match pkg.part(&part_name) {
             Some(raw) => {
                 let pxml = String::from_utf8_lossy(raw).into_owned();
@@ -180,7 +221,10 @@ fn parse_package(pkg: Package) -> Result<Document> {
 }
 
 fn find_main_part(pkg: &Package) -> Option<String> {
-    for (_, ty, target) in pkg.relationships("") {
+    for (_, ty, target, external) in pkg.relationships("") {
+        if external {
+            continue; // an external target is not a package part (round 9)
+        }
         if ty.ends_with("/document") || ty.ends_with("/officeDocument") {
             return Some(target);
         }
@@ -188,14 +232,7 @@ fn find_main_part(pkg: &Package) -> Option<String> {
     if pkg.part("visio/document.xml").is_some() {
         return Some("visio/document.xml".into());
     }
-    for name in pkg.part_names() {
-        if let Some(ct) = pkg.content_type_of(name) {
-            if ct.starts_with("application/vnd.ms-visio.") && ct.ends_with(".main+xml") {
-                return Some(name.to_string());
-            }
-        }
-    }
-    None
+    pkg.main_part_by_content_type()
 }
 
 // ---------------------------------------------------------------------------
@@ -282,7 +319,7 @@ fn entry_rid(children: &[IndexChild]) -> Option<String> {
 
 /// The relationship id of an index entry: the `r:id` attribute on the entry
 /// itself, or its `<Rel>` child (real packages use both forms).
-fn index_rid(attrs: &Attrs, children: &[IndexChild]) -> Option<String> {
+pub(crate) fn index_rid(attrs: &Attrs, children: &[IndexChild]) -> Option<String> {
     rid_of(attrs).or_else(|| entry_rid(children))
 }
 
@@ -534,17 +571,21 @@ fn parse_document_xml(xml: &str, doc: &mut Document) -> Result<()> {
     Ok(())
 }
 
+/// Shared with the validator (round 8 on #361): the index-entry
+/// parse it lints is the SAME parse the opener performs, so the
+/// `opc-index-rel-unresolved` warning names the id the opener
+/// actually selects.
 #[derive(Debug, Default)]
-struct IndexEntry {
-    attrs: Attrs,
-    children: Vec<IndexChild>,
+pub(crate) struct IndexEntry {
+    pub(crate) attrs: Attrs,
+    pub(crate) children: Vec<IndexChild>,
 }
 
 /// Parse a `<Pages>`/`<Masters>` index part: (root attrs, entries in
 /// document order). Entry children are kept in order: the inline
 /// `PageSheet`/`MasterSheet`, the `<Rel>` carrying the part relationship,
 /// and anything else (notably `<Icon>`) verbatim.
-fn parse_index_entries(xml: &str, entry: &str) -> Result<(Attrs, Vec<IndexEntry>)> {
+pub(crate) fn parse_index_entries(xml: &str, entry: &str) -> Result<(Attrs, Vec<IndexEntry>)> {
     let mut out = Vec::new();
     let mut r = quick_xml::Reader::from_str(xml);
     // Locate the root.

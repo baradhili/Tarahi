@@ -4715,6 +4715,126 @@ fn hyperlink_dialog_esc_layers_and_enter_commits() {
     );
 }
 
+/// The Hyperlinks window with a NEW draft (an address typed) open on
+/// the placed, selected shape, and the #361 repair report armed over
+/// it — the modal the Open-and-Repair flight shows after a repaired
+/// document lands. Returns the harness and the shape's id.
+fn harness_hyperlink_draft_under_repair_report() -> (Harness<'static, App>, i64) {
+    let mut h = harness_with_blank();
+    h.run();
+    let from = h.state().debug_master_cells()[0].1.center();
+    let to = h.state().debug_canvas_rect().center();
+    click_at(&mut h, from, egui::PointerButton::Primary);
+    click_at(&mut h, to, egui::PointerButton::Primary);
+    let (_, sid) = h.state().debug_sel().expect("placed shape selected");
+
+    click_at(&mut h, to, egui::PointerButton::Secondary);
+    h.run();
+    let menu = h.state().debug_ctx_menu_rect().expect("context menu open");
+    h.get_all_by_label_contains("Hyperlink")
+        .filter(|n| menu.expand(2.0).contains_rect(n.rect()))
+        .min_by_key(|n| n.rect().min.y as i64)
+        .expect("Hyperlink… row")
+        .click();
+    h.run();
+    h.get_by_label("New…").click();
+    h.run();
+    h.get(
+        egui_kittest::kittest::By::default()
+            .role(egui::Role::TextInput)
+            .label("Address"),
+    )
+    .set_text_value_accesskit("https://example.test/under-report");
+    h.run();
+
+    let dir = tempfile::tempdir().unwrap();
+    h.state_mut()
+        .debug_arm_repair_report_for_test(&dir.path().join("damaged.vsdx"));
+    h.run();
+    assert_eq!(
+        h.state().debug_repair_report_for_test().len(),
+        1,
+        "the report is armed"
+    );
+    (h, sid)
+}
+
+/// Whether the Hyperlinks draft (its Address field) is showing.
+fn hyperlink_draft_showing(h: &mut Harness<'_, App>) -> bool {
+    h.query_all(
+        egui_kittest::kittest::By::default()
+            .role(egui::Role::TextInput)
+            .label("Address"),
+    )
+    .count()
+        == 1
+}
+
+/// #361 review: the Open-and-Repair report is modal and the Hyperlinks
+/// window beneath it polls the raw key state. While the report shows
+/// Enter must not commit the draft; once the report is dismissed,
+/// Enter commits like OK as before.
+#[test]
+fn hyperlink_draft_enter_waits_while_the_repair_report_shows() {
+    let (mut h, sid) = harness_hyperlink_draft_under_repair_report();
+
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(
+        h.state().debug_hyperlinks_for_test(sid).is_empty(),
+        "Enter under the report committed the draft"
+    );
+    assert!(
+        hyperlink_draft_showing(&mut h),
+        "Enter under the report closed the draft"
+    );
+
+    // The report dismissed, Enter commits like OK.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.state().debug_repair_report_for_test().is_empty(),
+        "Esc dismissed the report"
+    );
+    assert!(
+        hyperlink_draft_showing(&mut h),
+        "the Esc that dismissed the report discarded the draft beneath it"
+    );
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let links = h.state().debug_hyperlinks_for_test(sid);
+    assert_eq!(links.len(), 1, "Enter committed the draft: {links:?}");
+    assert_eq!(links[0].0, "https://example.test/under-report");
+    assert!(
+        !hyperlink_draft_showing(&mut h),
+        "the commit closed the draft"
+    );
+}
+
+/// #361 review, the Escape half: the window renders BEFORE the
+/// report's own Escape handler each frame, so one press used to
+/// dismiss the report AND discard the draft beneath it. The report
+/// owns the key; the draft survives.
+#[test]
+fn hyperlink_draft_survives_the_escape_that_dismisses_the_report() {
+    let (mut h, sid) = harness_hyperlink_draft_under_repair_report();
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.state().debug_repair_report_for_test().is_empty(),
+        "Esc dismissed the report"
+    );
+    assert!(
+        hyperlink_draft_showing(&mut h),
+        "the Esc that dismissed the report discarded the draft beneath it"
+    );
+    assert!(
+        h.state().debug_hyperlinks_for_test(sid).is_empty(),
+        "nothing was committed"
+    );
+}
+
 /// Live report on #30: the Shape Data window must be closable — Close
 /// (always visible) and the title-bar X dismiss it.
 #[test]
@@ -9650,6 +9770,90 @@ fn second_picture_gets_a_unique_relationship() {
     let media = h.state().debug_media_parts();
     assert_eq!(media.len(), 2, "two distinct parts: {media:?}");
     assert_ne!(media[0], media[1]);
+}
+
+/// A blank-vsdx copy with a stored media part spelled `IMAGE1.png`:
+/// under OPC name equivalence it holds `image1.png`.
+fn upper_case_media_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dc-core/assets/blank.vsdx");
+    let path = dir.join("upper-case-media.vsdx");
+    let in_pkg = vsdx::Package::open(&src).unwrap();
+    let file = std::fs::File::create(&path).unwrap();
+    let mut w = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default();
+    for name in in_pkg.part_names() {
+        w.start_file(name, opts).unwrap();
+        std::io::Write::write_all(&mut w, in_pkg.part(name).unwrap()).unwrap();
+    }
+    w.start_file("visio/media/IMAGE1.png", opts).unwrap();
+    std::io::Write::write_all(&mut w, tiny_png(10).as_slice()).unwrap();
+    w.finish().unwrap();
+    path
+}
+
+/// An 8×8 PNG of one solid colour.
+fn tiny_png(red: u8) -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([red, 40, 40, 255]));
+    let mut b = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png)
+        .unwrap();
+    b
+}
+
+/// OPC part names compare ASCII-case-insensitively: a stored
+/// `IMAGE1.png` holds the name `image1.png`. The allocator matched
+/// `image` case-sensitively and took one past the highest number it
+/// saw, so the new picture's part was the stored part's own name.
+#[test]
+fn a_picture_takes_no_media_name_a_stored_part_holds_under_opc_equivalence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = upper_case_media_fixture(tmp.path());
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut h = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            App::with_doc(&doc),
+        );
+    h.run();
+    h.run();
+    h.state_mut().debug_insert_picture_bytes(&tiny_png(30));
+    h.run();
+    h.run();
+    let media = h.state().debug_media_parts();
+    assert_eq!(
+        media,
+        ["visio/media/image2.png"],
+        "the stored part keeps its name"
+    );
+}
+
+/// With nothing stored or pending, the first picture takes
+/// `image1.png` and the next the first name after it.
+#[test]
+fn pictures_take_the_first_free_media_name() {
+    let mut h = harness_with_blank();
+    h.run();
+    h.run();
+    h.state_mut().debug_insert_picture_bytes(&tiny_png(30));
+    h.run();
+    let deselect = h.state().debug_canvas_rect().left_top() + egui::vec2(40.0, 40.0);
+    click_at(&mut h, deselect, egui::PointerButton::Primary);
+    h.run();
+    h.state_mut().debug_insert_picture_bytes(&tiny_png(220));
+    h.run();
+    h.run();
+    let media = h.state().debug_media_parts();
+    assert_eq!(
+        media,
+        ["visio/media/image1.png", "visio/media/image2.png"],
+        "the first free names, in order"
+    );
 }
 
 /// GitHub #71: 2016 dialog parity — the "Use relative paths"

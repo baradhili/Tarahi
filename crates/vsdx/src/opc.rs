@@ -1,6 +1,6 @@
 //! Open Packaging Conventions (OPC) container access over a ZIP file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::path::Path;
 
@@ -14,6 +14,10 @@ pub enum OpcError {
     MissingPart(String),
     #[error("bad relationship XML in {0}")]
     BadRels(String),
+    #[error("two zip entries share one exact name")]
+    DuplicateEntryName,
+    #[error("two entries fold to the same OPC part name {0:?}")]
+    CollidingPartName(String),
 }
 
 /// A parsed OPC package: part bytes plus the content-type map.
@@ -34,7 +38,18 @@ impl Package {
     /// Parse a package from any seekable stream (in-memory templates).
     pub fn from_reader(reader: impl Read + Seek) -> Result<Self, OpcError> {
         let mut archive = zip::ZipArchive::new(reader)?;
+        // The validator's duplicate-name checks (`read_parts` in
+        // validate.rs), mirrored so the opener rejects the archives
+        // it rejects instead of loading a contested part. EXACT
+        // duplicate names collapse inside the archive reader (its
+        // central-directory map is name-keyed), so the fold check in
+        // the loop cannot see them — the archive's own duplicate
+        // count catches the pair first.
+        if archive.has_duplicate_names() {
+            return Err(OpcError::DuplicateEntryName);
+        }
         let mut parts = HashMap::new();
+        let mut seen_folds = HashSet::new();
         // zip 9: file_names() yields Result<Cow<str>, ZipError> (non-UTF-8
         // names can now fail); OPC part names are UTF-8, so propagate. The
         // names are owned before the loop — the iterator borrows the archive
@@ -44,10 +59,30 @@ impl Package {
             .map(|n| n.map(|n| n.into_owned()))
             .collect::<Result<Vec<String>, zip::result::ZipError>>()?
         {
+            // Directory entries are not parts (round 8 on #361):
+            // skipping them here mirrors the validator's read, which
+            // bounds every part's expansion — a directory entry with
+            // a stored payload used to decompress OUTSIDE that
+            // budget. The predicate is zip's own `is_dir`, which the
+            // validator asks of the entry: a name ending in `\` is a
+            // directory there as well as `/`.
+            if name.ends_with('/') || name.ends_with('\\') {
+                continue;
+            }
+            let key = name.trim_start_matches('/').to_string();
+            // Two entries folding to one OPC part name (`PAGE1.xml`
+            // beside `page1.xml`; OPC names compare ASCII-case-
+            // insensitively) are ONE part with two payloads: the
+            // exact-first lookup picked one, a case-variant query
+            // picked the other at map order. One stored spelling per
+            // folded name keeps `resolve_part`'s match deterministic.
+            if !seen_folds.insert(key.to_ascii_lowercase()) {
+                return Err(OpcError::CollidingPartName(key));
+            }
             let mut f = archive.by_name(&name)?;
             let mut buf = Vec::new();
             f.read_to_end(&mut buf)?;
-            parts.insert(name.trim_start_matches('/').to_string(), buf);
+            parts.insert(key, buf);
         }
         let ct = parts
             .get("[Content_Types].xml")
@@ -66,25 +101,63 @@ impl Package {
         v
     }
 
-    pub fn part(&self, name: &str) -> Option<&[u8]> {
+    /// The STORED spelling of a part name (round 7 on #361): exact
+    /// first, then the case-insensitive OPC-equivalent match.
+    /// Callers that RECORD a part name for the writer resolve
+    /// through here, so a save replaces the existing zip entry
+    /// instead of adding a case-variant twin beside it. The package
+    /// holds at most one stored spelling per folded name
+    /// ([`Self::from_reader`] rejects collisions), so the scan has
+    /// at most one match to find.
+    pub fn resolve_part(&self, name: &str) -> Option<&str> {
+        let name = name.trim_start_matches('/');
+        if let Some((stored, _)) = self.parts.get_key_value(name) {
+            return Some(stored.as_str());
+        }
         self.parts
-            .get(name.trim_start_matches('/'))
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(k, _)| k.as_str())
+    }
+
+    /// A part's bytes. OPC part names compare ASCII-case-
+    /// insensitively (round 5 on #361): a rel targeting `PAGE1.xml`
+    /// reads the stored `page1.xml` — the exact hit stays first so
+    /// the common path never scans.
+    pub fn part(&self, name: &str) -> Option<&[u8]> {
+        self.resolve_part(name)
+            .and_then(|stored| self.parts.get(stored))
             .map(Vec::as_slice)
     }
 
+    /// A part's effective content type, read by `effective_content_type`.
     pub fn content_type_of(&self, part: &str) -> Option<String> {
-        let part = part.trim_start_matches('/');
-        if let Some(t) = self.overrides.get(part) {
-            return Some(t.clone());
-        }
-        part.rsplit('.')
-            .next()
-            .and_then(|ext| self.defaults.get(ext).cloned())
+        effective_content_type(&self.defaults, &self.overrides, part).map(str::to_owned)
+    }
+
+    /// The opener's LAST resort for the main document part — the
+    /// document relationship and the conventional `visio/document.xml`
+    /// path come first (`find_main_part` in `parse.rs`): the first
+    /// part, in sorted order, whose effective content type is the
+    /// Visio main-document type. The validator's structural discovery
+    /// walks the same parts through [`main_document_verdict`], over
+    /// these same maps, so it protects what this selects.
+    pub(crate) fn main_part_by_content_type(&self) -> Option<String> {
+        self.part_names()
+            .into_iter()
+            .find(|name| {
+                self.content_type_of(name)
+                    .is_some_and(|ct| is_main_document_type(&ct))
+            })
+            .map(str::to_owned)
     }
 
     /// Relationships declared for `part` (looks up `<dir>/_rels/<name>.rels`).
-    /// Returns (Id, Type, absolute target part name) triples.
-    pub fn relationships(&self, part: &str) -> Vec<(String, String, String)> {
+    /// Returns (Id, Type, absolute target, external) quads — an
+    /// external relationship's target is kept verbatim (a URL or a
+    /// relative reference OUTSIDE the package), never resolved
+    /// against the package paths (round 9 on #361).
+    pub fn relationships(&self, part: &str) -> Vec<(String, String, String, bool)> {
         let part = part.trim_start_matches('/');
         let (dir, file) = match part.rfind('/') {
             Some(i) => (part[..i].to_string(), &part[i + 1..]),
@@ -101,19 +174,32 @@ impl Package {
         parse_relationships(&String::from_utf8_lossy(raw), &dir)
     }
 
-    /// Resolve the target of a relationship relative to the declaring part.
+    /// Resolve the target of a relationship relative to the declaring
+    /// part. INTERNAL relationships only (round 9): an external
+    /// target is not a package part name, and treating one as such
+    /// could load an unrelated archive entry that happens to share
+    /// the name of a relative external reference.
     pub fn rel_target(&self, part: &str, rel_type_suffix: &str) -> Option<String> {
         self.relationships(part)
             .into_iter()
-            .find(|(_, ty, _)| ty.rsplit('/').next() == Some(rel_type_suffix))
-            .map(|(_, _, target)| target)
+            .find(|(_, ty, _, external)| {
+                !external && ty.rsplit('/').next() == Some(rel_type_suffix)
+            })
+            .map(|(_, _, target, _)| target)
     }
 }
 
 /// Normalize `base_dir` + target (which may contain `../`) to a package part name.
-fn resolve_relative(base_dir: &str, target: &str) -> String {
+/// A target beginning with `/` is PACKAGE-ROOT-relative (OPC): the
+/// owning part's directory does not apply to it (round 4 on #361 —
+/// the validator resolved these root-relative while the opener
+/// double-resolved `visio/` + `/visio/pages/page1.xml`). The writer
+/// resolves targets through this function too, so a save names the
+/// part the opener opens.
+pub(crate) fn resolve_relative(base_dir: &str, target: &str) -> String {
+    let root_relative = target.starts_with('/');
     let target = target.trim_start_matches('/');
-    let mut stack: Vec<&str> = if base_dir.is_empty() {
+    let mut stack: Vec<&str> = if base_dir.is_empty() || root_relative {
         Vec::new()
     } else {
         base_dir.split('/').collect()
@@ -130,9 +216,110 @@ fn resolve_relative(base_dir: &str, target: &str) -> String {
     stack.join("/")
 }
 
-type TypeMaps = (HashMap<String, String>, HashMap<String, String>);
+/// A part's effective content type as the OPENER reads it: the exact
+/// Override, else the first Override whose PartName folds to the part
+/// (OPC names compare ASCII-case-insensitively), else the extension
+/// Default. The extension is everything after the last dot — the
+/// whole name when there is none. ONE lookup for both readers: the
+/// validator's main-part mirror goes through it too, instead of a
+/// copy of these rules that could type a part differently.
+fn effective_content_type<'a>(
+    defaults: &'a HashMap<String, String>,
+    overrides: &'a HashMap<String, String>,
+    part: &str,
+) -> Option<&'a str> {
+    let part = part.trim_start_matches('/');
+    if let Some(t) = overrides.get(part) {
+        return Some(t);
+    }
+    // Override PartNames compare case-insensitively (round 9 on #361,
+    // OPC part-name equivalence): the exact hit stays first so the
+    // common path never scans, but a manifest declaring `/A.xml` must
+    // type the stored `a.xml`. Case-variant declarations that
+    // DISAGREE are settled by map order here — which is why
+    // [`main_document_verdict`] counts that case as in doubt.
+    overrides
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(part))
+        .map(|(_, t)| t.as_str())
+        .or_else(|| {
+            part.rsplit('.')
+                .next()
+                .and_then(|ext| defaults.get(&ext.to_ascii_lowercase()))
+                .map(String::as_str)
+        })
+}
 
-fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
+/// The Visio main-document content types (`…visio.drawing.main+xml`
+/// and its siblings).
+pub(crate) fn is_main_document_type(ct: &str) -> bool {
+    ct.starts_with("application/vnd.ms-visio.") && ct.ends_with(".main+xml")
+}
+
+/// How the OPENER's content-type walk can judge a part against the
+/// main-document type — over every reading [`effective_content_type`]
+/// can give it.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum MainVerdict {
+    /// No reading takes it as the main document part.
+    No,
+    /// Overrides fold to the part and DISAGREE, with no exact one to
+    /// settle them: the opener returns whichever its map visits first,
+    /// so the part is its main document part on one read and not on
+    /// the next.
+    Contested,
+    /// Every reading takes it as the main document part.
+    Yes,
+}
+
+/// [`MainVerdict`] for one part, by the opener's own reading of the
+/// manifest ([`parse_content_types`]). The validator protects a
+/// `Contested` part exactly as a `Yes` one: repair must never drop a
+/// part the opener may open as the main document.
+pub(crate) fn main_document_verdict(
+    defaults: &HashMap<String, String>,
+    overrides: &HashMap<String, String>,
+    part: &str,
+) -> MainVerdict {
+    use MainVerdict::{Contested, No, Yes};
+    let part = part.trim_start_matches('/');
+    let verdict = |ct: &str| if is_main_document_type(ct) { Yes } else { No };
+    // An exact Override settles the lookup.
+    if let Some(ct) = overrides.get(part) {
+        return verdict(ct);
+    }
+    let folding: Vec<&String> = overrides
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case(part))
+        .map(|(_, ct)| ct)
+        .collect();
+    match folding.first() {
+        // Nothing folds to the part: the Default is the last reading.
+        None => effective_content_type(defaults, overrides, part).map_or(No, verdict),
+        // Disagreeing case-variant Overrides.
+        Some(ct)
+            if folding
+                .iter()
+                .any(|other| verdict(other.as_str()) != verdict(ct.as_str())) =>
+        {
+            Contested
+        }
+        Some(ct) => verdict(ct.as_str()),
+    }
+}
+
+/// The manifest's extension Defaults and part Overrides.
+pub(crate) type TypeMaps = (HashMap<String, String>, HashMap<String, String>);
+
+/// The `[Content_Types].xml` declarations as the OPENER reads them —
+/// and, the validator's main-part mirror sharing it, the one reading
+/// protection follows. Lenient, as this reader always was: the root
+/// element is not examined, a `Default`/`Override` is known by its
+/// bare (unprefixed) name whatever its namespace or depth, and an
+/// element carrying an `Extension` is a Default. An XML error fails
+/// the OPEN (the caller's `?`), so a manifest this rejects has no
+/// main part left to protect.
+pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
 
@@ -191,62 +378,51 @@ fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     Ok((defaults, overrides))
 }
 
-fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String)> {
+fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String, bool)> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
 
     let mut out = Vec::new();
     let mut r = Reader::from_str(xml);
     let mut buf = Vec::new();
+    // Namespace-truth (round 7 on #361, mirroring the validator's
+    // reader): the ROOT must be `Relationships` in the OPC
+    // relationships namespace — bound as default or via ANY prefix —
+    // and only DIRECT children resolving into that namespace are
+    // relationships. The old name checks promoted an unprefixed
+    // `Relationship` under a FOREIGN default namespace (the
+    // validator's reader rejected it — the two readers could select
+    // different entries); the exact-name spelling missed prefixed
+    // rels entirely, and the bare local-name match #434 added for
+    // them (Python's ElementTree rewrites a rels part as
+    // `<ns0:Relationship>`) still accepted a same-named element in
+    // any namespace.
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut depth = 0usize;
     loop {
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                // Match the LOCAL name (#434): a rels part rewritten by
-                // Python's ElementTree spells the elements with a
-                // namespace prefix (`<ns0:Relationship …>`, same
-                // package-relationships namespace) and the qualified
-                // name never matched — the part yielded no
-                // relationships and every page came up empty while
-                // Visio opened the same file fine.
-                let is_rel = e.local_name().as_ref() == "Relationship";
-                if is_rel {
-                    let mut id = None;
-                    let mut ty = None;
-                    let mut target = None;
-                    for a in e.attributes().flatten() {
-                        match a.key.as_ref() {
-                            "Id" => {
-                                id = a
-                                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                    .ok()
-                                    .map(|v| v.into_owned())
-                            }
-                            "Type" => {
-                                ty = a
-                                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                    .ok()
-                                    .map(|v| v.into_owned())
-                            }
-                            "Target" => {
-                                target = a
-                                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                    .ok()
-                                    .map(|v| v.into_owned())
-                            }
-                            _ => {}
-                        }
+            Ok(Event::Start(e)) => {
+                if depth == 0 {
+                    bindings = ns_bindings(&e);
+                    if !is_rels_root(&e, &bindings) {
+                        return out; // not a relationships document
                     }
-                    if let (Some(id), Some(ty), Some(target)) = (id, ty, target) {
-                        // External targets (images on the web) are kept as-is.
-                        let abs = if ty.contains("/external") {
-                            target.to_string()
-                        } else {
-                            resolve_relative(base_dir, &target)
-                        };
-                        out.push((id, ty, abs));
+                } else if depth == 1 && rel_element(&e, &bindings) {
+                    read_rel_attrs(&e, base_dir, &mut out);
+                }
+                depth += 1;
+            }
+            Ok(Event::Empty(e)) => {
+                if depth == 0 {
+                    let empty_bindings = ns_bindings(&e);
+                    if !is_rels_root(&e, &empty_bindings) {
+                        return out;
                     }
+                } else if depth == 1 && rel_element(&e, &bindings) {
+                    read_rel_attrs(&e, base_dir, &mut out);
                 }
             }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Eof) => break,
             Err(_) => break,
             _ => {}
@@ -254,6 +430,147 @@ fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String
         buf.clear();
     }
     out
+}
+
+/// The OPC relationships namespace.
+pub(crate) const OPC_RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+/// The rels-root check: the LOCAL name must be `Relationships` AND
+/// the element must sit in the OPC relationships namespace (any
+/// prefix spelling bound to it).
+pub(crate) fn is_rels_root(
+    e: &quick_xml::events::BytesStart,
+    bindings: &[(String, String)],
+) -> bool {
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+    local == "Relationships" && resolve_ns(qname, bindings).as_deref() == Some(OPC_RELS_NS)
+}
+
+/// One direct child of the rels root resolves into the OPC
+/// relationships namespace with the `Relationship` local name (its
+/// own prefix bindings merged over the root's).
+fn rel_element(e: &quick_xml::events::BytesStart, root_bindings: &[(String, String)]) -> bool {
+    let mut in_scope = root_bindings.to_vec();
+    for (prefix, uri) in ns_bindings(e) {
+        match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
+            Some(slot) => slot.1 = uri,
+            None => in_scope.push((prefix, uri)),
+        }
+    }
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+    local == "Relationship" && resolve_ns(qname, &in_scope).as_deref() == Some(OPC_RELS_NS)
+}
+
+/// One `<Relationship>` element's attributes as the OPENER reads them
+/// — the reader the validator shares, so the two select the same
+/// entries. `None` is a MISSING attribute; `Some("")` is one present
+/// and empty: the opener resolves `Id=""` and drops only an entry
+/// with an attribute absent.
+#[derive(Debug, Default)]
+pub(crate) struct RelAttrs {
+    pub(crate) id: Option<String>,
+    pub(crate) ty: Option<String>,
+    pub(crate) target: Option<String>,
+    /// `TargetMode="External"` (round 8 on #361, matching the
+    /// validator): the target is a URL kept as-is — the old
+    /// type-substring check sent a hyperlink's `https://…` target
+    /// through the package path resolver.
+    pub(crate) external: bool,
+}
+
+impl RelAttrs {
+    /// Read the relationship attributes off one element.
+    pub(crate) fn read(e: &quick_xml::events::BytesStart) -> Self {
+        let mut attrs = Self::default();
+        for a in e.attributes().flatten() {
+            let value = || {
+                a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .ok()
+                    .map(|v| v.into_owned())
+            };
+            match a.key.as_ref() {
+                "Id" => attrs.id = value(),
+                "Type" => attrs.ty = value(),
+                "Target" => attrs.target = value(),
+                "TargetMode" => {
+                    attrs.external = value().is_some_and(|v| v.eq_ignore_ascii_case("external"))
+                }
+                _ => {}
+            }
+        }
+        attrs
+    }
+
+    /// The eligibility rule both readers share: an entry is read when
+    /// its Id, Type and Target are all PRESENT — an empty value
+    /// passes, a missing attribute does not.
+    pub(crate) fn is_read(&self) -> bool {
+        self.id.is_some() && self.ty.is_some() && self.target.is_some()
+    }
+
+    /// The entry's Id, Type, Target and externality — `None` for an
+    /// entry the opener does not read.
+    pub(crate) fn into_entry(self) -> Option<(String, String, String, bool)> {
+        if !self.is_read() {
+            return None;
+        }
+        Some((self.id?, self.ty?, self.target?, self.external))
+    }
+}
+
+/// Read one relationship entry into `out`: only an entry the shared
+/// reader says the opener reads ([`RelAttrs::is_read`]) gets a
+/// target resolved.
+fn read_rel_attrs(
+    e: &quick_xml::events::BytesStart,
+    base_dir: &str,
+    out: &mut Vec<(String, String, String, bool)>,
+) {
+    let Some((id, ty, target, external)) = RelAttrs::read(e).into_entry() else {
+        return;
+    };
+    let abs = if external {
+        target.to_string()
+    } else {
+        resolve_relative(base_dir, &target)
+    };
+    out.push((id, ty, abs, external));
+}
+
+/// The `xmlns`/`xmlns:p` declarations of one element, as (prefix,
+/// URI) pairs — the empty prefix is the default namespace.
+pub(crate) fn ns_bindings(e: &quick_xml::events::BytesStart) -> Vec<(String, String)> {
+    e.attributes()
+        .flatten()
+        .filter_map(|a| {
+            let key = a.key.as_ref();
+            let prefix = if key == "xmlns" {
+                ""
+            } else {
+                key.strip_prefix("xmlns:")?
+            };
+            let uri = a
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .ok()?
+                .into_owned();
+            Some((prefix.to_string(), uri))
+        })
+        .collect()
+}
+
+/// A qualified name's namespace URI under the in-scope bindings —
+/// `None` is NO namespace (an unprefixed name with no default
+/// binding), distinct from a bound-to-other URI.
+pub(crate) fn resolve_ns(qname: &str, bindings: &[(String, String)]) -> Option<String> {
+    let prefix = qname.split_once(':').map_or("", |(p, _)| p);
+    bindings
+        .iter()
+        .find(|(p, _)| p == prefix)
+        .map(|(_, uri)| uri.clone())
 }
 
 /// Minimal XML attribute-value unescape: the five predefined entities plus

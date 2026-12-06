@@ -30,6 +30,8 @@ Rules:
 Files here are .vsdx/.vssx/.vstx packages supplied by issue reporters
 to reproduce real-world bugs. They are committed.
 Treat any file in this directory as untrusted third-party material.
+A data-linked drawing may carry its source workbook/export beside it
+(issue #32): the manifest row records the pairing.
 
 Rules:
 
@@ -45,6 +47,9 @@ Rules:
 | kreuzung.vsdx           | issue #303     | generated once by throw-away code/tracked    | crates/dc-ui/tests/kreuzung.rs      |
 | utilisation.vsdx        | owner-authored | reporter-supplied, untracked - to be rebuilt | crates/dc-ui/tests/arc_line_drag.rs |
 | orbus-shape-layout.vsdx | issue #397     | owner-authored in Visio, tracked; reference render beside it (.png) | none yet — regression test lands with the #397 fix |
+| visio_basic_flowchart_test.vsdx | issue #32 (W0) | owner-authored in Visio 2016, data-linked to the .xlsx beside it; tracked — the W0 corpus-hunt fixture (Visio-authored parts under `visio/data/`) | none yet — round-trip test + part-schema note land with #32 W0 |
+| visio_basic_flowchart_test.xlsx | issue #32 (W0) | owner-authored source workbook (sheet `visio_basic_flowchart_test`, header + 8 rows); tracked companion of the linked drawing | none yet — Excel-source fixture lands with #32 W3 |
+| visio_basic_flowchart_test.csv  | issue #32 (W0) | owner-authored flat export of the same 8 rows; tracked | none yet — CSV-reader fixture lands with #32 W1 |
 
 (Synthetic/ rows: none yet. The committed builder in dc-core that
 produces the blank_doc/shape_doc/etc. fixtures used by

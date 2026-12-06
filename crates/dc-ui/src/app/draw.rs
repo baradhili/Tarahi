@@ -274,11 +274,20 @@ impl App {
         // document must still ask).
         if self.slideshow.is_some() {
             self.slideshow_view(ui);
+            // The repair report owns Escape before the confirm prompts
+            // beneath it (round 6) — one press must not dismiss both.
+            self.repair_report_escape(&ctx);
             self.confirm_new_window(&ctx);
             self.confirm_close_window(&ctx);
+            self.repair_report_window(&ctx);
             return;
         }
         if self.backstage {
+            // The repair report owns Escape BEFORE the backstage
+            // processes it (round 7): a File keytip resolving in the
+            // frame a repair load completes leaves both surfaces up,
+            // and one press used to close them together.
+            self.repair_report_escape(&ctx);
             self.backstage_view(ui);
             // #268: the Options dialog opens over the File screen and
             // must paint inside this branch (the backstage early-
@@ -287,6 +296,7 @@ impl App {
             self.options_window(&ctx);
             self.confirm_new_window(&ctx);
             self.confirm_close_window(&ctx);
+            self.repair_report_window(&ctx);
             return;
         }
 
@@ -606,8 +616,10 @@ impl App {
                 });
             }
         }
+        self.repair_report_escape(&ctx);
         self.confirm_new_window(&ctx);
         self.confirm_close_window(&ctx);
+        self.repair_report_window(&ctx);
 
         // #224 overlays, painted above everything: the modal loading
         // scrim while a document parse is in flight (the poll that
@@ -626,7 +638,7 @@ impl App {
             }
         }
         if scrim.is_none() {
-            if let Some((path, started)) = &self.rendering {
+            if let Some((path, started, completion)) = &self.rendering {
                 // Reveal only on the finished render: the page's
                 // first render fully drained (composite ran, nothing
                 // budget-deferred, every on-screen shape's texture
@@ -639,8 +651,12 @@ impl App {
                     // unrouted status on the open path). An EMPTY
                     // path means a New-from-template landing (#111):
                     // keep its "new drawing from …" note instead of
-                    // overwriting it with "opened ".
-                    if !path.as_os_str().is_empty() {
+                    // overwriting it with "opened ". A repaired open
+                    // (#361) carries its counted note on the flight —
+                    // the drain installs that instead.
+                    if let Some(status) = completion {
+                        self.status = status.clone();
+                    } else if !path.as_os_str().is_empty() {
                         self.status =
                             crate::i18n::strs().msg_opened_path(path.display().to_string());
                     }

@@ -284,6 +284,7 @@ impl App {
             recovery_dismissed: false,
             restore_landing: None,
             restored: None,
+            repair_report: None,
         };
         if let Some(p) = path {
             // Headless: no frame loop to pump the poll — land the
@@ -410,6 +411,38 @@ impl App {
     pub fn debug_load_sync_for_test(&mut self, path: &std::path::Path) {
         let result = vsdx::parse::parse(path).map_err(|e| format!("{e:#}"));
         let _ = self.finish_load(path.to_path_buf(), result, None);
+    }
+
+    /// #361 tests: the synchronous Open-and-Repair landing — the
+    /// flight's own repair fallback and report landing
+    /// ([`super::doc::repair_fallback`], [`App::land_repairs`]) without
+    /// the flight, so the tests exercise the code the flight runs.
+    #[doc(hidden)]
+    pub fn debug_load_repair_sync_for_test(&mut self, path: &std::path::Path) {
+        let result = vsdx::parse::parse(path).map_err(|e| format!("{e:#}"));
+        let (result, repairs) = super::doc::repair_fallback(path, result, |fixed| {
+            vsdx::parse::parse_bytes(fixed).map_err(|e| format!("{e:#}"))
+        });
+        let loaded = self.finish_load(path.to_path_buf(), result, None);
+        if loaded {
+            self.land_repairs(path, repairs);
+        }
+    }
+
+    /// #361 tests: arm the Open-and-Repair report over the CURRENT
+    /// document — the landing [`App::land_repairs`] performs, without
+    /// the document swap a real flight makes — so a window arranged
+    /// beneath the modal can be driven directly.
+    #[doc(hidden)]
+    pub fn debug_arm_repair_report_for_test(&mut self, path: &std::path::Path) {
+        self.land_repairs(
+            path,
+            vec![vsdx::validate::AppliedRepair {
+                rule_id: "test-report",
+                part: "visio/pages/page1.xml".into(),
+                message: "armed by the test".into(),
+            }],
+        );
     }
 
     /// #263 tests: the production CLI dispatch exactly as `App::new`
@@ -546,6 +579,20 @@ impl App {
     #[doc(hidden)]
     pub fn debug_doc_open(&self) -> bool {
         self.ed.is_some()
+    }
+    /// #361 tests: the pending repair report's parts, in order (one
+    /// row per applied repair; empty when no report is armed).
+    #[doc(hidden)]
+    pub fn debug_repair_report_for_test(&self) -> Vec<String> {
+        self.repair_report
+            .as_ref()
+            .map(|r| r.applied.iter().map(|a| a.part.clone()).collect())
+            .unwrap_or_default()
+    }
+    /// #361 tests: the open document's page count.
+    #[doc(hidden)]
+    pub fn debug_page_count_for_test(&self) -> usize {
+        self.ed.as_ref().map(|e| e.doc.pages.len()).unwrap_or(0)
     }
     #[doc(hidden)]
     pub fn debug_dirty(&self) -> bool {

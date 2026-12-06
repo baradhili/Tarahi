@@ -763,6 +763,8 @@ online-pictures-planned = Imágenes en línea — planeado
 only-png-and-jpeg-pictures-are-s = solo se admiten imágenes PNG y JPEG
 open-2-prong = Horquilla abierta de 2 puntas
 open-a-visio-file = Abrir un archivo de Visio…
+open-and-repair = Abrir y reparar
+open-and-repair-desc = Abrir un dibujo dañado: si no se puede abrir, diagnosticar el paquete y reparar lo que sea seguro
 open-barbed = Punta abierta con púa
 open-circle = Círculo abierto
 open-diamond = Rombo abierto
@@ -795,6 +797,12 @@ opened-address = se abrió { $address }
 opened-builtin-metric = se abrió { $title } (métrica)
 # $title - título de la galería
 opened-builtin-myshapes = se abrió { $title } (My Shapes)
+# $file - argumento
+# $count - argumento
+opened-file-with-repairs = se abrió { $file } con { $count ->
+    [one] { $count } reparación
+   *[other] { $count } reparaciones
+  }
 # $name - nombre del grupo
 opened-group = Se abrió el grupo { $name } — Esc o Cerrar grupo para volver
 # $path - ruta del archivo
@@ -915,6 +923,8 @@ recovery-discard = Descartar
 recovery-description = Se recuperaron los siguientes documentos. Restaure uno para seguir trabajando en él, o descártelo para eliminar la copia recuperada.
 recovery-recovered-at = Recuperado: { $ts }
 recovery-restore = Restaurar
+# $file - argumento
+repair-report-heading = { $file } se abrió con reparaciones:
 
 rectangle-tool = Herramienta Rectángulo
 rectangle-tool-planned = Herramienta Rectángulo — planeado
