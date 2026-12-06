@@ -536,12 +536,12 @@ fn info_and_inspect_read_packages_and_report_missing_files() {
 // reports, the exit code, and --repair writing a clean package.
 // ---------------------------------------------------------------------------
 
-/// `clean_package` plus one part no content type covers — the
+/// `blank_doc` plus one part no content type covers — the
 /// missing content-type corruption, synthesized by adding an
 /// unreferenced binary part to a healthy package (the parse itself
 /// still succeeds; the validator is what names the defect).
 fn uncovered_part_package(dir: &Path, name: &str) -> PathBuf {
-    let src = clean_package(dir, "src.vsdx");
+    let src = blank_doc(dir, "src.vsdx");
     let bytes = std::fs::read(&src).unwrap();
     let mut r = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let path = dir.join(name);
@@ -567,40 +567,12 @@ fn uncovered_part_package(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
-/// `blank_doc` minus the template's known spurious rels part (#468 —
-/// the #361 validator exposed it): the clean base these tests need.
-/// Tolerant of #468 landing — stripping a part that no longer exists
-/// is a no-op.
-fn clean_package(dir: &Path, name: &str) -> PathBuf {
-    let src = blank_doc(dir, "src.vsdx");
-    let bytes = std::fs::read(&src).unwrap();
-    let mut r = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
-    let path = dir.join(name);
-    let mut w = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    let opts = zip::write::SimpleFileOptions::default();
-    for i in 0..r.len() {
-        let mut entry = r.by_index(i).unwrap();
-        let name = entry.name().map(|n| n.into_owned()).unwrap_or_default();
-        if name == "docProps/_rels/core.xml.rels" {
-            continue; // #468: the template's mis-targeted rels part
-        }
-        let mut data = Vec::new();
-        std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
-        let method = entry.compression();
-        drop(entry);
-        w.start_file(name.as_str(), opts.compression_method(method))
-            .unwrap();
-        std::io::Write::write_all(&mut w, &data).unwrap();
-    }
-    w.finish().unwrap();
-    path
-}
-
 #[test]
 fn validate_reports_text_and_json_and_exits_one_on_errors() {
     let tmp = tempfile::tempdir().unwrap();
-    // A healthy package: clean report, exit 0.
-    let doc = clean_package(tmp.path(), "blank.vsdx");
+    // A healthy package — a File ▸ New drawing, saved (the blank
+    // template validates clean since #468): clean report, exit 0.
+    let doc = blank_doc(tmp.path(), "blank.vsdx");
     let out = run(tmp.path(), &["validate", arg(&doc)]);
     let stdout = ok(&out);
     assert!(stdout.contains("clean"), "stdout: {stdout}");

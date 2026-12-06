@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use vsdx::validate::{repair_package, validate_bytes, validate_path, Severity};
+use vsdx::validate::{read_package_bytes, repair_package, validate_bytes, validate_path, Severity};
 
 /// The knobs of the synthetic package: every corruption the suite
 /// diagnoses is one of these fields at a non-default value.
@@ -5992,4 +5992,50 @@ fn a_root_relative_target_is_the_part_the_opener_opens() {
     );
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+// -- the shipped blank template validates clean ---------------------------------
+
+/// #468: the blank template every File ▸ New drawing starts from —
+/// and every drawing saved from it, the writer copying the root rels
+/// byte-for-byte — carries no diagnostic. The template used to hold a
+/// `docProps/_rels/core.xml.rels` sidecar whose root-relative target
+/// double-resolved to `docProps/docProps/core.xml`; nothing read it
+/// but the `opc-dangling-rel` rule. The relationship MOVED into the
+/// root rels, where real Visio puts it — and a clean report alone
+/// would not tell a move from a plain deletion (both validate), so
+/// the save is checked to still name the core-properties part.
+#[test]
+fn the_blank_template_and_its_save_validate_clean() {
+    let blank = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dc-core/assets/blank.vsdx");
+    let bytes = read_package_bytes(&blank).unwrap();
+    let diags = validate_bytes(&bytes);
+    assert!(diags.is_empty(), "the shipped blank template: {diags:?}");
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_core_properties_in_the_root_rels(&pkg);
+
+    // The round trip every new drawing takes: parse → save.
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "a save of the blank template: {diags:?}");
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_core_properties_in_the_root_rels(&pkg);
+}
+
+/// The ROOT rels name the core-properties part, and no sidecar under
+/// `docProps/` claims the relationship instead.
+fn assert_core_properties_in_the_root_rels(pkg: &vsdx::opc::Package) {
+    assert_eq!(
+        pkg.rel_target("", "core-properties").as_deref(),
+        Some("docProps/core.xml"),
+        "the root rels carry the core-properties relationship"
+    );
+    assert!(
+        pkg.part_names()
+            .iter()
+            .all(|n| !n.starts_with("docProps/_rels/")),
+        "no docProps sidecar: {:?}",
+        pkg.part_names()
+    );
 }
