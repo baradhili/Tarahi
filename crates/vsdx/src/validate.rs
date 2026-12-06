@@ -1047,6 +1047,13 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
             Ok(Event::CData(_)) if stack.is_empty() => {
                 return Err("CDATA outside the document element".into());
             }
+            // A general reference — `&#65;`, `&amp;` — outside the root
+            // is character data as much as raw text is. quick-xml
+            // emits it as its own event, which fell through unjudged
+            // beside CData.
+            Ok(Event::GeneralRef(_)) if stack.is_empty() => {
+                return Err("character reference outside the document element".into());
+            }
             Err(e) => return Err(format!("{e} at offset {}", r.buffer_position())),
             _ => {}
         }

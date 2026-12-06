@@ -1375,6 +1375,70 @@ fn cdata_after_a_balanced_rels_root_is_malformed() {
 }
 
 #[test]
+fn a_character_reference_after_a_balanced_rels_root_is_malformed() {
+    // `&#65;` after the document element is character data outside
+    // it, as much as raw text is — the GeneralRef event fell through
+    // unjudged, so the tail passed and a rebuild could discard it.
+    // Inside the root a reference is ordinary content.
+    for tail in ["&#65;", "&amp;"] {
+        let rels = format!(
+            "{rels}{tail}",
+            rels = pages_rels(true) // rId2 dangles — a prune would rebuild
+        );
+        let bytes = build_pkg(vec![
+            (
+                "[Content_Types].xml".into(),
+                content_types(false).into_bytes(),
+            ),
+            ("_rels/.rels".into(), ROOT_RELS.into()),
+            ("visio/document.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                rels.clone().into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ]);
+        assert!(
+            rules(&validate_bytes(&bytes)).contains(&"xml-malformed"),
+            "the {tail} tail is a defect"
+        );
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+            "the malformed part is not rebuilt: {applied:?}"
+        );
+        assert_eq!(
+            extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+            rels
+        );
+    }
+    // Inside the root the same reference is content: no defect.
+    let inside = pages_rels(false).replace("</Relationships>", "&#65;</Relationships>");
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            inside.into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        !rules(&diags).contains(&"xml-malformed"),
+        "a reference inside the root is content: {diags:?}"
+    );
+}
+
+#[test]
 fn an_extension_declared_xml_page_is_scanned_and_salvageable() {
     // Effective type over name (round 5): an index-linked page at
     // `sheet.dat` whose Override declares page XML gets the
