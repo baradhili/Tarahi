@@ -112,24 +112,26 @@ impl<'a> FieldsCtx<'a> {
     fn shared_qualified(&self, doc: &Document) -> &std::sync::Arc<formula::StrEnv> {
         self.qualified.get_or_init(|| {
             let mut strs = formula::StrEnv::new();
+            let mut blocked = std::collections::HashSet::new();
             fn seed_tree(
                 doc: &Document,
                 ancestors: &[&Shape],
                 s: &Shape,
                 strs: &mut formula::StrEnv,
+                blocked: &mut std::collections::HashSet<String>,
             ) {
                 if let Some(src) = doc.instance_source(s, ancestors) {
-                    seed_sheet_rows_under(&src.sheet, s.id, strs);
+                    seed_sheet_rows_under(&src.sheet, s.id, strs, blocked);
                 }
-                seed_shape_strings_prefixed(s, strs);
+                seed_shape_strings_prefixed(s, strs, blocked);
                 let mut below: Vec<&Shape> = ancestors.to_vec();
                 below.push(s);
                 for sub in &s.sub_shapes {
-                    seed_tree(doc, &below, sub, strs);
+                    seed_tree(doc, &below, sub, strs, blocked);
                 }
             }
             for sib in self.siblings {
-                seed_tree(doc, &[], sib, &mut strs);
+                seed_tree(doc, &[], sib, &mut strs, &mut blocked);
             }
             std::sync::Arc::new(strs)
         })
@@ -398,12 +400,14 @@ fn field_envs(
     let strs = match fields {
         Some(f) => {
             let mut layered = formula::StrEnv::fork(f.shared_qualified(doc));
-            seed_sheet_strings(doc, s, chain, &mut layered);
+            let mut blocked = std::collections::HashSet::new();
+            seed_sheet_strings(doc, s, chain, &mut layered, &mut blocked);
             layered
         }
         None => {
             let mut own = formula::StrEnv::new();
-            seed_sheet_strings(doc, s, chain, &mut own);
+            let mut blocked = std::collections::HashSet::new();
+            seed_sheet_strings(doc, s, chain, &mut own, &mut blocked);
             own
         }
     };
@@ -630,13 +634,22 @@ fn field_row<'a>(
 /// (`HideText = Prop.HideLabel`, CodeRabbit on PR #400).
 pub(crate) fn local_scope(doc: &Document, s: &Shape, chain: &[&Shape]) -> formula::StrEnv {
     let mut env = formula::StrEnv::new();
-    seed_sheet_strings(doc, s, chain, &mut env);
+    let mut blocked = std::collections::HashSet::new();
+    seed_sheet_strings(doc, s, chain, &mut env, &mut blocked);
     env
 }
 
 /// Seed the string/numeric environments from the shape's own sheet
 /// and its master chain (the `resolve_cell` layering for rows).
-fn seed_sheet_strings(doc: &Document, s: &Shape, chain: &[&Shape], strs: &mut formula::StrEnv) {
+/// `blocked` accumulates the TOMBSTONED keys of this environment
+/// ([`seed_prop_rows`]).
+fn seed_sheet_strings(
+    doc: &Document,
+    s: &Shape,
+    chain: &[&Shape],
+    strs: &mut formula::StrEnv,
+    blocked: &mut std::collections::HashSet<String>,
+) {
     // The master root's rows inherit under the BARE name ONLY (the
     // `effective_user_row` layering — the corpus's instanced
     // `User.Label` fields read the master's row), then the
@@ -647,9 +660,9 @@ fn seed_sheet_strings(doc: &Document, s: &Shape, chain: &[&Shape], strs: &mut fo
     // (Greptile round 6).
     if let Some(src) = doc.instance_source(s, chain) {
         seed_rows(&src.sheet, "User", "User", strs);
-        seed_prop_rows(&src.sheet, "Prop", strs);
+        seed_prop_rows(&src.sheet, "Prop", strs, blocked);
     }
-    seed_shape_strings(s, strs);
+    seed_shape_strings(s, strs, blocked);
 }
 
 /// Master-local `Sheet.N!` refs (#378). A field formula that comes
@@ -715,52 +728,117 @@ pub(crate) fn master_scope(doc: &Document, s: &Shape, chain: &[&Shape]) -> Optio
     // falling through to page shape N (CodeRabbit on PR #381). The
     // bare `User.`/`Prop.` rows layer as in the page scope.
     let mut env = formula::StrEnv::new();
+    let mut blocked = std::collections::HashSet::new();
     seed_rows(&src.sheet, "User", "User", &mut env);
-    seed_prop_rows(&src.sheet, "Prop", &mut env);
+    seed_prop_rows(&src.sheet, "Prop", &mut env, &mut blocked);
     seed_rows(&s.sheet, "User", "User", &mut env);
-    seed_prop_rows(&s.sheet, "Prop", &mut env);
-    fn walk(ms: &Shape, pairs: &[(*const Shape, &Shape)], env: &mut formula::StrEnv) {
-        seed_sheet_rows_under(&ms.sheet, ms.id, env);
+    seed_prop_rows(&s.sheet, "Prop", &mut env, &mut blocked);
+    fn walk(
+        ms: &Shape,
+        pairs: &[(*const Shape, &Shape)],
+        env: &mut formula::StrEnv,
+        blocked: &mut std::collections::HashSet<String>,
+    ) {
+        seed_sheet_rows_under(&ms.sheet, ms.id, env, blocked);
         if let Some((_, inst)) = pairs.iter().find(|(p, _)| std::ptr::eq(*p, ms)) {
-            seed_sheet_rows_under(&inst.sheet, ms.id, env);
+            seed_sheet_rows_under(&inst.sheet, ms.id, env, blocked);
         }
         for c in &ms.sub_shapes {
-            walk(c, pairs, env);
+            walk(c, pairs, env, blocked);
         }
     }
     for ms in &master.shapes {
-        walk(ms, &pairs, &mut env);
+        walk(ms, &pairs, &mut env, &mut blocked);
     }
     Some(env)
 }
 
 /// A shape's User/Prop rows: bare names plus `Sheet.ID!` qualified.
-fn seed_shape_strings(s: &Shape, strs: &mut formula::StrEnv) {
+fn seed_shape_strings(
+    s: &Shape,
+    strs: &mut formula::StrEnv,
+    blocked: &mut std::collections::HashSet<String>,
+) {
     seed_rows(&s.sheet, "User", "User", strs);
-    seed_prop_rows(&s.sheet, "Prop", strs);
-    seed_sheet_rows_under(&s.sheet, s.id, strs);
+    seed_prop_rows(&s.sheet, "Prop", strs, blocked);
+    seed_sheet_rows_under(&s.sheet, s.id, strs, blocked);
 }
 
 /// A sheet's User/Prop rows under one shape's `Sheet.ID!` prefix.
-fn seed_sheet_rows_under(sheet: &Sheet, id: i64, strs: &mut formula::StrEnv) {
+fn seed_sheet_rows_under(
+    sheet: &Sheet,
+    id: i64,
+    strs: &mut formula::StrEnv,
+    blocked: &mut std::collections::HashSet<String>,
+) {
     let q = format!("Sheet.{id}!");
     seed_rows(sheet, "User", &format!("{q}User"), strs);
-    seed_prop_rows(sheet, &format!("{q}Prop"), strs);
+    seed_prop_rows(sheet, &format!("{q}Prop"), strs, blocked);
 }
 
 /// Qualified-only variant (a sibling's or master's rows).
-fn seed_shape_strings_prefixed(s: &Shape, strs: &mut formula::StrEnv) {
-    seed_sheet_rows_under(&s.sheet, s.id, strs);
+fn seed_shape_strings_prefixed(
+    s: &Shape,
+    strs: &mut formula::StrEnv,
+    blocked: &mut std::collections::HashSet<String>,
+) {
+    seed_sheet_rows_under(&s.sheet, s.id, strs, blocked);
 }
 
 /// Seed a sheet's shape-data rows under the `Prop.` formula prefix
-/// (#433): the corpus spells the section `Property`, the dialog's
-/// legacy spelling is `Prop` — the legacy spelling seeds FIRST so the
-/// canonical one wins a name collision (map inserts are
-/// last-write-wins).
-fn seed_prop_rows(sheet: &Sheet, prefix: &str, strs: &mut formula::StrEnv) {
-    for name in vsdx::model::SHAPE_DATA_SECTIONS.iter().rev() {
-        seed_rows(sheet, name, prefix, strs);
+/// (#433). One name, one DECIDING row — the FIRST row that CLAIMS in
+/// the dialog's order (canonical spelling first, section IX
+/// ascending, document row order): a tombstone claims by removing
+/// the key, a live value-bearing row claims by inserting its value
+/// (EMPTY values seed too — a cleared local row shadows the master),
+/// and once a row claims, later rows of the name never act. A
+/// value-less placeholder (`F='Inh'`, formula-only, or Value-less)
+/// never claims: its cached V survives only as the FALLBACK when
+/// nothing claims anywhere in the environment — nothing seeded AND
+/// no tombstone blocking the key (`blocked`, CodeRabbit round 5: an
+/// inherited cache used to re-insert behind a tombstone's remove, so
+/// the deleted row's stale snapshot displayed instead of the field's
+/// marker fallback).
+fn seed_prop_rows(
+    sheet: &Sheet,
+    prefix: &str,
+    strs: &mut formula::StrEnv,
+    blocked: &mut std::collections::HashSet<String>,
+) {
+    let mut decided: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for sec_name in vsdx::model::SHAPE_DATA_SECTIONS {
+        for sec in sheet.sections_named(sec_name) {
+            for row in &sec.rows {
+                let Some(name) = row.n.as_deref() else {
+                    continue;
+                };
+                if decided.contains(name) {
+                    continue;
+                }
+                let key = format!("{prefix}.{name}");
+                if row.is_deleted() {
+                    decided.insert(name);
+                    strs.remove(&key);
+                    blocked.insert(key);
+                    continue;
+                }
+                let Some(cell) = row.cell("Value") else {
+                    continue;
+                };
+                if cell.f.as_deref() == Some("Inh") {
+                    if strs.get(&key).is_none() && !blocked.contains(&key) {
+                        if let Some(v) = cell.v.as_deref() {
+                            strs.insert(key, v.to_string());
+                        }
+                    }
+                    continue;
+                }
+                if let Some(v) = cell.v.as_deref() {
+                    decided.insert(name);
+                    strs.insert(key, v.to_string());
+                }
+            }
+        }
     }
 }
 
@@ -1184,6 +1262,114 @@ mod tests {
             substituted_text(&doc, &f2, &[&f2], Some(&fctx)).as_deref(),
             Some("canonical"),
             "the canonical spelling wins a both-spelled sheet"
+        );
+    }
+
+    /// CodeRabbit round 5: a NAME-ONLY shape-data reference resolves
+    /// the row the dialog displays and edits — the FIRST row that
+    /// claims in the dialog's order (canonical spelling, section IX
+    /// ascending) — not the last-seeded section. `Property` at IX 0
+    /// and IX 2 both carrying `Label` used to leave the IX-2 value in
+    /// the environment, so the dialog edited IX 0 while fields kept
+    /// reading IX 2 even after the edit.
+    #[test]
+    fn prop_refs_follow_the_dialog_s_section_claim_order() {
+        let prop_at = |ix: i64, v: &str| {
+            vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Property".into(),
+                ix,
+                rows: vec![vsdx::model::Row {
+                    n: Some("Label".into()),
+                    cells: vec![("Value".to_string(), vsdx::model::Cell::value(v))],
+                    ..vsdx::model::Row::default()
+                }],
+                ..vsdx::model::Section::default()
+            })
+        };
+        // The target shape: Label at IX 0 and IX 2, plus a self field
+        // reading the bare name.
+        let mut s1 = field_reading("Prop.Label");
+        s1.id = 1;
+        s1.sheet.children.push(prop_at(0, "alpha"));
+        s1.sheet.children.push(prop_at(2, "beta"));
+        let f = field_reading("Sheet.1!Prop.Label");
+        let mut doc = Document::default();
+        doc.pages.push(Page {
+            id: 1,
+            name: "P".to_string(),
+            shapes: vec![s1.clone(), f.clone()],
+            ..Page::default()
+        });
+        let fctx = FieldsCtx::for_page(&doc, &doc.pages[0]);
+        assert_eq!(
+            substituted_text(&doc, &f, &[&f], Some(&fctx)).as_deref(),
+            Some("alpha"),
+            "the qualified ref reads the IX-0 row the dialog edits"
+        );
+        assert_eq!(
+            substituted_text(&doc, &s1, &[&s1], Some(&fctx)).as_deref(),
+            Some("alpha"),
+            "the bare self ref reads the IX-0 row too"
+        );
+    }
+
+    /// CodeRabbit round 5: an inherited `F='Inh'` cache never clears a
+    /// shape-data TOMBSTONE. A canonical `Property.Label` placeholder
+    /// (Inh, cached "old") beside a legacy `Prop.Label` tombstone: the
+    /// row is deleted in the effective view — Find agrees — so a field
+    /// reading it falls back to its marker cache. The seeding used to
+    /// re-insert "old" behind the tombstone's remove.
+    #[test]
+    fn an_inh_cache_never_clears_a_prop_tombstone() {
+        let mut s1 = field_reading("Prop.Label");
+        s1.id = 1;
+        s1.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Property".into(),
+                rows: vec![vsdx::model::Row {
+                    n: Some("Label".into()),
+                    cells: vec![(
+                        "Value".to_string(),
+                        vsdx::model::Cell {
+                            v: Some("old".to_string()),
+                            f: Some("Inh".to_string()),
+                            ..vsdx::model::Cell::default()
+                        },
+                    )],
+                    ..vsdx::model::Row::default()
+                }],
+                ..vsdx::model::Section::default()
+            }));
+        s1.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Prop".into(),
+                rows: vec![vsdx::model::Row {
+                    n: Some("Label".into()),
+                    attrs: vec![("Del".to_string(), "1".to_string())],
+                    ..vsdx::model::Row::default()
+                }],
+                ..vsdx::model::Section::default()
+            }));
+        let f = field_reading("Sheet.1!Prop.Label");
+        let mut doc = Document::default();
+        doc.pages.push(Page {
+            id: 1,
+            name: "P".to_string(),
+            shapes: vec![s1.clone(), f.clone()],
+            ..Page::default()
+        });
+        let fctx = FieldsCtx::for_page(&doc, &doc.pages[0]);
+        assert_eq!(
+            substituted_text(&doc, &f, &[&f], Some(&fctx)).as_deref(),
+            Some("?"),
+            "the tombstone deletes the row — the marker cache is the fallback"
+        );
+        assert_eq!(
+            substituted_text(&doc, &s1, &[&s1], Some(&fctx)).as_deref(),
+            Some("?"),
+            "the bare self ref agrees"
         );
     }
 
