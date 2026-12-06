@@ -1368,6 +1368,22 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
     recognized.then_some((defaults, overrides))
 }
 
+/// See to it that `part` carries an Override of type `ct`: the
+/// declaration already naming it under OPC name equivalence is reused —
+/// retyped when it says something else — and a new one is appended only
+/// when none does. An exact comparison used to miss a case-variant
+/// spelling and declare one part twice.
+fn ensure_override(overrides: &mut Vec<ContentTypePair>, part: &str, ct: &str) {
+    let name = format!("/{part}");
+    match overrides
+        .iter_mut()
+        .find(|(p, _)| p.trim_start_matches('/').eq_ignore_ascii_case(part))
+    {
+        Some(entry) => entry.1 = ct.to_string(),
+        None => overrides.push((name, ct.to_string())),
+    }
+}
+
 fn build_content_types(defaults: &[(String, String)], overrides: &[(String, String)]) -> Vec<u8> {
     let mut out = String::from(decl());
     out.push_str("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">");
@@ -1764,10 +1780,7 @@ fn reconcile_page_parts(
             !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
         });
         for (_, page) in &added {
-            let name = format!("/{}", page.part);
-            if !overrides.iter().any(|(p, _)| *p == name) {
-                overrides.push((name, CT_PAGE.to_string()));
-            }
+            ensure_override(&mut overrides, &page.part, CT_PAGE);
         }
         let built = build_content_types(&defaults, &overrides);
         defaults.clear();
@@ -1918,19 +1931,13 @@ fn reconcile_master_parts(
             !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
         });
         for (_, m) in &added {
-            let name = format!("/{}", m.part);
-            if !overrides.iter().any(|(p, _)| *p == name) {
-                overrides.push((name, CT_MASTER.to_string()));
-            }
+            ensure_override(&mut overrides, &m.part, CT_MASTER);
         }
         // The index part's own override: the fresh path's
         // content_types_xml writes it; a synthesized index (the
         // package shipped without one) reaches the retained path only
         // through here.
-        let idx_name = format!("/{}", mp);
-        if !overrides.iter().any(|(p, _)| *p == idx_name) {
-            overrides.push((idx_name, CT_MASTERS.to_string()));
-        }
+        ensure_override(&mut overrides, mp, CT_MASTERS);
         let built = build_content_types(&defaults, &overrides);
         defaults.clear();
         parts.insert("[Content_Types].xml".to_string(), built);

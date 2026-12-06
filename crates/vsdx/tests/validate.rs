@@ -5108,3 +5108,96 @@ fn a_nested_types_element_cannot_reread_the_roots_declarations() {
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
+
+// -- an Override is looked up under OPC name equivalence -----------------------
+
+/// How many `Override` declarations of the saved manifest name `part`,
+/// spellings that differ only by case counting as the same part.
+fn override_count(saved: &[u8], part: &str) -> usize {
+    let manifest = extract_part(saved, "[Content_Types].xml").to_ascii_lowercase();
+    manifest.matches(&format!("partname=\"/{part}\"")).count()
+}
+
+#[test]
+fn an_override_naming_a_page_under_another_case_is_reused() {
+    // A stale Override spells the page part `PAGE2.xml`; the page the
+    // model adds takes `page2.xml`. The exact comparison saw no
+    // declaration for the part and appended a second one, declaring one
+    // part twice.
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/pages/PAGE2.xml" ContentType="application/vnd.ms-visio.page+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_added_page(&mut doc, "visio/pages/page2.xml", Some("rId2"));
+    let saved = save_doc(&doc);
+    assert_eq!(
+        override_count(&saved, "visio/pages/page2.xml"),
+        1,
+        "one declaration names the page: {}",
+        extract_part(&saved, "[Content_Types].xml")
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+#[test]
+fn an_override_naming_a_master_under_another_case_is_reused() {
+    // The masters reconcile, for the imported master's part and for the
+    // index part it writes.
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/MASTER1.XML" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    doc.masters.push(vsdx::model::Master {
+        id: 1,
+        name_u: Some("Square".into()),
+        attrs: vec![("ID".into(), "1".into()), ("NameU".into(), "Square".into())],
+        part: "visio/masters/master1.xml".into(),
+        contents_attrs: vec![
+            (
+                "xmlns".into(),
+                "http://schemas.microsoft.com/office/visio/2012/main".into(),
+            ),
+            (
+                "xmlns:r".into(),
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships".into(),
+            ),
+        ],
+        ..vsdx::model::Master::default()
+    });
+    let saved = save_doc(&doc);
+    assert_eq!(
+        override_count(&saved, "visio/masters/master1.xml"),
+        1,
+        "one declaration names the master: {}",
+        extract_part(&saved, "[Content_Types].xml")
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
