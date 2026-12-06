@@ -5064,3 +5064,47 @@ fn a_nested_relationships_element_cannot_reread_the_roots_children() {
         "the fixture really was broken"
     );
 }
+
+#[test]
+fn a_nested_types_element_cannot_reread_the_roots_declarations() {
+    // The manifest reader had the same flaw. A `Types` element nested in
+    // the root replaced the bindings, and the Override after it was
+    // dropped by the rebuild the windows addition forces — a declaration
+    // the opener reads, which asks no namespace at all.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<p:Types xmlns:p="http://schemas.openxmlformats.org/package/2006/content-types" xmlns="http://example.invalid/other"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = package_under(ct);
+    assert!(
+        validate_bytes(&bytes).is_empty(),
+        "the opener reads every declaration: {:?}",
+        validate_bytes(&bytes)
+    );
+    let saved = save_doc(&vsdx::parse::parse_bytes(&bytes).unwrap());
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    for (part, expected) in [
+        (
+            "visio/document.xml",
+            "application/vnd.ms-visio.drawing.main+xml",
+        ),
+        (
+            "visio/pages/pages.xml",
+            "application/vnd.ms-visio.pages+xml",
+        ),
+        ("visio/pages/page1.xml", "application/vnd.ms-visio.page+xml"),
+        ("visio/windows.xml", "application/vnd.ms-visio.windows+xml"),
+    ] {
+        assert_eq!(
+            pkg.content_type_of(part).as_deref(),
+            Some(expected),
+            "{part} is declared after the save"
+        );
+    }
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}

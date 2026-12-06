@@ -1289,9 +1289,12 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
     let mut buf = Vec::new();
     let mut bindings: Vec<(String, String)> = Vec::new();
     let mut recognized = false;
+    let mut depth = 0usize;
     loop {
         buf.clear();
-        match r.read_event_into(&mut buf) {
+        let event = r.read_event_into(&mut buf);
+        let is_start = matches!(&event, Ok(Event::Start(_)));
+        match event {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 let name = e.name();
                 let qname: &str = name.as_ref();
@@ -1305,7 +1308,15 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                 }
                 match local {
                     "Types" => {
-                        if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) {
+                        // Only the document's own root fixes the bindings
+                        // its declarations resolve through: a `Types`
+                        // element NESTED in the root, re-declaring a
+                        // namespace, must not change how a later
+                        // declaration reads. Declarations are collected
+                        // at ANY depth, as the opener reads them.
+                        if depth == 0
+                            && crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS)
+                        {
                             bindings = in_scope;
                             recognized = true;
                         }
@@ -1342,7 +1353,11 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                     }
                     _ => {}
                 }
+                if is_start {
+                    depth += 1;
+                }
             }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Eof) => break,
             // A stream that fails mid-way yields a prefix of its
             // declarations — not a manifest to rebuild from.
