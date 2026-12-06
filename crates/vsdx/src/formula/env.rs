@@ -18,6 +18,12 @@ pub type Env = HashMap<String, f64>;
 #[derive(Debug, Default)]
 pub struct StrEnv {
     entries: HashMap<String, String>,
+    /// Tombstoned keys (#293, round 2 review): a DELETED row removes
+    /// its name instead of seeding it, and the removal must shadow the
+    /// parent chain too — without it a fork's tombstone would only
+    /// hide an own-layer entry and the shared layer's seed for the
+    /// same name would resurface behind a local deletion.
+    removed: std::collections::HashSet<String>,
     parent: Option<std::sync::Arc<StrEnv>>,
 }
 
@@ -31,16 +37,32 @@ impl StrEnv {
     pub fn fork(parent: &std::sync::Arc<StrEnv>) -> StrEnv {
         StrEnv {
             entries: HashMap::new(),
+            removed: std::collections::HashSet::new(),
             parent: Some(std::sync::Arc::clone(parent)),
         }
     }
 
     pub fn insert(&mut self, key: String, value: String) {
+        // A live (higher-precedence, later-seeded) row of a name a
+        // tombstone removed re-establishes the value.
+        self.removed.remove(&key);
         self.entries.insert(key, value);
     }
 
-    /// Own layer first, then the parent chain.
+    /// Tombstone a key (#293): gone from this layer AND shadowed in
+    /// the parent chain — a deleted row never resolves, and neither
+    /// does a lower-precedence seed of the same name beneath it.
+    pub fn remove(&mut self, key: &str) {
+        self.entries.remove(key);
+        self.removed.insert(key.to_string());
+    }
+
+    /// Own layer first, then the parent chain — a tombstoned key
+    /// resolves nowhere.
     pub fn get(&self, key: &str) -> Option<&str> {
+        if self.removed.contains(key) {
+            return None;
+        }
         self.entries
             .get(key)
             .map(String::as_str)

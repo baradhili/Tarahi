@@ -38,7 +38,8 @@ pub use ink::{shape_ink_bounds, shape_ink_bounds_focused, subtree_ink_boxes};
 pub use jumps::{backdrop_color_at, jump_normal, BackdropIndex};
 pub use master::{render_master, render_masters};
 pub use page::{
-    render_page, render_page_export, render_page_no_text, render_page_scoped, render_page_with,
+    render_page, render_page_export, render_page_no_text, render_page_scoped,
+    render_page_selection, render_page_with,
 };
 pub use shape_layer::{
     render_shape_layer, render_shape_layer_opts, render_shape_layer_opts_culled,

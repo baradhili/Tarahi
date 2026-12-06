@@ -407,11 +407,14 @@ fn row_value_matches(
 /// Resolve a shape-data row across both spellings (#433) with the
 /// matcher's precedence — local rows of every spelling before any
 /// inherited one, canonical first within a sheet — and pick the
-/// section a write to it targets: the row's own section when it is
-/// local (its Type/Format cells live there), else the section where
-/// the sheet's shape data lives / materializes. Returns
-/// `(write_section, resolve hit)`; `None` when neither spelling
-/// resolves the row.
+/// section a write to it targets: the section the row RESOLVED in.
+/// A local row's own section carries its Type/Format cells (a
+/// sheet-level choice would strand them on a bare forked row); an
+/// inherited row materializes in the spelling the user SAW (round 2
+/// review), and `SetRowCell`'s cross-spelling merge keeps local rows
+/// of other names from being shadowed by the materialized section.
+/// Returns `(write_section, resolve hit)`; `None` when neither
+/// spelling resolves the row.
 fn resolve_shape_data_row(
     doc: &Document,
     page: i64,
@@ -421,32 +424,14 @@ fn resolve_shape_data_row(
 ) -> Option<(&'static str, (i64, String, vsdx::model::Cell))> {
     let (found, rix, value, cell) =
         resolve_cell(doc, page, shape, &vsdx::model::SHAPE_DATA_SECTIONS, ix, row)?;
-    let sh = doc
-        .pages
-        .iter()
-        .find(|p| p.id == page)
-        .and_then(|p| vsdx::model::find_shape_by_id(&p.shapes, shape))?;
-    // A LOCAL row writes back into its own section — the row's other
-    // cells (Type, Format, …) live there, and a sheet-level choice
-    // would strand them on a bare forked row (CodeRabbit round: a
-    // legacy Prop.State next to a Property.Other section). An
-    // INHERITED row materializes on the instance where the sheet's
-    // shape data lives / materializes, else the canonical spelling.
-    let local = sh.sheet.section(&found, ix).is_some_and(|sec| {
-        sec.rows
-            .iter()
-            .any(|r| r.n.as_deref() == Some(row) && !r.is_deleted())
-    });
-    let write = if local {
+    Some((
         vsdx::model::SHAPE_DATA_SECTIONS
             .iter()
             .find(|s| **s == found.as_str())
             .copied()
-            .unwrap_or(vsdx::model::SHAPE_DATA_SECTIONS[0])
-    } else {
-        sh.sheet.shape_data_section_for_write()
-    };
-    Some((write, (rix, value, cell)))
+            .unwrap_or(vsdx::model::SHAPE_DATA_SECTIONS[0]),
+        (rix, value, cell),
+    ))
 }
 
 /// One sheet's rows of a named section, in section-IX then row order.

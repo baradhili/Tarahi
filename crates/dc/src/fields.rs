@@ -48,10 +48,15 @@ pub struct FieldsCtx<'a> {
 impl<'a> FieldsCtx<'a> {
     /// The context of a page render.
     pub fn for_page(doc: &Document, page: &'a Page) -> FieldsCtx<'a> {
+        // Visio's numbering — foregrounds first, backgrounds after
+        // (#435, `visio_page_order`) — so a rendered `PAGENUMBER()`
+        // agrees with the export/page-order numbering instead of the
+        // storage position (round 2 review: a background stored first
+        // used to make the first foreground page 2).
         let page_number = doc
-            .pages
-            .iter()
-            .position(|p| p.id == page.id)
+            .visio_page_order()
+            .into_iter()
+            .position(|i| doc.pages[i].id == page.id)
             .map(|i| (i + 1) as f64);
         FieldsCtx {
             page_number,
@@ -747,13 +752,27 @@ fn seed_prop_rows(sheet: &Sheet, prefix: &str, strs: &mut formula::StrEnv) {
 fn seed_rows(sheet: &Sheet, sec_name: &str, prefix: &str, strs: &mut formula::StrEnv) {
     for sec in sheet.sections_named(sec_name) {
         for row in sec.rows.iter().filter(|r| r.n.is_some()) {
-            let Some(cell) = row.cell("Value") else {
-                continue;
-            };
             let Some(name) = row.n.as_deref() else {
                 continue;
             };
             let key = format!("{prefix}.{name}");
+            // A DELETED row is a tombstone, not a value (#293): it
+            // never seeds its own cache, and it SUPPRESSES the key —
+            // seeding walks low precedence first (master, legacy
+            // spelling) and later rows win, so the remove keeps a
+            // lower-precedence live row from resurfacing behind a
+            // local deletion (round 2 review: a deleted
+            // `Property.Label` cached V="removed" used to display as
+            // the field's value instead of the marker fallback).
+            // A later live row of the same name (higher precedence)
+            // re-inserts normally.
+            if row.is_deleted() {
+                strs.remove(&key);
+                continue;
+            }
+            let Some(cell) = row.cell("Value") else {
+                continue;
+            };
             // An `Inh`-marked cell never OVERRIDES an already-seeded
             // key — its cached V is the stale snapshot of the
             // inherited formula, and the master pass (which runs
@@ -1555,6 +1574,98 @@ mod tests {
         assert_eq!(
             substituted_text(&doc, &inst, &[&inst], Some(&fctx)).as_deref(),
             Some("cached")
+        );
+    }
+
+    /// Round 2 review (F5): `PAGENUMBER()` follows Visio's page order
+    /// (#435 — foregrounds first, backgrounds after), not the storage
+    /// position, so a background stored ahead of the drawing doesn't
+    /// make the first foreground page render as 2.
+    #[test]
+    fn page_number_field_follows_visio_order() {
+        let page = |id: i64, attrs: &[(&str, &str)]| Page {
+            id,
+            name: format!("P{id}"),
+            attrs: attrs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..Page::default()
+        };
+        let mut doc = Document::default();
+        doc.pages.push(page(4, &[("Background", "1")]));
+        doc.pages.push(page(0, &[("BackPage", "4")]));
+        assert_eq!(doc.visio_page_order(), vec![1, 0]);
+        assert_eq!(
+            FieldsCtx::for_page(&doc, &doc.pages[1]).page_number,
+            Some(1.0),
+            "the foreground is Visio page 1"
+        );
+        assert_eq!(
+            FieldsCtx::for_page(&doc, &doc.pages[0]).page_number,
+            Some(2.0),
+            "the background follows the foregrounds"
+        );
+    }
+
+    /// Round 2 review (F6): a DELETED shape-data row is a tombstone,
+    /// not a value — its cached `V` never seeds, and it suppresses
+    /// the name so a lower-precedence live row (the master's, the
+    /// legacy spelling's) doesn't resurface behind the deletion.
+    #[test]
+    fn deleted_prop_row_never_seeds_and_shadows_lower_precedence() {
+        let deleted_row = |v: &str| vsdx::model::Row {
+            n: Some("Label".into()),
+            attrs: vec![("Del".to_string(), "1".to_string())],
+            cells: vec![(
+                "Value".to_string(),
+                vsdx::model::Cell {
+                    v: Some(v.to_string()),
+                    ..vsdx::model::Cell::default()
+                },
+            )],
+            ..vsdx::model::Row::default()
+        };
+        let mut doc = Document::default();
+        // Shape 1: a local canonical tombstone with a stale cache.
+        let mut sheet = vsdx::model::Sheet::default();
+        sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Property".into(),
+                rows: vec![deleted_row("removed")],
+                ..vsdx::model::Section::default()
+            }));
+        // …beside a legacy live row of the SAME name — the tombstone
+        // (canonical, claimed first) must suppress it.
+        sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Prop".into(),
+                rows: vec![vsdx::model::Row {
+                    n: Some("Label".into()),
+                    cells: vec![("Value".to_string(), vsdx::model::Cell::value("legacy-live"))],
+                    ..vsdx::model::Row::default()
+                }],
+                ..vsdx::model::Section::default()
+            }));
+        let mut page = Page {
+            id: 1,
+            name: "P".to_string(),
+            ..Page::default()
+        };
+        page.shapes.push(Shape {
+            id: 1,
+            sheet,
+            ..Shape::default()
+        });
+        doc.pages.push(page);
+        let fctx = FieldsCtx::for_page(&doc, &doc.pages[0]);
+        let f = field_reading("Sheet.1!Prop.Label");
+        assert_eq!(
+            substituted_text(&doc, &f, &[&f], Some(&fctx)).as_deref(),
+            Some("?"),
+            "the tombstone suppresses its cache and the legacy twin — the marker fallback shows"
         );
     }
 }

@@ -11768,3 +11768,38 @@ fn replace_dialog_stale_current_and_forward_resume() {
         "a stale current match never splices after a query change"
     );
 }
+
+/// Round 2 review (F3): a DELETED canonical `Property.Owner` claims
+/// its name ahead of a live legacy `Prop.Owner` — the Shape Data
+/// dialog's effective view shows no Owner field (the tombstone is
+/// terminal, exactly as Find's claim order treats it), while a LIVE
+/// canonical row keeps displaying.
+#[test]
+fn shape_data_tombstone_claims_its_name_over_a_live_legacy_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = common::shape_data_tombstone_package(dir.path());
+    let app = App::with_doc(&path);
+    assert!(app.debug_doc_open(), "the fixture document opens");
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut h = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            app,
+        );
+    h.run();
+    assert_eq!(
+        h.state().debug_prop_value_for_test(1, "Owner"),
+        None,
+        "the canonical tombstone suppresses the live legacy row (and its own cache)"
+    );
+    assert_eq!(
+        h.state().debug_prop_value_for_test(1, "Title"),
+        Some("live title".into()),
+        "a live canonical row still displays"
+    );
+}

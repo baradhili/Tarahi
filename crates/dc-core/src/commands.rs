@@ -948,8 +948,18 @@ impl crate::Command for SetRowCell {
                             // Materializing the other spelling's
                             // section under its own name would create
                             // the wrong section — the rows carry over
-                            // under the write's name.
+                            // under the write's name. The rename must
+                            // reach the serialized form too:
+                            // `push_section` writes the parsed `N`
+                            // attribute when the section carries one,
+                            // so the alias's `N` would resurrect the
+                            // old spelling on save (round 2 review).
+                            // Update it in place, every other
+                            // attribute and their order preserved.
                             sec.name = self.section.clone();
+                            if let Some(n) = sec.attrs.iter_mut().find(|(k, _)| k == "N") {
+                                n.1 = self.section.clone();
+                            }
                         }
                         sec
                     })
@@ -984,7 +994,34 @@ impl crate::Command for SetRowCell {
             // section would shadow the master's other rows (rich-text
             // runs, multiple Character rows) once it exists locally.
             let sec = match inherited_sec {
-                Some(sec) => sec,
+                Some(mut sec) => {
+                    // …but for shape data the full copy must not
+                    // shadow rows the sheet already carries under the
+                    // OTHER spelling (round 2 review): a materialized
+                    // canonical `Property.Y=42` would win over a local
+                    // legacy `Prop.Y=7` by canonical precedence, though
+                    // the edit never touched Y. Every materialized row
+                    // whose name the sheet already carries (either
+                    // spelling, any IX — the effective-row order) keeps
+                    // the LOCAL row, tombstones included: a local
+                    // deletion stays deleted under the new spelling.
+                    if matches!(self.section.as_str(), "Prop" | "Property") {
+                        for row in &mut sec.rows {
+                            let Some(name) = row.n.as_deref() else {
+                                continue;
+                            };
+                            if let Some(local) = s
+                                .shape_data_sections()
+                                .iter()
+                                .flat_map(|sec| sec.rows.iter())
+                                .find(|r| r.n.as_deref() == Some(name))
+                            {
+                                *row = local.clone();
+                            }
+                        }
+                    }
+                    sec
+                }
                 None => vsdx::model::Section {
                     name: self.section.clone(),
                     ix: self.section_ix,

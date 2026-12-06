@@ -1512,3 +1512,87 @@ fn replace_seeds_from_the_master_s_escaped_plain_text() {
     let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 9).unwrap();
     assert!(sh.sheet.text_raw.is_none() && sh.sheet.text.is_none());
 }
+
+/// Round 2 review (F4): an INHERITED match writes the section it
+/// resolved in — the master's canonical-first row the user SAW — not
+/// the sheet's own legacy section; the materialized row keeps the
+/// displayed row's metadata (Type/Format), and the cross-spelling
+/// merge keeps the instance's unrelated legacy row effective.
+#[test]
+fn inherited_replacement_materializes_in_the_displayed_row_s_section() {
+    let owner_row = |canonical: bool| Row {
+        n: Some("Owner".into()),
+        cells: vec![
+            (
+                "Value".into(),
+                Cell::value(if canonical { "hit alpha" } else { "hit beta" }),
+            ),
+            (
+                "Type".into(),
+                Cell::value(if canonical { "4" } else { "1" }),
+            ),
+        ],
+        ..Row::default()
+    };
+    let mut inst = rich_shape(9, None, None, vec![value_row("Other", "unrelated")], vec![]);
+    inst.master = Some(5);
+    let mut msheet = Sheet::default();
+    msheet.children.push(SheetChild::Section(Section {
+        name: "Property".into(),
+        rows: vec![owner_row(true)],
+        ..Section::default()
+    }));
+    msheet.children.push(SheetChild::Section(Section {
+        name: "Prop".into(),
+        rows: vec![owner_row(false)],
+        ..Section::default()
+    }));
+    let d = Document {
+        pages: vec![page(0, vec![inst])],
+        masters: vec![Master {
+            id: 5,
+            name_u: Some("M".into()),
+            shapes: vec![Shape {
+                id: 1,
+                sheet: msheet,
+                ..Shape::default()
+            }],
+            ..Master::default()
+        }],
+        ..Document::default()
+    };
+    let mut ed = Editor::new(d);
+    let opts = FindOptions {
+        targets: FindTargets::all(),
+        ..FindOptions::default()
+    };
+    let matches = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts);
+    assert_eq!(
+        matches.len(),
+        1,
+        "the canonical row displays once — the legacy twin is shadowed"
+    );
+    let cmd = replace_command(&ed.doc, &matches[0], "new").expect("command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 9).unwrap();
+    let sec = sh
+        .sheet
+        .section("Property", 0)
+        .expect("the row materialized in the DISPLAYED (canonical) section");
+    let row = sec.named_row("Owner").unwrap();
+    assert_eq!(row.cell("Value").unwrap().v.as_deref(), Some("new alpha"));
+    assert_eq!(
+        row.cell("Type").unwrap().v.as_deref(),
+        Some("4"),
+        "the displayed row's metadata seeds the materialization"
+    );
+    // The instance's unrelated legacy row stays where it lived.
+    assert_eq!(
+        sh.sheet
+            .section("Prop", 0)
+            .and_then(|s| s.named_row("Other"))
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.v.clone()),
+        Some("unrelated".into())
+    );
+}

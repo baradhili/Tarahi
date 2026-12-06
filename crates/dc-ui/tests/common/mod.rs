@@ -585,3 +585,95 @@ pub fn strip_bidi(s: &str) -> String {
         .filter(|c| !matches!(c, '\u{2066}'..='\u{2069}'))
         .collect()
 }
+
+/// The #433 tombstone fixture (round 2 review): one page, one shape
+/// whose sheet carries a DELETED canonical `Property.Owner` (with a
+/// stale cached Value) beside a LIVE legacy `Prop.Owner` — the
+/// canonical tombstone must claim the name and suppress the legacy
+/// row everywhere (dialog, fields) — plus a live canonical `Title`
+/// row proving live canonical rows still display.
+pub fn shape_data_tombstone_package(dir: &std::path::Path) -> std::path::PathBuf {
+    let shape = r#"<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+<Cell N='PinX' V='4.25'/><Cell N='PinY' V='8'/>
+<Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+<Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+<Section N='Geometry' IX='0'>
+<Row T='MoveTo' IX='1'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row>
+<Row T='LineTo' IX='2'><Cell N='X' V='2'/><Cell N='Y' V='0'/></Row>
+<Row T='LineTo' IX='3'><Cell N='X' V='2'/><Cell N='Y' V='1'/></Row>
+<Row T='LineTo' IX='4'><Cell N='X' V='0'/><Cell N='Y' V='1'/></Row>
+<Row T='LineTo' IX='5'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row>
+</Section>
+<Section N='Property' IX='0'>
+<Row N='Owner' Del='1'><Cell N='Value' V='removed'/></Row>
+<Row N='Title'><Cell N='Value' V='live title'/></Row>
+</Section>
+<Section N='Prop' IX='0'>
+<Row N='Owner'><Cell N='Value' V='legacy-live'/></Row>
+</Section>
+<Text>shape 1</Text>
+</Shape>"#;
+    let page1 = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+{shape}</Shapes>
+</PageContents>"#
+    );
+    let document = r#"<?xml version="1.0" encoding="utf-8"?>
+<VisioDocument xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<StyleSheets><StyleSheet ID='0' NameU='No Style'>
+  <Cell N='LineWeight' V='0.01041666666666667'/><Cell N='LineColor' V='0'/>
+  <Cell N='FillForegnd' V='1'/><Cell N='FillPattern' V='1'/>
+</StyleSheet></StyleSheets>
+</VisioDocument>"#;
+    let pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/><Cell N='PageHeight' V='11'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+</Pages>"#;
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+</Types>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml"/>
+</Relationships>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+</Relationships>"#;
+    let page_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+</Relationships>"#;
+
+    let path = dir.join("tombstone.vsdx");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut w = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default();
+    let parts: Vec<(String, String)> = vec![
+        ("[Content_Types].xml".into(), content_types.into()),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("visio/document.xml".into(), document.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), pages.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), page_rels.into()),
+        ("visio/pages/page1.xml".into(), page1),
+    ];
+    for (name, data) in &parts {
+        w.start_file(name.as_str(), opts).unwrap();
+        std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
+    }
+    w.finish().unwrap();
+    path
+}

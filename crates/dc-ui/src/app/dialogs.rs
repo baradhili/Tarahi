@@ -35,9 +35,6 @@ impl App {
                 .iter()
                 .flat_map(|s| s.sheet.shape_data_sections())
                 .flat_map(|sec| sec.rows.iter())
-                // A deleted row is not part of the effective view
-                // (#293) — it never displays.
-                .filter(|r| !r.is_deleted())
                 .filter_map(|r| r.n.as_deref().map(|n| (n.to_string(), r.clone())))
                 .collect::<Vec<_>>()
         };
@@ -45,11 +42,17 @@ impl App {
         if let Some(m) = sh.master.and_then(|id| ed.doc.master(id)) {
             out.extend(collect(&m.shapes));
         }
-        // One row name, one field: instance rows shadow the master's,
-        // the canonical spelling shadows the legacy one (both because
-        // `shape_data_sections` yields it first, #433).
+        // One row name, one field: the FIRST row of a name in this
+        // order — instance rows before the master's, the canonical
+        // spelling before the legacy one (`shape_data_sections` yields
+        // it first, #433) — CLAIMS the name whether it is live or
+        // deleted: a canonical tombstone hides a lower-precedence
+        // live row exactly as Find's claim order does (#293), instead
+        // of letting the legacy row resurface once deleted rows are
+        // filtered out (round 2 review). A live canonical row stays
+        // visible when only the legacy row is deleted.
         let mut seen = std::collections::HashSet::new();
-        out.retain(|(n, _)| seen.insert(n.clone()));
+        out.retain(|(n, r)| seen.insert(n.clone()) && !r.is_deleted());
         out
     }
 
@@ -64,9 +67,13 @@ impl App {
         // IX) when the shape carries it (#433 CodeRabbit round — a
         // `Property` section at a nonzero IX used to be edited through
         // IX 0, forking a second row). An INHERITED row materializes
-        // where the sheet's shape data lives, at the master's section
-        // IX for that row — the (IX, row-name) shadowing stays
-        // coherent with the reads (CodeRabbit round 2).
+        // at the DISPLAYED row's own origin — the master's first live
+        // (section, IX) for that name, the same canonical-first
+        // precedence the dialog lists rows by — so the materialized
+        // row seeds from the row the user SAW (its Type/Format), not
+        // from a legacy twin under the other spelling (round 2
+        // review); `SetRowCell`'s cross-spelling merge keeps local
+        // rows of other names from being shadowed.
         fn shape_data_write_target(
             app: &App,
             page_id: i64,
@@ -77,23 +84,18 @@ impl App {
                 .and_then(|ed| {
                     let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
                     let sh = vsdx::model::find_shape_by_id(&page.shapes, shape_id)?;
-                    Some(match sh.sheet.shape_data_row_origin(name) {
-                        Some(origin) => origin,
-                        None => {
-                            let section = sh.sheet.shape_data_section_for_write();
-                            let ix = sh
-                                .master
-                                .and_then(|id| ed.doc.master(id))
-                                .and_then(|m| {
+                    Some(
+                        sh.sheet
+                            .shape_data_row_origin(name)
+                            .or_else(|| {
+                                sh.master.and_then(|id| ed.doc.master(id)).and_then(|m| {
                                     m.shapes
                                         .iter()
                                         .find_map(|s| s.sheet.shape_data_row_origin(name))
                                 })
-                                .map(|(_, ix)| ix)
-                                .unwrap_or(0);
-                            (section.into(), ix)
-                        }
-                    })
+                            })
+                            .unwrap_or((sh.sheet.shape_data_section_for_write().into(), 0)),
+                    )
                 })
                 .unwrap_or((vsdx::model::SHAPE_DATA_SECTIONS[0].into(), 0))
         }
