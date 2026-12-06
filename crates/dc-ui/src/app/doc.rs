@@ -85,10 +85,16 @@ impl App {
             // fails keeps its error, and the report never shows —
             // nothing opened).
             let (result, repairs) = if repair && result.is_err() {
-                let salvaged = std::fs::read(&worker_path).ok().and_then(|bytes| {
-                    let (fixed, applied) = vsdx::validate::repair_package(&bytes);
-                    (!applied.is_empty()).then_some((fixed, applied))
-                });
+                // The bytes come through the validator's bounded
+                // reader — its read limit — never an unbounded read of
+                // a file that already failed to parse. A file it
+                // cannot read keeps its original parse error.
+                let salvaged = vsdx::validate::read_package_bytes(&worker_path)
+                    .ok()
+                    .and_then(|bytes| {
+                        let (fixed, applied) = vsdx::validate::repair_package(&bytes);
+                        (!applied.is_empty()).then_some((fixed, applied))
+                    });
                 match salvaged {
                     Some((fixed, applied)) => {
                         let fixed = std::panic::AssertUnwindSafe(fixed);

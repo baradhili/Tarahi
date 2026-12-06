@@ -421,10 +421,12 @@ impl App {
     pub fn debug_load_repair_sync_for_test(&mut self, path: &std::path::Path) {
         let result = vsdx::parse::parse(path).map_err(|e| format!("{e:#}"));
         let (result, repairs) = if result.is_err() {
-            let salvaged = std::fs::read(path).ok().and_then(|bytes| {
-                let (fixed, applied) = vsdx::validate::repair_package(&bytes);
-                (!applied.is_empty()).then_some((fixed, applied))
-            });
+            let salvaged = vsdx::validate::read_package_bytes(path)
+                .ok()
+                .and_then(|bytes| {
+                    let (fixed, applied) = vsdx::validate::repair_package(&bytes);
+                    (!applied.is_empty()).then_some((fixed, applied))
+                });
             match salvaged {
                 Some((fixed, applied)) => (
                     vsdx::parse::parse_bytes(&fixed).map_err(|e| format!("{e:#}")),
