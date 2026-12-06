@@ -9856,6 +9856,109 @@ fn pictures_take_the_first_free_media_name() {
     );
 }
 
+/// A blank-vsdx copy carrying the #486 repro: a stored
+/// `visio/media/image2.png`, plus a page image relationship
+/// `rId1 → ../media/image1.png` whose target part is NOT stored (a
+/// damaged file, or one from a tool that strips media) and a
+/// Foreign shape on the page referencing that rid.
+fn dangling_media_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dc-core/assets/blank.vsdx");
+    let path = dir.join("dangling-media.vsdx");
+    let in_pkg = vsdx::Package::open(&src).unwrap();
+    let file = std::fs::File::create(&path).unwrap();
+    let mut w = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default();
+    for name in in_pkg.part_names() {
+        w.start_file(name, opts).unwrap();
+        let bytes = in_pkg.part(name).unwrap();
+        let bytes = if name == "[Content_Types].xml" {
+            // The png Default a real package with media carries.
+            String::from_utf8_lossy(bytes)
+                .replace(
+                    "</Types>",
+                    "<Default Extension=\"png\" ContentType=\"image/png\"/></Types>",
+                )
+                .into_bytes()
+        } else if name == "visio/pages/page1.xml" {
+            // A Foreign shape whose picture link dangles: rid rId1
+            // gets a page rels entry below but no stored part.
+            String::from_utf8_lossy(bytes)
+                .replace(
+                    "<Shapes/>",
+                    "<Shapes><Shape ID='99' Type='Foreign'>\
+                     <Cell N='PinX' V='4'/><Cell N='PinY' V='5.5'/>\
+                     <Cell N='Width' V='1'/><Cell N='Height' V='1'/>\
+                     <Cell N='LocPinX' V='0.5'/><Cell N='LocPinY' V='0.5'/>\
+                     <Cell N='Angle' V='0'/><Cell N='FlipX' V='0'/>\
+                     <Cell N='FlipY' V='0'/><Cell N='ResizeMode' V='0'/>\
+                     <ForeignData Type='Bitmap' ForeignType='Bitmap' \
+                     CompressionType='PNG' r:id='rId1'/>\
+                     </Shape></Shapes>",
+                )
+                .into_bytes()
+        } else {
+            bytes.to_vec()
+        };
+        std::io::Write::write_all(&mut w, &bytes).unwrap();
+    }
+    w.start_file("visio/media/image2.png", opts).unwrap();
+    std::io::Write::write_all(&mut w, tiny_png(90).as_slice()).unwrap();
+    // The page relationship whose target part is missing.
+    w.start_file("visio/pages/_rels/page1.xml.rels", opts)
+        .unwrap();
+    std::io::Write::write_all(
+        &mut w,
+        br#"<?xml version="1.0" encoding="utf-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image1.png"/></Relationships>"#,
+    )
+    .unwrap();
+    w.finish().unwrap();
+    path
+}
+
+/// #486: a dangling image relationship still owns its target name.
+/// A `rId1 → image1.png` with no stored part, beside a stored
+/// `image2.png`, puts a new picture at `image3.png` — and the broken
+/// shape stays blank instead of picking up the new picture's bytes
+/// through the shared part name.
+#[test]
+fn a_dangling_image_relationship_keeps_its_media_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = dangling_media_fixture(tmp.path());
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut h = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            App::with_doc(&doc),
+        );
+    h.run();
+    h.run();
+    // The broken shape renders blank: its target part is missing.
+    let before = h.state().debug_page_svg().unwrap_or_default();
+    assert!(
+        !before.contains("<image"),
+        "the dangling link renders blank"
+    );
+    h.state_mut().debug_insert_picture_bytes(&tiny_png(30));
+    h.run();
+    h.run();
+    let media = h.state().debug_media_parts();
+    assert_eq!(
+        media,
+        ["visio/media/image3.png"],
+        "the dangling name and the stored part are both reserved"
+    );
+    // The substitution the fix removes: only the new picture renders
+    // — the old shape's link must not resolve to the new bytes.
+    let after = h.state().debug_page_svg().unwrap_or_default();
+    assert_eq!(after.matches("<image").count(), 1, "only the new picture");
+}
+
 /// GitHub #71: 2016 dialog parity — the "Use relative paths"
 /// toggle stores an inside-the-directory Address relative (a
 /// Browse… pick lands as its relative form), the Sub-address
