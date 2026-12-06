@@ -688,13 +688,16 @@ fn index_rel_rules(parts: &BTreeMap<String, Vec<u8>>, out: &mut Vec<Diagnostic>)
             .map(|raw| {
                 relationships_raw(&decode_xml(raw).unwrap_or_default())
                     .into_iter()
-                    // Only entries the OPENER accepts define an id
-                    // (round 9): `read_rel_attrs` requires Id AND
-                    // Type AND Target, so an entry missing one is
-                    // dropped there — its id must not count as
-                    // defined here, or a page that opens EMPTY would
-                    // pass unwarned.
-                    .filter(|r| !r.id.is_empty() && !r.ty.is_empty() && !r.target.is_empty())
+                    // Only INTERNAL entries the OPENER accepts define
+                    // an id (round 9): `read_rel_attrs` requires Id
+                    // AND Type AND Target, so an entry missing one is
+                    // dropped there, and the pages and masters reads
+                    // skip external entries — an id the opener will
+                    // not resolve must not count as defined here, or
+                    // a page that opens EMPTY would pass unwarned.
+                    .filter(|r| {
+                        !r.external && !r.id.is_empty() && !r.ty.is_empty() && !r.target.is_empty()
+                    })
                     .map(|r| r.id)
                     .collect()
             })

@@ -3522,3 +3522,129 @@ fn an_exact_binary_override_match_outranks_an_xml_case_variant_twin() {
     assert!(applied.is_empty(), "got: {applied:?}");
     assert_eq!(fixed, bytes, "nothing applied means nothing rewritten");
 }
+
+// -- an index entry naming an EXTERNAL relationship ------------------------
+
+#[test]
+fn a_page_entry_naming_an_external_relationship_warns() {
+    // An EXTERNAL relationship is complete — Id, Type and Target all
+    // present — so it used to count as defined. The pages read skips
+    // external entries (round 10), so the entry opens EMPTY and must
+    // warn; the complete INTERNAL entry beside it still defines its
+    // id.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="https://example.invalid/page.xml" TargetMode="External"/>
+</Relationships>"#;
+    let pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+<Page ID='1' NameU='Page-2' Name='Page-2'><Rel r:id='rId2'/></Page>
+</Pages>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), pages.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(
+        rules(&diags),
+        ["opc-index-rel-unresolved"],
+        "got: {diags:?}"
+    );
+    assert_eq!(diags[0].severity, Severity::Warning);
+    assert!(
+        diags[0].message.contains("rId2"),
+        "the warning names the external id: {:?}",
+        diags[0].message
+    );
+    // The opener agrees: rId1 still resolves its part, the external
+    // page records no part and opens empty.
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 2);
+    assert_eq!(doc.pages[0].part, "visio/pages/page1.xml");
+    assert!(!doc.pages[0].shapes.is_empty(), "rId1 defines its page");
+    assert_eq!(doc.pages[1].part, "", "the opener drops the entry");
+    assert!(
+        doc.pages[1].shapes.is_empty(),
+        "the external page opens empty"
+    );
+    // Not repairable — nothing is applied.
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(fixed, bytes);
+}
+
+#[test]
+fn a_master_entry_naming_an_external_relationship_warns() {
+    // The masters read skips external entries outright (round 9), so
+    // a master whose r:id names one opens with no shapes — the same
+    // warning as an undefined id.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Master ID='7' NameU='Master box' r:id='rId1'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="https://example.invalid/master.xml" TargetMode="External"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(
+        rules(&diags),
+        ["opc-index-rel-unresolved"],
+        "got: {diags:?}"
+    );
+    assert_eq!(diags[0].part, "visio/masters/masters.xml");
+    // The opener agrees: the master opens with no part and no shapes.
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.masters.len(), 1);
+    assert_eq!(
+        doc.masters[0].part, "",
+        "the external entry resolves nothing"
+    );
+    assert!(doc.masters[0].shapes.is_empty());
+    // Not repairable — nothing is applied.
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(fixed, bytes);
+}
