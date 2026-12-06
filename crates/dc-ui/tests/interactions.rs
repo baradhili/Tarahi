@@ -4715,6 +4715,126 @@ fn hyperlink_dialog_esc_layers_and_enter_commits() {
     );
 }
 
+/// The Hyperlinks window with a NEW draft (an address typed) open on
+/// the placed, selected shape, and the #361 repair report armed over
+/// it — the modal the Open-and-Repair flight shows after a repaired
+/// document lands. Returns the harness and the shape's id.
+fn harness_hyperlink_draft_under_repair_report() -> (Harness<'static, App>, i64) {
+    let mut h = harness_with_blank();
+    h.run();
+    let from = h.state().debug_master_cells()[0].1.center();
+    let to = h.state().debug_canvas_rect().center();
+    click_at(&mut h, from, egui::PointerButton::Primary);
+    click_at(&mut h, to, egui::PointerButton::Primary);
+    let (_, sid) = h.state().debug_sel().expect("placed shape selected");
+
+    click_at(&mut h, to, egui::PointerButton::Secondary);
+    h.run();
+    let menu = h.state().debug_ctx_menu_rect().expect("context menu open");
+    h.get_all_by_label_contains("Hyperlink")
+        .filter(|n| menu.expand(2.0).contains_rect(n.rect()))
+        .min_by_key(|n| n.rect().min.y as i64)
+        .expect("Hyperlink… row")
+        .click();
+    h.run();
+    h.get_by_label("New…").click();
+    h.run();
+    h.get(
+        egui_kittest::kittest::By::default()
+            .role(egui::Role::TextInput)
+            .label("Address"),
+    )
+    .set_text_value_accesskit("https://example.test/under-report");
+    h.run();
+
+    let dir = tempfile::tempdir().unwrap();
+    h.state_mut()
+        .debug_arm_repair_report_for_test(&dir.path().join("damaged.vsdx"));
+    h.run();
+    assert_eq!(
+        h.state().debug_repair_report_for_test().len(),
+        1,
+        "the report is armed"
+    );
+    (h, sid)
+}
+
+/// Whether the Hyperlinks draft (its Address field) is showing.
+fn hyperlink_draft_showing(h: &mut Harness<'_, App>) -> bool {
+    h.query_all(
+        egui_kittest::kittest::By::default()
+            .role(egui::Role::TextInput)
+            .label("Address"),
+    )
+    .count()
+        == 1
+}
+
+/// #361 review: the Open-and-Repair report is modal and the Hyperlinks
+/// window beneath it polls the raw key state. While the report shows
+/// Enter must not commit the draft; once the report is dismissed,
+/// Enter commits like OK as before.
+#[test]
+fn hyperlink_draft_enter_waits_while_the_repair_report_shows() {
+    let (mut h, sid) = harness_hyperlink_draft_under_repair_report();
+
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(
+        h.state().debug_hyperlinks_for_test(sid).is_empty(),
+        "Enter under the report committed the draft"
+    );
+    assert!(
+        hyperlink_draft_showing(&mut h),
+        "Enter under the report closed the draft"
+    );
+
+    // The report dismissed, Enter commits like OK.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.state().debug_repair_report_for_test().is_empty(),
+        "Esc dismissed the report"
+    );
+    assert!(
+        hyperlink_draft_showing(&mut h),
+        "the Esc that dismissed the report discarded the draft beneath it"
+    );
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let links = h.state().debug_hyperlinks_for_test(sid);
+    assert_eq!(links.len(), 1, "Enter committed the draft: {links:?}");
+    assert_eq!(links[0].0, "https://example.test/under-report");
+    assert!(
+        !hyperlink_draft_showing(&mut h),
+        "the commit closed the draft"
+    );
+}
+
+/// #361 review, the Escape half: the window renders BEFORE the
+/// report's own Escape handler each frame, so one press used to
+/// dismiss the report AND discard the draft beneath it. The report
+/// owns the key; the draft survives.
+#[test]
+fn hyperlink_draft_survives_the_escape_that_dismisses_the_report() {
+    let (mut h, sid) = harness_hyperlink_draft_under_repair_report();
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.state().debug_repair_report_for_test().is_empty(),
+        "Esc dismissed the report"
+    );
+    assert!(
+        hyperlink_draft_showing(&mut h),
+        "the Esc that dismissed the report discarded the draft beneath it"
+    );
+    assert!(
+        h.state().debug_hyperlinks_for_test(sid).is_empty(),
+        "nothing was committed"
+    );
+}
+
 /// Live report on #30: the Shape Data window must be closable — Close
 /// (always visible) and the title-bar X dismiss it.
 #[test]

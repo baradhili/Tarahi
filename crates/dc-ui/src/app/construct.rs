@@ -429,6 +429,22 @@ impl App {
         }
     }
 
+    /// #361 tests: arm the Open-and-Repair report over the CURRENT
+    /// document — the landing [`App::land_repairs`] performs, without
+    /// the document swap a real flight makes — so a window arranged
+    /// beneath the modal can be driven directly.
+    #[doc(hidden)]
+    pub fn debug_arm_repair_report_for_test(&mut self, path: &std::path::Path) {
+        self.land_repairs(
+            path,
+            vec![vsdx::validate::AppliedRepair {
+                rule_id: "test-report",
+                part: "visio/pages/page1.xml".into(),
+                message: "armed by the test".into(),
+            }],
+        );
+    }
+
     /// #263 tests: the production CLI dispatch exactly as `App::new`
     /// runs it — a `.vssx` argument lands in the Shapes pane, anything
     /// else arms the async document flight.
