@@ -390,7 +390,13 @@ fn ct_rebuildable(xml: &str) -> bool {
 
 /// One direct child of the Types root is a Default or Override in
 /// the content-types namespace (any prefix) with only the attributes
-/// the serializer re-emits.
+/// the serializer re-emits — and with the attributes its kind is
+/// read by: the manifest read takes a Default by Extension and
+/// ContentType, an Override by PartName and ContentType, so a
+/// declaration missing one would be dropped by the very parse the
+/// rebuild serializes from. An Override carrying an Extension is
+/// refused for the same reason: the opener reads that as a Default,
+/// this read as nothing.
 fn ct_declaration_ok(
     e: &quick_xml::events::BytesStart,
     root_bindings: &[(String, String)],
@@ -427,7 +433,11 @@ fn ct_declaration_ok(
             return false; // an attribute the serializer drops
         }
     }
-    true
+    let has = |k: &str| seen.contains(k);
+    match local {
+        "Default" => has("Extension") && has("ContentType"),
+        _ => !has("Extension") && has("PartName") && has("ContentType"),
+    }
 }
 
 /// A `.rels` sidecar part — extension case-insensitively

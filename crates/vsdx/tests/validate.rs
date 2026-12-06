@@ -681,6 +681,79 @@ fn a_manifest_the_serializer_cannot_reemit_is_left_alone() {
     );
 }
 
+#[test]
+fn an_incomplete_manifest_declaration_blocks_the_rebuild() {
+    // The manifest read takes a Default by Extension and ContentType,
+    // an Override by PartName and ContentType; a declaration missing
+    // one is dropped by that read — and the rebuild gate accepted the
+    // manifest all the same, so an unrelated coverage repair re-emitted
+    // it WITHOUT the declaration. The last case is one the two readers
+    // classify apart: an Override carrying an Extension is a Default to
+    // the opener and nothing to the validator.
+    //
+    // A declaration is now complete for its kind, or the manifest is
+    // left as stored: both manifest repairs decline, as for a comment.
+    for declaration in [
+        r#"<ct:Default Extension="png"/>"#,
+        r#"<ct:Default ContentType="image/png"/>"#,
+        r#"<ct:Override PartName="/visio/pages/page1.xml"/>"#,
+        r#"<ct:Override ContentType="application/vnd.ms-visio.page+xml"/>"#,
+        r#"<ct:Override Extension="png" ContentType="image/png"/>"#,
+    ] {
+        let ct = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">
+<ct:Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<ct:Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"></ct:Override>
+{declaration}
+</ct:Types>"#
+        );
+        let bytes = paired_manifest_parts(&ct);
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            applied.iter().any(|r| r.rule_id == "xml-malformed"),
+            "{declaration}: the malformed page still drops: {applied:?}"
+        );
+        assert!(
+            !applied
+                .iter()
+                .any(|r| r.rule_id.starts_with("opc-content-type")),
+            "{declaration}: no manifest repair fires on a non-rebuildable part: {applied:?}"
+        );
+        assert_eq!(
+            extract_part(&fixed, "[Content_Types].xml"),
+            ct,
+            "{declaration}: the manifest keeps its original bytes"
+        );
+    }
+}
+
+#[test]
+fn a_complete_manifest_declaration_stays_rebuildable() {
+    // The control: both kinds, complete, with a declaration the gate
+    // takes as declared — the manifest rebuilds as before.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">
+<ct:Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<ct:Default Extension="png" ContentType="image/png"></ct:Default>
+<ct:Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"></ct:Override>
+</ct:Types>"#;
+    let bytes = paired_manifest_parts(ct);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id.starts_with("opc-content-type")),
+        "the manifest repairs fire on a rebuildable part: {applied:?}"
+    );
+    let rebuilt = extract_part(&fixed, "[Content_Types].xml");
+    assert!(rebuilt.contains(r#"Extension="png""#), "{rebuilt}");
+    assert!(
+        !rebuilt.contains("/visio/pages/page1.xml"),
+        "the stale override is stripped: {rebuilt}"
+    );
+}
+
 /// One part's bytes out of a package, for repair-output assertions.
 fn extract_part(bytes: &[u8], name: &str) -> String {
     let mut r = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
