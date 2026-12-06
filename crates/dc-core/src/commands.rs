@@ -1047,7 +1047,30 @@ impl crate::Command for SetRowCell {
                                 .chain(inherited_siblings.iter())
                                 .find(|r| r.n.as_deref() == Some(name));
                             if let Some(effective) = effective {
-                                *row = effective.clone();
+                                // The copy carries CONTENT — cells, name,
+                                // deletion — never ADDRESSING: the
+                                // destination row keeps its own row IX
+                                // and serialized `IX` attribute (local
+                                // CodeRabbit round). A copied canonical
+                                // IX used to turn a legacy row into
+                                // that IX, so the very numeric
+                                // `RowSel::Ix` edit materializing the
+                                // section stopped finding its row,
+                                // appended a seeded twin, and wrote
+                                // into the duplicate the effective
+                                // view then shadowed.
+                                let mut src = effective.clone();
+                                src.ix = row.ix;
+                                match row.attrs.iter().find(|(k, _)| k == "IX") {
+                                    Some((_, v)) => {
+                                        match src.attrs.iter_mut().find(|(k, _)| k == "IX") {
+                                            Some(a) => a.1 = v.clone(),
+                                            None => src.attrs.push(("IX".to_string(), v.clone())),
+                                        }
+                                    }
+                                    None => src.attrs.retain(|(k, _)| k != "IX"),
+                                }
+                                *row = src;
                             }
                         }
                     }
