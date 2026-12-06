@@ -4694,7 +4694,8 @@ fn contested_folded_overrides_are_not_evidence_for_dropping_a_part() {
     // neither exactly. The folded index used to keep whichever
     // spelling sorted last (the XML one), and a malformed binary
     // payload was droppable on that alone. Contested declarations
-    // say nothing; the part's own name does.
+    // say nothing; the DISPUTE is the report (#487), and a binary
+    // name is never scanned.
     let bytes = pkg_bytes_with_payload_overrides(
         "visio/pages/PAYLOAD.DAT",
         &[
@@ -4702,10 +4703,13 @@ fn contested_folded_overrides_are_not_evidence_for_dropping_a_part() {
             ("/visio/pages/payload.dat", "application/xml"),
         ],
     );
-    assert!(
-        validate_bytes(&bytes).is_empty(),
-        "a binary name is not scanned"
+    let diags = validate_bytes(&bytes);
+    assert_eq!(
+        rules(&diags),
+        ["opc-content-type-contested"],
+        "the dispute is the report, nothing else: {diags:?}"
     );
+    assert_eq!(diags[0].part, "visio/pages/PAYLOAD.DAT");
     let (fixed, applied) = repair_package(&bytes);
     assert!(applied.is_empty(), "got: {applied:?}");
     assert_eq!(fixed, bytes, "nothing applied means nothing rewritten");
@@ -4759,6 +4763,161 @@ fn an_exact_binary_override_match_outranks_an_xml_case_variant_twin() {
     let (fixed, applied) = repair_package(&bytes);
     assert!(applied.is_empty(), "got: {applied:?}");
     assert_eq!(fixed, bytes, "nothing applied means nothing rewritten");
+}
+
+// -- #487: a name is not XML evidence under a well-formed manifest ----------
+
+#[test]
+fn an_unlinked_uncovered_xml_part_is_kept_and_its_gap_reported() {
+    // Nothing covers `visio/pages/notes.xml` and no relationship the
+    // opener follows leads to it — its `.xml` name (and the coverage
+    // sniff's `visio/pages/` convention) used to be the evidence that
+    // scanned it, and plain text inside read as malformed XML: the
+    // part was deleted. The coverage GAP is the report; the part
+    // survives with its bytes. `page1` is malformed too, so the
+    // package genuinely fails the plain open — repair's real trigger
+    // — and the linked, covered page is the salvage this time.
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        (
+            "visio/pages/page1.xml".into(),
+            MALFORMED_PAGE1.as_bytes().to_vec(),
+        ),
+        (
+            "visio/pages/notes.xml".into(),
+            b"plain text, not markup".to_vec(),
+        ),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.rule_id == "opc-content-type-missing" && d.part == "visio/pages/notes.xml"),
+        "the coverage gap is the report: {diags:?}"
+    );
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "visio/pages/notes.xml"),
+        "a name alone is not evidence of an XML role: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/page1.xml"),
+        "the linked, covered page is the salvage: {applied:?}"
+    );
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "visio/pages/notes.xml"),
+        "an uncovered part nothing links is never dropped: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/notes.xml"),
+        "plain text, not markup",
+        "the part keeps its bytes"
+    );
+    // The coverage gap still repairs — with the honest unknown, never
+    // an XML type this pass invented and a later pass would drop the
+    // part on.
+    let covered = applied
+        .iter()
+        .find(|r| r.part == "visio/pages/notes.xml")
+        .expect("the coverage gap is repaired");
+    assert_eq!(covered.rule_id, "opc-content-type-missing");
+    assert!(
+        covered.message.contains("application/octet-stream"),
+        "no XML type is guessed for a part nothing links: {covered:?}"
+    );
+    let remaining = validate_bytes(&fixed);
+    assert!(
+        !remaining
+            .iter()
+            .any(|d| d.part == "visio/pages/notes.xml" && d.severity == Severity::Error),
+        "the kept part carries no error the repair itself invented: {remaining:?}"
+    );
+}
+
+#[test]
+fn a_contested_override_pair_keeps_the_part_and_reports_the_dispute() {
+    // `PAYLOAD.xml` is declared twice, in case variants that disagree
+    // (one says binary, one XML), and neither spelling matches the
+    // stored name exactly. `override_type_for` yields nothing for the
+    // group — which the membership lookup used to treat as an absent
+    // Override, consulting the `.xml` name — one declaration's word
+    // that the part is BINARY notwithstanding — so a plain-text
+    // payload was droppable. The DISPUTE is the report; the part
+    // survives it, and repair takes no side.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="/visio/pages/payload.xml" ContentType="application/octet-stream"/>
+<Override PartName="/visio/pages/Payload.xml" ContentType="application/xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        (
+            "visio/pages/PAYLOAD.xml".into(),
+            b"plain text, not markup".to_vec(),
+        ),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.rule_id == "opc-content-type-contested"
+                && d.part == "visio/pages/PAYLOAD.xml"
+                && d.message.contains("application/octet-stream")
+                && d.message.contains("application/xml")),
+        "the dispute itself is reported: {diags:?}"
+    );
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "visio/pages/PAYLOAD.xml"),
+        "a disputed declaration is not evidence of an XML role: {diags:?}"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied.iter().all(|r| r.part != "visio/pages/PAYLOAD.xml"),
+        "repair takes no side in the dispute: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/PAYLOAD.xml"),
+        "plain text, not markup",
+        "the part survives the dispute"
+    );
+    assert!(
+        validate_bytes(&fixed)
+            .iter()
+            .any(|d| d.rule_id == "opc-content-type-contested"),
+        "the disagreement stays reported after repair"
+    );
 }
 
 // -- an index entry naming an EXTERNAL relationship ------------------------
