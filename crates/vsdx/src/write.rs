@@ -595,12 +595,162 @@ pub fn modeled_parts(doc: &Document) -> Vec<String> {
     v
 }
 
+/// A view of `doc` in which no page — and no master — claims a part
+/// name an entry ANCHORED to that name already holds.
+///
+/// Names compare ASCII-case-insensitively: a page stored as
+/// `PAGE1.XML` holds the name a later `page1.xml` claims. Both then
+/// resolve to the one stored part, and the save took the second for
+/// a rewrite of the first — it grew no relationship of its own, and
+/// its bytes replaced the stored page's.
+///
+/// An entry is ANCHORED to a name when the package stores its part
+/// under that very spelling or a stored relationship targets it. Two
+/// pages anchored to one name are the package's own arrangement — two
+/// relationships to one part — and both keep it. An entry that only
+/// CLAIMS a name (nothing stores or targets it there) is written
+/// under the next free `{stem}{N}.xml` instead and grows a
+/// relationship of its own in the reconcile; among unanchored
+/// claimants of one name the first in model order keeps it.
+///
+/// Borrowed — nothing is copied — unless a name is claimed twice.
+fn with_distinct_part_names(doc: &Document) -> Cow<'_, Document> {
+    let page_parts: Vec<String> = doc.pages.iter().map(|p| p.part.clone()).collect();
+    let master_parts: Vec<String> = doc.masters.iter().map(|m| m.part.clone()).collect();
+    if ![&page_parts, &master_parts]
+        .iter()
+        .any(|parts| claimed_twice(parts))
+    {
+        return Cow::Borrowed(doc);
+    }
+    let stored: Vec<&str> = doc
+        .package
+        .as_ref()
+        .map(|p| p.part_names())
+        .unwrap_or_default();
+    // Every name a fresh one must step past: each stored part, and
+    // each part the model names — a claimant's own included.
+    let mut taken: std::collections::BTreeSet<String> = stored
+        .iter()
+        .map(|n| n.to_ascii_lowercase())
+        .chain(
+            page_parts
+                .iter()
+                .chain(&master_parts)
+                .map(|p| p.to_ascii_lowercase()),
+        )
+        .collect();
+    let masters_targets = effective_masters_part(doc)
+        .map(|mp| internal_rel_targets(doc.package.as_ref(), &mp))
+        .unwrap_or_default();
+    let page_settled = settled_parts(
+        &page_parts,
+        &anchors(
+            &page_parts,
+            &stored,
+            &internal_rel_targets(doc.package.as_ref(), &doc.pages_part),
+        ),
+        "visio/pages/",
+        "page",
+        &mut taken,
+    );
+    let master_settled = settled_parts(
+        &master_parts,
+        &anchors(&master_parts, &stored, &masters_targets),
+        "visio/masters/",
+        "master",
+        &mut taken,
+    );
+    let mut out = doc.clone();
+    for (page, part) in out.pages.iter_mut().zip(page_settled) {
+        page.part = part;
+    }
+    for (master, part) in out.masters.iter_mut().zip(master_settled) {
+        master.part = part;
+    }
+    Cow::Owned(out)
+}
+
+/// Whether two of these names compare equal under OPC equivalence.
+fn claimed_twice(parts: &[String]) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    parts
+        .iter()
+        .filter(|p| !p.is_empty())
+        .any(|p| !seen.insert(p.to_ascii_lowercase()))
+}
+
+/// The targets of the INTERNAL relationships stored for `index_part`,
+/// resolved as the opener resolves them.
+fn internal_rel_targets(pkg: Option<&crate::opc::Package>, index_part: &str) -> Vec<String> {
+    pkg.map(|p| {
+        p.relationships(index_part)
+            .into_iter()
+            .filter(|(_, _, _, external)| !external)
+            .map(|(_, _, target, _)| target)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Which of these parts a folded name is anchored to: spelled exactly
+/// as the package stores it, or as a stored relationship targets it.
+fn anchors(parts: &[String], stored: &[&str], rel_targets: &[String]) -> Vec<bool> {
+    parts
+        .iter()
+        .map(|p| stored.contains(&p.as_str()) || rel_targets.iter().any(|t| t == p))
+        .collect()
+}
+
+/// The part each entry is written under: its own, unless the entry
+/// only CLAIMS a name — it is not anchored there, and the name is
+/// already another's: anchored elsewhere, or an earlier claimant's.
+/// Such an entry takes the next free `{dir}{stem}{N}.xml`, recorded
+/// in `taken`.
+fn settled_parts(
+    parts: &[String],
+    anchored: &[bool],
+    dir: &str,
+    stem: &str,
+    taken: &mut std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    let mut first_claimant: BTreeMap<String, usize> = BTreeMap::new();
+    let mut anchored_names = std::collections::BTreeSet::new();
+    for (i, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        first_claimant.entry(part.to_ascii_lowercase()).or_insert(i);
+        if anchored[i] {
+            anchored_names.insert(part.to_ascii_lowercase());
+        }
+    }
+    let mut out = parts.to_vec();
+    for (i, part) in parts.iter().enumerate() {
+        let name = part.to_ascii_lowercase();
+        if part.is_empty()
+            || anchored[i]
+            || (first_claimant[&name] == i && !anchored_names.contains(&name))
+        {
+            continue;
+        }
+        let mut n = 1;
+        while !taken.insert(format!("{dir}{stem}{n}.xml").to_ascii_lowercase()) {
+            n += 1;
+        }
+        out[i] = format!("{dir}{stem}{n}.xml");
+    }
+    out
+}
+
 /// Build the full part map for writing.
 ///
 /// With a retained source package, unmodeled parts are copied verbatim and
 /// modeled parts re-serialized. Without one, a complete package (content
 /// types + rels + parts) is generated from the model.
 pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
+    let settled = with_distinct_part_names(doc);
+    let doc: &Document = &settled;
     let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     if let Some(pkg) = &doc.package {
         let snapshot: Vec<String> = pkg.part_names().into_iter().map(str::to_owned).collect();

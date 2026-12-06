@@ -5188,6 +5188,215 @@ fn push_added_page(doc: &mut vsdx::model::Document, part: &str, own_rid: Option<
     doc.pages.push(page);
 }
 
+// -- two model entries on one folded name ------------------------------------
+// OPC part names compare ASCII-case-insensitively: a page stored as
+// `PAGE1.XML` holds the name a later `page1.xml` claims. Both resolved
+// to the one stored part, so the reconcile took the second for a
+// rewrite of the first — it grew no relationship of its own — and the
+// rewrite loop's bytes for it replaced the stored page's. The entry
+// that is stored under the name keeps it; a second claimant is given a
+// part of its own, whichever comes first in the model.
+
+#[test]
+fn two_pages_on_one_folded_name_keep_parts_of_their_own() {
+    for newcomer_first in [false, true] {
+        let rels = pages_rels(false).replace(r#"Target="page1.xml""#, r#"Target="PAGE1.XML""#);
+        let ct = content_types(false).replace("/visio/pages/page1.xml", "/visio/pages/PAGE1.XML");
+        let bytes = build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into_bytes()),
+            ("_rels/.rels".into(), ROOT_RELS.into()),
+            ("visio/document.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            ("visio/pages/_rels/pages.xml.rels".into(), rels.into_bytes()),
+            ("visio/pages/PAGE1.XML".into(), PAGE1.into()),
+        ]);
+        assert!(validate_bytes(&bytes).is_empty(), "the fixture is healthy");
+        let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+        assert_eq!(doc.pages[0].part, "visio/pages/PAGE1.XML");
+        // The newcomer carries the name the old allocator gave it — the
+        // same OPC name — and a shape the stored page lacks.
+        push_added_page(&mut doc, "visio/pages/page1.xml", Some("rId2"));
+        let mut extra = doc.pages[1].shapes[0].clone();
+        extra.id = 99;
+        for (k, v) in extra.attrs.iter_mut() {
+            if k == "ID" {
+                *v = "99".to_string();
+            }
+        }
+        doc.pages[1].shapes.push(extra);
+        if newcomer_first {
+            doc.pages.swap(0, 1);
+        }
+        let saved = save_doc(&doc);
+        let reopened = vsdx::parse::parse_bytes(&saved)
+            .unwrap_or_else(|e| panic!("newcomer first {newcomer_first}: {e:#}"));
+        assert_eq!(reopened.pages.len(), 2, "newcomer first {newcomer_first}");
+        for page in &reopened.pages {
+            if page.name == "Page-1" {
+                assert_eq!(
+                    page.part, "visio/pages/PAGE1.XML",
+                    "the stored page keeps its part"
+                );
+                assert_eq!(page.shapes.len(), 1, "and its own contents");
+            } else {
+                assert_eq!(
+                    page.part, "visio/pages/page2.xml",
+                    "the newcomer gets a part of its own"
+                );
+                assert_eq!(page.shapes.len(), 2, "and keeps its contents");
+            }
+        }
+        let diags = validate_bytes(&saved);
+        assert!(
+            diags.iter().all(|d| d.severity != Severity::Error),
+            "the saved package carries no error (newcomer first {newcomer_first}): {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn two_masters_on_one_folded_name_keep_parts_of_their_own() {
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/office/visio/2012/main'>
+<Master ID='7' NameU='Master box' r:id='rId1'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="MASTER1.XML"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/><Override PartName="/visio/masters/MASTER1.XML" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+        ("visio/masters/MASTER1.XML".into(), MASTER1_CONTENTS.into()),
+    ]);
+    assert!(validate_bytes(&bytes).is_empty(), "the fixture is healthy");
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.masters[0].part, "visio/masters/MASTER1.XML");
+    // An imported master under the name the old allocator gave it. It
+    // brings no relationship of its own: neither the index attribute
+    // nor a Rel child.
+    let mut imported = doc.masters[0].clone();
+    imported.id = 8;
+    imported.name_u = Some("Imported".into());
+    imported
+        .attrs
+        .retain(|(k, _)| !(k.len() > 2 && k.ends_with(":id")));
+    for (k, v) in imported.attrs.iter_mut() {
+        match k.as_str() {
+            "ID" => *v = "8".to_string(),
+            "NameU" => *v = "Imported".to_string(),
+            _ => {}
+        }
+    }
+    imported
+        .children
+        .retain(|c| !matches!(c, vsdx::model::IndexChild::Rel(_)));
+    let mut extra = imported.shapes[0].clone();
+    extra.id = 99;
+    for (k, v) in extra.attrs.iter_mut() {
+        if k == "ID" {
+            *v = "99".to_string();
+        }
+    }
+    imported.shapes.push(extra);
+    imported.part = "visio/masters/master1.xml".to_string();
+    doc.masters.push(imported);
+    let saved = save_doc(&doc);
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 2);
+    let by_id = |id: i64| reopened.masters.iter().find(|m| m.id == id);
+    assert_eq!(by_id(7).unwrap().part, "visio/masters/MASTER1.XML");
+    assert_eq!(
+        by_id(7).unwrap().shapes.len(),
+        1,
+        "the stored master keeps its contents"
+    );
+    assert_eq!(
+        by_id(8).unwrap().part,
+        "visio/masters/master2.xml",
+        "the import gets a part of its own"
+    );
+    assert_eq!(by_id(8).unwrap().shapes.len(), 2, "and keeps its contents");
+    let diags = validate_bytes(&saved);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "the saved package carries no error: {diags:?}"
+    );
+}
+
+#[test]
+fn two_pages_anchored_to_one_name_both_keep_it() {
+    // The control: two relationships to one stored part is the
+    // package's own arrangement — here under two spellings of one
+    // name. Both pages are anchored to it, and a save leaves that
+    // exactly so: nothing is split, nothing merged.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="PAGE1.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES_TWO.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    // The opener names each page by the stored spelling.
+    assert_eq!(doc.pages[0].part, "visio/pages/page1.xml");
+    assert_eq!(doc.pages[1].part, "visio/pages/page1.xml");
+    let saved = save_doc(&doc);
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages[0].part, "visio/pages/page1.xml");
+    assert_eq!(reopened.pages[1].part, "visio/pages/page1.xml");
+    // (A save also adds the windows part every drawing with pages
+    // carries, #375 — outside the page parts.)
+    let page_parts_of = |b: &[u8]| {
+        let mut names: Vec<String> = zip_names(b)
+            .into_iter()
+            .filter(|n| n.starts_with("visio/pages/"))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        page_parts_of(&saved),
+        page_parts_of(&bytes),
+        "no page part is added"
+    );
+    let out = extract_part(&saved, "visio/pages/_rels/pages.xml.rels");
+    assert_eq!(out, rels, "the sidecar keeps its bytes");
+}
+
 #[test]
 fn an_incomplete_relationship_is_not_rebuilt_under_an_allocated_id() {
     // rId2 has no Type, so the opener does not read the entry and its id
