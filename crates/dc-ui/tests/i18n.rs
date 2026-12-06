@@ -9,6 +9,8 @@
 //! headless constructors pin it). The switch tests here hold
 //! [`LANG_LOCK`] and restore English before returning.
 
+mod common;
+
 use dc_ui::app::App;
 use egui_kittest::kittest::Queryable;
 use std::collections::BTreeSet;
@@ -571,7 +573,7 @@ fn language_switch_renders_german_shell() {
     let mut app = App::with_blank();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::De);
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             // The shipped font stack + the light Visio style — the
@@ -598,7 +600,7 @@ fn language_switch_renders_spanish_shell() {
     let mut app = App::with_blank();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Es);
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -625,7 +627,7 @@ fn language_switch_renders_zh_hans_shell() {
     let mut app = App::with_blank();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::ZhHans);
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -654,7 +656,7 @@ fn language_switch_renders_japanese_shell() {
     let mut app = App::with_blank();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Ja);
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -681,7 +683,7 @@ fn language_switch_renders_korean_shell() {
     let mut app = App::with_blank();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Ko);
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -709,7 +711,7 @@ fn language_switch_renders_persian_shell() {
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
 
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -746,7 +748,7 @@ fn rtl_context_menu_mirrors_and_opens_leftward() {
     let mut app = App::with_blank();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -783,7 +785,7 @@ fn rtl_snap_glue_dialog_mirrors() {
     let mut app = App::with_blank();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -829,7 +831,7 @@ fn options_dialog_language_page_switches_the_shell() {
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -892,7 +894,7 @@ fn options_language_save_failure_warns_and_a_retry_persists() {
         dir.path().join("options.json"),
     ));
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {
@@ -965,7 +967,7 @@ fn language_switch_renders_german_options_dialog() {
     dc_ui::svgimg::pin_determinism_for_tests();
     app.open_backstage_for_test();
     app.open_options_for_test();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {
@@ -1011,7 +1013,7 @@ fn tellme_popup_mirrors_under_persian() {
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
 
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
@@ -1065,7 +1067,7 @@ fn tellme_matches_german_and_english_words() {
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::De);
 
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut harness = egui_kittest::Harness::builder()
+    let mut harness = common::kittest_harness()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);

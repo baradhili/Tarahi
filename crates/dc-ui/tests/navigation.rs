@@ -4,6 +4,8 @@
 //! decision on the issue): plain wheel SCROLLS, Ctrl/Cmd+wheel zooms,
 //! and the two branches are mutually exclusive.
 
+mod common;
+
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
@@ -11,7 +13,7 @@ use dc_ui::app::App;
 
 fn harness_with_blank() -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_ui_state(

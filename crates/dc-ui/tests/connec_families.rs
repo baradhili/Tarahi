@@ -14,6 +14,8 @@
 //! undoes byte-exact; the chord acceptance and the band/knee net
 //! below pin it. #250's static-only reroute gap has its own probe.
 
+mod common;
+
 use dc_core::{Command, Editor, Scope};
 use dc_ui::cmd::{MoveShape, RerouteConnectors};
 use vsdx::model::{Cell, Row, Section, Shape, SheetChild};
@@ -30,7 +32,7 @@ const DYN_CONNECTOR_MASTER: &str = "Dynamic connector";
 
 fn harness_with_blank() -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_ui_state(

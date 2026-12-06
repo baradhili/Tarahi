@@ -16,7 +16,7 @@ use egui_kittest::Harness;
 /// The backstage-New harness (the interactions suite's builder).
 fn new_page_harness(app: App) -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {

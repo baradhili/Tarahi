@@ -6,6 +6,104 @@
 // Every test binary compiles this module on its own and uses a
 // different subset — dead-code is structural, not drift.
 #![allow(dead_code)]
+
+use std::sync::OnceLock;
+
+/// Build a kittest [`egui_kittest::Harness`] the way every suite in
+/// this crate does, but on ONE process-wide wgpu instance/device
+/// instead of a fresh one per harness (chains ending in `build_ui`;
+/// see [`kittest_harness_state`] for the `build_ui_state` form).
+///
+/// Each default harness lazily creates its own wgpu instance, adapter,
+/// and device at first render; libtest then runs a binary's tests in
+/// parallel, so a suite with several rendering tests brings up several
+/// concurrent software-Vulkan (lavapipe) devices in one process. That
+/// is the crash class behind the hosted-runner SIGSEGV flakes CI has
+/// retried since PR #299 — and on the Ubuntu 26.04 runner image
+/// (Mesa 26.2.4) it became near-deterministic: every `test (ubuntu)`
+/// attempt since 2026-12-05 died mid-binary with signal 11 (PR #466
+/// and main alike, different binaries, no libtest summary). One shared
+/// device — the multi-window pattern eframe itself uses — removes the
+/// per-test instance churn entirely; each harness still gets its own
+/// CPU-side renderer on that device.
+pub fn kittest_harness() -> egui_kittest::HarnessBuilder {
+    harness_builder(egui_kittest::Harness::builder())
+}
+
+/// [`kittest_harness`] for chains that end in `build_ui_state`: the
+/// state type parameter must come from the call site (it is inferred
+/// from the state argument, exactly as with `Harness::builder()`).
+pub fn kittest_harness_state<State>() -> egui_kittest::HarnessBuilder<State> {
+    harness_builder(egui_kittest::Harness::<State>::builder())
+}
+
+fn harness_builder<State>(
+    builder: egui_kittest::HarnessBuilder<State>,
+) -> egui_kittest::HarnessBuilder<State> {
+    // Fully lazy: nothing GPU-touching runs until a test actually
+    // renders, exactly like the default LazyRenderer this replaces.
+    builder.renderer(egui_kittest::LazyRenderer::new(|| {
+        egui_kittest::wgpu::WgpuTestRenderer::from_setup(harness_wgpu_setup())
+    }))
+}
+
+/// The wgpu setup every harness renders on: one shared
+/// instance/adapter/device/queue per process on the thread-safe
+/// native backends (Vulkan/Metal/DX12), or kittest's per-harness
+/// default when no such adapter answered (a GL-only machine — GL
+/// contexts are not safely concurrent in wgpu, and separate
+/// per-harness contexts are exactly the pre-sharing behavior that
+/// worked there).
+fn harness_wgpu_setup() -> egui_wgpu::WgpuSetup {
+    static SHARED: OnceLock<Option<egui_wgpu::WgpuSetupExisting>> = OnceLock::new();
+    match SHARED
+        .get_or_init(|| {
+            // kittest's default setup — CPU-preferring adapter
+            // selection, headless, no display handle — narrowed to
+            // PRIMARY backends. GL must stay out of the shared
+            // instance: egui_wgpu re-enumerates `Backends::all()` per
+            // RenderState, and on an instance that carries GL that
+            // churns EGL contexts per harness — concurrent
+            // eglMakeCurrent on one instance is the race observed
+            // locally. An instance built without GL never enumerates
+            // GL adapters, so sharing stays Vulkan/Metal/DX12-only.
+            let mut setup = egui_kittest::wgpu::default_wgpu_setup();
+            if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
+                create.instance_descriptor.backends &= egui_wgpu::wgpu::Backends::PRIMARY;
+            }
+            // RenderState::create runs the CreateNew path once; its
+            // throwaway renderer is dropped unused and only the four
+            // Arc-backed GPU handles survive in the shared setup.
+            try_create_render_state(setup).map(|state| egui_wgpu::WgpuSetupExisting {
+                instance: state.instance.clone(),
+                adapter: state.adapter.clone(),
+                device: state.device.clone(),
+                queue: state.queue.clone(),
+            })
+        })
+        .clone()
+    {
+        Some(existing) => egui_wgpu::WgpuSetup::Existing(existing),
+        None => egui_kittest::wgpu::default_wgpu_setup(),
+    }
+}
+
+/// kittest's `create_render_state` without the panic: `None` when no
+/// adapter answered for the setup's backends (the GL-only fallback
+/// signal).
+fn try_create_render_state(setup: egui_wgpu::WgpuSetup) -> Option<egui_wgpu::RenderState> {
+    let instance = pollster::block_on(setup.new_instance());
+    pollster::block_on(egui_wgpu::RenderState::create(
+        &egui_wgpu::WgpuConfiguration {
+            wgpu_setup: setup,
+            ..Default::default()
+        },
+        &instance,
+        None,
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ))
+    .ok()
+}
 /// A synthetic document: `n_shapes` text-bearing rectangles on a grid
 /// (shape 1 sits at the page center so a center click selects it) and
 /// `n_masters` stencil masters, packaged as a minimal .vsdx.

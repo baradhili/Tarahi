@@ -15,7 +15,7 @@ fn mount(app: App, pixels_per_point: f32) -> Harness<'static, App> {
     // Goldens/steps must be machine-independent: pin text to the
     // embedded Carlito rather than this machine's installed fonts.
     dc_ui::svgimg::pin_determinism_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .with_pixels_per_point(pixels_per_point)
         // #203 review: the settle-gate repaint (#124 item 6.2) keeps

@@ -23,7 +23,7 @@ mod common;
 use common::many_shape_fixture as fixture;
 
 fn mount(app: App) -> Harness<'static, App> {
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {

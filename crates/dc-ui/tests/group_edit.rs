@@ -4,6 +4,8 @@
 //! edits target members directly, and Esc/Close Group returns to the
 //! page with member edits intact (one undo each, like page edits).
 
+mod common;
+
 use dc_ui::app::App;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
@@ -191,7 +193,7 @@ fn guarded_vertex_fixture(dir: &std::path::Path) -> std::path::PathBuf {
 
 fn harness_with(dir: &std::path::Path, dark: bool) -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
-    Harness::builder()
+    common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         // #203 review: the settle-gate repaint (#124 item 6.2) keeps
         // frames alive until the zoom bucket holds — the fit-settle
@@ -438,7 +440,7 @@ fn geometry_vertex_handles_edit_and_respect_guards() {
     let tmp = tempfile::tempdir().unwrap();
     let doc = guarded_vertex_fixture(tmp.path());
     dc_ui::svgimg::pin_determinism_for_tests();
-    let mut h = Harness::builder()
+    let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut App| {
