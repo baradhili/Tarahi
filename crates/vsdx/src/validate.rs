@@ -2072,6 +2072,16 @@ fn rel_attrs_known(
         if !seen.insert(key.to_string()) {
             return false; // a duplicated attribute
         }
+        // PRESENT is not enough: the value must DECODE. The opener
+        // takes one it cannot decode as a missing attribute, and
+        // `rel_from` — reading through the same decoder — stores it
+        // empty, so a kept entry came back with the same synthesized
+        // `Type=""` as an absent one.
+        if a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+            .is_err()
+        {
+            return false;
+        }
         match key {
             "Id" => id = true,
             "Type" => ty = true,

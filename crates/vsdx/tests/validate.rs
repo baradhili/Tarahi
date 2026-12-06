@@ -1512,6 +1512,66 @@ fn a_character_reference_after_a_balanced_rels_root_is_malformed() {
 }
 
 #[test]
+fn an_undecodable_relationship_value_leaves_the_sidecar_untouched() {
+    // `rel_from` reads through the opener's decoder, which takes a
+    // value it cannot decode as a MISSING attribute and stores it
+    // empty. The rebuild gate asked only that Id, Type and Target be
+    // present, never that they decode: the prune kept rId2 (its
+    // target exists) and the rebuild re-emitted it with a synthesized
+    // `Type=""` — an entry the opener reads, where it refused the
+    // original. Such a sidecar is not rebuildable; its prune declines.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="&undefined;" Target="page1.xml"/>
+<Relationship Id="rId3" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page9.xml"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            rels.as_bytes().to_vec(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    // The premise: the opener drops the entry whose Type does not
+    // decode, and reads the other two.
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    let ids: Vec<String> = pkg
+        .relationships("visio/pages/pages.xml")
+        .into_iter()
+        .map(|(id, _, _, _)| id)
+        .collect();
+    assert_eq!(ids, ["rId1", "rId3"], "the opener reads what decodes");
+    assert!(
+        rules(&validate_bytes(&bytes)).contains(&"opc-dangling-rel"),
+        "rId3 dangles"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied.iter().any(|r| r.rule_id == "opc-dangling-rel"),
+        "the sidecar is not rebuilt: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/_rels/pages.xml.rels"),
+        rels,
+        "the sidecar keeps its original bytes"
+    );
+    // The diagnostic stands: the honest report for a declined prune.
+    assert!(
+        rules(&validate_bytes(&fixed)).contains(&"opc-dangling-rel"),
+        "the dangling rel is still reported"
+    );
+}
+
+#[test]
 fn an_extension_declared_xml_page_is_scanned_and_salvageable() {
     // Effective type over name (round 5): an index-linked page at
     // `sheet.dat` whose Override declares page XML gets the
