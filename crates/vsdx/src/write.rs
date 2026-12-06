@@ -1275,7 +1275,18 @@ type ContentTypePair = (String, String);
 /// root must be `Types` in the OPC content-types namespace (any
 /// prefix) and entries are direct children resolving into the same
 /// namespace, with child re-declarations merged over the root's.
-fn parse_content_types(bytes: &[u8]) -> (Vec<ContentTypePair>, Vec<ContentTypePair>) {
+///
+/// `None` when the manifest is NOT RECOGNIZED: the reader met no
+/// `Types` root in that namespace, or failed before the end of the
+/// input. Such a manifest and a recognized one with no declarations
+/// both used to parse as two empty lists, so a pass that rebuilt the
+/// manifest from them wrote one carrying only its own addition. A
+/// manifest the opener reads but this reader does not (the opener
+/// asks no namespace) thereby lost the main document override, every
+/// Default and every other Override on the first save that touched
+/// it. `Some` with empty lists is a manifest that is genuinely empty;
+/// `None` is one the caller must leave as stored.
+fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<ContentTypePair>)> {
     use quick_xml::events::Event;
     const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
     let text = String::from_utf8_lossy(bytes);
@@ -1284,6 +1295,7 @@ fn parse_content_types(bytes: &[u8]) -> (Vec<ContentTypePair>, Vec<ContentTypePa
     let mut overrides = Vec::new();
     let mut buf = Vec::new();
     let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut recognized = false;
     loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
@@ -1302,6 +1314,7 @@ fn parse_content_types(bytes: &[u8]) -> (Vec<ContentTypePair>, Vec<ContentTypePa
                     "Types" => {
                         if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) {
                             bindings = in_scope;
+                            recognized = true;
                         }
                         // A foreign root parses as nothing — the
                         // same rule the validator's reader applies.
@@ -1337,11 +1350,14 @@ fn parse_content_types(bytes: &[u8]) -> (Vec<ContentTypePair>, Vec<ContentTypePa
                     _ => {}
                 }
             }
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) => break,
+            // A stream that fails mid-way yields a prefix of its
+            // declarations — not a manifest to rebuild from.
+            Err(_) => return None,
             _ => {}
         }
     }
-    (defaults, overrides)
+    recognized.then_some((defaults, overrides))
 }
 
 fn build_content_types(defaults: &[(String, String)], overrides: &[(String, String)]) -> Vec<u8> {
@@ -1393,7 +1409,13 @@ fn ensure_visio_parts(
     let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() else {
         return;
     };
-    let (defaults, mut overrides) = parse_content_types(&ct_bytes);
+    // A manifest this reader cannot recognize is left as stored: the
+    // pass has no declarations to build on, and a rebuild would write
+    // one carrying only what the pass adds. Nothing half-done either —
+    // no windows part goes in without the declaration it cannot add.
+    let Some((defaults, mut overrides)) = parse_content_types(&ct_bytes) else {
+        return;
+    };
     let mut changed = false;
     // The page parts the pages index points at.
     let index_dir = dir_of(pages_part);
@@ -1709,9 +1731,14 @@ fn reconcile_page_parts(
         insert_claiming(parts, &rels_part, build_rels(&entries));
     }
 
-    // Content types: drop overrides of removed parts, add for new pages.
+    // Content types: drop overrides of removed parts, add for new
+    // pages. A manifest the reader cannot recognize is left as stored:
+    // the page parts and relationships above are the model's to write,
+    // the manifest is not the writer's to rebuild from nothing.
     if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
-        let (mut defaults, mut overrides) = parse_content_types(&ct_bytes);
+        let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) else {
+            return;
+        };
         overrides.retain(|(part, _)| {
             let name = part.trim_start_matches('/');
             !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
@@ -1858,8 +1885,12 @@ fn reconcile_master_parts(
         insert_claiming(parts, &rels_part, build_rels(&entries));
     }
 
+    // Same rule as the pages reconcile: a manifest the reader cannot
+    // recognize is left as stored.
     if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
-        let (mut defaults, mut overrides) = parse_content_types(&ct_bytes);
+        let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) else {
+            return;
+        };
         overrides.retain(|(part, _)| {
             let name = part.trim_start_matches('/');
             !removed.iter().any(|r| r.eq_ignore_ascii_case(name))

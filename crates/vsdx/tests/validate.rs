@@ -3093,6 +3093,216 @@ fn a_stored_windows_part_is_never_replaced_by_the_placeholder() {
     );
 }
 
+// -- a manifest the writer cannot read is left as stored --------------------
+// The writer keeps its own manifest reader, and the passes that rebuild
+// `[Content_Types].xml` from what it read — the windows append, the
+// page and master reconciles — could not tell a manifest that reader
+// RECOGNIZED with no declarations from one it did not recognize at
+// all: both parsed as two empty lists. So a manifest the opener reads
+// (its reader asks no namespace) but the writer does not lost every
+// declaration the first time a save touched it, and came back
+// carrying only the pass's own addition.
+
+/// A manifest with no namespace declaration: the opener's reader takes
+/// its declarations by bare name; the writer's and the validator's
+/// require the OPC content-types namespace.
+const MANIFEST_WITHOUT_NAMESPACE: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types>
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="png" ContentType="image/png"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+
+/// The drawing fixture under a manifest of the caller's choosing,
+/// with no windows part: a save wants to add one and declare it.
+fn package_under(ct: &str) -> Vec<u8> {
+    build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.as_bytes().to_vec()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ])
+}
+
+/// A document saved once through the writer.
+fn save_doc(doc: &vsdx::model::Document) -> Vec<u8> {
+    let mut saved = std::io::Cursor::new(Vec::new());
+    vsdx::write::save_with(doc, &mut saved).unwrap();
+    saved.into_inner()
+}
+
+#[test]
+fn an_unrecognized_manifest_is_kept_as_stored_when_the_save_wants_a_windows_part() {
+    // The manifest used to come back carrying ONLY the windows
+    // override: the main document override, the PNG default and every
+    // other declaration were gone. Nothing half-done either — no
+    // windows part goes in without the declaration the pass cannot add.
+    let bytes = package_under(MANIFEST_WITHOUT_NAMESPACE);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        MANIFEST_WITHOUT_NAMESPACE,
+        "every stored declaration stays, byte for byte"
+    );
+    assert!(
+        !zip_names(&saved)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case("visio/windows.xml")),
+        "no windows part without its declaration"
+    );
+    assert_eq!(
+        rules(&validate_bytes(&saved)),
+        rules(&validate_bytes(&bytes)),
+        "the save adds no defect and hides none"
+    );
+    assert_eq!(
+        vsdx::parse::parse_bytes(&saved).unwrap().pages.len(),
+        1,
+        "the drawing still opens"
+    );
+}
+
+#[test]
+fn a_recognized_manifest_with_no_declarations_still_gains_the_windows_override() {
+    // The other side of the distinction: an EMPTY manifest the writer
+    // does recognize is rebuilt — there is nothing in it to lose.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#;
+    let doc = vsdx::parse::parse_bytes(&package_under(ct)).unwrap();
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/windows.xml").as_deref(),
+        Some("application/vnd.ms-visio.windows+xml"),
+        "the pass still declares the part it adds"
+    );
+}
+
+#[test]
+fn adding_the_windows_override_keeps_the_stored_declarations() {
+    // A recognized manifest: the rebuild carries forward what was
+    // declared — the main document override, the PNG default a media
+    // part relies on, the pages and page overrides — beside the new
+    // windows one.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="png" ContentType="image/png"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.as_bytes().to_vec()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        // A media part that depends on the PNG default.
+        (
+            "visio/media/image1.png".into(),
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+        ),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    for (part, expected) in [
+        (
+            "visio/document.xml",
+            "application/vnd.ms-visio.drawing.main+xml",
+        ),
+        ("visio/media/image1.png", "image/png"),
+        (
+            "visio/pages/pages.xml",
+            "application/vnd.ms-visio.pages+xml",
+        ),
+        ("visio/pages/page1.xml", "application/vnd.ms-visio.page+xml"),
+        ("visio/windows.xml", "application/vnd.ms-visio.windows+xml"),
+    ] {
+        assert_eq!(
+            pkg.content_type_of(part).as_deref(),
+            Some(expected),
+            "{part} is declared after the save"
+        );
+    }
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+#[test]
+fn an_added_page_leaves_an_unrecognized_manifest_as_stored() {
+    // The page reconcile shares the manifest reader: the new page's
+    // part and relationship are the model's to write, but the manifest
+    // they would have been declared in is not the writer's to rebuild.
+    let bytes = package_under(MANIFEST_WITHOUT_NAMESPACE);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let mut page = doc.pages[0].clone();
+    page.part = "visio/pages/page2.xml".to_string();
+    page.children
+        .retain(|c| !matches!(c, vsdx::model::IndexChild::Rel(_)));
+    page.attrs
+        .retain(|(k, _)| !(k.len() > 2 && k.ends_with(":id")));
+    doc.pages.push(page);
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        MANIFEST_WITHOUT_NAMESPACE,
+        "every stored declaration stays, byte for byte"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 2, "the added page is written");
+    assert_eq!(reopened.pages[1].part, "visio/pages/page2.xml");
+}
+
+#[test]
+fn an_added_master_leaves_an_unrecognized_manifest_as_stored() {
+    // The master reconcile, same reader: an imported master brings its
+    // part, its index and their relationships, and the manifest stays.
+    let bytes = package_under(MANIFEST_WITHOUT_NAMESPACE);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    doc.masters.push(vsdx::model::Master {
+        id: 1,
+        name_u: Some("Square".into()),
+        attrs: vec![("ID".into(), "1".into()), ("NameU".into(), "Square".into())],
+        part: "visio/masters/master1.xml".into(),
+        contents_attrs: vec![
+            (
+                "xmlns".into(),
+                "http://schemas.microsoft.com/office/visio/2012/main".into(),
+            ),
+            (
+                "xmlns:r".into(),
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships".into(),
+            ),
+        ],
+        ..vsdx::model::Master::default()
+    });
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        MANIFEST_WITHOUT_NAMESPACE,
+        "every stored declaration stays, byte for byte"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 1, "the added master is written");
+    assert_eq!(reopened.masters[0].part, "visio/masters/master1.xml");
+}
+
 #[test]
 fn a_repair_pruned_page_rel_keeps_its_honest_warning_through_a_save() {
     // Round 9 (the round-8 narrative question): after repair PRUNES
