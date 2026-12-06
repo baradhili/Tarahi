@@ -143,10 +143,23 @@ const MASTER1: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 /// Write the fixture package and return its path (inside `tmp`).
 fn fixture(tmp: &std::path::Path) -> std::path::PathBuf {
     let path = tmp.join("fixture.vsdx");
-    let file = std::fs::File::create(&path).unwrap();
+    write_fixture(&path, &[]);
+    path
+}
+
+/// The fixture package with further stored parts beside the standard
+/// ones.
+fn fixture_with(tmp: &std::path::Path, extra: &[(&str, &str)]) -> std::path::PathBuf {
+    let path = tmp.join("fixture-with-extra.vsdx");
+    write_fixture(&path, extra);
+    path
+}
+
+fn write_fixture(path: &std::path::Path, extra: &[(&str, &str)]) {
+    let file = std::fs::File::create(path).unwrap();
     let mut w = zip::ZipWriter::new(file);
     let opts = zip::write::SimpleFileOptions::default();
-    for (name, data) in [
+    let standard = [
         ("[Content_Types].xml", CONTENT_TYPES),
         ("_rels/.rels", ROOT_RELS),
         ("visio/document.xml", DOCUMENT),
@@ -157,12 +170,12 @@ fn fixture(tmp: &std::path::Path) -> std::path::PathBuf {
         ("visio/masters/masters.xml", MASTERS),
         ("visio/masters/_rels/masters.xml.rels", MASTERS_RELS),
         ("visio/masters/master1.xml", MASTER1),
-    ] {
+    ];
+    for (name, data) in standard.iter().copied().chain(extra.iter().copied()) {
         w.start_file(name, opts).unwrap();
         std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
     }
     w.finish().unwrap();
-    path
 }
 
 /// Parsed fixture document.
@@ -3244,6 +3257,111 @@ fn stencil_master(base_id: &str, name: &str) -> vsdx::model::Master {
     };
     let _ = &mut m;
     m
+}
+
+// ---------------------------------------------------------------------------
+// Part-name allocation under OPC name equivalence (#361)
+// ---------------------------------------------------------------------------
+
+/// Import one stencil master into `ed`'s page 0 and return the part
+/// the import gave it.
+fn imported_part(ed: &mut Editor) -> String {
+    let src = stencil_master("{S1}", "Star");
+    ed.apply(dc_core::place_master_from_stencil(
+        &ed.doc,
+        0,
+        &src,
+        (3.0, 3.0),
+    ))
+    .unwrap();
+    ed.doc.masters.last().unwrap().part.clone()
+}
+
+#[test]
+fn an_added_page_takes_no_name_a_stored_part_holds_under_opc_equivalence() {
+    // OPC part names compare ASCII-case-insensitively: a stored
+    // `PAGE2.XML` holds the name `page2.xml` does. The allocator
+    // matched `page` and `.xml` case-sensitively, so it proposed
+    // `page2.xml` for the new page — one OPC name for two parts —
+    // and the save wrote the new page's bytes over the stored part's.
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fixture_with(tmp.path(), &[("visio/pages/PAGE2.XML", PAGE1)]);
+    let mut ed = Editor::open(&path).unwrap();
+    assert_eq!(
+        dc_core::commands::next_page_part(&ed.doc),
+        "visio/pages/page3.xml",
+        "the stored part reserves its own fold"
+    );
+    ed.apply(AddPage::new("Page-2")).unwrap();
+    assert_eq!(ed.doc.pages[1].part, "visio/pages/page3.xml");
+    let out = tmp.path().join("added.vsdx");
+    ed.save_as(&out).unwrap();
+    let pkg = vsdx::Package::open(&out).unwrap();
+    assert!(
+        pkg.part_names().contains(&"visio/pages/page3.xml"),
+        "the new page gets a part of its own: {:?}",
+        pkg.part_names()
+    );
+    assert_eq!(
+        pkg.part("visio/pages/PAGE2.XML"),
+        Some(PAGE1.as_bytes()),
+        "the stored part keeps its bytes"
+    );
+}
+
+#[test]
+fn a_page_spelled_under_another_case_reserves_its_own_name() {
+    // The model keeps the rel's own path (round 8 on #361): a page
+    // reached through `Target="PAGE7.XML"` is modeled under that
+    // spelling even while the zip holds no such part — the writer
+    // materializes it there — and it holds `page7.xml` all the same.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ed = Editor::open(&fixture(tmp.path())).unwrap();
+    ed.doc.pages[0].part = "visio/pages/PAGE7.XML".into();
+    assert_eq!(
+        dc_core::commands::next_page_part(&ed.doc),
+        "visio/pages/page8.xml",
+        "the modeled page reserves its own fold"
+    );
+}
+
+#[test]
+fn an_imported_master_takes_no_name_a_stored_part_holds() {
+    // The master allocator read the MODEL alone: a stored master part
+    // nothing indexes was invisible to it, under any spelling, and
+    // the import took the stored part's name.
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fixture_with(tmp.path(), &[("visio/masters/Master2.xml", MASTER1)]);
+    let mut ed = Editor::open(&path).unwrap();
+    assert_eq!(
+        imported_part(&mut ed),
+        "visio/masters/master3.xml",
+        "the stored part reserves its own fold"
+    );
+    let out = tmp.path().join("imported.vsdx");
+    ed.save_as(&out).unwrap();
+    let pkg = vsdx::Package::open(&out).unwrap();
+    assert!(
+        pkg.part_names().contains(&"visio/masters/master3.xml"),
+        "the import gets a part of its own: {:?}",
+        pkg.part_names()
+    );
+    assert_eq!(
+        pkg.part("visio/masters/Master2.xml"),
+        Some(MASTER1.as_bytes()),
+        "the stored part keeps its bytes"
+    );
+}
+
+#[test]
+fn a_master_spelled_under_another_case_reserves_its_own_name() {
+    let (mut ed, _tmp) = open_fixture();
+    ed.doc.masters[0].part = "visio/masters/MASTER1.XML".into();
+    assert_eq!(
+        imported_part(&mut ed),
+        "visio/masters/master2.xml",
+        "the modeled master reserves its own fold"
+    );
 }
 
 #[test]
