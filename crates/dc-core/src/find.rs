@@ -480,8 +480,11 @@ fn scan_rows(
 /// `F='Inh'` cell's cached `V` is a stale snapshot, not the effective
 /// value — inheritance is marked by `F`, not by an absent `V`, so
 /// both fall through to the master (CodeRabbit round on the #115
-/// PR).
-fn value_of(row: &vsdx::model::Row) -> Option<&str> {
+/// PR). Shared as the CLAIM half of the reader rule — a row claims
+/// its (IX, name) when it is a tombstone or carries an effective
+/// value — by the matcher, the replace resolver, and SetRowCell's
+/// materialization merge (CodeRabbit round 5).
+pub(crate) fn value_of(row: &vsdx::model::Row) -> Option<&str> {
     row.cell("Value").and_then(|c| {
         if c.is_inherited() {
             None

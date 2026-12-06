@@ -1065,11 +1065,21 @@ impl crate::Command for SetRowCell {
                     // the edit never touched Y. `inherited_siblings`
                     // walks canonical first, so the row every reader
                     // displayed — or the tombstone that hid it — is
-                    // the one that lands.
+                    // the one that lands. A row CLAIMS its name the
+                    // way every reader does (CodeRabbit round 5): a
+                    // tombstone, or a row with an effective value — a
+                    // value-less `F='Inh'` placeholder never claims,
+                    // so it must not seed either (copying it over a
+                    // live legacy row dropped the matched row's
+                    // Type/Format when the write touched Value alone).
                     if matches!(self.section.as_str(), "Prop" | "Property") {
                         for row in &mut sec.rows {
                             let Some(name) = row.n.as_deref() else {
                                 continue;
+                            };
+                            let claims = |r: &vsdx::model::Row| {
+                                r.n.as_deref() == Some(name)
+                                    && (r.is_deleted() || crate::find::value_of(r).is_some())
                             };
                             let effective = s
                                 .shape_data_sections()
@@ -1077,7 +1087,7 @@ impl crate::Command for SetRowCell {
                                 .filter(|other| other.ix == self.section_ix)
                                 .flat_map(|sec| sec.rows.iter())
                                 .chain(inherited_siblings.iter())
-                                .find(|r| r.n.as_deref() == Some(name));
+                                .find(|r| claims(r));
                             if let Some(effective) = effective {
                                 // The copy carries CONTENT — cells, name,
                                 // deletion — never ADDRESSING: the

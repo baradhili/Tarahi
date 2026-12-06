@@ -1791,3 +1791,98 @@ fn inherited_replacement_keeps_the_effective_inherited_siblings() {
     assert_eq!(showing(&ed, "7"), Vec::<i64>::new());
     assert!(showing(&ed, "hit").is_empty());
 }
+
+/// CodeRabbit round 5: the materialization merge copies the row every
+/// reader DISPLAYS — and a reader claims a name with a tombstone or an
+/// effective value, never with a placeholder. A canonical `F='Inh'`
+/// `Property.X` (no effective value) beside a live legacy `Prop.X`
+/// with Type and Format: Find matches the LEGACY row, and its Replace
+/// materializes `Prop` — the merge used to copy the canonical
+/// placeholder over X, so the write of `Value` alone left the matched
+/// row's Type and Format behind.
+#[test]
+fn a_placeholder_sibling_never_seeds_the_materialized_row() {
+    let placeholder = Row {
+        n: Some("X".into()),
+        cells: vec![(
+            "Value".into(),
+            Cell {
+                v: Some("old".into()),
+                f: Some("Inh".into()),
+                ..Cell::default()
+            },
+        )],
+        ..Row::default()
+    };
+    let legacy = Row {
+        n: Some("X".into()),
+        cells: vec![
+            ("Value".into(), Cell::value("hit")),
+            ("Type".into(), Cell::value("4")),
+            ("Format".into(), Cell::value("A;B")),
+        ],
+        ..Row::default()
+    };
+    let mut msheet = Sheet::default();
+    msheet.children.push(SheetChild::Section(Section {
+        name: "Property".into(),
+        rows: vec![placeholder],
+        ..Section::default()
+    }));
+    msheet.children.push(SheetChild::Section(Section {
+        name: "Prop".into(),
+        rows: vec![legacy],
+        ..Section::default()
+    }));
+    let mut ed = Editor::new(Document {
+        pages: vec![page(0, vec![instance(9, 6)])],
+        masters: vec![Master {
+            id: 6,
+            name_u: Some("M".into()),
+            shapes: vec![Shape {
+                id: 1,
+                sheet: msheet,
+                ..Shape::default()
+            }],
+            ..Master::default()
+        }],
+        ..Document::default()
+    });
+    let opts = FindOptions {
+        targets: FindTargets {
+            shape_data: true,
+            ..FindTargets::default()
+        },
+        ..FindOptions::default()
+    };
+    // The effective view: the legacy row claims X; the placeholder's
+    // stale cache never matches.
+    assert_eq!(
+        find_matches(&ed.doc, "hit", FindScope::AllPages, &opts).len(),
+        1
+    );
+    assert!(
+        find_matches(&ed.doc, "old", FindScope::AllPages, &opts).is_empty(),
+        "the placeholder's stale cache never matches"
+    );
+    let m = find_matches(&ed.doc, "hit", FindScope::AllPages, &opts)[0].clone();
+    let cmd = replace_command(&ed.doc, &m, "new").expect("command");
+    ed.history.apply(cmd, &mut ed.doc).unwrap();
+    let row = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 9)
+        .unwrap()
+        .sheet
+        .section("Prop", 0)
+        .and_then(|s| s.named_row("X"))
+        .expect("the row materialized where it resolved");
+    assert_eq!(row.cell("Value").unwrap().v.as_deref(), Some("new"));
+    assert_eq!(
+        row.cell("Type").and_then(|c| c.v.clone()).as_deref(),
+        Some("4"),
+        "the MATCHED row's metadata survives the replace"
+    );
+    assert_eq!(
+        row.cell("Format").and_then(|c| c.v.clone()).as_deref(),
+        Some("A;B"),
+        "the matched row's Format survives too"
+    );
+}
