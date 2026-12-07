@@ -6553,6 +6553,34 @@ fn the_blank_template_and_its_save_validate_clean() {
     assert_core_properties_in_the_root_rels(&pkg);
 }
 
+/// #500: the blank template types its core-properties part the way
+/// real Visio does — an Override with the core-properties media type,
+/// where the generic `xml` Default used to be its only coverage. A
+/// Default is valid coverage, so a clean report cannot tell the two
+/// apart; the effective type is asserted on the shipped asset and on
+/// a save of it (the writer copies the manifest verbatim, so every
+/// File ▸ New drawing carries the typing).
+#[test]
+fn the_blank_template_types_core_properties_like_visio() {
+    let blank = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dc-core/assets/blank.vsdx");
+    let bytes = read_package_bytes(&blank).unwrap();
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("docProps/core.xml").as_deref(),
+        Some("application/vnd.openxmlformats-package.core-properties+xml"),
+        "the shipped template carries the Override"
+    );
+
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("docProps/core.xml").as_deref(),
+        Some("application/vnd.openxmlformats-package.core-properties+xml"),
+        "a save of the template keeps the Override"
+    );
+}
+
 /// The ROOT rels name the core-properties part, and no sidecar under
 /// `docProps/` claims the relationship instead.
 fn assert_core_properties_in_the_root_rels(pkg: &vsdx::opc::Package) {
