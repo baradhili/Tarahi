@@ -446,9 +446,11 @@ fn is_rels_part(name: &str) -> bool {
     part_ext(name).is_some_and(|e| e.eq_ignore_ascii_case("rels"))
 }
 
-/// Whether a NAME alone says XML (the fallback when no effective
-/// content type is known — a missing/malformed manifest, or a part
-/// nothing covers).
+/// Whether a NAME alone says XML — the fallback ONLY when no
+/// readable manifest exists at all (a missing, malformed, or
+/// undecodable one): there the name is all the evidence there is.
+/// Under a readable manifest a part nothing covers is not XML by its
+/// name (#487) — the coverage rule reports the gap instead.
 fn name_says_xml(name: &str) -> bool {
     part_ext(name).is_some_and(|e| {
         let folded = e.to_ascii_lowercase();
@@ -458,13 +460,16 @@ fn name_says_xml(name: &str) -> bool {
 
 /// The XML-membership verdict for every part under a readable
 /// manifest, lowercased part name → verdict (CodeRabbit rounds 5
-/// and 6): the EFFECTIVE content type — Override first, extension
-/// Default second — decides. `application/xml` and `+xml` types are
-/// XML whatever the name (`sheet.dat` with a page-XML Default is
-/// scanned); an explicit non-XML type keeps a part OUT even with an
-/// XML name (`payload.xml` typed octet-stream is binary). Parts
-/// nothing covers fall back to the name, and so does a part whose
-/// Override declarations are contested ([`override_type_for`]).
+/// and 6): the part's own declaration — its Override (exact, else a
+/// single folded declaration), else its extension Default — decides.
+/// `application/xml` and `+xml` types are XML whatever the name
+/// (`sheet.dat` with a page-XML Default is scanned); an explicit
+/// non-XML type keeps a part OUT even with an XML name (`payload.xml`
+/// typed octet-stream is binary). A part NOTHING declares is not XML
+/// (#487): its name is not evidence under a readable manifest — the
+/// coverage rule reports the gap — and neither is a CONTESTED
+/// Override group ([`override_type_for`]), which also blocks the
+/// extension Default: the part has declarations, and they disagree.
 fn xml_membership(
     parts: &BTreeMap<String, Vec<u8>>,
     manifest: &Manifest,
@@ -473,10 +478,15 @@ fn xml_membership(
     if let Manifest::Ready((defaults, overrides)) = manifest {
         let ci_overrides = override_declarations(overrides);
         for name in parts.keys() {
-            let declared = override_type_for(&ci_overrides, name).or_else(|| {
+            let declared = if ci_overrides.contains_key(&name.to_ascii_lowercase()) {
+                // An Override group speaks alone — and a contested one
+                // says nothing the Default may repair: one of the two
+                // disagreeing words is that the part is binary.
+                override_type_for(&ci_overrides, name)
+            } else {
                 part_ext(name)
                     .and_then(|e| defaults.get(&e.to_ascii_lowercase()).map(String::as_str))
-            });
+            };
             let verdict = match declared {
                 // Media types are case-insensitive tokens, and
                 // `text/xml` is XML exactly like `application/xml`
@@ -485,7 +495,10 @@ fn xml_membership(
                     let folded = t.to_ascii_lowercase();
                     folded == "application/xml" || folded == "text/xml" || folded.ends_with("+xml")
                 }
-                None => name_says_xml(name),
+                // Undeclared or contested: NOT XML. The name is the
+                // fallback only when no readable manifest exists
+                // ([`part_is_xml`]).
+                None => false,
             };
             membership.insert(name.to_ascii_lowercase(), verdict);
         }
@@ -509,27 +522,39 @@ fn override_declarations(
 }
 
 /// The Override type in evidence for `name`. The declaration whose
-/// PartName matches EXACTLY speaks first; otherwise only a SINGLE
+/// PartName matches EXACTLY speaks first; otherwise a SINGLE
 /// declaration folding to the name does (OPC names compare
 /// ASCII-case-insensitively, so one case-variant Override still types
-/// its part). Declarations that fold together with no exact match
-/// are contested and say nothing: a folded map used to keep whichever
-/// spelling sorted last, so one of two disagreeing declarations
-/// could type a part as XML — and make a malformed payload droppable
-/// — over the other's word that it is binary.
+/// its part), and so does a group whose declarations AGREE on one
+/// distinct type (case-folded — media types are case-insensitive
+/// tokens): it speaks with one voice whatever spellings it carries,
+/// and a group that agreed used to leave its part untyped — a
+/// malformed one escaped the scan (CodeRabbit on #487). Only a
+/// DISAGREEING group is contested and says nothing: a folded map
+/// used to keep whichever spelling sorted last, so one of two
+/// disagreeing declarations could type a part as XML — and make a
+/// malformed payload droppable — over the other's word that it is
+/// binary.
 fn override_type_for<'a>(
     declarations: &BTreeMap<String, Vec<(&'a str, &'a str)>>,
     name: &str,
 ) -> Option<&'a str> {
     let group = declarations.get(&name.to_ascii_lowercase())?;
-    group
-        .iter()
-        .find(|(pn, _)| *pn == name)
-        .or(match group.as_slice() {
-            [only] => Some(only),
-            _ => None,
-        })
-        .map(|(_, ct)| *ct)
+    if let Some((_, ct)) = group.iter().find(|(pn, _)| *pn == name) {
+        return Some(ct);
+    }
+    match group.as_slice() {
+        [only] => Some(only.1),
+        _ => {
+            let mut types: Vec<String> = group
+                .iter()
+                .map(|(_, ct)| ct.to_ascii_lowercase())
+                .collect();
+            types.sort_unstable();
+            types.dedup();
+            (types.len() == 1).then(|| group[0].1)
+        }
+    }
 }
 
 /// Whether a part belongs in the XML scan (and the repair drop
@@ -578,32 +603,61 @@ fn package_rules(
         // characters a lossy decode would invent.
         Manifest::Undecodable => {}
         Manifest::Ready((defaults, overrides)) => {
-            // One case-folded override index for the whole pass — a
+            // One case-folded declaration index for the whole pass — a
             // per-part scan of the override keys made coverage
             // quadratic in the inventory (CodeRabbit round 4).
-            let ci_overrides = override_index(overrides);
+            let ci_overrides = override_declarations(overrides);
             for (name, data) in parts {
                 if name == "[Content_Types].xml" {
                     continue;
                 }
-                let covered = override_covers(&ci_overrides, name)
-                    || part_ext(name)
-                        .is_some_and(|ext| defaults.contains_key(&ext.to_ascii_lowercase()));
-                if !covered {
-                    out.push(Diagnostic {
-                        rule_id: "opc-content-type-missing",
-                        severity: Severity::Error,
-                        part: name.clone(),
-                        message: format!(
-                            "no content type covers this part ({} bytes{})",
-                            data.len(),
-                            if name.ends_with(".xml") || name.ends_with(".rels") {
-                                " — looks like XML"
-                            } else {
-                                ""
-                            }
-                        ),
-                    });
+                match ci_overrides.get(&name.to_ascii_lowercase()) {
+                    // Covered by an Override — but a group of
+                    // case-variant declarations that DISAGREE, with
+                    // none spelling the part exactly, leaves the
+                    // content type unresolved (#487): the dispute
+                    // itself is the report, not a verdict either side
+                    // could lend the XML scan or the repair drop.
+                    Some(group) => {
+                        let exact = group.iter().any(|(pn, _)| *pn == name);
+                        let mut types: Vec<String> = group
+                            .iter()
+                            .map(|(_, ct)| ct.to_ascii_lowercase())
+                            .collect();
+                        types.sort_unstable();
+                        types.dedup();
+                        if !exact && types.len() > 1 {
+                            out.push(Diagnostic {
+                                rule_id: "opc-content-type-contested",
+                                severity: Severity::Error,
+                                part: name.clone(),
+                                message: format!(
+                                    "case-variant Override declarations disagree ({}) — the content type is unresolved",
+                                    types.join(" vs ")
+                                ),
+                            });
+                        }
+                    }
+                    None => {
+                        let covered = part_ext(name)
+                            .is_some_and(|ext| defaults.contains_key(&ext.to_ascii_lowercase()));
+                        if !covered {
+                            out.push(Diagnostic {
+                                rule_id: "opc-content-type-missing",
+                                severity: Severity::Error,
+                                part: name.clone(),
+                                message: format!(
+                                    "no content type covers this part ({} bytes{})",
+                                    data.len(),
+                                    if name.ends_with(".xml") || name.ends_with(".rels") {
+                                        " — looks like XML"
+                                    } else {
+                                        ""
+                                    }
+                                ),
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -893,8 +947,12 @@ fn rel_from(
 }
 
 /// XML well-formedness per XML part (quick-xml scan) — `part_is_xml`
-/// decides membership: `.xml`/`.rels` names plus anything whose
-/// effective content type is an XML media type (CodeRabbit round 5).
+/// decides membership: the rels sidecars and the manifest by role,
+/// plus anything whose own declaration types it an XML media type
+/// (CodeRabbit round 5). A part nothing declares is not scanned by
+/// its name (#487) — the coverage or dispute rule reports it — and
+/// neither is any part when no readable manifest exists to speak
+/// (the name fallback covers that case only).
 /// Parts in an encoding this layer cannot decode (a UTF-16 page —
 /// lossy decoding would mangle it into NUL-riddled pseudo-markup,
 /// and repair could DROP a healthy page, CodeRabbit round 3) get
@@ -1304,8 +1362,18 @@ struct Structural {
     /// one main document part, every other part it may stop at, and
     /// the pages/masters index each of those resolves.
     also_structural: BTreeSet<String>,
-    /// Page/master CONTENT parts linked from their index rels (round
-    /// 4) — the role that types a coverage repair, ahead of the path
+    /// Pages/masters indexes resolved from a SECONDARY main part's
+    /// relationships (the split of `also_structural` above): the
+    /// relationship from that part establishes the role, so a
+    /// coverage repair types them with the same plural media types as
+    /// the primary indexes (CodeRabbit on #487 — the sniff fell to
+    /// octet-stream where the old `.xml` name branch had said
+    /// `pages+xml`). Stored-spelling names.
+    also_pages: BTreeSet<String>,
+    also_masters: BTreeSet<String>,
+    /// Page/master CONTENT parts their index ENTRIES open — selected
+    /// by relationship Id, the opener's own lookup (round 4) — the
+    /// role that types a coverage repair, ahead of the path
     /// conventions. Stored-spelling names.
     page_parts: BTreeSet<String>,
     master_parts: BTreeSet<String>,
@@ -1396,8 +1464,14 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
             if let Some(text) = stored_part(parts, &ci, &rels).and_then(|raw| decode_xml(raw).ok())
             {
                 let (pages, masters) = indexes_from_rels(&ci, &rels, &text);
-                out.also_structural.extend(pages);
-                out.also_structural.extend(masters);
+                if let Some(p) = pages {
+                    out.also_pages.insert(p.clone());
+                    out.also_structural.insert(p);
+                }
+                if let Some(m) = masters {
+                    out.also_masters.insert(m.clone());
+                    out.also_structural.insert(m);
+                }
             }
         }
         doc = mains.first().cloned();
@@ -1431,8 +1505,21 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
     // relationships (round 4): a page at ANY path carries the
     // singular page type when its index links it — the path
     // conventions are only the fallback.
-    out.page_parts = index_roles(parts, &ci, out.pages.as_ref(), "page");
-    out.master_parts = index_roles(parts, &ci, out.masters.as_ref(), "master");
+    out.page_parts = index_roles(parts, &ci, out.pages.as_ref(), "Page");
+    out.master_parts = index_roles(parts, &ci, out.masters.as_ref(), "Master");
+    // Secondary indexes select contents too (CodeRabbit on #487): the
+    // opener can stop at the secondary main part and follow ITS page
+    // and master relationships, so their entries' targets join the
+    // content roles — union with the primary sets; unselected targets
+    // keep no role either way.
+    for index in out.also_pages.clone() {
+        out.page_parts
+            .extend(index_roles(parts, &ci, Some(&index), "Page"));
+    }
+    for index in out.also_masters.clone() {
+        out.master_parts
+            .extend(index_roles(parts, &ci, Some(&index), "Master"));
+    }
     out
 }
 
@@ -1519,19 +1606,39 @@ fn stored_part<'a>(
         .and_then(|stored| parts.get(stored))
 }
 
-/// The parts an index's rels link with the given relationship
-/// suffix, in stored spelling — empty when the index or its rels is
-/// absent or not reliably readable (the path fallbacks type those
-/// parts instead).
+/// The parts an index's ENTRIES can open, in stored spelling — every
+/// PRESENT target of a relationship Id an entry selects, resolved the
+/// way the opener resolves it (`parse.rs` looks the Id up among the
+/// sidecar's internal relationships and never consults the Type).
+/// The loader opens the FIRST same-Id match, and repair's prune
+/// removes entries one at a time, so a later same-Id target can be
+/// PROMOTED to that first match — every present target of a selected
+/// Id carries the role, and a malformed one anywhere in the chain
+/// drops instead of surfacing unscanned after the prune (CodeRabbit
+/// on #487). A typed sidecar entry whose Id NO entry selects — a
+/// leftover from a deleted page — confers nothing and its target
+/// keeps no role. Empty when the index or its rels is absent or not
+/// reliably readable (the path fallbacks type those parts instead).
 fn index_roles(
     parts: &BTreeMap<String, Vec<u8>>,
     ci: &BTreeMap<String, String>,
     index: Option<&String>,
-    suffix: &str,
+    entry: &str,
 ) -> BTreeSet<String> {
     let Some(index) = index else {
         return BTreeSet::new();
     };
+    // The Ids the index's own entries open with — the opener's
+    // selection; a malformed index opens nothing.
+    let Some(raw_index) = stored_part(parts, ci, index) else {
+        return BTreeSet::new();
+    };
+    let selected: BTreeSet<String> = index_rel_ids(&String::from_utf8_lossy(raw_index), entry)
+        .into_iter()
+        .collect();
+    if selected.is_empty() {
+        return BTreeSet::new();
+    }
     let rels = rels_name_for(index);
     let Some(raw) = stored_part(parts, ci, &rels) else {
         return BTreeSet::new();
@@ -1543,16 +1650,24 @@ fn index_roles(
         return BTreeSet::new();
     }
     let base = rels_base_dir(&rels);
-    relationships_raw(&text)
+    // Opener-visible internal entries only (round 10 — see the root
+    // loop of `index_parts`). Every PRESENT target of a selected Id
+    // carries the role, not just the loader's first match: the prune
+    // removes entries one by one (an absent target here, a dropped
+    // part there), and each removal promotes the NEXT same-Id entry
+    // to the loader's pick — a malformed part shadowed behind
+    // another used to surface unscanned there (CodeRabbit on #487).
+    // Typing the whole chain keeps the post-prune first match a
+    // healthy page or nothing; absent targets stay out (`ci` fails
+    // to resolve them), and payloads of ids no entry selects keep no
+    // role.
+    let rels: Vec<_> = relationships_raw(&text)
+        .into_iter()
+        .filter(|rel| rel.opener_reads && !rel.external)
+        .collect();
+    selected
         .iter()
-        // Opener-visible entries only (round 10 — see the root loop of
-        // `index_parts`): a role is what the OPENER makes of a part,
-        // and an entry it does not read — one without an Id — makes it
-        // nothing. An entry with an EMPTY Id is read and confers its
-        // role.
-        .filter(|rel| {
-            rel.opener_reads && !rel.external && rel.ty.rsplit('/').next() == Some(suffix)
-        })
+        .flat_map(|rid| rels.iter().filter(|rel| rel.id == *rid))
         .map(|rel| resolve_rel_target(&base, &rel.target).to_ascii_lowercase())
         .filter_map(|t| ci.get(&t).cloned())
         .collect()
@@ -1567,9 +1682,13 @@ fn index_roles(
 /// - a part whose XML is malformed is DROPPED (with its rels part
 ///   and content-type override) unless it is a structural index —
 ///   a missing page/master part opens empty, the same semantics
-///   stencils already rely on;
+///   stencils already rely on. The drop needs EVIDENCE of an XML
+///   role (#487): the part's own declaration, or a relationship the
+///   opener follows — a part its name alone calls `.xml` is kept,
+///   its coverage gap or contested declaration reported;
 /// - a part with no content-type coverage gains an `Override` entry
-///   (typed by extension, Visio's own part vocabulary);
+///   (typed by role, Visio's own part vocabulary — never an XML type
+///   guessed from a name nothing links);
 /// - a relationship whose target is missing from the package (dropped
 ///   above, or absent from the start) is pruned from its `.rels`
 ///   part.
@@ -1619,13 +1738,23 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
         Manifest::Absent
     };
     let mut membership = xml_membership(&parts, &drop_manifest);
-    // An UNCOVERED part's drop verdict comes from the type the
-    // coverage pass below will ASSIGN it (round 8): an index-linked
-    // `sheet.dat` with no override is malformed-droppable in the
-    // SAME repair pass — the drop scan's name/manifest verdict alone
-    // used to skip it, and the CLI would write a package that still
-    // failed to open. The sniff reads the same trusted manifest only
-    // (round 10).
+    // An UNCOVERED part's drop verdict comes from a RELATIONSHIP, not
+    // its name or a guessed type (round 8, #487): an index-linked
+    // `sheet.dat` with no override is malformed-droppable in the SAME
+    // repair pass — the drop scan's name/manifest verdict alone used
+    // to skip it, and the CLI would write a package that still failed
+    // to open. But the sniff that typed every uncovered part also
+    // typed `visio/pages/notes.xml` page XML by its PATH — a part
+    // nothing links — and a plain-text payload was droppable on that
+    // guess. Only a page/master part its index ENTRIES select (the
+    // opener's Id lookup — a typed sidecar entry nothing selects
+    // vouches for nothing), or the
+    // core-properties part the package rels name (CodeRabbit on #487
+    // — the coverage pass types that one core-properties+xml, and a
+    // role the repair types XML but never drops makes a malformed
+    // part a SECOND repair's deletion), vouches for a part here; the
+    // part's own declaration already spoke (or contested) in the
+    // manifest verdict above.
     if let Manifest::Ready((defaults, overrides)) = &drop_manifest {
         let ci_overrides = override_index(overrides);
         for name in parts.keys() {
@@ -1634,7 +1763,12 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
             if !covered && name != "[Content_Types].xml" {
                 membership.insert(
                     name.to_ascii_lowercase(),
-                    sniff_content_type(name, &structural).ends_with("+xml"),
+                    structural.page_parts.contains(name)
+                        || structural.master_parts.contains(name)
+                        || structural
+                            .core_properties
+                            .as_deref()
+                            .is_some_and(|c| c.eq_ignore_ascii_case(name)),
                 );
             }
         }
@@ -1651,19 +1785,22 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
                 // the index the same way. An encoding the layer cannot
                 // decode is never judged malformed (CodeRabbit round 3:
                 // a UTF-16 page must not be dropped on lossy pseudo-XML).
-                // XML membership follows the EFFECTIVE content type
+                // XML membership follows the part's own declaration
                 // (rounds 5–6): an index-linked `sheet.dat` page is
                 // droppable salvage, a `payload.xml` typed octet-stream
                 // is binary — and the rels check is case-insensitive
-                // (`pages.xml.RELS` is a sidecar, round 6).
+                // (`pages.xml.RELS` is a sidecar, round 6). Under the
+                // trusted manifest an UNDECLARED part is never XML by
+                // its name (#487) — the relationship overwrite above is
+                // the only word that can vouch for an uncovered one.
                 //
                 // Under an UNRELIABLE manifest neither the manifest nor
                 // the part's name is evidence of an XML role: an
                 // unlinked `payload.xml`, declared octet-stream by the
                 // very manifest that cannot be trusted, used to be
-                // dropped on its name alone. Only a relationship typed
-                // page or master — read from the index rels, never the
-                // manifest — vouches for a part there.
+                // dropped on its name alone. Only a relationship the
+                // index ENTRIES select — read from the index, never
+                // the manifest — vouches for a part there.
                 let xml_role = if manifest_wf {
                     part_is_xml(name, &membership)
                 } else {
@@ -1863,8 +2000,12 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
 /// page or master CONTENT part carries the singular (Visio drops a
 /// page declared with the index type, #345). Roles come from the
 /// structural discovery — a page linked from its index gets the page
-/// type at ANY path (CodeRabbit round 4) — with the path conventions
-/// as fallback and generic XML last.
+/// type at ANY path (CodeRabbit round 4); the package rels name the
+/// core-properties part (round 5). A part with no role gets its
+/// IMAGE type by extension or the honest unknown — never an XML
+/// type guessed from its name or path (#487): an Override this pass
+/// invented as `application/xml` would be the very evidence a later
+/// pass drops the part on.
 fn sniff_content_type(name: &str, structural: &Structural) -> &'static str {
     // The structural ROLE wins first — a main document part at a
     // non-conventional path still gets the drawing type (CodeRabbit
@@ -1895,6 +2036,15 @@ fn sniff_content_type(name: &str, structural: &Structural) -> &'static str {
     {
         return "application/vnd.ms-visio.masters+xml";
     }
+    // A SECONDARY main part's indexes carry the same plural types:
+    // their relationship from that part establishes the role
+    // (CodeRabbit on #487 — these fell to octet-stream).
+    if structural.also_pages.contains(name) {
+        return "application/vnd.ms-visio.pages+xml";
+    }
+    if structural.also_masters.contains(name) {
+        return "application/vnd.ms-visio.masters+xml";
+    }
     if structural.page_parts.contains(name) {
         return "application/vnd.ms-visio.page+xml";
     }
@@ -1909,24 +2059,13 @@ fn sniff_content_type(name: &str, structural: &Structural) -> &'static str {
         return "application/vnd.openxmlformats-package.core-properties+xml";
     }
     // The extension folds to lowercase for the match (round 6):
-    // `image.PNG` gets the PNG type, not octet-stream.
+    // `image.PNG` gets the PNG type, not octet-stream. A `.rels`
+    // name says XML by ROLE, not by guess. An `.xml` name says
+    // nothing here — a part nothing links has no XML role under a
+    // readable manifest (#487), and the coverage repair must not
+    // invent one.
     match part_ext(name).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("rels") => "application/vnd.openxmlformats-package.relationships+xml",
-        Some("xml") => {
-            if name == "visio/document.xml" {
-                "application/vnd.ms-visio.drawing.main+xml"
-            } else if name.ends_with("/pages/pages.xml") || name == "pages/pages.xml" {
-                "application/vnd.ms-visio.pages+xml"
-            } else if name.starts_with("visio/pages/") {
-                "application/vnd.ms-visio.page+xml"
-            } else if name.ends_with("/masters/masters.xml") || name == "masters/masters.xml" {
-                "application/vnd.ms-visio.masters+xml"
-            } else if name.starts_with("visio/masters/") {
-                "application/vnd.ms-visio.master+xml"
-            } else {
-                "application/xml"
-            }
-        }
         Some("png") => "image/png",
         Some("jpeg" | "jpg") => "image/jpeg",
         Some("gif") => "image/gif",
