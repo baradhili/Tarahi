@@ -6679,10 +6679,8 @@ fn a_miskinded_default_types_its_part_in_both_readers() {
 /// and the coverage errors are the true diagnosis.
 #[test]
 fn a_foreign_named_declaration_binds_neither_reader() {
-    let ct = content_types(false).replace(
-        r#"<Default Extension="rels""#,
-        r#"<Foo Extension="rels""#,
-    );
+    let ct =
+        content_types(false).replace(r#"<Default Extension="rels""#, r#"<Foo Extension="rels""#);
     let bytes = build_pkg(standard_parts(ct));
     let missing: Vec<_> = validate_bytes(&bytes)
         .into_iter()
