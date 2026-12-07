@@ -311,14 +311,50 @@ pub(crate) fn main_document_verdict(
 /// The manifest's extension Defaults and part Overrides.
 pub(crate) type TypeMaps = (HashMap<String, String>, HashMap<String, String>);
 
+/// How one content-types declaration binds — the ONE kinding rule,
+/// shared by the opener's reader ([`parse_content_types`]) and the
+/// validator's (`validate::parse_content_types`): the ATTRIBUTES
+/// decide, the element's name does not (#484). An `Extension` makes
+/// a Default; otherwise a `PartName` makes an Override; an attribute
+/// set missing its value binds nothing.
+pub(crate) enum CtDeclaration {
+    /// An extension Default — the key is the LOWERCASED extension
+    /// (extensions compare case-insensitively).
+    Default(String, String),
+    /// A part Override — the key is the part name with any leading
+    /// `/` trimmed.
+    Override(String, String),
+}
+
+/// The declaration a `Default`/`Override` element's attributes make,
+/// by the shared kinding rule ([`CtDeclaration`]). This is how the
+/// opener has ALWAYS read a declaration, so a mis-kinded
+/// `<Override Extension="rels" …/>` types the sidecars in both
+/// readers alike — the validator used to key on the local name and
+/// reported the parts such a declaration covers as uncovered.
+pub(crate) fn ct_declaration(
+    ext: Option<String>,
+    ct: Option<String>,
+    pn: Option<String>,
+) -> Option<CtDeclaration> {
+    match (ext, ct, pn) {
+        (Some(ext), Some(ct), _) => Some(CtDeclaration::Default(ext.to_ascii_lowercase(), ct)),
+        (None, Some(ct), Some(pn)) => Some(CtDeclaration::Override(
+            pn.trim_start_matches('/').to_string(),
+            ct,
+        )),
+        _ => None,
+    }
+}
+
 /// The `[Content_Types].xml` declarations as the OPENER reads them —
 /// and, the validator's main-part mirror sharing it, the one reading
 /// protection follows. Lenient, as this reader always was: the root
 /// element is not examined, a `Default`/`Override` is known by its
-/// bare (unprefixed) name whatever its namespace or depth, and an
-/// element carrying an `Extension` is a Default. An XML error fails
-/// the OPEN (the caller's `?`), so a manifest this rejects has no
-/// main part left to protect.
+/// bare (unprefixed) name whatever its namespace or depth, and the
+/// kinding of a candidate is the shared [`ct_declaration`] rule. An
+/// XML error fails the OPEN (the caller's `?`), so a manifest this
+/// rejects has no main part left to protect.
 pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
@@ -360,12 +396,15 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                             _ => {}
                         }
                     }
-                    if ext.is_some() {
-                        if let (Some(ext), Some(ct)) = (ext, ct) {
-                            defaults.insert(ext.to_ascii_lowercase(), ct);
+                    if let Some(binding) = ct_declaration(ext, ct, pn) {
+                        match binding {
+                            CtDeclaration::Default(ext, ct) => {
+                                defaults.insert(ext, ct);
+                            }
+                            CtDeclaration::Override(pn, ct) => {
+                                overrides.insert(pn, ct);
+                            }
                         }
-                    } else if let (Some(pn), Some(ct)) = (pn, ct) {
-                        overrides.insert(pn.trim_start_matches('/').to_string(), ct);
                     }
                 }
             }

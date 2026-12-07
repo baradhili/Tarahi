@@ -1154,7 +1154,9 @@ type ContentTypes = (BTreeMap<String, String>, BTreeMap<String, String>);
 /// namespace and only DIRECT children in that namespace — by
 /// resolved URI — count as declarations (CodeRabbit round 4: a
 /// foreign-namespace `x:Override` used to be stored by local name
-/// and could cover a part).
+/// and could cover a part). A candidate's KINDING is the opener's
+/// rule, shared through [`crate::opc::ct_declaration`] (#484), so
+/// the two readers select the same declarations.
 fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
     use quick_xml::events::Event;
     const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
@@ -1233,14 +1235,24 @@ fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
                     _ => {}
                 }
             }
-            match (local, ext, ct, pn) {
-                ("Default", Some(ext), Some(ct), _) => {
-                    defaults.insert(ext.to_ascii_lowercase(), ct);
+            // The name GATES candidacy — the same two names the
+            // opener's bare-name check admits, so a `<Foo …>` is no
+            // declaration in either reader — but the KINDING is the
+            // shared attribute rule (#484): the local-name match
+            // used to key the kinding itself, so a mis-kinded
+            // `<Override Extension="rels" …>` bound the opener and
+            // left this reader reporting the sidecars it covers as
+            // uncovered.
+            if matches!(local, "Default" | "Override") {
+                match crate::opc::ct_declaration(ext, ct, pn) {
+                    Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
+                        defaults.insert(ext, ct);
+                    }
+                    Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
+                        overrides.insert(pn, ct);
+                    }
+                    None => {}
                 }
-                ("Override", _, Some(ct), Some(pn)) => {
-                    overrides.insert(pn.trim_start_matches('/').to_string(), ct);
-                }
-                _ => {}
             }
         }
         if matches!(&event, Ok(Event::Start(_))) {
