@@ -118,9 +118,13 @@ sed -e "s|@VERSION@|$version|g" \
   -e "s|@TARBALL@|$name|g" \
   -e "s|@SHA256@|$sha256|g" \
   "$HERE/PKGBUILD.in" > "$work/build/PKGBUILD"
+# pkgrel is the template's to set (pkgrel=1 in PKGBUILD.in), so it is
+# read back from the generated PKGBUILD: the banner and the metadata
+# check below carry exactly what makepkg was handed.
+pkgrel="$(sed -n 's/^pkgrel=//p' "$work/build/PKGBUILD")"
 
 # ---- build and verify ------------------------------------------------------------------------
-echo "==> building tarahi $pkgver-1 for $arch from $name"
+echo "==> building tarahi $pkgver-$pkgrel for $arch from $name"
 cat > "$work/run-makepkg.sh" <<EOF
 set -euo pipefail
 cd "$work/build"
@@ -134,9 +138,13 @@ shopt -u nullglob
 [[ ${#built[@]} -eq 1 ]] || { echo "::error::expected exactly one built package, found ${#built[@]}" >&2; exit 1; }
 pkg_file="${built[0]}"
 
-# Verify the metadata says what we claim: right package, right arch —
-# the one field a CARCH override could silently get wrong.
-for field in "pkgname = tarahi" "pkgver = $pkgver" "arch = $arch"; do
+# Verify the metadata says what we claim: right package, right version,
+# right arch — the one field a CARCH override could silently get wrong.
+# makepkg writes pkgver as the FULL version, "<pkgver>-<pkgrel>"
+# (write_pkginfo hands it get_full_version), so the expected line
+# carries pkgrel: the bare "pkgver = <pkgver>" this used to look for
+# matches nothing and blocked the v0.2.22 release (#526).
+for field in "pkgname = tarahi" "pkgver = $pkgver-$pkgrel" "arch = $arch"; do
   bsdtar -xOf "$pkg_file" .PKGINFO | grep -qxF "$field" || {
     echo "::error::package metadata is missing '$field'" >&2
     exit 1
