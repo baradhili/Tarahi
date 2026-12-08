@@ -1741,3 +1741,37 @@ fn validation_reader_refuses_a_reference_it_cannot_decode() {
         }
     }
 }
+
+/// Carriage returns in a formula are emitted as `&#13;` (CodeRabbit on
+/// PR #523): writing a literal CR lets XML line-end normalization turn
+/// it into LF on a later read. Escaping for `&`, `<`, and `>` holds
+/// alongside it, and a literal `&#13;` in the formula text stays
+/// `&amp;#13;`.
+#[test]
+fn validation_formulas_preserve_carriage_returns() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='LineEnds'>
+<Rule ID='1' NameU='Mixed'><RuleFilter>a &amp; b &lt; c &gt; d&#13;e</RuleFilter><RuleTest>first&#13;second&#xD;third</RuleTest></Rule>
+<Rule ID='2' NameU='OnlyCr'><RuleFilter>lit &amp;#13; end</RuleFilter><RuleTest>&#13;</RuleTest></Rule>
+</RuleSet></RuleSets></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+
+    let mixed = validation.rule(1, 1).unwrap();
+    assert_eq!(mixed.rule_filter.as_deref(), Some("a & b < c > d\re"));
+    assert_eq!(mixed.rule_test.as_deref(), Some("first\rsecond\rthird"));
+
+    let only_cr = validation.rule(1, 2).unwrap();
+    assert_eq!(only_cr.rule_filter.as_deref(), Some("lit &#13; end"));
+    assert_eq!(only_cr.rule_test.as_deref(), Some("\r"));
+
+    let written = crate::write::validation_xml(&validation);
+    assert!(
+        !written.contains('\r'),
+        "a written formula must carry no literal CR: {written}"
+    );
+    assert!(written.contains("<RuleFilter>a &amp; b &lt; c &gt; d&#13;e</RuleFilter>"));
+    assert!(written.contains("<RuleTest>first&#13;second&#13;third</RuleTest>"));
+    assert!(written.contains("<RuleFilter>lit &amp;#13; end</RuleFilter>"));
+    assert!(written.contains("<RuleTest>&#13;</RuleTest>"));
+}

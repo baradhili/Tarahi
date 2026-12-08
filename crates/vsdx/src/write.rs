@@ -739,13 +739,15 @@ fn push_rule(out: &mut String, rule: &Rule) {
 }
 
 /// A string-content element, `<RuleFilter>` or `<RuleTest>`; an empty
-/// one as `<RuleFilter/>`, the shipped spelling.
+/// one as `<RuleFilter/>`, the shipped spelling. Carriage returns are
+/// emitted as `&#13;` so XML line-end normalization does not fold them
+/// to LF on a later read.
 fn push_formula(out: &mut String, tag: &str, formula: &str) {
     if formula.is_empty() {
         push_open(out, tag, &[], true);
     } else {
         push_open(out, tag, &[], false);
-        out.push_str(&esc_text(formula));
+        out.push_str(&esc_text(formula).replace('\r', "&#13;"));
         push_close(out, tag);
     }
 }
