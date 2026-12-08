@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  MIME registration for the Visio package formats Tarahi edits (#512).
+  The desktop entry (packaging/tarahi.desktop) already names these
+  types in MimeType=; this file gives the types their .vsdx/.vstx/
+  .vssx globs on systems whose shared-mime-info copy predates them,
+  so file managers offer "Open With Tarahi" from the extension alone.
+  Installed as usr/share/mime/packages/tarahi.xml; the type names
+  match the ones shared-mime-info already uses for Visio, so on
+  systems that know them the definitions simply merge.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.ms-visio.drawing.main+xml">
+    <comment>Visio drawing</comment>
+    <glob pattern="*.vsdx"/>
+  </mime-type>
+  <mime-type type="application/vnd.ms-visio.template.main+xml">
+    <comment>Visio template</comment>
+    <glob pattern="*.vstx"/>
+  </mime-type>
+  <mime-type type="application/vnd.ms-visio.stencil.main+xml">
+    <comment>Visio stencil</comment>
+    <glob pattern="*.vssx"/>
+  </mime-type>
+</mime-info>

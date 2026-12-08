@@ -70,10 +70,12 @@ jobs:
         run: |
           apt-get update
           # file — appimagetool's 2026-11 continuous build requires it (#274)
+          # desktop-file-utils — the tarball step validates the staged
+          # desktop entry (#512).
           # Smoke-test deps (#461): Xvfb server + xdotool window query
           # + llvmpipe software GL/EGL (libegl1 pulls libegl-mesa0).
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git file build-essential binutils zsync \
+            ca-certificates curl git file build-essential binutils zsync desktop-file-utils \
             xvfb xdotool libgl1 libegl1 libgl1-mesa-dri \
             libxkbcommon-x11-0 libxkbcommon0 libx11-6 libx11-xcb1 libxcb1 libxcb-xkb1 \
             libxcursor1 libxrandr2 libxi6 libxrender1 libxfixes3 libxext6 \
@@ -94,8 +96,11 @@ jobs:
         # can change deb/rpm output between tags. Bump deliberately,
         # alongside a note in the release notes.
         run: cargo install cargo-deb@3.8.0 cargo-generate-rpm@0.21.1 --locked
-      - name: Build release binary
-        run: cargo build --release -p dc-ui --locked
+      - name: Build release binaries
+        # Both Linux binaries (#512): the GUI and the dc CLI — the CLI
+        # rides the deb/rpm/tarball beside the GUI, the way gridcraft-cli
+        # rides gridcraft's Linux formats.
+        run: cargo build --release -p dc-ui -p dc --locked
       - name: Enforce glibc floor
         env:
           # Newest glibc symbol version the shipped binary may require.
@@ -105,16 +110,19 @@ jobs:
           # older-baseline linker (e.g. cargo-zigbuild) instead.
           GLIBC_FLOOR: "2.35"
         run: |
-          BIN=target/release/tarahi
-          MAXV="$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV | tail -1)"
-          MAXN="${MAXV#GLIBC_}"
-          echo "highest GLIBC symbol version required: ${MAXV:-none}"
-          if [ -n "$MAXN" ] && [ "$(printf '%s\n' "$GLIBC_FLOOR" "$MAXN" | sort -V | tail -1)" != "$GLIBC_FLOOR" ]; then
-            echo "::error::binary requires $MAXV, above the release floor $GLIBC_FLOOR — the build environment linked against a newer glibc than the supported baseline (#98)"
-            echo "symbols requiring the newest versions:"
-            objdump -T "$BIN" | grep -F "($MAXV)" | head -10
-            exit 1
-          fi
+          # Every shipped Linux binary (#512): the floor that guards the
+          # GUI guards the dc CLI too — the tarball/deb/rpm now carry it.
+          for BIN in target/release/tarahi target/release/dc; do
+            MAXV="$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV | tail -1)"
+            MAXN="${MAXV#GLIBC_}"
+            echo "$BIN: highest GLIBC symbol version required: ${MAXV:-none}"
+            if [ -n "$MAXN" ] && [ "$(printf '%s\n' "$GLIBC_FLOOR" "$MAXN" | sort -V | tail -1)" != "$GLIBC_FLOOR" ]; then
+              echo "::error::$BIN requires $MAXV, above the release floor $GLIBC_FLOOR — the build environment linked against a newer glibc than the supported baseline (#98)"
+              echo "symbols requiring the newest versions:"
+              objdump -T "$BIN" | grep -F "($MAXV)" | head -10
+              exit 1
+            fi
+          done
       - name: Version
         id: ver
         run: |
@@ -135,6 +143,21 @@ jobs:
         run: |
           cargo generate-rpm --set-metadata "version = \"${{ steps.ver.outputs.package }}\""
           mv target/generate-rpm/*.rpm "${GITHUB_WORKSPACE}/Tarahi_${{ steps.ver.outputs.version }}_${{ matrix.rpm_arch }}.rpm"
+      - name: Linux tarball (staging root)
+        # #512: the plain-tree tarball — one FHS staging root (usr/bin
+        # GUI + dc CLI, desktop entry, hicolor set, MIME registration,
+        # docs/licenses) that the Arch job below packages FROM, so Arch
+        # packaging cannot drift from the shipped tree. The script
+        # desktop-file-validates the entry and smoke-runs
+        # dc --version from the staged root.
+        env:
+          TARAHI_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          bash packaging/linux/package.sh --skip-build
+          # The asset is launcher-shaped from the start (<app>-<version>-
+          # <os>-<arch>.<ext>), so unlike the deb/rpm/AppImage it needs
+          # no copy step in the release job.
+          test -s "dist/tarahi-${{ steps.ver.outputs.version }}-linux-${{ matrix.arch }}.tar.gz"
       - name: Fetch linuxdeploy (digest-pinned)
         # #461: the `continuous` channel is mutable and has already
         # moved under us once (the 2026-11 build grew a `file`
@@ -288,6 +311,7 @@ jobs:
           cp target/debian/*.deb dist/
           cp Tarahi_*_${{ matrix.rpm_arch }}.rpm dist/
           cp Tarahi_*_${{ matrix.arch }}.AppImage dist/
+          # The tarball already landed in dist/ launcher-named (#512).
           # The zsync sidecar (#281): AppImageUpdate deltas download
           # through it; without it the embedded update information
           # points at nothing. appimagetool only WARNS when zsyncmake
@@ -304,6 +328,49 @@ jobs:
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*
+
+  arch:
+    # #512: the Arch package wraps the shipped Linux tarball (makepkg —
+    # the gridcraft/craft-common arch-package model): the PKGBUILD's
+    # source() is the tarball itself, sha256-checked by makepkg, so the
+    # .pkg.tar.zst cannot drift from the released tree. Both arches
+    # build on this one x86_64 runner inside the pinned
+    # archlinux:base-devel container — the package contains nothing
+    # compiled here (the per-arch binaries come from the tarball), so
+    # build-pkg.sh stamps the target arch through a generated
+    # makepkg.conf instead of needing a native or emulated Arch host.
+    if: ${{ !inputs.linux_only }}
+    needs: linux
+    runs-on: ubuntu-latest
+    # Downloading the linux artifact set (~0.5 GB) plus zstd-ultra on the
+    # ~240 MB tarball: generous rather than tight.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the linux artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist-linux
+      - name: Build .pkg.tar.zst from the tarball
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(dist-linux/tarahi-*-linux-${{ matrix.arch }}.tar.gz)
+          shopt -u nullglob
+          [ "${#tarballs[@]}" -eq 1 ] || {
+            echo "::error::expected one tarahi linux tarball for ${{ matrix.arch }}, found ${#tarballs[@]}"
+            exit 1
+          }
+          bash packaging/arch/build-pkg.sh "${tarballs[0]}" dist-arch
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arch-${{ matrix.arch }}
+          path: dist-arch/*
 
   windows:
     if: ${{ !inputs.linux_only }}
@@ -410,6 +477,25 @@ jobs:
           hdiutil create -volname "Tarahi" \
             -srcfolder "Tarahi.app" -ov -format UDZO \
             "dist/Tarahi_${{ steps.ver.outputs.version }}_universal.dmg"
+      - name: Universal CLI zip
+        # #512: the dmg carries only the .app bundle, so the dc CLI
+        # ships as its own universal zip beside it (gridcraft ships
+        # gridcraft-cli the same way; Windows ships no CLI). The asset
+        # name is launcher-shaped under the tarahi-cli app name (#512
+        # decision); the binary itself stays `dc`.
+        run: |
+          cargo build --release -p dc --locked --target x86_64-apple-darwin
+          cargo build --release -p dc --locked --target aarch64-apple-darwin
+          # Stage outside dist/ so the artifact upload carries the zip,
+          # not a loose binary next to it.
+          mkdir -p cli-universal
+          lipo -create \
+            target/x86_64-apple-darwin/release/dc \
+            target/aarch64-apple-darwin/release/dc \
+            -output cli-universal/dc
+          # A lipo that cannot run is not shipped: smoke it.
+          cli-universal/dc --version
+          (cd cli-universal && zip -qX "../dist/tarahi-cli-${{ steps.ver.outputs.version }}-macos-universal.zip" dc)
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -417,7 +503,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, arch]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -433,6 +519,12 @@ jobs:
         # existing files, whose names the AppImage update information
         # (Tarahi_*_<arch>.AppImage.zsync) and earlier links rely on; the
         # checksums cover every asset.
+        #
+        # The #512 assets need no copy: the Linux tarball, the Arch
+        # .pkg.tar.zst and the macOS CLI zip are launcher-shaped from
+        # the moment they are built (<app>-<version>-<os>-<arch>.<ext>,
+        # the zip under the tarahi-cli app name), so they only ride the
+        # checksums below.
         run: |
           set -euo pipefail
           v="${GITHUB_REF_NAME#v}"
