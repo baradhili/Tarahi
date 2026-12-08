@@ -13,8 +13,9 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 
 use crate::model::{
-    Attrs, Cell, DocItem, Document, IndexChild, Master, Page, RawEl, Row, Section, Shape,
-    ShapeFlow, Sheet, SheetChild, StyleSheet,
+    Attrs, Cell, DocItem, Document, IndexChild, Issue, IssueTarget, Issues, Master, Page, RawEl,
+    Row, Rule, RuleInfo, RuleSet, RuleSetFlags, RuleSets, Section, Shape, ShapeFlow, Sheet,
+    SheetChild, StyleSheet, Validation, ValidationProperties,
 };
 use crate::opc::{unescape, Package};
 
@@ -216,6 +217,36 @@ fn parse_package(pkg: Package) -> Result<Document> {
         });
     }
 
+    // Validation part (optional; #470): the rule sets, their rules, and
+    // the issues persisted from the last validation. The document part's
+    // `validation` relationship names it, as the masters relationship
+    // names the masters index.
+    if let Some(vp) = pkg.rel_target(&doc_part, "validation") {
+        let vp = pkg.resolve_part(&vp).map(str::to_owned).unwrap_or(vp);
+        if let Some(raw) = pkg.part(&vp) {
+            // A part this reader cannot make sense of stays what it was
+            // before the model gained validation — an unmodeled part,
+            // copied verbatim on write — rather than refusing a document
+            // that used to open. That includes one that is not UTF-8: it
+            // is not decoded lossily, which would model replacement
+            // characters and write them back in place of the source bytes.
+            let parsed = std::str::from_utf8(raw)
+                .map_err(anyhow::Error::from)
+                .and_then(parse_validation_xml);
+            match parsed {
+                Ok(validation) => {
+                    doc.validation = Some(Validation {
+                        part: vp.clone(),
+                        ..validation
+                    });
+                }
+                Err(e) => eprintln!(
+                    "vsdx::parse: validation part {vp} does not parse ({e:#}) — it opens unmodeled"
+                ),
+            }
+        }
+    }
+
     doc.package = Some(pkg);
     Ok(doc)
 }
@@ -300,6 +331,18 @@ fn attr<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
 
 fn attr_i64(attrs: &[(String, String)], key: &str) -> Option<i64> {
     attr(attrs, key).and_then(|v| v.parse().ok())
+}
+
+/// An `xsd:boolean` attribute in both spellings the schema accepts
+/// (`1`/`0`, `true`/`false`), as [`Row::is_deleted`] reads `Del`.
+/// `None` when absent or spelled some other way — the verbatim
+/// attribute list still carries it.
+fn attr_bool(attrs: &[(String, String)], key: &str) -> Option<bool> {
+    match attr(attrs, key)?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" => Some(true),
+        "0" | "false" => Some(false),
+        _ => None,
+    }
 }
 
 /// The relationship id from a `<Rel r:id='…'/>` index child.
@@ -1009,4 +1052,316 @@ fn skip_element(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
             _ => {}
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Validation part (#470)
+// ---------------------------------------------------------------------------
+
+/// One child element of a validation container as the container loops
+/// read them: the tag name, the opening-tag attributes, and — for a
+/// paired tag — the inner XML, already read through the end tag. Every
+/// container below then parses its own children from that string.
+struct ValChild {
+    name: String,
+    attrs: Attrs,
+    /// `None` for a self-closing tag.
+    inner: Option<String>,
+}
+
+impl ValChild {
+    /// Whether the element's content is empty or whitespace-only — all
+    /// that an element the schema declares childless may carry and still
+    /// be modeled by type (anything else stays verbatim).
+    fn is_blank(&self) -> bool {
+        self.inner
+            .as_deref()
+            .is_none_or(|inner| inner.trim().is_empty())
+    }
+
+    /// Whether the element carries anything but character data — child
+    /// elements, or content the reader cannot read. A string-content
+    /// element (`RuleFilter`, `RuleTest`) is modeled by type only when
+    /// this is false: text, entity references, and CDATA sections all
+    /// decode to the one string the typed form holds, while anything
+    /// else would be lost. A CDATA section's `<![CDATA[` is not child
+    /// markup, so it is read as events, not searched for `<`.
+    fn has_markup(&self) -> bool {
+        use quick_xml::events::Event;
+        let Some(inner) = self.inner.as_deref() else {
+            return false;
+        };
+        let mut r = quick_xml::Reader::from_str(inner);
+        loop {
+            let mut buf = Vec::new();
+            match r.read_event_into(&mut buf) {
+                Ok(Event::Eof) => return false,
+                Ok(Event::Text(_) | Event::GeneralRef(_) | Event::CData(_)) => {}
+                Ok(_) | Err(_) => return true,
+            }
+        }
+    }
+
+    /// The element as an unknown child, verbatim.
+    fn to_raw(&self) -> RawEl {
+        RawEl {
+            name: self.name.clone(),
+            attrs: self.attrs.clone(),
+            inner: self.inner.clone().unwrap_or_default(),
+        }
+    }
+}
+
+/// The next child element of the container whose opening tag was just
+/// consumed, or `None` at its end tag — or at the end of its inner XML
+/// (`eof_is_end`), which is how the containers below read a string whose
+/// end tag was consumed with it. The root of the part passes `false`: a
+/// document that ends before the root closes is refused — so it stays an
+/// unmodeled part — rather than read short. An unknown child keeps its
+/// place through the count of known children that preceded it — each
+/// caller records that count when it stores one.
+fn next_val_child(r: &mut quick_xml::Reader<&[u8]>, eof_is_end: bool) -> Result<Option<ValChild>> {
+    loop {
+        match next(r)? {
+            Ev::Start(name, attrs) => {
+                let inner = read_raw_inner(r)?;
+                return Ok(Some(ValChild {
+                    name,
+                    attrs,
+                    inner: Some(inner),
+                }));
+            }
+            Ev::Empty(name, attrs) => {
+                return Ok(Some(ValChild {
+                    name,
+                    attrs,
+                    inner: None,
+                }));
+            }
+            Ev::End(_) => return Ok(None),
+            Ev::Eof if eof_is_end => return Ok(None),
+            Ev::Eof => bail!("validation part ends before its root closes"),
+            Ev::Text => {}
+        }
+    }
+}
+
+/// Read every child element of a validation container's inner XML, in
+/// document order.
+fn val_children(inner: &str, mut each: impl FnMut(ValChild) -> Result<()>) -> Result<()> {
+    let mut r = quick_xml::Reader::from_str(inner);
+    while let Some(child) = next_val_child(&mut r, true)? {
+        each(child)?;
+    }
+    Ok(())
+}
+
+/// What may follow the root's end tag: whitespace, comments, and
+/// processing instructions — nothing else. Content after the root is
+/// neither modeled nor written, and a malformed tail is not even caught
+/// by the round-trip verifier ([`crate::write::canonical_form`] stops at
+/// the first XML error), so a save would drop it silently. A part with a
+/// tail refuses to parse instead, and stays an unmodeled byte-identical
+/// copy.
+fn expect_bare_tail(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
+    use quick_xml::events::Event;
+    loop {
+        let mut buf = Vec::new();
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Eof) => return Ok(()),
+            Ok(Event::Text(t)) if t.as_ref().trim().is_empty() => {}
+            Ok(Event::Comment(_)) | Ok(Event::PI(_)) => {}
+            Ok(_) => bail!("validation part carries content after its root"),
+            Err(e) => bail!("XML error after the validation root: {e}"),
+        }
+    }
+}
+
+/// Parse the validation part (`visio/validation.xml`): its
+/// `<Validation>` root and everything under it. The part name is the
+/// caller's to record. A part that is not whole — no root, another
+/// root, one cut off before it closes, or content after it — is an
+/// error, which leaves the opener its unmodeled fallback.
+pub(crate) fn parse_validation_xml(xml: &str) -> Result<Validation> {
+    let mut r = quick_xml::Reader::from_str(xml);
+    let mut out = Validation::default();
+    // Locate the `<Validation>` root.
+    loop {
+        match next(&mut r)? {
+            Ev::Start(name, attrs) => {
+                if name != "Validation" {
+                    bail!("unexpected validation root: {name}");
+                }
+                out.attrs = attrs;
+                break;
+            }
+            Ev::Empty(name, attrs) => {
+                if name != "Validation" {
+                    bail!("unexpected validation root: {name}");
+                }
+                out.attrs = attrs;
+                expect_bare_tail(&mut r)?;
+                return Ok(out);
+            }
+            Ev::Eof => bail!("no Validation root"),
+            _ => {}
+        }
+    }
+    let mut known = 0usize;
+    while let Some(child) = next_val_child(&mut r, false)? {
+        match child.name.as_str() {
+            // The schema allows each container once: a second one is an
+            // unknown child, kept verbatim where it was read.
+            "ValidationProperties" if child.is_blank() && out.properties.is_none() => {
+                out.properties = Some(ValidationProperties {
+                    show_ignored: attr_bool(&child.attrs, "ShowIgnored"),
+                    last_validated: attr(&child.attrs, "LastValidated").map(str::to_owned),
+                    attrs: child.attrs,
+                });
+                known += 1;
+            }
+            "RuleSets" if out.rule_sets.is_none() => {
+                out.rule_sets = Some(parse_rule_sets(child.attrs, child.inner)?);
+                known += 1;
+            }
+            "Issues" if out.issues.is_none() => {
+                out.issues = Some(parse_issues(child.attrs, child.inner)?);
+                known += 1;
+            }
+            _ => out.raw.push((known, child.to_raw())),
+        }
+    }
+    expect_bare_tail(&mut r)?;
+    Ok(out)
+}
+
+/// `<RuleSets>`: its rule sets, in document order.
+fn parse_rule_sets(attrs: Attrs, inner: Option<String>) -> Result<RuleSets> {
+    let mut out = RuleSets {
+        attrs,
+        ..Default::default()
+    };
+    val_children(inner.as_deref().unwrap_or(""), |c| {
+        if c.name == "RuleSet" {
+            out.rule_sets.push(parse_rule_set(c.attrs, c.inner)?);
+        } else {
+            out.raw.push((out.rule_sets.len(), c.to_raw()));
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// `<RuleSet>`: its attributes, its flags element, and its rules.
+fn parse_rule_set(attrs: Attrs, inner: Option<String>) -> Result<RuleSet> {
+    let mut out = RuleSet {
+        id: attr_i64(&attrs, "ID").unwrap_or(0),
+        name_u: attr(&attrs, "NameU").map(str::to_owned),
+        name: attr(&attrs, "Name").map(str::to_owned),
+        description: attr(&attrs, "Description").map(str::to_owned),
+        enabled: attr_bool(&attrs, "Enabled"),
+        attrs,
+        ..Default::default()
+    };
+    val_children(inner.as_deref().unwrap_or(""), |c| {
+        match c.name.as_str() {
+            "RuleSetFlags" if c.is_blank() && out.flags.is_none() => {
+                out.flags = Some(RuleSetFlags {
+                    hidden: attr_bool(&c.attrs, "Hidden"),
+                    attrs: c.attrs,
+                });
+            }
+            "Rule" => out.rules.push(parse_rule(c.attrs, c.inner)?),
+            _ => out
+                .raw
+                .push((out.flags.is_some() as usize + out.rules.len(), c.to_raw())),
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// `<Rule>`: its attributes and its two string-content children.
+fn parse_rule(attrs: Attrs, inner: Option<String>) -> Result<Rule> {
+    let mut out = Rule {
+        id: attr_i64(&attrs, "ID").unwrap_or(0),
+        name_u: attr(&attrs, "NameU").map(str::to_owned),
+        category: attr(&attrs, "Category").map(str::to_owned),
+        description: attr(&attrs, "Description").map(str::to_owned),
+        rule_target: attr_i64(&attrs, "RuleTarget"),
+        ignored: attr_bool(&attrs, "Ignored"),
+        attrs,
+        ..Default::default()
+    };
+    val_children(inner.as_deref().unwrap_or(""), |c| {
+        let known = out.rule_filter.is_some() as usize + out.rule_test.is_some() as usize;
+        // A RuleFilter/RuleTest with nothing but character data — text,
+        // entity references, a CDATA section — models by type; one with
+        // attributes or anything else inside, or a second of either,
+        // where the schema allows one, is an unknown child.
+        let plain = c.attrs.is_empty() && !c.has_markup();
+        match c.name.as_str() {
+            "RuleFilter" if plain && out.rule_filter.is_none() => {
+                out.rule_filter = Some(plain_text_of(c.inner.as_deref().unwrap_or("")));
+            }
+            "RuleTest" if plain && out.rule_test.is_none() => {
+                out.rule_test = Some(plain_text_of(c.inner.as_deref().unwrap_or("")));
+            }
+            _ => out.raw.push((known, c.to_raw())),
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// `<Issues>`: the issues persisted from the last validation, in
+/// document order.
+fn parse_issues(attrs: Attrs, inner: Option<String>) -> Result<Issues> {
+    let mut out = Issues {
+        attrs,
+        ..Default::default()
+    };
+    val_children(inner.as_deref().unwrap_or(""), |c| {
+        if c.name == "Issue" {
+            out.issues.push(parse_issue(c.attrs, c.inner)?);
+        } else {
+            out.raw.push((out.issues.len(), c.to_raw()));
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// `<Issue>`: its attributes, its target, and the rule it came from.
+fn parse_issue(attrs: Attrs, inner: Option<String>) -> Result<Issue> {
+    let mut out = Issue {
+        id: attr_i64(&attrs, "ID").unwrap_or(0),
+        ignored: attr_bool(&attrs, "Ignored"),
+        attrs,
+        ..Default::default()
+    };
+    val_children(inner.as_deref().unwrap_or(""), |c| {
+        match c.name.as_str() {
+            "IssueTarget" if c.is_blank() && out.target.is_none() => {
+                out.target = Some(IssueTarget {
+                    page_id: attr_i64(&c.attrs, "PageID").unwrap_or(0),
+                    shape_id: attr_i64(&c.attrs, "ShapeID").unwrap_or(0),
+                    attrs: c.attrs,
+                });
+            }
+            "RuleInfo" if c.is_blank() && out.rule_info.is_none() => {
+                out.rule_info = Some(RuleInfo {
+                    rule_set_id: attr_i64(&c.attrs, "RuleSetID").unwrap_or(0),
+                    rule_id: attr_i64(&c.attrs, "RuleID").unwrap_or(0),
+                    attrs: c.attrs,
+                });
+            }
+            _ => out.raw.push((
+                out.target.is_some() as usize + out.rule_info.is_some() as usize,
+                c.to_raw(),
+            )),
+        }
+        Ok(())
+    })?;
+    Ok(out)
 }

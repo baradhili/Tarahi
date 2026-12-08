@@ -11,8 +11,9 @@
 //! [`style`] the document entities; [`document`] the parsed document and
 //! master/style inheritance resolution; [`env`] the instance evaluation
 //! environments; [`snap_glue`] the DocumentSettings snap & glue
-//! settings; and [`legacy_colors`] the extracted Visio 2003–2010 colour
-//! sets behind `User.msvThemeColors`.
+//! settings; [`legacy_colors`] the extracted Visio 2003–2010 colour
+//! sets behind `User.msvThemeColors`; and [`validation`] the
+//! diagram-validation part (rule sets, rules, issues).
 
 mod cell;
 mod document;
@@ -25,6 +26,7 @@ mod shape;
 mod sheet;
 mod snap_glue;
 mod style;
+mod validation;
 
 pub use cell::{Cell, Row, Section};
 pub use document::{DocItem, Document, MediaRef};
@@ -40,6 +42,10 @@ pub use shape::{find_shape_by_id, find_shape_by_id_mut, find_shape_by_name_u, Sh
 pub use sheet::{IndexChild, Sheet, SheetChild, SHAPE_DATA_SECTIONS};
 pub use snap_glue::{glue_bits, snap_bits, DocSnapGlue};
 pub use style::{builtin_defaults, StyleSheet};
+pub use validation::{
+    Issue, IssueTarget, Issues, Rule, RuleInfo, RuleSet, RuleSetFlags, RuleSets, Validation,
+    ValidationProperties,
+};
 
 #[cfg(test)]
 mod tests;

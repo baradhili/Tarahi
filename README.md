@@ -108,9 +108,18 @@ cargo test -p dc-ui --test interactions
 
 Release tags (`v*`) build installers through GitHub Actions
 (`.github/workflows/release.yml`): a Windows NSIS installer (+ portable zip), a
-universal macOS dmg, and Linux deb / rpm / AppImage packages for x86_64 and
-aarch64 (the arm64 packages build natively on GitHub's ARM runners inside the
-same glibc-2.35 container as x64 — #296). Push a tag
+universal macOS dmg plus a macOS CLI zip (`tarahi-cli-…-macos-universal.zip`,
+carrying the universal `tarahi-cli` binary — the dmg holds only the .app
+bundle), and Linux deb / rpm / AppImage packages for x86_64 and aarch64 (the
+arm64 packages build natively on GitHub's ARM runners inside the same
+glibc-2.35 container as x64 — #296), a plain-tree Linux tarball
+(`packaging/linux/package.sh`, one FHS staging root with the GUI, the
+`tarahi-cli` CLI, the desktop entry, MIME registration and the license set),
+and an Arch `.pkg.tar.zst` per arch that makepkg builds FROM that tarball
+(`packaging/arch/` — the package can never drift from the shipped tree). The
+CLI ships under the `tarahi-cli` name in every format — the crate still builds
+it as `dc` for development (`cargo run -p dc`); the shipped name avoids the
+`/usr/bin/dc` desk-calculator conflict on Debian and Arch. Push a tag
 to cut a release:
 
 ```sh

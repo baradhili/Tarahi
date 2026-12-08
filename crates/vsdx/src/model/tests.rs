@@ -952,3 +952,630 @@ fn legacy_selector_resolution_semantics() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Validation part (#470)
+// ---------------------------------------------------------------------------
+
+/// The namespace declarations the shipped parts carry on `<Validation>`.
+const VALIDATION_XMLNS: &str = "xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' xml:space='preserve'";
+
+/// The round-trip contract for one validation part (#470): the
+/// re-serialized part is canonically equal to the source and reads back
+/// as the same model. Returns what the source parsed to.
+///
+/// No shipped XML is pasted below. The three ruleset shapes are authored
+/// from the schema with the structure measured on the shipped sets,
+/// which stay a local-corpus exercise (`tests/corpus.rs`).
+fn round_trip_validation(xml: &str) -> Validation {
+    let validation = crate::parse::parse_validation_xml(xml).expect("the validation part parses");
+    let written = crate::write::validation_xml(&validation);
+    assert_eq!(
+        crate::write::canonical_form(xml.as_bytes()),
+        crate::write::canonical_form(written.as_bytes()),
+        "the re-serialized validation part differs canonically"
+    );
+    assert_eq!(
+        crate::parse::parse_validation_xml(&written).unwrap(),
+        validation,
+        "the re-serialized validation part reads back differently"
+    );
+    validation
+}
+
+/// First shipped ruleset shape (#470): one rule set opening with the
+/// `<RuleSetFlags/>` element, most rules shape-targeted and the rest
+/// writing `RuleTarget='1'`, every rule carrying text formulas that
+/// escape `>` as `&gt;`, and the empty `<Issues/>` a set without
+/// findings ships.
+#[test]
+fn validation_ruleset_with_text_formulas_round_trips() {
+    let xml = format!(
+        r#"<?xml version='1.0' encoding='utf-8' ?>
+<Validation {VALIDATION_XMLNS}>
+<ValidationProperties ShowIgnored='0'/>
+<RuleSets>
+<RuleSet ID='1' NameU='Wiring checks' Description='Checks that a wiring diagram is assembled.'>
+<RuleSetFlags/>
+<Rule ID='1' NameU='LooseLead' Category='Leads' Description='A lead leaves one end unglued.'>
+<RuleFilter>HASCATEGORY("Lead")</RuleFilter>
+<RuleTest>AGGCOUNT(GLUEDSHAPES(0)) &gt; 1</RuleTest>
+</Rule>
+<Rule ID='2' NameU='UnlabelledPart' Category='Labels' Description='A part carries no text.'>
+<RuleFilter>ONLAYER("Draft")</RuleFilter>
+<RuleTest>STRSAME(SHAPETEXT(TheText), "") = FALSE()</RuleTest>
+</Rule>
+<Rule ID='3' NameU='NoFuse' Category='Pages' Description='The page holds no fuse.' RuleTarget='1'>
+<RuleFilter>AGGCOUNT(SHAPESONPAGE()) &gt; 0</RuleFilter>
+<RuleTest>AGGCOUNT(FILTERSET(SHAPESONPAGE(), "HASCATEGORY(""Fuse"")")) &gt; 0</RuleTest>
+</Rule>
+<Rule ID='4' NameU='ThinLead' Category='Leads' Description='A lead is drawn under the house weight.' Ignored='1'>
+<RuleFilter>HASCATEGORY("Lead")</RuleFilter>
+<RuleTest>LineWeight &gt;= 0.01</RuleTest>
+</Rule>
+</RuleSet>
+</RuleSets>
+<Issues/>
+</Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+
+    let properties = validation.properties.as_ref().expect("properties");
+    assert_eq!(properties.show_ignored, Some(false));
+    assert_eq!(properties.last_validated, None);
+    let sets = validation.rule_sets.as_ref().expect("rule sets");
+    assert_eq!(sets.rule_sets.len(), 1);
+    let set = &sets.rule_sets[0];
+    assert_eq!(
+        (
+            set.id,
+            set.name_u.as_deref(),
+            set.name.as_deref(),
+            set.description.as_deref(),
+            set.enabled
+        ),
+        (
+            1,
+            Some("Wiring checks"),
+            None,
+            Some("Checks that a wiring diagram is assembled."),
+            None
+        )
+    );
+    assert_eq!(set.flags, Some(RuleSetFlags::default()));
+    assert_eq!(set.rules.len(), 4);
+
+    // A shape-targeted rule writes no `RuleTarget`; the formulas read
+    // back decoded, as the raw strings the model keeps them.
+    let lead = set.rule(1).expect("rule 1");
+    assert_eq!((lead.rule_target, lead.ignored), (None, None));
+    assert_eq!(lead.category.as_deref(), Some("Leads"));
+    assert_eq!(lead.rule_filter.as_deref(), Some(r#"HASCATEGORY("Lead")"#));
+    assert_eq!(
+        lead.rule_test.as_deref(),
+        Some("AGGCOUNT(GLUEDSHAPES(0)) > 1")
+    );
+    let fuse = validation.rule(1, 3).expect("rule 3 of set 1");
+    assert_eq!(fuse.rule_target, Some(1));
+    assert_eq!(
+        fuse.rule_test.as_deref(),
+        Some(r#"AGGCOUNT(FILTERSET(SHAPESONPAGE(), "HASCATEGORY(""Fuse"")")) > 0"#)
+    );
+    assert_eq!(validation.rule(1, 4).unwrap().ignored, Some(true));
+
+    // The lookups an issue's RuleInfo feed.
+    assert_eq!(
+        validation.rule_set(1).unwrap().name_u.as_deref(),
+        Some("Wiring checks")
+    );
+    assert!(validation.rule_set(2).is_none());
+    assert!(validation.rule(1, 5).is_none());
+    assert!(validation.rule(2, 1).is_none());
+
+    // Present and empty is not absent.
+    assert_eq!(validation.issues, Some(Issues::default()));
+}
+
+/// Second shipped ruleset shape (#470): the large set — 76 rules under
+/// one rule set, three of them page-targeted — whose formulas escape
+/// both comparisons, `<` as `&lt;` and `>` as `&gt;`.
+#[test]
+fn validation_ruleset_with_escaped_comparisons_round_trips() {
+    let mut rules = String::new();
+    for n in 1..=76 {
+        let target = if matches!(n, 9 | 40 | 61) {
+            " RuleTarget='1'"
+        } else {
+            ""
+        };
+        rules.push_str(&format!(
+            "<Rule ID='{n}' NameU='Gate{n}' Category='Gates'{target}>
+<RuleFilter>AGGCOUNT(CONNECTEDSHAPES(0)) &lt; {n}</RuleFilter>
+<RuleTest>Width &gt; 0.0{n}</RuleTest>
+</Rule>
+"
+        ));
+    }
+    let xml = format!(
+        "<?xml version='1.0' encoding='utf-8' ?>
+<Validation {VALIDATION_XMLNS}>
+<ValidationProperties ShowIgnored='0'/>
+<RuleSets>
+<RuleSet ID='1' NameU='Gate checks' Description='Checks the gates of a logic sheet.'>
+<RuleSetFlags/>
+{rules}</RuleSet>
+</RuleSets>
+<Issues/>
+</Validation>"
+    );
+    let validation = round_trip_validation(&xml);
+    let set = &validation.rule_sets.as_ref().unwrap().rule_sets[0];
+    assert_eq!(set.rules.len(), 76);
+    let page_targeted: Vec<i64> = set
+        .rules
+        .iter()
+        .filter(|rule| rule.rule_target == Some(1))
+        .map(|rule| rule.id)
+        .collect();
+    assert_eq!(page_targeted, [9, 40, 61]);
+    let last = set.rule(76).expect("rule 76");
+    assert_eq!(
+        last.rule_filter.as_deref(),
+        Some("AGGCOUNT(CONNECTEDSHAPES(0)) < 76")
+    );
+    assert_eq!(last.rule_test.as_deref(), Some("Width > 0.076"));
+    assert!(set.rules.iter().all(|rule| {
+        rule.rule_filter
+            .as_deref()
+            .is_some_and(|f| f.starts_with("AGGCOUNT(CONNECTEDSHAPES(0)) < "))
+            && rule.rule_test.is_some()
+    }));
+}
+
+/// Third shipped ruleset shape (#470): a rule set carrying the localized
+/// `Name` attribute beside `NameU`, and 27 rules — one page-targeted —
+/// whose `<RuleFilter/>` and `<RuleTest/>` are empty self-closing
+/// elements: present, and no formula.
+#[test]
+fn validation_ruleset_with_empty_filter_and_test_round_trips() {
+    let mut rules = String::new();
+    for n in 1..=27 {
+        let target = if n == 9 { " RuleTarget='1'" } else { "" };
+        rules.push_str(&format!(
+            "<Rule ID='{n}' NameU='Step{n}' Category='Steps'{target}><RuleFilter/><RuleTest/></Rule>\n"
+        ));
+    }
+    let xml = format!(
+        "<Validation {VALIDATION_XMLNS}><ValidationProperties ShowIgnored='0'/><RuleSets><RuleSet ID='1' Name='Review steps' NameU='ReviewSteps' Description='Checks that a review is wired end to end.'><RuleSetFlags/>\n{rules}</RuleSet></RuleSets><Issues/></Validation>"
+    );
+    let validation = round_trip_validation(&xml);
+    let set = &validation.rule_sets.as_ref().unwrap().rule_sets[0];
+    assert_eq!(
+        (set.id, set.name.as_deref(), set.name_u.as_deref()),
+        (1, Some("Review steps"), Some("ReviewSteps"))
+    );
+    assert_eq!(set.rules.len(), 27);
+    assert!(set.rules.iter().all(|rule| {
+        rule.rule_filter.as_deref() == Some("") && rule.rule_test.as_deref() == Some("")
+    }));
+    assert_eq!(
+        set.rules
+            .iter()
+            .filter(|rule| rule.rule_target.is_some())
+            .count(),
+        1
+    );
+}
+
+/// `<Issues>` (no shipped template carries one: authored from the
+/// schema). Each issue names its target page and shape and the rule it
+/// came from, `Ignored` reads typed, and the lookups follow an issue's
+/// `RuleInfo` to the rule. A document-level issue's target carries the
+/// `0xFFFFFFFF` the schema allows in place of a page and a shape.
+#[test]
+fn validation_issues_read_their_target_and_rule() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}>
+<RuleSets><RuleSet ID='1' NameU='Wiring checks'><RuleSetFlags/><Rule ID='1' NameU='LooseLead'><RuleFilter>HASCATEGORY("Lead")</RuleFilter><RuleTest>AGGCOUNT(GLUEDSHAPES(0)) &gt; 1</RuleTest></Rule><Rule ID='2' NameU='UnlabelledPart'><RuleFilter>ONLAYER("Draft")</RuleFilter><RuleTest>STRSAME(SHAPETEXT(TheText), "") = FALSE()</RuleTest></Rule></RuleSet></RuleSets>
+<Issues>
+<Issue ID='1' Ignored='0'><IssueTarget PageID='0' ShapeID='7'/><RuleInfo RuleSetID='1' RuleID='2'/></Issue>
+<Issue ID='2' Ignored='true'><IssueTarget PageID='1' ShapeID='12'/><RuleInfo RuleSetID='1' RuleID='1'/></Issue>
+<Issue ID='3'><IssueTarget PageID='4294967295' ShapeID='4294967295'/><RuleInfo RuleSetID='1' RuleID='2'/></Issue>
+</Issues>
+</Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+    let issues = &validation.issues.as_ref().expect("issues").issues;
+    assert_eq!(issues.len(), 3);
+
+    let (open, ignored, document) = (&issues[0], &issues[1], &issues[2]);
+    assert_eq!((open.id, open.ignored), (1, Some(false)));
+    assert_eq!((ignored.id, ignored.ignored), (2, Some(true)));
+    let target = open.target.as_ref().expect("target");
+    assert_eq!((target.page_id, target.shape_id), (0, 7));
+    let info = open.rule_info.as_ref().expect("rule info");
+    assert_eq!((info.rule_set_id, info.rule_id), (1, 2));
+
+    let rule = validation
+        .rule(info.rule_set_id, info.rule_id)
+        .expect("the issue's rule");
+    assert_eq!(rule.name_u.as_deref(), Some("UnlabelledPart"));
+    assert_eq!(
+        ignored.target.as_ref().map(|t| (t.page_id, t.shape_id)),
+        Some((1, 12))
+    );
+    let untargeted = document.target.as_ref().expect("document-level target");
+    assert_eq!(
+        (untargeted.page_id, untargeted.shape_id),
+        (0xFFFF_FFFF, 0xFFFF_FFFF)
+    );
+    assert_eq!(document.ignored, None);
+}
+
+/// Every attribute the schema defines reads typed (#470), in both
+/// boolean spellings; one spelled some other way reads as absent and
+/// survives in the verbatim attribute list.
+#[test]
+fn validation_reads_every_schema_attribute() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><ValidationProperties LastValidated='2026-12-08T01:02:03Z' ShowIgnored='true'/>
+<RuleSets><RuleSet ID='3' Name='Checks' NameU='ChecksU' Description='House checks.' Enabled='false'><RuleSetFlags Hidden='true'/><Rule ID='7' NameU='LooseLead' Category='Leads' Description='A lead leaves one end unglued.' RuleTarget='1' Ignored='1'><RuleTest>Width &gt; 1</RuleTest></Rule></RuleSet></RuleSets>
+<Issues><Issue ID='4' Ignored='maybe'><IssueTarget PageID='1' ShapeID='2' Kind='soft'/><RuleInfo RuleSetID='3' RuleID='7'/></Issue></Issues></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+
+    let properties = validation.properties.as_ref().unwrap();
+    assert_eq!(properties.show_ignored, Some(true));
+    assert_eq!(
+        properties.last_validated.as_deref(),
+        Some("2026-12-08T01:02:03Z")
+    );
+    let set = &validation.rule_sets.as_ref().unwrap().rule_sets[0];
+    assert_eq!(
+        (
+            set.id,
+            set.name.as_deref(),
+            set.name_u.as_deref(),
+            set.description.as_deref(),
+            set.enabled
+        ),
+        (
+            3,
+            Some("Checks"),
+            Some("ChecksU"),
+            Some("House checks."),
+            Some(false)
+        )
+    );
+    assert_eq!(set.flags.as_ref().unwrap().hidden, Some(true));
+    let rule = &set.rules[0];
+    assert_eq!(
+        (
+            rule.id,
+            rule.name_u.as_deref(),
+            rule.category.as_deref(),
+            rule.description.as_deref(),
+            rule.rule_target,
+            rule.ignored
+        ),
+        (
+            7,
+            Some("LooseLead"),
+            Some("Leads"),
+            Some("A lead leaves one end unglued."),
+            Some(1),
+            Some(true)
+        )
+    );
+    // No RuleFilter at all: absent, not empty.
+    assert_eq!(rule.rule_filter, None);
+    assert_eq!(rule.rule_test.as_deref(), Some("Width > 1"));
+    let issue = &validation.issues.as_ref().unwrap().issues[0];
+    assert_eq!((issue.id, issue.ignored), (4, None));
+    assert!(issue
+        .attrs
+        .contains(&(String::from("Ignored"), String::from("maybe"))));
+    let target = issue.target.as_ref().unwrap();
+    assert_eq!((target.page_id, target.shape_id), (1, 2));
+    assert!(target
+        .attrs
+        .contains(&(String::from("Kind"), String::from("soft"))));
+    let info = issue.rule_info.as_ref().unwrap();
+    assert_eq!((info.rule_set_id, info.rule_id), (3, 7));
+}
+
+/// Everything the schema does not describe survives where it was read
+/// (#470): an unknown root child between the known ones, an unknown
+/// attribute, unknown children inside the rule set and inside a rule —
+/// and a `RuleFilter` that carries an attribute, kept verbatim rather
+/// than typed.
+#[test]
+fn validation_keeps_what_the_model_does_not_interpret() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}>
+<ValidationProperties ShowIgnored='0'/>
+<Extension LastUsed='2026-12-08'/>
+<RuleSets>
+<RuleSet ID='1' NameU='Wiring checks' Revision='4'>
+<RuleSetFlags/>
+<Rule ID='1' NameU='LooseLead'><RuleFilter>HASCATEGORY("Lead")</RuleFilter><RuleFilter xml:space='default'>ROLE()=1</RuleFilter></Rule>
+<Note>draft</Note>
+<Rule ID='2' NameU='ThinLead'><RuleTest>Width &gt; 0.01</RuleTest><Hint Kind='soft'/></Rule>
+</RuleSet>
+<Template For='page'/>
+</RuleSets>
+</Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+
+    // After the one known child that preceded it (the properties).
+    assert_eq!(validation.raw.len(), 1);
+    let (after, extension) = &validation.raw[0];
+    assert_eq!((*after, extension.name.as_str()), (1, "Extension"));
+    let sets = validation.rule_sets.as_ref().unwrap();
+    assert_eq!(sets.raw.len(), 1);
+    let (after, template) = &sets.raw[0];
+    assert_eq!((*after, template.name.as_str()), (1, "Template"));
+    let set = &sets.rule_sets[0];
+    assert_eq!(
+        set.attrs
+            .iter()
+            .find(|(k, _)| k == "Revision")
+            .map(|(_, v)| v.as_str()),
+        Some("4")
+    );
+    // After the flags (one known child) and the first rule (another).
+    assert_eq!((set.rules.len(), set.raw.len()), (2, 1));
+    let (after, note) = &set.raw[0];
+    assert_eq!((*after, note.name.as_str()), (2, "Note"));
+
+    let loose = set.rule(1).unwrap();
+    assert_eq!(loose.rule_filter.as_deref(), Some(r#"HASCATEGORY("Lead")"#));
+    assert_eq!(loose.rule_test, None);
+    assert_eq!(loose.raw.len(), 1);
+    let (after, second) = &loose.raw[0];
+    assert_eq!((*after, second.name.as_str()), (1, "RuleFilter"));
+    assert!(second.attrs.iter().any(|(k, _)| k == "xml:space"));
+
+    // A lone RuleTest is the first known child; the hint follows it.
+    let thin = set.rule(2).unwrap();
+    assert_eq!(thin.rule_filter, None);
+    assert_eq!(thin.rule_test.as_deref(), Some("Width > 0.01"));
+    assert_eq!(thin.raw.len(), 1);
+    let (after, hint) = &thin.raw[0];
+    assert_eq!((*after, hint.name.as_str()), (1, "Hint"));
+    assert_eq!(validation.issues, None);
+}
+
+/// What the schema leaves out stays out (#470): the three root
+/// containers are optional, an empty one is not an absent one, and a
+/// rule's two string-content elements come and go one without the
+/// other.
+#[test]
+fn validation_absent_containers_stay_absent() {
+    let bare = round_trip_validation(&format!("<Validation {VALIDATION_XMLNS}/>"));
+    assert_eq!(
+        bare,
+        Validation {
+            attrs: bare.attrs.clone(),
+            ..Default::default()
+        }
+    );
+    assert!(bare.rule_set(1).is_none() && bare.rule(1, 1).is_none());
+
+    let issues_only = round_trip_validation(&format!(
+        "<Validation {VALIDATION_XMLNS}><Issues/></Validation>"
+    ));
+    assert!(issues_only.properties.is_none() && issues_only.rule_sets.is_none());
+    assert_eq!(issues_only.issues, Some(Issues::default()));
+
+    let sets_only = round_trip_validation(&format!(
+        "<Validation {VALIDATION_XMLNS}><RuleSets/></Validation>"
+    ));
+    assert_eq!(sets_only.rule_sets, Some(RuleSets::default()));
+    assert!(sets_only.issues.is_none() && sets_only.properties.is_none());
+
+    // The paired and the self-closing spellings of an empty element
+    // read as one model.
+    let paired = format!(
+        "<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='S'><RuleSetFlags>  </RuleSetFlags><Rule ID='1' NameU='R'><RuleFilter></RuleFilter></Rule></RuleSet></RuleSets></Validation>"
+    );
+    let closed = format!(
+        "<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='S'><RuleSetFlags/><Rule ID='1' NameU='R'><RuleFilter/></Rule></RuleSet></RuleSets></Validation>"
+    );
+    let validation = round_trip_validation(&paired);
+    assert_eq!(
+        validation,
+        crate::parse::parse_validation_xml(&closed).unwrap()
+    );
+    let set = &validation.rule_sets.as_ref().unwrap().rule_sets[0];
+    assert_eq!(set.flags, Some(RuleSetFlags::default()));
+    assert_eq!(set.rules[0].rule_filter, Some(String::new()));
+    assert_eq!(set.rules[0].rule_test, None);
+}
+
+/// A validation built in code writes from its typed fields, and what it
+/// writes reads back as the same validation (#470).
+#[test]
+fn validation_built_in_code_writes_from_its_fields() {
+    let built = Validation {
+        properties: Some(ValidationProperties {
+            show_ignored: Some(true),
+            last_validated: Some("2026-12-08T00:00:00Z".into()),
+            ..Default::default()
+        }),
+        rule_sets: Some(RuleSets {
+            rule_sets: vec![RuleSet {
+                id: 1,
+                name_u: Some("Wiring checks".into()),
+                enabled: Some(false),
+                flags: Some(RuleSetFlags {
+                    hidden: Some(true),
+                    ..Default::default()
+                }),
+                rules: vec![Rule {
+                    id: 1,
+                    name_u: Some("LooseLead".into()),
+                    category: Some("Leads".into()),
+                    description: Some("A lead leaves one end unglued.".into()),
+                    rule_target: Some(1),
+                    ignored: Some(true),
+                    rule_filter: Some(r#"HASCATEGORY("Lead")"#.into()),
+                    rule_test: Some("AGGCOUNT(GLUEDSHAPES(0)) > 1".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        issues: Some(Issues {
+            issues: vec![Issue {
+                id: 5,
+                ignored: Some(true),
+                target: Some(IssueTarget {
+                    page_id: 0,
+                    shape_id: 7,
+                    ..Default::default()
+                }),
+                rule_info: Some(RuleInfo {
+                    rule_set_id: 1,
+                    rule_id: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let written = crate::write::validation_xml(&built);
+    let read = crate::parse::parse_validation_xml(&written).unwrap();
+
+    // The namespaces on a root that had none, and booleans in Visio's
+    // own spelling.
+    assert!(
+        written.starts_with(concat!(
+            r#"<?xml version="1.0" encoding="utf-8" standalone="yes"?>"#,
+            "\n",
+            r#"<Validation xmlns="http://schemas.microsoft.com/office/visio/2012/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        )),
+        "{written}"
+    );
+    for fragment in [
+        r#"<ValidationProperties LastValidated="2026-12-08T00:00:00Z" ShowIgnored="1"/>"#,
+        r#"<RuleSet ID="1" NameU="Wiring checks" Enabled="0">"#,
+        r#"<RuleSetFlags Hidden="1"/>"#,
+        r#"<Rule ID="1" NameU="LooseLead" Category="Leads" Description="A lead leaves one end unglued." RuleTarget="1" Ignored="1"><RuleFilter>HASCATEGORY("Lead")</RuleFilter><RuleTest>AGGCOUNT(GLUEDSHAPES(0)) &gt; 1</RuleTest></Rule>"#,
+        r#"<Issues><Issue ID="5" Ignored="1"><IssueTarget PageID="0" ShapeID="7"/><RuleInfo RuleSetID="1" RuleID="1"/></Issue></Issues>"#,
+    ] {
+        assert!(
+            written.contains(fragment),
+            "missing {fragment:?} in\n{written}"
+        );
+    }
+    assert_eq!(read.rule_set(1).unwrap().rules[0].rule_target, Some(1));
+    assert_eq!(
+        read.issues.as_ref().unwrap().issues[0]
+            .target
+            .as_ref()
+            .unwrap()
+            .shape_id,
+        7
+    );
+    // And what it reads back as writes to the very same text.
+    assert_eq!(crate::write::validation_xml(&read), written);
+}
+
+/// The reader refuses what is not a validation part (#470) — the
+/// condition the opener's unmodeled fallback stands on. That includes a
+/// part cut off before its root closes, even after a complete child: a
+/// truncated part must not read as a shorter valid one. And a part with
+/// content after its root (CodeRabbit on #470): the tail is neither
+/// modeled nor written, and a malformed one is not even caught by the
+/// round-trip verifier, so it must refuse rather than save without it.
+#[test]
+fn validation_reader_refuses_what_is_not_a_validation_part() {
+    for xml in [
+        "",
+        "<Other/>",
+        "<RuleSets/>",
+        "<Validation>",
+        "<Validation><RuleSets>",
+        "<Validation><RuleSets/><Issues/>",
+        "<Validation><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'/></RuleSet></RuleSets>",
+        "<Validation/>junk",
+        "<Validation><Issues/></Validation><",
+        "<Validation><Issues/></Validation>trailing text",
+        "<Validation><Issues/></Validation><Validation/>",
+    ] {
+        assert!(
+            crate::parse::parse_validation_xml(xml).is_err(),
+            "{xml:?} should not parse"
+        );
+    }
+}
+
+/// What may follow the root (#470): the whitespace, comments, and
+/// processing instructions a save or a person leaves after it — and,
+/// before the root, a declaration. The part still parses, whole.
+#[test]
+fn validation_reader_accepts_what_may_follow_the_root() {
+    for (xml, carries_issues) in [
+        ("<Validation/>", false),
+        ("<Validation>\n  <Issues/>\n</Validation>\n", true),
+        (
+            "<Validation><Issues/></Validation><!-- saved by a tool -->\n<?tool hint?>",
+            true,
+        ),
+        (
+            "<?xml version='1.0' encoding='utf-8'?>\n<!-- drafting notes -->\n<Validation><Issues/></Validation>\n",
+            true,
+        ),
+    ] {
+        let validation = crate::parse::parse_validation_xml(xml)
+            .unwrap_or_else(|e| panic!("{xml:?} should parse: {e:#}"));
+        assert_eq!(
+            validation.issues.is_some(),
+            carries_issues,
+            "{xml:?}: the part did not read whole"
+        );
+    }
+}
+
+/// A formula wrapped in a CDATA section is character data like any
+/// other (CodeRabbit on #470): it reads typed, so the read API surfaces
+/// the formula, and the writer's escaped spelling is canonically equal
+/// to the source — also when CDATA sections and entity references share
+/// one element. A `RuleTest` with a child element inside is still not
+/// character data, and stays verbatim.
+///
+/// The spaces here sit inside a CDATA section, not alone between two
+/// character-data events: `canonical_form` drops a whitespace-only text
+/// node wherever it finds one (#522), so such a source and its
+/// re-serialization compare unequal until that is fixed.
+#[test]
+fn validation_reads_cdata_formulas_as_text() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='Sizing'>
+<Rule ID='1' NameU='TooWide'><RuleFilter><![CDATA[HASCATEGORY("Lead")]]></RuleFilter><RuleTest><![CDATA[Width > 1 ]]>&amp;<![CDATA[ Height < 2]]></RuleTest></Rule>
+<Rule ID='2' NameU='Nested'><RuleTest>Width &gt; 1<Hint Kind='soft'/></RuleTest></Rule>
+</RuleSet></RuleSets></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+
+    let wide = validation.rule(1, 1).unwrap();
+    assert_eq!(wide.rule_filter.as_deref(), Some(r#"HASCATEGORY("Lead")"#));
+    assert_eq!(wide.rule_test.as_deref(), Some("Width > 1 & Height < 2"));
+    assert!(wide.raw.is_empty(), "character data needs no verbatim copy");
+
+    let nested = validation.rule(1, 2).unwrap();
+    assert_eq!(
+        (nested.rule_filter.is_none(), nested.rule_test.is_none()),
+        (true, true)
+    );
+    assert_eq!(nested.raw.len(), 1);
+    assert_eq!(
+        (nested.raw[0].0, nested.raw[0].1.name.as_str()),
+        (0, "RuleTest")
+    );
+}
