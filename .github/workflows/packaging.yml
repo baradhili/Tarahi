@@ -1,25 +1,32 @@
-name: arch-pkg
+name: packaging
 
-# #526: the Arch package script (packaging/arch/build-pkg.sh) first ran
-# for real on the v0.2.22 tag push — and failed there, blocking the
-# release. release.yml is its home, but that job needs the linux job's
-# release tarball, so nothing exercised the script before a tag. This
-# workflow runs it on a stand-in tarball, so a PR that breaks it goes red
-# on the PR instead of on tag day. Path-gated like the #459 docs-only
-# skip: PRs that touch neither the packaging nor the release workflow pay
-# nothing for it.
+# Path-gated checks for the scripts the release pipeline runs with.
+# release.yml is their home, and its jobs need each other's release
+# artifacts, so nothing else exercises them before a tag.
+#
+# build-pkg (#526): packaging/arch/build-pkg.sh first ran for real on
+# the v0.2.22 tag push — and failed there, blocking the release. This
+# job runs it on a stand-in tarball, so a PR that breaks it goes red on
+# the PR instead of on tag day.
+#
+# release-version (#528): packaging/release-version.sh decides the
+# version every release.yml job builds with. This job runs its table
+# check.
+#
+# Path-gated like the #459 docs-only skip: PRs that touch neither the
+# packaging nor the release workflow pay nothing for it.
 on:
   push:
     branches: [main]
     paths:
       - "packaging/**"
       - ".github/workflows/release.yml"
-      - ".github/workflows/arch-pkg.yml"
+      - ".github/workflows/packaging.yml"
   pull_request:
     paths:
       - "packaging/**"
       - ".github/workflows/release.yml"
-      - ".github/workflows/arch-pkg.yml"
+      - ".github/workflows/packaging.yml"
   workflow_dispatch:
 
 permissions:
@@ -28,7 +35,7 @@ permissions:
 # Same shape as ci.yml's (#459): a superseded PR run cancels itself, a
 # main push never does.
 concurrency:
-  group: arch-pkg-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: packaging-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -77,3 +84,12 @@ jobs:
               test -s "dist-arch/$name.pkg.tar.zst"
             done
           done
+
+  release-version:
+    # Renovate PRs are skipped for the same reason as in build-pkg.
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: packaging/release-version.sh --self-test
