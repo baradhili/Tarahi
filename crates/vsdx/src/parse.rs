@@ -1112,18 +1112,37 @@ impl ValChild {
     }
 }
 
+/// Whether an event that is neither a tag nor the end of input is
+/// formatting a model of elements may ignore: whitespace-only text, a
+/// comment, or a processing instruction. Any other character data
+/// between elements is content the model has no place for.
+fn is_ignorable(ev: &quick_xml::events::Event<'_>) -> bool {
+    use quick_xml::events::Event;
+    matches!(ev, Event::Comment(_) | Event::PI(_))
+        || matches!(ev, Event::Text(t) if t.as_ref().trim().is_empty())
+}
+
 /// The next child element of the container whose opening tag was just
 /// consumed, or `None` at its end tag — or at the end of its inner XML
 /// (`eof_is_end`), which is how the containers below read a string whose
 /// end tag was consumed with it. The root of the part passes `false`: a
 /// document that ends before the root closes is refused — so it stays an
-/// unmodeled part — rather than read short. An unknown child keeps its
-/// place through the count of known children that preceded it — each
-/// caller records that count when it stores one.
+/// unmodeled part — rather than read short. Between children only
+/// formatting may appear ([`is_ignorable`]): the schema makes every
+/// container a sequence of elements, so anything else is refused the
+/// same way rather than dropped from the model. An unknown child keeps
+/// its place through the count of known children that preceded it —
+/// each caller records that count when it stores one.
 fn next_val_child(r: &mut quick_xml::Reader<&[u8]>, eof_is_end: bool) -> Result<Option<ValChild>> {
+    use quick_xml::events::Event;
     loop {
-        match next(r)? {
-            Ev::Start(name, attrs) => {
+        let mut buf = Vec::new();
+        let ev = r
+            .read_event_into(&mut buf)
+            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+        match ev {
+            Event::Start(e) => {
+                let (name, attrs) = (e.name().as_ref().to_string(), attrs_of(&e));
                 let inner = read_raw_inner(r)?;
                 return Ok(Some(ValChild {
                     name,
@@ -1131,17 +1150,18 @@ fn next_val_child(r: &mut quick_xml::Reader<&[u8]>, eof_is_end: bool) -> Result<
                     inner: Some(inner),
                 }));
             }
-            Ev::Empty(name, attrs) => {
+            Event::Empty(e) => {
                 return Ok(Some(ValChild {
-                    name,
-                    attrs,
+                    name: e.name().as_ref().to_string(),
+                    attrs: attrs_of(&e),
                     inner: None,
                 }));
             }
-            Ev::End(_) => return Ok(None),
-            Ev::Eof if eof_is_end => return Ok(None),
-            Ev::Eof => bail!("validation part ends before its root closes"),
-            Ev::Text => {}
+            Event::End(_) => return Ok(None),
+            Event::Eof if eof_is_end => return Ok(None),
+            Event::Eof => bail!("validation part ends before its root closes"),
+            e if is_ignorable(&e) => {}
+            e => bail!("validation container carries more than elements: {e:?}"),
         }
     }
 }
@@ -1169,8 +1189,7 @@ fn expect_bare_tail(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
         let mut buf = Vec::new();
         match r.read_event_into(&mut buf) {
             Ok(Event::Eof) => return Ok(()),
-            Ok(Event::Text(t)) if t.as_ref().trim().is_empty() => {}
-            Ok(Event::Comment(_)) | Ok(Event::PI(_)) => {}
+            Ok(e) if is_ignorable(&e) => {}
             Ok(_) => bail!("validation part carries content after its root"),
             Err(e) => bail!("XML error after the validation root: {e}"),
         }
@@ -1180,32 +1199,46 @@ fn expect_bare_tail(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
 /// Parse the validation part (`visio/validation.xml`): its
 /// `<Validation>` root and everything under it. The part name is the
 /// caller's to record. A part that is not whole — no root, another
-/// root, one cut off before it closes, or content after it — is an
-/// error, which leaves the opener its unmodeled fallback.
+/// root, one cut off before it closes, content after it, or character
+/// data among its elements — is an error, which leaves the opener its
+/// unmodeled fallback.
 pub(crate) fn parse_validation_xml(xml: &str) -> Result<Validation> {
+    use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(xml);
     let mut out = Validation::default();
-    // Locate the `<Validation>` root.
-    loop {
-        match next(&mut r)? {
-            Ev::Start(name, attrs) => {
-                if name != "Validation" {
-                    bail!("unexpected validation root: {name}");
-                }
-                out.attrs = attrs;
-                break;
-            }
-            Ev::Empty(name, attrs) => {
-                if name != "Validation" {
-                    bail!("unexpected validation root: {name}");
-                }
-                out.attrs = attrs;
-                expect_bare_tail(&mut r)?;
-                return Ok(out);
-            }
-            Ev::Eof => bail!("no Validation root"),
-            _ => {}
+    // Locate the `<Validation>` root. What may precede it is what
+    // [`expect_bare_tail`] allows after it, plus the declaration.
+    let mut take_root = |e: &quick_xml::events::BytesStart<'_>| -> Result<()> {
+        let name = e.name().as_ref().to_string();
+        if name != "Validation" {
+            bail!("unexpected validation root: {name}");
         }
+        out.attrs = attrs_of(e);
+        Ok(())
+    };
+    let paired = loop {
+        let mut buf = Vec::new();
+        let ev = r
+            .read_event_into(&mut buf)
+            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+        match ev {
+            Event::Start(e) => {
+                take_root(&e)?;
+                break true;
+            }
+            Event::Empty(e) => {
+                take_root(&e)?;
+                break false;
+            }
+            Event::Eof => bail!("no Validation root"),
+            Event::Decl(_) => {}
+            e if is_ignorable(&e) => {}
+            e => bail!("validation part carries content before its root: {e:?}"),
+        }
+    };
+    if !paired {
+        expect_bare_tail(&mut r)?;
+        return Ok(out);
     }
     let mut known = 0usize;
     while let Some(child) = next_val_child(&mut r, false)? {

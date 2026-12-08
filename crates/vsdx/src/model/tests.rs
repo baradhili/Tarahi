@@ -1493,6 +1493,10 @@ fn validation_built_in_code_writes_from_its_fields() {
 /// content after its root (CodeRabbit on #470): the tail is neither
 /// modeled nor written, and a malformed one is not even caught by the
 /// round-trip verifier, so it must refuse rather than save without it.
+/// The same goes for character data where the schema allows elements
+/// only (CodeRabbit on PR #523): at any depth, before the root too —
+/// plain text, a CDATA section, or an entity reference. The model has no
+/// place to keep it, so a save would drop it.
 #[test]
 fn validation_reader_refuses_what_is_not_a_validation_part() {
     for xml in [
@@ -1507,6 +1511,15 @@ fn validation_reader_refuses_what_is_not_a_validation_part() {
         "<Validation><Issues/></Validation><",
         "<Validation><Issues/></Validation>trailing text",
         "<Validation><Issues/></Validation><Validation/>",
+        "stray text<Validation><Issues/></Validation>",
+        "&amp;<Validation><Issues/></Validation>",
+        "<![CDATA[x]]><Validation><Issues/></Validation>",
+        "<Validation>stray text<Issues/></Validation>",
+        "<Validation><RuleSets>stray text<RuleSet ID='1' NameU='Checks'/></RuleSets></Validation>",
+        "<Validation><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'/>stray text</RuleSet></RuleSets></Validation>",
+        "<Validation><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'><RuleFilter>x</RuleFilter>stray text</Rule></RuleSet></RuleSets></Validation>",
+        "<Validation><Issues><![CDATA[not an issue]]></Issues></Validation>",
+        "<Validation><Issues>&amp;</Issues></Validation>",
     ] {
         assert!(
             crate::parse::parse_validation_xml(xml).is_err(),
@@ -1515,9 +1528,48 @@ fn validation_reader_refuses_what_is_not_a_validation_part() {
     }
 }
 
+/// Formatting between children is not character data to the model
+/// (#470): whitespace, comments, and processing instructions may sit
+/// anywhere an elements-only container allows them, at every depth, and
+/// the part still reads whole. The writer drops the comments and the
+/// processing instruction, as it does crate-wide.
+#[test]
+fn validation_reader_accepts_formatting_between_children() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}>
+  <!-- drafted by hand -->
+  <ValidationProperties ShowIgnored='0'/>
+  <RuleSets>
+	<?tool hint?>
+	<RuleSet ID='1' NameU='Wiring checks'>
+	  <RuleSetFlags/>
+	  <Rule ID='1' NameU='LooseLead'>
+
+	    <RuleFilter>HASCATEGORY("Lead")</RuleFilter>
+	    <RuleTest>Width &gt; 1</RuleTest>
+
+	  </Rule>
+	</RuleSet>
+  </RuleSets>
+  <Issues>
+  </Issues>
+</Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+    assert_eq!(
+        validation.properties.as_ref().unwrap().show_ignored,
+        Some(false)
+    );
+    let rule = validation.rule(1, 1).unwrap();
+    assert_eq!(rule.rule_filter.as_deref(), Some(r#"HASCATEGORY("Lead")"#));
+    assert_eq!(rule.rule_test.as_deref(), Some("Width > 1"));
+    assert!(validation.issues.as_ref().unwrap().issues.is_empty());
+}
+
 /// What may follow the root (#470): the whitespace, comments, and
 /// processing instructions a save or a person leaves after it — and,
-/// before the root, a declaration. The part still parses, whole.
+/// before the root, a declaration, a comment, and the byte-order mark an
+/// editor leaves at the very start. The part still parses, whole.
 #[test]
 fn validation_reader_accepts_what_may_follow_the_root() {
     for (xml, carries_issues) in [
@@ -1529,6 +1581,10 @@ fn validation_reader_accepts_what_may_follow_the_root() {
         ),
         (
             "<?xml version='1.0' encoding='utf-8'?>\n<!-- drafting notes -->\n<Validation><Issues/></Validation>\n",
+            true,
+        ),
+        (
+            "\u{feff}<?xml version='1.0' encoding='utf-8'?>\n<Validation><Issues/></Validation>\n",
             true,
         ),
     ] {
