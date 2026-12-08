@@ -3,14 +3,16 @@
 //!
 //! Round-trip contract (v0.2):
 //! - modeled parts (`document.xml`, pages/masters indexes, page and master
-//!   parts) are re-serialized from the model, which preserves element
-//!   order, every attribute, and raw markup (`<Text>`, `<Icon>`, unknown
-//!   document children);
+//!   parts, and the validation part a package carries) are re-serialized
+//!   from the model, which preserves element order, every attribute, and
+//!   raw markup (`<Text>`, `<Icon>`, unknown document children);
 //! - every other part of the source package is copied byte-for-byte
 //!   (content types and relationships included — the part set is
 //!   unchanged);
 //! - documents built in code (`package: None`) get a complete generated
-//!   package: content types, rels, and standard part names.
+//!   package: content types, rels, and standard part names. The
+//!   validation part is the exception (#470): only the one a source
+//!   package carried is written.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -20,7 +22,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::model::{
-    Attrs, Cell, Document, IndexChild, Master, Page, RawEl, Section, Shape, ShapeFlow, Sheet,
+    Attrs, Cell, Document, IndexChild, Issue, Master, Page, RawEl, Rule, RuleSet, Section, Shape,
+    ShapeFlow, Sheet, Validation, ValidationProperties,
 };
 use crate::opc::unescape;
 
@@ -571,12 +574,236 @@ pub fn master_xml(m: &Master) -> String {
     out
 }
 
+/// Serialize the validation part (`validation.xml`, #470). The known
+/// children of each container go back in schema order; the unknown ones
+/// follow the count each recorded (see [`push_raws_before`]).
+pub fn validation_xml(v: &Validation) -> String {
+    let mut out = String::from(decl());
+    push_open(&mut out, "Validation", &with_xmlns(&v.attrs), false);
+    let mut known = 0usize;
+    if let Some(properties) = &v.properties {
+        push_raws_before(&mut out, &v.raw, known);
+        push_validation_properties(&mut out, properties);
+        known += 1;
+    }
+    if let Some(sets) = &v.rule_sets {
+        push_raws_before(&mut out, &v.raw, known);
+        known += 1;
+        push_validation_list(
+            &mut out,
+            "RuleSets",
+            &sets.attrs,
+            &sets.raw,
+            &sets.rule_sets,
+            push_rule_set,
+        );
+    }
+    if let Some(issues) = &v.issues {
+        push_raws_before(&mut out, &v.raw, known);
+        known += 1;
+        push_validation_list(
+            &mut out,
+            "Issues",
+            &issues.attrs,
+            &issues.raw,
+            &issues.issues,
+            push_issue,
+        );
+    }
+    push_trailing_raws(&mut out, &v.raw, known);
+    push_close(&mut out, "Validation");
+    out
+}
+
+/// The unknown children a validation container carried after exactly `n`
+/// of its known children (#470): each verbatim child records that count,
+/// so a save puts it back where the source had it.
+fn push_raws_before(out: &mut String, raw: &[(usize, RawEl)], n: usize) {
+    for (after, el) in raw {
+        if *after == n {
+            push_raw_el(out, el);
+        }
+    }
+}
+
+/// [`push_raws_before`] for the end of the container — every unknown
+/// child past its last known one, counted or not: a model that dropped
+/// known children keeps them, at the end.
+fn push_trailing_raws(out: &mut String, raw: &[(usize, RawEl)], n: usize) {
+    for (after, el) in raw {
+        if *after >= n {
+            push_raw_el(out, el);
+        }
+    }
+}
+
+/// `<RuleSets>`/`<Issues>`: a list element whose known children are all
+/// of one kind.
+fn push_validation_list<T>(
+    out: &mut String,
+    tag: &str,
+    attrs: &Attrs,
+    raw: &[(usize, RawEl)],
+    items: &[T],
+    push_item: fn(&mut String, &T),
+) {
+    push_open(out, tag, attrs, false);
+    for (n, item) in items.iter().enumerate() {
+        push_raws_before(out, raw, n);
+        push_item(out, item);
+    }
+    push_trailing_raws(out, raw, items.len());
+    push_close(out, tag);
+}
+
+/// An `xsd:boolean` attribute in Visio's own spelling (the shipped parts
+/// write `ShowIgnored='0'`).
+fn bool_attr(value: bool) -> String {
+    if value { "1" } else { "0" }.to_string()
+}
+
+fn push_validation_properties(out: &mut String, properties: &ValidationProperties) {
+    let attrs = if properties.attrs.is_empty() {
+        synth_attrs(&[
+            ("LastValidated", properties.last_validated.clone()),
+            ("ShowIgnored", properties.show_ignored.map(bool_attr)),
+        ])
+    } else {
+        properties.attrs.clone()
+    };
+    push_open(out, "ValidationProperties", &attrs, true);
+}
+
+fn push_rule_set(out: &mut String, set: &RuleSet) {
+    let attrs = if set.attrs.is_empty() {
+        synth_attrs(&[
+            ("ID", Some(set.id.to_string())),
+            ("Name", set.name.clone()),
+            ("NameU", set.name_u.clone()),
+            ("Description", set.description.clone()),
+            ("Enabled", set.enabled.map(bool_attr)),
+        ])
+    } else {
+        set.attrs.clone()
+    };
+    push_open(out, "RuleSet", &attrs, false);
+    let mut known = 0usize;
+    if let Some(flags) = &set.flags {
+        push_raws_before(out, &set.raw, known);
+        known += 1;
+        let attrs = if flags.attrs.is_empty() {
+            synth_attrs(&[("Hidden", flags.hidden.map(bool_attr))])
+        } else {
+            flags.attrs.clone()
+        };
+        push_open(out, "RuleSetFlags", &attrs, true);
+    }
+    for (n, rule) in set.rules.iter().enumerate() {
+        push_raws_before(out, &set.raw, n + known);
+        push_rule(out, rule);
+    }
+    push_trailing_raws(out, &set.raw, set.rules.len() + known);
+    push_close(out, "RuleSet");
+}
+
+fn push_rule(out: &mut String, rule: &Rule) {
+    let attrs = if rule.attrs.is_empty() {
+        synth_attrs(&[
+            ("ID", Some(rule.id.to_string())),
+            ("NameU", rule.name_u.clone()),
+            ("Category", rule.category.clone()),
+            ("Description", rule.description.clone()),
+            ("RuleTarget", rule.rule_target.map(|v| v.to_string())),
+            ("Ignored", rule.ignored.map(bool_attr)),
+        ])
+    } else {
+        rule.attrs.clone()
+    };
+    let bare = rule.rule_filter.is_none() && rule.rule_test.is_none() && rule.raw.is_empty();
+    push_open(out, "Rule", &attrs, bare);
+    if bare {
+        return;
+    }
+    let mut known = 0usize;
+    for (tag, formula) in [
+        ("RuleFilter", &rule.rule_filter),
+        ("RuleTest", &rule.rule_test),
+    ] {
+        if let Some(formula) = formula {
+            push_raws_before(out, &rule.raw, known);
+            known += 1;
+            push_formula(out, tag, formula);
+        }
+    }
+    push_trailing_raws(out, &rule.raw, known);
+    push_close(out, "Rule");
+}
+
+/// A string-content element, `<RuleFilter>` or `<RuleTest>`; an empty
+/// one as `<RuleFilter/>`, the shipped spelling.
+fn push_formula(out: &mut String, tag: &str, formula: &str) {
+    if formula.is_empty() {
+        push_open(out, tag, &[], true);
+    } else {
+        push_open(out, tag, &[], false);
+        out.push_str(&esc_text(formula));
+        push_close(out, tag);
+    }
+}
+
+fn push_issue(out: &mut String, issue: &Issue) {
+    let attrs = if issue.attrs.is_empty() {
+        synth_attrs(&[
+            ("ID", Some(issue.id.to_string())),
+            ("Ignored", issue.ignored.map(bool_attr)),
+        ])
+    } else {
+        issue.attrs.clone()
+    };
+    let bare = issue.target.is_none() && issue.rule_info.is_none() && issue.raw.is_empty();
+    push_open(out, "Issue", &attrs, bare);
+    if bare {
+        return;
+    }
+    let mut known = 0usize;
+    if let Some(target) = &issue.target {
+        push_raws_before(out, &issue.raw, known);
+        known += 1;
+        let target_attrs = if target.attrs.is_empty() {
+            synth_attrs(&[
+                ("PageID", Some(target.page_id.to_string())),
+                ("ShapeID", Some(target.shape_id.to_string())),
+            ])
+        } else {
+            target.attrs.clone()
+        };
+        push_open(out, "IssueTarget", &target_attrs, true);
+    }
+    if let Some(info) = &issue.rule_info {
+        push_raws_before(out, &issue.raw, known);
+        known += 1;
+        let info_attrs = if info.attrs.is_empty() {
+            synth_attrs(&[
+                ("RuleSetID", Some(info.rule_set_id.to_string())),
+                ("RuleID", Some(info.rule_id.to_string())),
+            ])
+        } else {
+            info.attrs.clone()
+        };
+        push_open(out, "RuleInfo", &info_attrs, true);
+    }
+    push_trailing_raws(out, &issue.raw, known);
+    push_close(out, "Issue");
+}
+
 // ---------------------------------------------------------------------------
 // Package assembly
 // ---------------------------------------------------------------------------
 
 /// The part names this document models (and therefore re-serializes).
-/// Pages/masters without a part (stencil pages) are absent.
+/// Pages/masters without a part (stencil pages) are absent, and so is a
+/// validation the source package did not carry: the fresh path writes
+/// none (#470).
 pub fn modeled_parts(doc: &Document) -> Vec<String> {
     let mut v = vec![doc.doc_part.clone(), doc.pages_part.clone()];
     for p in &doc.pages {
@@ -590,6 +817,11 @@ pub fn modeled_parts(doc: &Document) -> Vec<String> {
     for m in &doc.masters {
         if !m.part.is_empty() {
             v.push(m.part.clone());
+        }
+    }
+    if let (Some(validation), Some(pkg)) = (&doc.validation, &doc.package) {
+        if !validation.part.is_empty() && pkg.part(&validation.part).is_some() {
+            v.push(validation.part.clone());
         }
     }
     v
@@ -824,6 +1056,17 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
         for m in &doc.masters {
             if !m.part.is_empty() && pkg.part(&m.part).is_some() {
                 parts.insert(m.part.clone(), master_xml(m).into_bytes());
+            }
+        }
+        // The validation part (#470), like the masters loop above: only
+        // the part the source package carried is re-serialized, and a
+        // document without one stays without one.
+        if let Some(validation) = &doc.validation {
+            if !validation.part.is_empty() && pkg.part(&validation.part).is_some() {
+                parts.insert(
+                    validation.part.clone(),
+                    validation_xml(validation).into_bytes(),
+                );
             }
         }
         // Editing (M4) may have added or removed pages relative to the

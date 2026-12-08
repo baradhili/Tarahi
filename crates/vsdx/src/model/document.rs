@@ -12,6 +12,7 @@ use super::raw::{Attrs, RawEl};
 use super::shape::{find_shape_by_id, find_shape_by_name_u, Shape};
 use super::sheet::Sheet;
 use super::style::{builtin_defaults, StyleSheet};
+use super::validation::Validation;
 
 /// A child of `<VisioDocument>`, in document order (round-trip fidelity:
 /// unknown children are kept as [`RawEl`] and re-emitted in place).
@@ -69,6 +70,12 @@ pub struct Document {
     /// The raw source package, retained so unmodeled parts round-trip
     /// byte-for-byte. `None` for documents built in code.
     pub package: Option<Package>,
+    /// The diagram-validation part (`visio/validation.xml`, GitHub
+    /// #470): rule sets, rules, and the issues persisted from the last
+    /// validation. `None` for a package without the part, and a save of
+    /// such a document writes none — the writer re-serializes only the
+    /// validation the source package carried.
+    pub validation: Option<Validation>,
     /// The theme's variant colors, read once from `package` on first
     /// use: style resolution asks for them on every THEMEVAL cell, and
     /// re-reading the theme XML each time made big pages crawl.
@@ -207,6 +214,7 @@ impl Document {
             && self.doc_part == other.doc_part
             && self.pages_part == other.pages_part
             && self.masters_part == other.masters_part
+            && self.validation == other.validation
     }
 
     /// The master-side shape whose sheet an instance inherits from.
