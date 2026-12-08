@@ -98,8 +98,8 @@ jobs:
         run: cargo install cargo-deb@3.8.0 cargo-generate-rpm@0.21.1 --locked
       - name: Build release binaries
         # Both Linux binaries (#512): the GUI and the dc CLI — the CLI
-        # rides the deb/rpm/tarball beside the GUI, the way gridcraft-cli
-        # rides gridcraft's Linux formats.
+        # rides the deb/rpm/tarball beside the GUI under the tarahi-cli
+        # name, the way gridcraft-cli rides gridcraft's Linux formats.
         run: cargo build --release -p dc-ui -p dc --locked
       - name: Enforce glibc floor
         env:
@@ -145,11 +145,11 @@ jobs:
           mv target/generate-rpm/*.rpm "${GITHUB_WORKSPACE}/Tarahi_${{ steps.ver.outputs.version }}_${{ matrix.rpm_arch }}.rpm"
       - name: Linux tarball (staging root)
         # #512: the plain-tree tarball — one FHS staging root (usr/bin
-        # GUI + dc CLI, desktop entry, hicolor set, MIME registration,
-        # docs/licenses) that the Arch job below packages FROM, so Arch
-        # packaging cannot drift from the shipped tree. The script
-        # desktop-file-validates the entry and smoke-runs
-        # dc --version from the staged root.
+        # GUI + tarahi-cli, desktop entry, hicolor set, MIME
+        # registration, docs/licenses) that the Arch job below packages
+        # FROM, so Arch packaging cannot drift from the shipped tree.
+        # The script desktop-file-validates the entry and smoke-runs
+        # tarahi-cli --version from the staged root.
         env:
           TARAHI_VERSION: ${{ steps.ver.outputs.version }}
         run: |
@@ -481,8 +481,9 @@ jobs:
         # #512: the dmg carries only the .app bundle, so the dc CLI
         # ships as its own universal zip beside it (gridcraft ships
         # gridcraft-cli the same way; Windows ships no CLI). The asset
-        # name is launcher-shaped under the tarahi-cli app name (#512
-        # decision); the binary itself stays `dc`.
+        # and the binary inside it both go by tarahi-cli (#512
+        # decision) — the crate still builds `dc` for development; the
+        # shipped name is tarahi-cli, as in every Linux format.
         run: |
           cargo build --release -p dc --locked --target x86_64-apple-darwin
           cargo build --release -p dc --locked --target aarch64-apple-darwin
@@ -492,10 +493,10 @@ jobs:
           lipo -create \
             target/x86_64-apple-darwin/release/dc \
             target/aarch64-apple-darwin/release/dc \
-            -output cli-universal/dc
+            -output cli-universal/tarahi-cli
           # A lipo that cannot run is not shipped: smoke it.
-          cli-universal/dc --version
-          (cd cli-universal && zip -qX "../dist/tarahi-cli-${{ steps.ver.outputs.version }}-macos-universal.zip" dc)
+          cli-universal/tarahi-cli --version
+          (cd cli-universal && zip -qX "../dist/tarahi-cli-${{ steps.ver.outputs.version }}-macos-universal.zip" tarahi-cli)
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -523,8 +524,8 @@ jobs:
         # The #512 assets need no copy: the Linux tarball, the Arch
         # .pkg.tar.zst and the macOS CLI zip are launcher-shaped from
         # the moment they are built (<app>-<version>-<os>-<arch>.<ext>,
-        # the zip under the tarahi-cli app name), so they only ride the
-        # checksums below.
+        # the zip under the tarahi-cli app name, binary included), so
+        # they only ride the checksums below.
         run: |
           set -euo pipefail
           v="${GITHUB_REF_NAME#v}"

@@ -35,9 +35,10 @@ write .vsdx/.vstx/.vssx packages losslessly, with a Visio-style ribbon
 GUI, stencils and ShapeSheet inspector."""
 assets = [
     ["target/release/tarahi", "usr/bin/", "755"],
-    # The dc CLI rides every Linux format (#512 decision — the way
-    # gridcraft-cli rides gridcraft's deb/rpm/tar).
-    ["target/release/dc", "usr/bin/", "755"],
+    # The dc CLI rides every Linux format under the tarahi-cli name
+    # (#512 decision — the way gridcraft-cli rides gridcraft's
+    # deb/rpm/tar; /usr/bin/dc is the desk calculator on Debian/Arch).
+    ["target/release/dc", "usr/bin/tarahi-cli", "755"],
     ["../../packaging/tarahi.desktop", "usr/share/applications/", "644"],
     # Full hicolor size set (#424): desktop shells request common
     # sizes; a lone 512 leaves small-icon contexts without a match.
@@ -79,9 +80,9 @@ assets = [
 name = "tarahi"
 assets = [
     { source = "../../target/release/tarahi", dest = "/usr/bin/tarahi", mode = "755" },
-    # The dc CLI rides every Linux format (#512 decision — the deb asset
-    # above carries the same binary).
-    { source = "../../target/release/dc", dest = "/usr/bin/dc", mode = "755" },
+    # The dc CLI rides every Linux format under the tarahi-cli name
+    # (#512 decision — the deb asset above carries the same binary).
+    { source = "../../target/release/dc", dest = "/usr/bin/tarahi-cli", mode = "755" },
     { source = "../../packaging/tarahi.desktop", dest = "/usr/share/applications/tarahi.desktop", mode = "644" },
     # Full hicolor size set (#424), matching the deb assets above.
     { source = "../../packaging/icons/hicolor/16x16/apps/tarahi.png", dest = "/usr/share/icons/hicolor/16x16/apps/tarahi.png", mode = "644" },

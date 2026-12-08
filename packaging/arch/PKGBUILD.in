@@ -16,7 +16,7 @@ pkgname=tarahi
 # reason the deb carries its version as X.Y.Z~<letter>.
 pkgver=@PKGVER@
 pkgrel=1
-pkgdesc='Native diagram editor for Visio files (.vsdx/.vstx/.vssx), with the dc command-line tool'
+pkgdesc='Native diagram editor for Visio files (.vsdx/.vstx/.vssx), with the tarahi-cli command-line tool'
 # x86_64 and aarch64 packages both build on the x86_64 container: the
 # package wraps the prebuilt per-arch tarball, so build-pkg.sh stamps
 # CARCH per target in the generated makepkg.conf instead of needing a

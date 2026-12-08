@@ -4,15 +4,22 @@
 #   $DIST/tarahi-<version>-linux-<arch>.tar.gz   plain tree (usr/ under a top-level dir)
 #
 # The tree is gridcraft's staging-root model: one root — usr/bin/tarahi +
-# usr/bin/dc (the CLI rides every Linux format, like gridcraft-cli), the
-# desktop entry, the full hicolor set (#424), MIME registration for
-# .vsdx/.vstx/.vssx, and the license/doc set from collect-licenses.sh —
-# feeding the tarball. The .pkg.tar.zst Arch asset packages FROM this
-# tarball (the arch job's generated PKGBUILD), so Arch packaging cannot
-# drift from the shipped tree; a future Flatpak leg would consume it the
-# same way. The deb/rpm/AppImage keep their own builders (cargo-deb,
-# cargo-generate-rpm, linuxdeploy) but share every staged file's source
-# under packaging/, so the formats stay in lockstep by construction.
+# usr/bin/tarahi-cli (the CLI rides every Linux format, like
+# gridcraft-cli) —, the desktop entry, the full hicolor set (#424), MIME
+# registration for .vsdx/.vstx/.vssx, and the license/doc set from
+# collect-licenses.sh — feeding the tarball. The .pkg.tar.zst Arch asset
+# packages FROM this tarball (the arch job's generated PKGBUILD), so
+# Arch packaging cannot drift from the shipped tree; a future Flatpak
+# leg would consume it the same way. The deb/rpm/AppImage keep their own
+# builders (cargo-deb, cargo-generate-rpm, linuxdeploy) but share every
+# staged file's source under packaging/, so the formats stay in lockstep
+# by construction.
+#
+# The CLI installs as tarahi-cli everywhere (#512 decision): the crate
+# builds it as `dc` for development (cargo run -p dc), but the shipped
+# name is tarahi-cli — /usr/bin/dc is the classic desk calculator in
+# Debian/Ubuntu and Arch, and a tarahi package owning that path would
+# conflict with it.
 #
 # Usage: packaging/linux/package.sh [--skip-build] [--version X.Y.Z]
 #
@@ -76,7 +83,8 @@ rm -rf "$WORK"
 
 # ---- stage an FHS tree -----------------------------------------------------------------------
 install -Dm755 "$ROOT/target/release/tarahi" "$STAGE/usr/bin/tarahi"
-install -Dm755 "$ROOT/target/release/dc" "$STAGE/usr/bin/dc"
+# dc ships under the tarahi-cli name (see the header comment).
+install -Dm755 "$ROOT/target/release/dc" "$STAGE/usr/bin/tarahi-cli"
 install -Dm644 "$ROOT/packaging/tarahi.desktop" "$STAGE/usr/share/applications/tarahi.desktop"
 install -Dm644 "$ROOT/packaging/tarahi.mime.xml" "$STAGE/usr/share/mime/packages/tarahi.xml"
 # The full hicolor set rides as a tree (#424); the deb/rpm list the same
@@ -104,8 +112,9 @@ tar -C "$WORK/tar" -czf "$DIST/$BASENAME.tar.gz" "$BASENAME"
 echo "wrote $DIST/$BASENAME.tar.gz"
 
 # The CLI smoke test runs from the staged root, the way the Arch package
-# will run it: a dc that cannot even print its version has no business
-# riding any format (#512 — gridcraft smoke-runs gridcraft-cli the same way).
-"$STAGE/usr/bin/dc" --version
+# will run it: a tarahi-cli that cannot even print its version has no
+# business riding any format (#512 — gridcraft smoke-runs gridcraft-cli
+# the same way).
+"$STAGE/usr/bin/tarahi-cli" --version
 echo "==> done"
 ls -lh "$DIST"

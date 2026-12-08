@@ -142,8 +142,9 @@ for field in "pkgname = tarahi" "pkgver = $pkgver" "arch = $arch"; do
     exit 1
   }
 done
-# And the payload is the tarball's tree: both binaries present.
-for path in usr/bin/tarahi usr/bin/dc usr/share/applications/tarahi.desktop; do
+# And the payload is the tarball's tree: both binaries present (the
+# CLI under its shipped tarahi-cli name).
+for path in usr/bin/tarahi usr/bin/tarahi-cli usr/share/applications/tarahi.desktop; do
   bsdtar -tf "$pkg_file" | grep -qxF "$path" || {
     echo "::error::package does not contain $path" >&2
     exit 1
