@@ -682,11 +682,15 @@ const VALIDATION_OVERRIDE: &str = r#"<Override PartName="/visio/validation.xml" 
 const VALIDATION_REL: &str = r#"<Relationship Id="rId3" Type="http://schemas.microsoft.com/visio/2010/relationships/validation" Target="validation.xml"/>"#;
 
 /// A minimal drawing (no Microsoft content) with a validation part added
-/// by the caller — `validation` is the part's STORED name and its XML —
-/// or without one (`None`). The relationship and the content-type
+/// by the caller — `validation` is the part's STORED name and its bytes
+/// — or without one (`None`). The relationship and the content-type
 /// override name `visio/validation.xml` either way, as a real package's
 /// do; the page is a stencil-style entry with no part of its own.
-fn write_validation_package(dir: &Path, file: &str, validation: Option<(&str, &str)>) -> PathBuf {
+fn write_validation_package<B: AsRef<[u8]>>(
+    dir: &Path,
+    file: &str,
+    validation: Option<(&str, B)>,
+) -> PathBuf {
     let path = dir.join(file);
     let file = std::fs::File::create(&path).unwrap();
     let mut w = zip::ZipWriter::new(file);
@@ -701,7 +705,10 @@ fn write_validation_package(dir: &Path, file: &str, validation: Option<(&str, &s
 <Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
 <Override PartName="/visio/windows.xml" ContentType="application/vnd.ms-visio.windows+xml"/>
 {}</Types>"#,
-        validation.map(|_| VALIDATION_OVERRIDE).unwrap_or_default()
+        validation
+            .as_ref()
+            .map(|_| VALIDATION_OVERRIDE)
+            .unwrap_or_default()
     );
     let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -717,7 +724,10 @@ fn write_validation_package(dir: &Path, file: &str, validation: Option<(&str, &s
 <Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
 <Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/windows" Target="windows.xml"/>
 {}</Relationships>"#,
-        validation.map(|_| VALIDATION_REL).unwrap_or_default()
+        validation
+            .as_ref()
+            .map(|_| VALIDATION_REL)
+            .unwrap_or_default()
     );
     let pages = r#"<?xml version="1.0" encoding="utf-8"?>
 <Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
@@ -727,7 +737,7 @@ fn write_validation_package(dir: &Path, file: &str, validation: Option<(&str, &s
 </Pages>"#;
     let windows = r#"<Windows xmlns='http://schemas.microsoft.com/office/visio/2012/main'/>"#;
 
-    let mut entries: Vec<(&str, String)> = vec![
+    let entries: Vec<(&str, String)> = vec![
         ("[Content_Types].xml", content_types),
         ("_rels/.rels", root_rels.to_string()),
         ("visio/document.xml", document.to_string()),
@@ -735,12 +745,14 @@ fn write_validation_package(dir: &Path, file: &str, validation: Option<(&str, &s
         ("visio/pages/pages.xml", pages.to_string()),
         ("visio/windows.xml", windows.to_string()),
     ];
-    if let Some((name, xml)) = validation {
-        entries.push((name, xml.to_string()));
-    }
     for (name, data) in entries {
         w.start_file(name, opts).unwrap();
         w.write_all(data.as_bytes()).unwrap();
+    }
+    // The validation entry goes in last, as a real package's does.
+    if let Some((name, xml)) = validation {
+        w.start_file(name, opts).unwrap();
+        w.write_all(xml.as_ref()).unwrap();
     }
     w.finish().unwrap();
     path
@@ -822,7 +834,7 @@ fn roundtrip_models_the_validation_part() {
 #[test]
 fn documents_without_a_validation_part_write_none() {
     let tmp = tempfile::tempdir().unwrap();
-    let src = write_validation_package(tmp.path(), "plain.vstx", None);
+    let src = write_validation_package(tmp.path(), "plain.vstx", None::<(&str, &str)>);
     let plain = assert_round_trip(&src, &tmp.path().join("plain-saved.vstx"));
     assert!(plain.validation.is_none());
     let messy = write_messy_package(tmp.path());
@@ -916,4 +928,31 @@ fn unreadable_validation_part_opens_unmodeled() {
             "{xml:?}: the part must ride as a verbatim copy"
         );
     }
+}
+
+/// #470: a validation part that is not UTF-8 is not decoded lossily.
+/// Modeling it would write a replacement character where the source had
+/// another byte — and `canonical_form` decodes both sides the same lossy
+/// way, so the verifier would call that equal. The part stays unmodeled
+/// and byte-identical.
+#[test]
+fn non_utf8_validation_part_opens_unmodeled() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Well-formed XML in every other respect: one Latin-1 byte (0xE9,
+    // "é") in an attribute value, under a declaration that says so.
+    let xml = b"<?xml version='1.0' encoding='iso-8859-1'?>
+<Validation xmlns='http://schemas.microsoft.com/office/visio/2012/main'><RuleSets><RuleSet ID='1' NameU='Caf\xe9'><Rule ID='1' NameU='LooseLead'/></RuleSet></RuleSets></Validation>";
+    let src = write_validation_package(
+        tmp.path(),
+        "latin1.vstx",
+        Some(("visio/validation.xml", &xml[..])),
+    );
+    let out = tmp.path().join("rewritten.vstx");
+    // This asserts byte identity for every unmodeled part.
+    let doc = assert_round_trip(&src, &out);
+    assert!(
+        doc.validation.is_none(),
+        "a part that is not UTF-8 must not model"
+    );
+    assert!(!vsdx::write::modeled_parts(&doc).contains(&"visio/validation.xml".to_string()));
 }

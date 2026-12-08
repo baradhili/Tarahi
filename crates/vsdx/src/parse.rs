@@ -227,8 +227,13 @@ fn parse_package(pkg: Package) -> Result<Document> {
             // A part this reader cannot make sense of stays what it was
             // before the model gained validation — an unmodeled part,
             // copied verbatim on write — rather than refusing a document
-            // that used to open.
-            match parse_validation_xml(&String::from_utf8_lossy(raw)) {
+            // that used to open. That includes one that is not UTF-8: it
+            // is not decoded lossily, which would model replacement
+            // characters and write them back in place of the source bytes.
+            let parsed = std::str::from_utf8(raw)
+                .map_err(anyhow::Error::from)
+                .and_then(parse_validation_xml);
+            match parsed {
                 Ok(validation) => {
                     doc.validation = Some(Validation {
                         part: vp.clone(),
