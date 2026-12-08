@@ -677,11 +677,18 @@ fn visio_page_order_lists_foregrounds_first() {
 // ---------------------------------------------------------------------------
 // Legacy colour records (#518 / #520, #392 T1.1a + T1.1b).
 
-/// `#RRGGBB` as the snapshot spells it.
+/// `#RRGGBB` as the snapshot spells it — `#` then six ASCII hex
+/// digits; anything else is a malformed snapshot, not a colour.
 fn snapshot_rgb(hex: &str) -> [u8; 3] {
-    assert_eq!(hex.len(), 7, "snapshot colour {hex}");
-    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
-    [byte(1), byte(3), byte(5)]
+    let digits = hex
+        .strip_prefix('#')
+        .unwrap_or_else(|| panic!("snapshot colour {hex} is not `#RRGGBB`"));
+    assert!(
+        digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()),
+        "snapshot colour {hex} is not `#RRGGBB`"
+    );
+    let byte = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).unwrap();
+    [byte(0), byte(2), byte(4)]
 }
 
 /// The committed extraction snapshot: one line per record,
@@ -835,9 +842,12 @@ const PUBLISHED_SLOTS: [LegacyColorRole; 11] = [
 ];
 
 /// Every published cell equals the record's colour for that role and
-/// selector — all 57 × 11, cell for cell. This proves the name↔selector
-/// mapping and the extraction's value fidelity against an independently
-/// measured table, on every role rather than by membership.
+/// selector — all 57 × 11, cell for cell: the extraction's value
+/// fidelity against an independently measured table, on every role
+/// rather than by membership. The published table carries no names, so
+/// this verifies RGB by selector and role only. It does not verify the
+/// key↔selector pairing — that is read from the builder record, whose
+/// key and selector are fields of one record, and is not checked here.
 #[test]
 fn legacy_colors_match_the_published_measurement() {
     assert_eq!(PUBLISHED_MEASUREMENT.len(), LEGACY_COLOR_THEMES.len());
