@@ -675,12 +675,19 @@ fn visio_page_order_lists_foregrounds_first() {
 }
 
 // ---------------------------------------------------------------------------
-// Legacy colour themes (#518 / #392 T1.1a).
+// Legacy colour records (#518 / #520, #392 T1.1a + T1.1b).
 
-/// The committed extraction snapshot: one line per theme,
-/// `<selector> <resource-key> <RRGGBB...>` in stored order. Regenerate
-/// only from a fresh extraction of the shipped `VISLIB.DLL` (see
-/// issue #518); a mismatch here means the module
+/// `#RRGGBB` as the snapshot spells it.
+fn snapshot_rgb(hex: &str) -> [u8; 3] {
+    assert_eq!(hex.len(), 7, "snapshot colour {hex}");
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+    [byte(1), byte(3), byte(5)]
+}
+
+/// The committed extraction snapshot: one line per record,
+/// `<selector> <enum-key> <Field>=#RRGGBB …` in the builder's field
+/// order. Regenerate only from a fresh builder walk of the shipped
+/// `VISLIB.DLL` (see issue #520); a mismatch here means the module
 /// data drifted from the pinned extraction.
 #[test]
 fn legacy_colors_snapshot_pins_the_extraction() {
@@ -689,42 +696,60 @@ fn legacy_colors_snapshot_pins_the_extraction() {
     for theme in &LEGACY_COLOR_THEMES {
         let line = lines.next().unwrap_or("<missing snapshot line>");
         let mut parts = line.split(' ');
-        let selector: u8 = parts.next().unwrap().parse().unwrap();
-        let name = parts.next().unwrap();
-        let colors: Vec<[u8; 3]> = parts
-            .map(|h| {
-                [
-                    u8::from_str_radix(&h[0..2], 16).unwrap(),
-                    u8::from_str_radix(&h[2..4], 16).unwrap(),
-                    u8::from_str_radix(&h[4..6], 16).unwrap(),
-                ]
+        let selector = parts.next().unwrap_or("<missing selector>").parse::<u8>();
+        let name = parts.next().unwrap_or("<missing key>");
+        assert_eq!(selector, Ok(theme.selector), "line: {line}");
+        assert_eq!(name, theme.name, "line: {line}");
+        let fields: Vec<(&str, [u8; 3])> = parts
+            .map(|field| {
+                let (name, hex) = field
+                    .split_once('=')
+                    .expect("snapshot field is `Name=#RRGGBB`");
+                (name, snapshot_rgb(hex))
             })
             .collect();
-        assert_eq!(selector, theme.selector, "line: {line}");
-        assert_eq!(name, theme.name, "line: {line}");
-        assert_eq!(colors.as_slice(), theme.colors, "line: {line}");
+        assert_eq!(fields.len(), LegacyColorRole::ALL.len(), "line: {line}");
+        for (role, (field, color)) in LegacyColorRole::ALL.iter().zip(&fields) {
+            assert_eq!(*field, role.name(), "line: {line}");
+            assert_eq!(*color, theme.color(*role), "line: {line}");
+        }
     }
     assert!(lines.next().is_none(), "snapshot has extra lines");
 }
 
-/// Selectors 1–56 appear exactly once, names are unique, selector 0
-/// (`visThemeNone`) and out-of-range values have no theme.
+/// Selectors 0–56 appear exactly once and in order, index 0 is the
+/// no-theme record, every key is a unique `visTheme…` name, and a
+/// selector with no record resolves to `None` at every entry point.
 #[test]
-fn legacy_color_themes_cover_selectors_1_to_56() {
-    assert_eq!(LEGACY_COLOR_THEMES.len(), 56);
+fn legacy_color_themes_cover_selectors_0_to_56() {
+    assert_eq!(LEGACY_COLOR_THEMES.len(), 57);
     for (i, theme) in LEGACY_COLOR_THEMES.iter().enumerate() {
-        assert_eq!(theme.selector as usize, i + 1);
-        assert!(theme.name.starts_with("visThemeColors"));
-        assert!(!theme.colors.is_empty());
+        assert_eq!(usize::from(theme.selector), i);
+        assert!(theme.name.starts_with("visTheme"));
         assert_eq!(legacy_color_theme(theme.selector), Some(theme));
+        assert_eq!(
+            resolve_legacy_color_theme(f64::from(theme.selector)),
+            Ok(Some(theme))
+        );
+        for role in LegacyColorRole::ALL {
+            assert_eq!(
+                legacy_theme_color(theme.selector, role),
+                Some(theme.color(role))
+            );
+        }
     }
     let mut names: Vec<_> = LEGACY_COLOR_THEMES.iter().map(|t| t.name).collect();
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), LEGACY_COLOR_THEMES.len());
-    assert_eq!(legacy_color_theme(0), None);
-    assert_eq!(legacy_color_theme(57), None);
-    assert_eq!(legacy_color_theme(u8::MAX), None);
+    assert_eq!(LEGACY_COLOR_THEMES[0].name, "visThemeNone");
+    assert!(LEGACY_COLOR_THEMES[1..]
+        .iter()
+        .all(|t| t.name.starts_with("visThemeColors")));
+    for selector in [57u8, 100, u8::MAX] {
+        assert_eq!(legacy_color_theme(selector), None);
+        assert_eq!(legacy_theme_color(selector, LegacyColorRole::Fill), None);
+    }
 }
 
 /// Cross-check oracle: the COM-measured 57×11 legacy colour table
@@ -732,7 +757,7 @@ fn legacy_color_themes_cover_selectors_1_to_56() {
 /// (MIT OR Apache-2.0; the resolution #392 cites). Slots per row:
 /// Accent1–5, Background, Fill, Fill2, Line, Text, Shadow.
 /// Quoted under their license as cross-check evidence, not as our data —
-/// our module carries what our shipped `VISLIB.DLL` stores.
+/// our module carries what the shipped `VISLIB.DLL` builder assigns.
 #[rustfmt::skip]
 static PUBLISHED_MEASUREMENT: [(u8, [[u8; 3]; 11]); 57] = [
     (0, [[0xC0, 0x50, 0x46], [0x9D, 0xBB, 0x61], [0xAB, 0x9A, 0xC0], [0x4B, 0xAC, 0xC6], [0xF5, 0x9D, 0x56], [0xFF, 0xFF, 0xFF], [0x96, 0xAF, 0xCF], [0xBF, 0xCE, 0xE1], [0x1F, 0x47, 0x7D], [0x00, 0x00, 0x00], [0x46, 0x46, 0x46]]),
@@ -794,40 +819,113 @@ static PUBLISHED_MEASUREMENT: [(u8, [[u8; 3]; 11]); 57] = [
     (56, [[0x45, 0x84, 0xD3], [0x5B, 0xD0, 0x78], [0xA5, 0xD0, 0x28], [0xF5, 0xC0, 0x40], [0x05, 0xE0, 0xDB], [0xFF, 0xFF, 0xFF], [0x31, 0xB6, 0xFD], [0x68, 0xC9, 0xFD], [0x16, 0x5D, 0x83], [0x00, 0x00, 0x00], [0x16, 0x5D, 0x83]]),
 ];
 
-/// Themes whose resource list carries one gradient-stop colour that is
-/// not part of the 11 published slots (selector → the stop colour).
-#[rustfmt::skip]
-static PUBLISHED_GRADIENT_STOPS: [(u8, [u8; 3]); 5] = [
-    (3, [119, 95, 85]),
-    (9, [92, 90, 97]),
-    (16, [60, 28, 49]),
-    (17, [121, 0, 49]),
-    (21, [78, 91, 111]),
+/// The published row's slot order.
+const PUBLISHED_SLOTS: [LegacyColorRole; 11] = [
+    LegacyColorRole::Accent1,
+    LegacyColorRole::Accent2,
+    LegacyColorRole::Accent3,
+    LegacyColorRole::Accent4,
+    LegacyColorRole::Accent5,
+    LegacyColorRole::Background,
+    LegacyColorRole::Fill,
+    LegacyColorRole::Fill2,
+    LegacyColorRole::Line,
+    LegacyColorRole::Text,
+    LegacyColorRole::Shadow,
 ];
 
-/// Every stored colour must be a member of the published measured row
-/// for its selector — except the one documented gradient stop. This
-/// proves the name↔selector mapping and the extraction's value fidelity
-/// against an independently measured table.
+/// Every published cell equals the record's colour for that role and
+/// selector — all 57 × 11, cell for cell. This proves the name↔selector
+/// mapping and the extraction's value fidelity against an independently
+/// measured table, on every role rather than by membership.
 #[test]
 fn legacy_colors_match_the_published_measurement() {
-    for theme in &LEGACY_COLOR_THEMES {
-        let (_, row) = PUBLISHED_MEASUREMENT
-            .iter()
-            .find(|(s, _)| *s == theme.selector)
-            .expect("selector in published table");
-        let stop = PUBLISHED_GRADIENT_STOPS
-            .iter()
-            .find(|(s, _)| *s == theme.selector)
-            .map(|(_, c)| *c);
-        for &color in theme.colors {
-            let member = row.contains(&color);
-            let is_stop = stop == Some(color);
-            assert!(
-                member || is_stop,
-                "{} (selector {}): colour {:?} is neither in the published row nor the documented gradient stop",
-                theme.name, theme.selector, color
+    assert_eq!(PUBLISHED_MEASUREMENT.len(), LEGACY_COLOR_THEMES.len());
+    let mut cells = 0;
+    for &(selector, ref row) in &PUBLISHED_MEASUREMENT {
+        let theme = legacy_color_theme(selector).expect("selector in the module");
+        for (role, published) in PUBLISHED_SLOTS.iter().zip(row) {
+            assert_eq!(
+                theme.color(*role),
+                *published,
+                "{} (selector {}), {}",
+                theme.name,
+                selector,
+                role.name()
             );
+            cells += 1;
         }
+    }
+    assert_eq!(cells, PUBLISHED_MEASUREMENT.len() * PUBLISHED_SLOTS.len());
+}
+
+/// The connector colour is the one field the published table does not
+/// carry. It equals the line colour everywhere except the five themes
+/// the first cut read as gradient stops and the Light variants of two
+/// of them, which keep their base's connector colour.
+#[test]
+fn legacy_connector_color_follows_the_line_except_seven_selectors() {
+    for theme in &LEGACY_COLOR_THEMES[1..] {
+        let follows_line = theme.connector == theme.line;
+        assert_eq!(
+            follows_line,
+            !matches!(theme.selector, 3 | 9 | 16 | 17 | 21 | 24 | 34),
+            "{}",
+            theme.name
+        );
+    }
+    let none = legacy_color_theme(0).expect("no-theme record");
+    assert_eq!(none.connector, none.line);
+    for (selector, connector) in [
+        (3u8, [0x77, 0x5F, 0x55]),
+        (9, [0x5C, 0x5A, 0x61]),
+        (16, [0x3C, 0x1C, 0x31]),
+        (17, [0x79, 0x00, 0x31]),
+        (21, [0x4E, 0x5B, 0x6F]),
+    ] {
+        assert_eq!(
+            legacy_theme_color(selector, LegacyColorRole::Connector),
+            Some(connector)
+        );
+    }
+    for (variant, base) in [(24u8, 3u8), (34, 17)] {
+        assert_eq!(
+            legacy_theme_color(variant, LegacyColorRole::Connector),
+            legacy_theme_color(base, LegacyColorRole::Connector)
+        );
+    }
+}
+
+/// The selector step: whole numbers select (0 is the no-theme record a
+/// missing cell resolves to), an unrecorded selector resolves to no
+/// record, and non-finite, negative or fractional values are errors.
+#[test]
+fn legacy_selector_resolution_semantics() {
+    let none = legacy_color_theme(0);
+    assert_eq!(none.map(|t| t.name), Some("visThemeNone"));
+    assert_eq!(resolve_legacy_color_theme(0.0), Ok(none));
+    assert_eq!(resolve_legacy_color_theme(-0.0), Ok(none));
+    let last = legacy_color_theme(56);
+    assert_eq!(resolve_legacy_color_theme(56.0), Ok(last));
+    for value in [57.0, 255.0, 300.0, 9.0e9] {
+        assert_eq!(resolve_legacy_color_theme(value), Ok(None), "{value}");
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            resolve_legacy_color_theme(value),
+            Err(LegacySelectorError::NotFinite)
+        );
+    }
+    for value in [-1.0, -56.0, -0.5] {
+        assert_eq!(
+            resolve_legacy_color_theme(value),
+            Err(LegacySelectorError::Negative)
+        );
+    }
+    for value in [0.5, 2.25, 56.5] {
+        assert_eq!(
+            resolve_legacy_color_theme(value),
+            Err(LegacySelectorError::Fractional)
+        );
     }
 }

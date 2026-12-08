@@ -1,56 +1,57 @@
-1 visThemeColorsMonochrome EAEAEA C0C0C0 DDDDDD B2B2B2 969696 808080
-2 visThemeColorsOffice 9AB3D1 C4D2E3 CE7977 A5C06B 69BBCF F89C52
-3 visThemeColorsMedian A0BFD8 BBD0E1 69544B 775F55 827068 DD8047 A5AB81 D8B25C 7BA79D 968C8C
-4 visThemeColorsConcourse 6AC5DB 8CD2E3 EB747A F08E59 729CD6 8A9ECE B96F80
-5 visThemeColorsSolstice 6FBBCE A0D1DE 4F271C 7E6C67 FDC022 DD6868 9FBD62 D07837 768AB8
-6 visThemeColorsTechnic 8FB6C2 A8C7D0 3B3B3B ABABAD EDCB0C 9F9CB1 9DAC8A ABA085 979CA4
-7 visThemeColorsPaper A5B592 C0CBB4 444D26 F3A447 E7BC29 D092A7 9C85C0 809EC2
-8 visThemeColorsFoundry 95B998 ADC9AF 676A55 868A6F B0CCB0 A8CDD7 C0BEAF CEC597 E8B7B7
-9 visThemeColorsApex CAB86F DCCD92 525056 5C5A61 7D7B82 A0B489 74B7CD 7592D5 8573CC B78AC4
-10 visThemeColorsTrek EEAF51 F2C179 4E3B30 745847 BB846F B99288 C3986D A99E81 D39556
-11 visThemeColorsModule F0AD00 FFC733 5A6378 60B5CC E66C7D 6BB76D E88651 C64847
-12 visThemeColorsOriel FB944F FFAD77 575F6D 7A838F 8CA9DF E9725C F3D14B B5BFD9 8A8E95
-13 visThemeColorsAspect F89430 FAB067 323232 626262 CE5977 73A6C4 7DAE73 8D76A5 BD975E
-14 visThemeColorsEquity ED744B F19272 696464 DD6453 A79C9D AF7E6D 986D6D AB9978
-15 visThemeColorsCivic D16349 E19A88 646B86 CCB400 8CADAE 8C7B70 8FB08C D19049
-16 visThemeColorsOpulent BF8096 D1A5B5 653445 3C1C31 202020 B678C2 DE6C36 F9C18A D195C0 FA9970
-17 visThemeColorsVerve FDA4CA FFCEE3 620027 790031 606060 FF4A93 E659D5 C586E3 69A6F8 89A4DC
-18 visThemeColorsOrigin A3ABCD B5BACE 46465D 6F6F84 A28A82
-19 visThemeColorsUrban 9C9DC7 BCBDDA 444444 97C7CC BE78C0 D28759 B57C57 7EA9C5
-20 visThemeColorsFlow 82B4E1 91C6F7 1C4E5B 09B0F0 0ED6E0 12DEA6 7CC97A ABC55F
-21 visThemeColorsMetro 7FD13B 6DBD2D 4E5B6F 5E646F F059A0 FEB80A 52C9BA 37BEE6 8EA2D2
-22 visThemeColorsOfficeLight C6D3E3 576980 CF7A78 A6C269 EEECE1
-23 visThemeColorsOfficeDark 4F81BD 4172AD C0504D 9BBB59 8064A2 F79646
-24 visThemeColorsMedianLight EBDDC3
-25 visThemeColorsMedianDark 94B6D2 77A2C4 1F497D
-26 visThemeColorsConcourseLight DEF5FA
-27 visThemeColorsConcourseDark 2DA2BF 25869E DA1F28 EB641B 39639D 474B78 7D3C4A
-28 visThemeColorsPaperLight FEFAC9
-29 visThemeColorsPaperDark B9C5AB
-30 visThemeColorsFoundryLight EAEBDE
-31 visThemeColorsFoundryDark 72A376 6C886F
-32 visThemeColorsEquityLight E9E5DC
-33 visThemeColorsEquityDark D34817 B6421B 9B2D1F 918485 956251 855D5D A28E6A
-34 visThemeColorsVerveLight D2D2D2
-35 visThemeColorsVerveDark FF388C FF599F E40059 9C007F 68007F 005BD3 00349E 666666
-36 visThemeColorsBasic F0F0F0 404040 CDCDCD EA9651 B3C283 6B9BC7 4E66B2 8976AC
-37 visThemeColorsAdjacency A9A57C C2C0A3 7B7859 9CBEBD D2CB6C 95A39D C89F5D B1A089
-38 visThemeColorsAngles 797B7E 9B9D9F CDD7D9 F96A1B 08A1D9 7C984A C2AD8D 506E94 434342
-39 visThemeColorsApothecary 93A299 B3BDB7 6B766F CF543F B5AE53 848058 E8B54D 786C71
-40 visThemeColorsAustin 94C600 C0FF02 6B9100 71685A FF6700 909465 956B43 FEA022
-41 visThemeColorsEssential 7A7A7A 585858 F5C201 526DB0 989AAC DC5924 B4B392
-42 visThemeColorsBlackTie 6F6F74 A7A7A7 E3DCCF A7B789 BEAE98 92A9B9 9C8265 8D6974
-43 visThemeColorsComposite 98C723 BBE155 6E9217 59B0B9 DEAE00 B77BB4 E0773C A98D63
-44 visThemeColorsClarity ADB8B1 AD8F67 726056 4C5A6A 808DA0 79463D
-45 visThemeColorsElemental 629DD1 98BEE0 ACCBF9 297FD5 7F8FA9 4A66AC 5AA2AE 9D90A0 242852
-46 visThemeColorsExecutive 6076B4 8A9AC8 E4E9EF 9C5252 E68422 846648 63891F 758085 2F5897
-47 visThemeColorsGrid C66951 D89685 914B39 BF974D 928B70 87706B 94734E 6F777D
-48 visThemeColorsHardcover 873624 CC5840 ECE9C6 D6862D D0BE40 877F6C 972109 AEB795 895D1D
-49 visThemeColorsHorizon 7E97AD 9FB1C1 5B6E7E CC8E60 7A6A60 B4936D 67787B 9D936F
-50 visThemeColorsNewsprint AD0101 FE0707 DEDEE0 AC956E 808DA9 424E5B 730E00 303030
-51 visThemeColorsCouture 9E8E5C B4A77E 736741 A09781 85776D AEAFA9 8D878B 6B6149
-52 visThemeColorsPerspective 838D9B A6ADB7 5F6671 D2610C 80716A 94147C 5D5AD2 6F6C7D 283138
-53 visThemeColorsPushpin FDA023 FEB858 975E11 AA2B1E 71685C 64A73B EB5605 B9CA1A
-54 visThemeColorsSlipstream 4E67C8 8091D7 B4DCFA 5ECCF3 A7EA52 5DCEAF FF8021 F14124 212745
-55 visThemeColorsThatch 759AA5 92AFB8 DFE6D0 CFC60D 99987F 90AC97 FFAD1C B9AB6F 1D3641
-56 visThemeColorsWaveform 31B6FD 68C9FD 165D83 4584D3 5BD078 A5D028 F5C040 05E0DB
+0 visThemeNone TextColor=#000000 FillColor=#96AFCF FillColor2=#BFCEE1 LineColor=#1F477D ConnectorColor=#1F477D ShadowColor=#464646 AccentColor=#C05046 AccentColor2=#9DBB61 AccentColor3=#AB9AC0 AccentColor4=#4BACC6 AccentColor5=#F59D56 BackgroundColor=#FFFFFF
+1 visThemeColorsMonochrome TextColor=#000000 FillColor=#FFFFFF FillColor2=#EAEAEA LineColor=#000000 ConnectorColor=#000000 ShadowColor=#C0C0C0 AccentColor=#DDDDDD AccentColor2=#C0C0C0 AccentColor3=#B2B2B2 AccentColor4=#969696 AccentColor5=#808080 BackgroundColor=#FFFFFF
+2 visThemeColorsOffice TextColor=#000000 FillColor=#9AB3D1 FillColor2=#C4D2E3 LineColor=#1F497D ConnectorColor=#1F497D ShadowColor=#464646 AccentColor=#CE7977 AccentColor2=#A5C06B AccentColor3=#AB9AC0 AccentColor4=#69BBCF AccentColor5=#F89C52 BackgroundColor=#FFFFFF
+3 visThemeColorsMedian TextColor=#000000 FillColor=#A0BFD8 FillColor2=#BBD0E1 LineColor=#69544B ConnectorColor=#775F55 ShadowColor=#827068 AccentColor=#DD8047 AccentColor2=#A5AB81 AccentColor3=#D8B25C AccentColor4=#7BA79D AccentColor5=#968C8C BackgroundColor=#FFFFFF
+4 visThemeColorsConcourse TextColor=#000000 FillColor=#6AC5DB FillColor2=#8CD2E3 LineColor=#464646 ConnectorColor=#464646 ShadowColor=#464646 AccentColor=#EB747A AccentColor2=#F08E59 AccentColor3=#729CD6 AccentColor4=#8A9ECE AccentColor5=#B96F80 BackgroundColor=#FFFFFF
+5 visThemeColorsSolstice TextColor=#000000 FillColor=#6FBBCE FillColor2=#A0D1DE LineColor=#4F271C ConnectorColor=#4F271C ShadowColor=#7E6C67 AccentColor=#FDC022 AccentColor2=#DD6868 AccentColor3=#9FBD62 AccentColor4=#D07837 AccentColor5=#768AB8 BackgroundColor=#FFFFFF
+6 visThemeColorsTechnic TextColor=#000000 FillColor=#8FB6C2 FillColor2=#A8C7D0 LineColor=#3B3B3B ConnectorColor=#3B3B3B ShadowColor=#ABABAD AccentColor=#EDCB0C AccentColor2=#9F9CB1 AccentColor3=#9DAC8A AccentColor4=#ABA085 AccentColor5=#979CA4 BackgroundColor=#FFFFFF
+7 visThemeColorsPaper TextColor=#000000 FillColor=#A5B592 FillColor2=#C0CBB4 LineColor=#444D26 ConnectorColor=#444D26 ShadowColor=#444D26 AccentColor=#F3A447 AccentColor2=#E7BC29 AccentColor3=#D092A7 AccentColor4=#9C85C0 AccentColor5=#809EC2 BackgroundColor=#FFFFFF
+8 visThemeColorsFoundry TextColor=#000000 FillColor=#95B998 FillColor2=#ADC9AF LineColor=#676A55 ConnectorColor=#676A55 ShadowColor=#868A6F AccentColor=#B0CCB0 AccentColor2=#A8CDD7 AccentColor3=#C0BEAF AccentColor4=#CEC597 AccentColor5=#E8B7B7 BackgroundColor=#FFFFFF
+9 visThemeColorsApex TextColor=#000000 FillColor=#CAB86F FillColor2=#DCCD92 LineColor=#525056 ConnectorColor=#5C5A61 ShadowColor=#7D7B82 AccentColor=#A0B489 AccentColor2=#74B7CD AccentColor3=#7592D5 AccentColor4=#8573CC AccentColor5=#B78AC4 BackgroundColor=#FFFFFF
+10 visThemeColorsTrek TextColor=#000000 FillColor=#EEAF51 FillColor2=#F2C179 LineColor=#4E3B30 ConnectorColor=#4E3B30 ShadowColor=#745847 AccentColor=#BB846F AccentColor2=#B99288 AccentColor3=#C3986D AccentColor4=#A99E81 AccentColor5=#D39556 BackgroundColor=#FFFFFF
+11 visThemeColorsModule TextColor=#000000 FillColor=#F0AD00 FillColor2=#FFC733 LineColor=#5A6378 ConnectorColor=#5A6378 ShadowColor=#5A6378 AccentColor=#60B5CC AccentColor2=#E66C7D AccentColor3=#6BB76D AccentColor4=#E88651 AccentColor5=#C64847 BackgroundColor=#FFFFFF
+12 visThemeColorsOriel TextColor=#000000 FillColor=#FB944F FillColor2=#FFAD77 LineColor=#575F6D ConnectorColor=#575F6D ShadowColor=#7A838F AccentColor=#8CA9DF AccentColor2=#E9725C AccentColor3=#F3D14B AccentColor4=#B5BFD9 AccentColor5=#8A8E95 BackgroundColor=#FFFFFF
+13 visThemeColorsAspect TextColor=#000000 FillColor=#F89430 FillColor2=#FAB067 LineColor=#323232 ConnectorColor=#323232 ShadowColor=#626262 AccentColor=#CE5977 AccentColor2=#73A6C4 AccentColor3=#7DAE73 AccentColor4=#8D76A5 AccentColor5=#BD975E BackgroundColor=#FFFFFF
+14 visThemeColorsEquity TextColor=#000000 FillColor=#ED744B FillColor2=#F19272 LineColor=#696464 ConnectorColor=#696464 ShadowColor=#696464 AccentColor=#DD6453 AccentColor2=#A79C9D AccentColor3=#AF7E6D AccentColor4=#986D6D AccentColor5=#AB9978 BackgroundColor=#FFFFFF
+15 visThemeColorsCivic TextColor=#000000 FillColor=#D16349 FillColor2=#E19A88 LineColor=#646B86 ConnectorColor=#646B86 ShadowColor=#464646 AccentColor=#CCB400 AccentColor2=#8CADAE AccentColor3=#8C7B70 AccentColor4=#8FB08C AccentColor5=#D19049 BackgroundColor=#FFFFFF
+16 visThemeColorsOpulent TextColor=#000000 FillColor=#BF8096 FillColor2=#D1A5B5 LineColor=#653445 ConnectorColor=#3C1C31 ShadowColor=#202020 AccentColor=#B678C2 AccentColor2=#DE6C36 AccentColor3=#F9C18A AccentColor4=#D195C0 AccentColor5=#FA9970 BackgroundColor=#FFFFFF
+17 visThemeColorsVerve TextColor=#000000 FillColor=#FDA4CA FillColor2=#FFCEE3 LineColor=#620027 ConnectorColor=#790031 ShadowColor=#606060 AccentColor=#FF4A93 AccentColor2=#E659D5 AccentColor3=#C586E3 AccentColor4=#69A6F8 AccentColor5=#89A4DC BackgroundColor=#FFFFFF
+18 visThemeColorsOrigin TextColor=#000000 FillColor=#A3ABCD FillColor2=#B5BACE LineColor=#46465D ConnectorColor=#46465D ShadowColor=#6F6F84 AccentColor=#9FB8CD AccentColor2=#D2DA7A AccentColor3=#FADA7A AccentColor4=#B88472 AccentColor5=#A28A82 BackgroundColor=#FFFFFF
+19 visThemeColorsUrban TextColor=#000000 FillColor=#9C9DC7 FillColor2=#BCBDDA LineColor=#444444 ConnectorColor=#444444 ShadowColor=#444444 AccentColor=#97C7CC AccentColor2=#BE78C0 AccentColor3=#D28759 AccentColor4=#B57C57 AccentColor5=#7EA9C5 BackgroundColor=#FFFFFF
+20 visThemeColorsFlow TextColor=#000000 FillColor=#82B4E1 FillColor2=#91C6F7 LineColor=#000000 ConnectorColor=#000000 ShadowColor=#1C4E5B AccentColor=#09B0F0 AccentColor2=#0ED6E0 AccentColor3=#12DEA6 AccentColor4=#7CC97A AccentColor5=#ABC55F BackgroundColor=#FFFFFF
+21 visThemeColorsMetro TextColor=#000000 FillColor=#7FD13B FillColor2=#6DBD2D LineColor=#000000 ConnectorColor=#4E5B6F ShadowColor=#5E646F AccentColor=#F059A0 AccentColor2=#FEB80A AccentColor3=#52C9BA AccentColor4=#37BEE6 AccentColor5=#8EA2D2 BackgroundColor=#FFFFFF
+22 visThemeColorsOfficeLight TextColor=#000000 FillColor=#9AB3D1 FillColor2=#C6D3E3 LineColor=#1F497D ConnectorColor=#1F497D ShadowColor=#576980 AccentColor=#CF7A78 AccentColor2=#A6C269 AccentColor3=#AB9AC0 AccentColor4=#69BBCF AccentColor5=#F89C52 BackgroundColor=#EEECE1
+23 visThemeColorsOfficeDark TextColor=#FFFFFF FillColor=#4F81BD FillColor2=#4172AD LineColor=#EEECE1 ConnectorColor=#EEECE1 ShadowColor=#000000 AccentColor=#C0504D AccentColor2=#9BBB59 AccentColor3=#8064A2 AccentColor4=#4BACC6 AccentColor5=#F79646 BackgroundColor=#1F497D
+24 visThemeColorsMedianLight TextColor=#000000 FillColor=#A0BFD8 FillColor2=#BBD0E1 LineColor=#69544B ConnectorColor=#775F55 ShadowColor=#827068 AccentColor=#DD8047 AccentColor2=#A5AB81 AccentColor3=#D8B25C AccentColor4=#7BA79D AccentColor5=#968C8C BackgroundColor=#EBDDC3
+25 visThemeColorsMedianDark TextColor=#FFFFFF FillColor=#94B6D2 FillColor2=#77A2C4 LineColor=#EBDDC3 ConnectorColor=#EBDDC3 ShadowColor=#1F497D AccentColor=#DD8047 AccentColor2=#A5AB81 AccentColor3=#D8B25C AccentColor4=#7BA79D AccentColor5=#968C8C BackgroundColor=#775F55
+26 visThemeColorsConcourseLight TextColor=#000000 FillColor=#6AC5DB FillColor2=#8CD2E3 LineColor=#464646 ConnectorColor=#464646 ShadowColor=#464646 AccentColor=#EB747A AccentColor2=#F08E59 AccentColor3=#729CD6 AccentColor4=#8A9ECE AccentColor5=#B96F80 BackgroundColor=#DEF5FA
+27 visThemeColorsConcourseDark TextColor=#FFFFFF FillColor=#2DA2BF FillColor2=#25869E LineColor=#DEF5FA ConnectorColor=#DEF5FA ShadowColor=#000000 AccentColor=#DA1F28 AccentColor2=#EB641B AccentColor3=#39639D AccentColor4=#474B78 AccentColor5=#7D3C4A BackgroundColor=#464646
+28 visThemeColorsPaperLight TextColor=#000000 FillColor=#A5B592 FillColor2=#C0CBB4 LineColor=#444D26 ConnectorColor=#444D26 ShadowColor=#444D26 AccentColor=#F3A447 AccentColor2=#E7BC29 AccentColor3=#D092A7 AccentColor4=#9C85C0 AccentColor5=#809EC2 BackgroundColor=#FEFAC9
+29 visThemeColorsPaperDark TextColor=#FFFFFF FillColor=#A5B592 FillColor2=#B9C5AB LineColor=#FEFAC9 ConnectorColor=#FEFAC9 ShadowColor=#000000 AccentColor=#F3A447 AccentColor2=#E7BC29 AccentColor3=#D092A7 AccentColor4=#9C85C0 AccentColor5=#809EC2 BackgroundColor=#444D26
+30 visThemeColorsFoundryLight TextColor=#000000 FillColor=#95B998 FillColor2=#ADC9AF LineColor=#676A55 ConnectorColor=#676A55 ShadowColor=#868A6F AccentColor=#B0CCB0 AccentColor2=#A8CDD7 AccentColor3=#C0BEAF AccentColor4=#CEC597 AccentColor5=#E8B7B7 BackgroundColor=#EAEBDE
+31 visThemeColorsFoundryDark TextColor=#FFFFFF FillColor=#72A376 FillColor2=#6C886F LineColor=#EAEBDE ConnectorColor=#EAEBDE ShadowColor=#000000 AccentColor=#B0CCB0 AccentColor2=#A8CDD7 AccentColor3=#C0BEAF AccentColor4=#CEC597 AccentColor5=#E8B7B7 BackgroundColor=#676A55
+32 visThemeColorsEquityLight TextColor=#000000 FillColor=#ED744B FillColor2=#F19272 LineColor=#696464 ConnectorColor=#696464 ShadowColor=#696464 AccentColor=#DD6453 AccentColor2=#A79C9D AccentColor3=#AF7E6D AccentColor4=#986D6D AccentColor5=#AB9978 BackgroundColor=#E9E5DC
+33 visThemeColorsEquityDark TextColor=#FFFFFF FillColor=#D34817 FillColor2=#B6421B LineColor=#E9E5DC ConnectorColor=#E9E5DC ShadowColor=#000000 AccentColor=#9B2D1F AccentColor2=#918485 AccentColor3=#956251 AccentColor4=#855D5D AccentColor5=#A28E6A BackgroundColor=#696464
+34 visThemeColorsVerveLight TextColor=#000000 FillColor=#FDA4CA FillColor2=#FFCEE3 LineColor=#620027 ConnectorColor=#790031 ShadowColor=#606060 AccentColor=#FF4A93 AccentColor2=#E659D5 AccentColor3=#C586E3 AccentColor4=#69A6F8 AccentColor5=#89A4DC BackgroundColor=#D2D2D2
+35 visThemeColorsVerveDark TextColor=#FFFFFF FillColor=#FF388C FillColor2=#FF599F LineColor=#D2D2D2 ConnectorColor=#D2D2D2 ShadowColor=#000000 AccentColor=#E40059 AccentColor2=#9C007F AccentColor3=#68007F AccentColor4=#005BD3 AccentColor5=#00349E BackgroundColor=#666666
+36 visThemeColorsBasic TextColor=#000000 FillColor=#FFFFFF FillColor2=#F0F0F0 LineColor=#404040 ConnectorColor=#404040 ShadowColor=#CDCDCD AccentColor=#EA9651 AccentColor2=#B3C283 AccentColor3=#6B9BC7 AccentColor4=#4E66B2 AccentColor5=#8976AC BackgroundColor=#FFFFFF
+37 visThemeColorsAdjacency TextColor=#000000 FillColor=#A9A57C FillColor2=#C2C0A3 LineColor=#7B7859 ConnectorColor=#7B7859 ShadowColor=#7B7859 AccentColor=#9CBEBD AccentColor2=#D2CB6C AccentColor3=#95A39D AccentColor4=#C89F5D AccentColor5=#B1A089 BackgroundColor=#FFFFFF
+38 visThemeColorsAngles TextColor=#FFFFFF FillColor=#797B7E FillColor2=#9B9D9F LineColor=#CDD7D9 ConnectorColor=#CDD7D9 ShadowColor=#000000 AccentColor=#F96A1B AccentColor2=#08A1D9 AccentColor3=#7C984A AccentColor4=#C2AD8D AccentColor5=#506E94 BackgroundColor=#434342
+39 visThemeColorsApothecary TextColor=#000000 FillColor=#93A299 FillColor2=#B3BDB7 LineColor=#6B766F ConnectorColor=#6B766F ShadowColor=#6B766F AccentColor=#CF543F AccentColor2=#B5AE53 AccentColor3=#848058 AccentColor4=#E8B54D AccentColor5=#786C71 BackgroundColor=#FFFFFF
+40 visThemeColorsAustin TextColor=#000000 FillColor=#94C600 FillColor2=#C0FF02 LineColor=#6B9100 ConnectorColor=#6B9100 ShadowColor=#6B9100 AccentColor=#71685A AccentColor2=#FF6700 AccentColor3=#909465 AccentColor4=#956B43 AccentColor5=#FEA022 BackgroundColor=#FFFFFF
+41 visThemeColorsEssential TextColor=#000000 FillColor=#7A7A7A FillColor2=#A7A7A7 LineColor=#585858 ConnectorColor=#585858 ShadowColor=#585858 AccentColor=#F5C201 AccentColor2=#526DB0 AccentColor3=#989AAC AccentColor4=#DC5924 AccentColor5=#B4B392 BackgroundColor=#FFFFFF
+42 visThemeColorsBlackTie TextColor=#FFFFFF FillColor=#6F6F74 FillColor2=#A7A7A7 LineColor=#E3DCCF ConnectorColor=#E3DCCF ShadowColor=#A7A7A7 AccentColor=#A7B789 AccentColor2=#BEAE98 AccentColor3=#92A9B9 AccentColor4=#9C8265 AccentColor5=#8D6974 BackgroundColor=#000000
+43 visThemeColorsComposite TextColor=#000000 FillColor=#98C723 FillColor2=#BBE155 LineColor=#6E9217 ConnectorColor=#6E9217 ShadowColor=#6E9217 AccentColor=#59B0B9 AccentColor2=#DEAE00 AccentColor3=#B77BB4 AccentColor4=#E0773C AccentColor5=#A98D63 BackgroundColor=#FFFFFF
+44 visThemeColorsClarity TextColor=#000000 FillColor=#93A299 FillColor2=#ADB8B1 LineColor=#6B766F ConnectorColor=#6B766F ShadowColor=#6B766F AccentColor=#AD8F67 AccentColor2=#726056 AccentColor3=#4C5A6A AccentColor4=#808DA0 AccentColor5=#79463D BackgroundColor=#FFFFFF
+45 visThemeColorsElemental TextColor=#FFFFFF FillColor=#629DD1 FillColor2=#98BEE0 LineColor=#ACCBF9 ConnectorColor=#ACCBF9 ShadowColor=#000000 AccentColor=#297FD5 AccentColor2=#7F8FA9 AccentColor3=#4A66AC AccentColor4=#5AA2AE AccentColor5=#9D90A0 BackgroundColor=#242852
+46 visThemeColorsExecutive TextColor=#FFFFFF FillColor=#6076B4 FillColor2=#8A9AC8 LineColor=#E4E9EF ConnectorColor=#E4E9EF ShadowColor=#000000 AccentColor=#9C5252 AccentColor2=#E68422 AccentColor3=#846648 AccentColor4=#63891F AccentColor5=#758085 BackgroundColor=#2F5897
+47 visThemeColorsGrid TextColor=#000000 FillColor=#C66951 FillColor2=#D89685 LineColor=#914B39 ConnectorColor=#914B39 ShadowColor=#914B39 AccentColor=#BF974D AccentColor2=#928B70 AccentColor3=#87706B AccentColor4=#94734E AccentColor5=#6F777D BackgroundColor=#FFFFFF
+48 visThemeColorsHardcover TextColor=#FFFFFF FillColor=#873624 FillColor2=#CC5840 LineColor=#ECE9C6 ConnectorColor=#ECE9C6 ShadowColor=#000000 AccentColor=#D6862D AccentColor2=#D0BE40 AccentColor3=#877F6C AccentColor4=#972109 AccentColor5=#AEB795 BackgroundColor=#895D1D
+49 visThemeColorsHorizon TextColor=#000000 FillColor=#7E97AD FillColor2=#9FB1C1 LineColor=#5B6E7E ConnectorColor=#5B6E7E ShadowColor=#5B6E7E AccentColor=#CC8E60 AccentColor2=#7A6A60 AccentColor3=#B4936D AccentColor4=#67787B AccentColor5=#9D936F BackgroundColor=#FFFFFF
+50 visThemeColorsNewsprint TextColor=#FFFFFF FillColor=#AD0101 FillColor2=#FE0707 LineColor=#DEDEE0 ConnectorColor=#DEDEE0 ShadowColor=#000000 AccentColor=#726056 AccentColor2=#AC956E AccentColor3=#808DA9 AccentColor4=#424E5B AccentColor5=#730E00 BackgroundColor=#303030
+51 visThemeColorsCouture TextColor=#000000 FillColor=#9E8E5C FillColor2=#B4A77E LineColor=#736741 ConnectorColor=#736741 ShadowColor=#736741 AccentColor=#A09781 AccentColor2=#85776D AccentColor3=#AEAFA9 AccentColor4=#8D878B AccentColor5=#6B6149 BackgroundColor=#FFFFFF
+52 visThemeColorsPerspective TextColor=#FFFFFF FillColor=#838D9B FillColor2=#A6ADB7 LineColor=#5F6671 ConnectorColor=#5F6671 ShadowColor=#000000 AccentColor=#D2610C AccentColor2=#80716A AccentColor3=#94147C AccentColor4=#5D5AD2 AccentColor5=#6F6C7D BackgroundColor=#283138
+53 visThemeColorsPushpin TextColor=#000000 FillColor=#FDA023 FillColor2=#FEB858 LineColor=#975E11 ConnectorColor=#975E11 ShadowColor=#975E11 AccentColor=#AA2B1E AccentColor2=#71685C AccentColor3=#64A73B AccentColor4=#EB5605 AccentColor5=#B9CA1A BackgroundColor=#FFFFFF
+54 visThemeColorsSlipstream TextColor=#FFFFFF FillColor=#4E67C8 FillColor2=#8091D7 LineColor=#B4DCFA ConnectorColor=#B4DCFA ShadowColor=#000000 AccentColor=#5ECCF3 AccentColor2=#A7EA52 AccentColor3=#5DCEAF AccentColor4=#FF8021 AccentColor5=#F14124 BackgroundColor=#212745
+55 visThemeColorsThatch TextColor=#FFFFFF FillColor=#759AA5 FillColor2=#92AFB8 LineColor=#DFE6D0 ConnectorColor=#DFE6D0 ShadowColor=#000000 AccentColor=#CFC60D AccentColor2=#99987F AccentColor3=#90AC97 AccentColor4=#FFAD1C AccentColor5=#B9AB6F BackgroundColor=#1D3641
+56 visThemeColorsWaveform TextColor=#000000 FillColor=#31B6FD FillColor2=#68C9FD LineColor=#165D83 ConnectorColor=#165D83 ShadowColor=#165D83 AccentColor=#4584D3 AccentColor2=#5BD078 AccentColor3=#A5D028 AccentColor4=#F5C040 AccentColor5=#05E0DB BackgroundColor=#FFFFFF

@@ -29,7 +29,10 @@ mod style;
 pub use cell::{Cell, Row, Section};
 pub use document::{DocItem, Document, MediaRef};
 pub use env::{instance_env, qualified_env};
-pub use legacy_colors::{legacy_color_theme, LegacyColorTheme, LEGACY_COLOR_THEMES};
+pub use legacy_colors::{
+    legacy_color_theme, legacy_theme_color, resolve_legacy_color_theme, LegacyColorRole,
+    LegacyColorTheme, LegacySelectorError, LEGACY_COLOR_THEMES,
+};
 pub use master::Master;
 pub use page::Page;
 pub use raw::{Attrs, RawEl};
