@@ -1493,6 +1493,10 @@ fn validation_built_in_code_writes_from_its_fields() {
 /// content after its root (CodeRabbit on #470): the tail is neither
 /// modeled nor written, and a malformed one is not even caught by the
 /// round-trip verifier, so it must refuse rather than save without it.
+/// The same goes for character data where the schema allows elements
+/// only (CodeRabbit on PR #523): at any depth, before the root too —
+/// plain text, a CDATA section, or an entity reference. The model has no
+/// place to keep it, so a save would drop it.
 #[test]
 fn validation_reader_refuses_what_is_not_a_validation_part() {
     for xml in [
@@ -1507,6 +1511,15 @@ fn validation_reader_refuses_what_is_not_a_validation_part() {
         "<Validation><Issues/></Validation><",
         "<Validation><Issues/></Validation>trailing text",
         "<Validation><Issues/></Validation><Validation/>",
+        "stray text<Validation><Issues/></Validation>",
+        "&amp;<Validation><Issues/></Validation>",
+        "<![CDATA[x]]><Validation><Issues/></Validation>",
+        "<Validation>stray text<Issues/></Validation>",
+        "<Validation><RuleSets>stray text<RuleSet ID='1' NameU='Checks'/></RuleSets></Validation>",
+        "<Validation><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'/>stray text</RuleSet></RuleSets></Validation>",
+        "<Validation><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'><RuleFilter>x</RuleFilter>stray text</Rule></RuleSet></RuleSets></Validation>",
+        "<Validation><Issues><![CDATA[not an issue]]></Issues></Validation>",
+        "<Validation><Issues>&amp;</Issues></Validation>",
     ] {
         assert!(
             crate::parse::parse_validation_xml(xml).is_err(),
@@ -1515,9 +1528,48 @@ fn validation_reader_refuses_what_is_not_a_validation_part() {
     }
 }
 
+/// Formatting between children is not character data to the model
+/// (#470): whitespace, comments, and processing instructions may sit
+/// anywhere an elements-only container allows them, at every depth, and
+/// the part still reads whole. The writer drops the comments and the
+/// processing instruction, as it does crate-wide.
+#[test]
+fn validation_reader_accepts_formatting_between_children() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}>
+  <!-- drafted by hand -->
+  <ValidationProperties ShowIgnored='0'/>
+  <RuleSets>
+	<?tool hint?>
+	<RuleSet ID='1' NameU='Wiring checks'>
+	  <RuleSetFlags/>
+	  <Rule ID='1' NameU='LooseLead'>
+
+	    <RuleFilter>HASCATEGORY("Lead")</RuleFilter>
+	    <RuleTest>Width &gt; 1</RuleTest>
+
+	  </Rule>
+	</RuleSet>
+  </RuleSets>
+  <Issues>
+  </Issues>
+</Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+    assert_eq!(
+        validation.properties.as_ref().unwrap().show_ignored,
+        Some(false)
+    );
+    let rule = validation.rule(1, 1).unwrap();
+    assert_eq!(rule.rule_filter.as_deref(), Some(r#"HASCATEGORY("Lead")"#));
+    assert_eq!(rule.rule_test.as_deref(), Some("Width > 1"));
+    assert!(validation.issues.as_ref().unwrap().issues.is_empty());
+}
+
 /// What may follow the root (#470): the whitespace, comments, and
 /// processing instructions a save or a person leaves after it — and,
-/// before the root, a declaration. The part still parses, whole.
+/// before the root, a declaration, a comment, and the byte-order mark an
+/// editor leaves at the very start. The part still parses, whole.
 #[test]
 fn validation_reader_accepts_what_may_follow_the_root() {
     for (xml, carries_issues) in [
@@ -1531,6 +1583,10 @@ fn validation_reader_accepts_what_may_follow_the_root() {
             "<?xml version='1.0' encoding='utf-8'?>\n<!-- drafting notes -->\n<Validation><Issues/></Validation>\n",
             true,
         ),
+        (
+            "\u{feff}<?xml version='1.0' encoding='utf-8'?>\n<Validation><Issues/></Validation>\n",
+            true,
+        ),
     ] {
         let validation = crate::parse::parse_validation_xml(xml)
             .unwrap_or_else(|e| panic!("{xml:?} should parse: {e:#}"));
@@ -1540,6 +1596,44 @@ fn validation_reader_accepts_what_may_follow_the_root() {
             "{xml:?}: the part did not read whole"
         );
     }
+}
+
+/// The reader refuses an attribute it cannot read, wherever it is
+/// (CodeRabbit on PR #523). The attribute lists drop such an attribute —
+/// a duplicate, a bare one — so `<Issues broken='x' broken='y'/>` used to
+/// parse with one `broken`, and a save wrote the tag without the other.
+/// `canonical_form` drops the same attribute on both sides, so the
+/// verifier called the changed part equal. That includes tags nested in
+/// a child kept verbatim, whose inner XML is reconstructed from the same
+/// attribute lists.
+#[test]
+fn validation_reader_refuses_an_attribute_it_cannot_read() {
+    for xml in [
+        "<Validation xmlns='a' xmlns='b'/>",
+        "<Validation><Issues broken='x' broken='y'/></Validation>",
+        "<Validation><Issues broken/></Validation>",
+        "<Validation><Extension><Inner broken='1' broken='2'/></Extension></Validation>",
+        "<Validation><Extension><Inner broken/></Extension></Validation>",
+        "<Validation><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'><RuleFilter>a<b Hint broken/></RuleFilter></Rule></RuleSet></RuleSets></Validation>",
+    ] {
+        assert!(
+            crate::parse::parse_validation_xml(xml).is_err(),
+            "{xml:?} should not parse"
+        );
+    }
+}
+
+/// A CDATA section is character data, not markup: text in it that looks
+/// like a tag with a broken attribute does not make the part's
+/// attributes malformed.
+#[test]
+fn validation_reader_reads_cdata_that_looks_like_a_broken_tag() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'><RuleFilter><![CDATA[<a x='1' x='2' b/>]]></RuleFilter></Rule></RuleSet></RuleSets></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+    let rule = validation.rule(1, 1).unwrap();
+    assert_eq!(rule.rule_filter.as_deref(), Some("<a x='1' x='2' b/>"));
 }
 
 /// A formula wrapped in a CDATA section is character data like any
@@ -1578,4 +1672,106 @@ fn validation_reads_cdata_formulas_as_text() {
         (nested.raw[0].0, nested.raw[0].1.name.as_str()),
         (0, "RuleTest")
     );
+}
+
+/// A character reference decodes completely, however long (CodeRabbit
+/// on PR #523): `&#0000000000065;` is `A`. The crate-wide `unescape`
+/// stops collecting a reference after eleven bytes — it read the zero
+/// prefix as NUL and left `065;` — and the writer then emitted the NUL,
+/// a character XML does not allow. Short references read as before.
+///
+/// No whitespace sits alone between two references here (#522).
+#[test]
+fn validation_decodes_character_references_completely() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='Sizing'>
+<Rule ID='1' NameU='Padded'><RuleTest>&#0000000000065;&#x000000000041;</RuleTest></Rule>
+<Rule ID='2' NameU='Short'><RuleFilter>a&#65;b&#x43;c</RuleFilter><RuleTest>Width &gt; 1, &amp; a &lt; 2; &quot;d&quot;, &apos;e&apos;</RuleTest></Rule>
+</RuleSet></RuleSets></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+    assert_eq!(
+        validation.rule(1, 1).unwrap().rule_test.as_deref(),
+        Some("AA")
+    );
+    let short = validation.rule(1, 2).unwrap();
+    assert_eq!(short.rule_filter.as_deref(), Some("aAbCc"));
+    assert_eq!(
+        short.rule_test.as_deref(),
+        Some("Width > 1, & a < 2; \"d\", 'e'")
+    );
+}
+
+/// A reference the formula fields cannot decode refuses the part
+/// (CodeRabbit on PR #523), so the fallback keeps the bytes: an
+/// undefined entity, a malformed number, a code that is not a character
+/// XML allows, or a `&` that does not end a reference. Either field,
+/// alone or among decodable text.
+#[test]
+fn validation_reader_refuses_a_reference_it_cannot_decode() {
+    for reference in [
+        "&foo;",
+        "&nbsp;",
+        "&#;",
+        "&#x;",
+        "&# 65;",
+        "&#+65;",
+        "&#X41;",
+        "&#x4G;",
+        "&#0;",
+        "&#1;",
+        "&#xB;",
+        "&#xD800;",
+        "&#x110000;",
+        "&",
+        "&amp",
+        "&#65",
+    ] {
+        for (field, other) in [
+            ("RuleTest", "<RuleFilter>a</RuleFilter>"),
+            ("RuleFilter", "<RuleTest>a</RuleTest>"),
+        ] {
+            let xml = format!(
+                r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='Sizing'><Rule ID='1' NameU='Bad'>{other}<{field}>x {reference} y</{field}></Rule></RuleSet></RuleSets></Validation>"#
+            );
+            assert!(
+                crate::parse::parse_validation_xml(&xml).is_err(),
+                "{reference:?} in <{field}> should not parse"
+            );
+        }
+    }
+}
+
+/// Carriage returns in a formula are emitted as `&#13;` (CodeRabbit on
+/// PR #523): writing a literal CR lets XML line-end normalization turn
+/// it into LF on a later read. Escaping for `&`, `<`, and `>` holds
+/// alongside it, and a literal `&#13;` in the formula text stays
+/// `&amp;#13;`.
+#[test]
+fn validation_formulas_preserve_carriage_returns() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='LineEnds'>
+<Rule ID='1' NameU='Mixed'><RuleFilter>a &amp; b &lt; c &gt; d&#13;e</RuleFilter><RuleTest>first&#13;second&#xD;third</RuleTest></Rule>
+<Rule ID='2' NameU='OnlyCr'><RuleFilter>lit &amp;#13; end</RuleFilter><RuleTest>&#13;</RuleTest></Rule>
+</RuleSet></RuleSets></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+
+    let mixed = validation.rule(1, 1).unwrap();
+    assert_eq!(mixed.rule_filter.as_deref(), Some("a & b < c > d\re"));
+    assert_eq!(mixed.rule_test.as_deref(), Some("first\rsecond\rthird"));
+
+    let only_cr = validation.rule(1, 2).unwrap();
+    assert_eq!(only_cr.rule_filter.as_deref(), Some("lit &#13; end"));
+    assert_eq!(only_cr.rule_test.as_deref(), Some("\r"));
+
+    let written = crate::write::validation_xml(&validation);
+    assert!(
+        !written.contains('\r'),
+        "a written formula must carry no literal CR: {written}"
+    );
+    assert!(written.contains("<RuleFilter>a &amp; b &lt; c &gt; d&#13;e</RuleFilter>"));
+    assert!(written.contains("<RuleTest>first&#13;second&#13;third</RuleTest>"));
+    assert!(written.contains("<RuleFilter>lit &amp;#13; end</RuleFilter>"));
+    assert!(written.contains("<RuleTest>&#13;</RuleTest>"));
 }

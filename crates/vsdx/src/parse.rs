@@ -1112,18 +1112,37 @@ impl ValChild {
     }
 }
 
+/// Whether an event that is neither a tag nor the end of input is
+/// formatting a model of elements may ignore: whitespace-only text, a
+/// comment, or a processing instruction. Any other character data
+/// between elements is content the model has no place for.
+fn is_ignorable(ev: &quick_xml::events::Event<'_>) -> bool {
+    use quick_xml::events::Event;
+    matches!(ev, Event::Comment(_) | Event::PI(_))
+        || matches!(ev, Event::Text(t) if t.as_ref().trim().is_empty())
+}
+
 /// The next child element of the container whose opening tag was just
 /// consumed, or `None` at its end tag — or at the end of its inner XML
 /// (`eof_is_end`), which is how the containers below read a string whose
 /// end tag was consumed with it. The root of the part passes `false`: a
 /// document that ends before the root closes is refused — so it stays an
-/// unmodeled part — rather than read short. An unknown child keeps its
-/// place through the count of known children that preceded it — each
-/// caller records that count when it stores one.
+/// unmodeled part — rather than read short. Between children only
+/// formatting may appear ([`is_ignorable`]): the schema makes every
+/// container a sequence of elements, so anything else is refused the
+/// same way rather than dropped from the model. An unknown child keeps
+/// its place through the count of known children that preceded it —
+/// each caller records that count when it stores one.
 fn next_val_child(r: &mut quick_xml::Reader<&[u8]>, eof_is_end: bool) -> Result<Option<ValChild>> {
+    use quick_xml::events::Event;
     loop {
-        match next(r)? {
-            Ev::Start(name, attrs) => {
+        let mut buf = Vec::new();
+        let ev = r
+            .read_event_into(&mut buf)
+            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+        match ev {
+            Event::Start(e) => {
+                let (name, attrs) = (e.name().as_ref().to_string(), attrs_of(&e));
                 let inner = read_raw_inner(r)?;
                 return Ok(Some(ValChild {
                     name,
@@ -1131,17 +1150,18 @@ fn next_val_child(r: &mut quick_xml::Reader<&[u8]>, eof_is_end: bool) -> Result<
                     inner: Some(inner),
                 }));
             }
-            Ev::Empty(name, attrs) => {
+            Event::Empty(e) => {
                 return Ok(Some(ValChild {
-                    name,
-                    attrs,
+                    name: e.name().as_ref().to_string(),
+                    attrs: attrs_of(&e),
                     inner: None,
                 }));
             }
-            Ev::End(_) => return Ok(None),
-            Ev::Eof if eof_is_end => return Ok(None),
-            Ev::Eof => bail!("validation part ends before its root closes"),
-            Ev::Text => {}
+            Event::End(_) => return Ok(None),
+            Event::Eof if eof_is_end => return Ok(None),
+            Event::Eof => bail!("validation part ends before its root closes"),
+            e if is_ignorable(&e) => {}
+            e => bail!("validation container carries more than elements: {e:?}"),
         }
     }
 }
@@ -1169,10 +1189,36 @@ fn expect_bare_tail(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
         let mut buf = Vec::new();
         match r.read_event_into(&mut buf) {
             Ok(Event::Eof) => return Ok(()),
-            Ok(Event::Text(t)) if t.as_ref().trim().is_empty() => {}
-            Ok(Event::Comment(_)) | Ok(Event::PI(_)) => {}
+            Ok(e) if is_ignorable(&e) => {}
             Ok(_) => bail!("validation part carries content after its root"),
             Err(e) => bail!("XML error after the validation root: {e}"),
+        }
+    }
+}
+
+/// Every attribute of every tag in the part must read. The attribute
+/// lists are built with `flatten()`, which drops an attribute the parser
+/// reports in error — a duplicate, a bare one — and so does
+/// [`crate::write::canonical_form`]: a part carrying one would parse,
+/// lose the attribute on save, and still verify as equal. One pass over
+/// the raw XML sees every tag, the nested ones a verbatim child's inner
+/// XML is reconstructed from included. Malformed XML itself is left to
+/// the parse proper, which reports it in its own words.
+fn check_attributes(xml: &str) -> Result<()> {
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(xml);
+    loop {
+        let mut buf = Vec::new();
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let tag = e.name().as_ref().to_string();
+                for attribute in e.attributes() {
+                    attribute
+                        .map_err(|e| anyhow::anyhow!("malformed attribute in <{tag}>: {e}"))?;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return Ok(()),
+            Ok(_) => {}
         }
     }
 }
@@ -1180,32 +1226,47 @@ fn expect_bare_tail(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
 /// Parse the validation part (`visio/validation.xml`): its
 /// `<Validation>` root and everything under it. The part name is the
 /// caller's to record. A part that is not whole — no root, another
-/// root, one cut off before it closes, or content after it — is an
+/// root, one cut off before it closes, content after it, character data
+/// among its elements, or an attribute the parser cannot read — is an
 /// error, which leaves the opener its unmodeled fallback.
 pub(crate) fn parse_validation_xml(xml: &str) -> Result<Validation> {
+    check_attributes(xml)?;
+    use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(xml);
     let mut out = Validation::default();
-    // Locate the `<Validation>` root.
-    loop {
-        match next(&mut r)? {
-            Ev::Start(name, attrs) => {
-                if name != "Validation" {
-                    bail!("unexpected validation root: {name}");
-                }
-                out.attrs = attrs;
-                break;
-            }
-            Ev::Empty(name, attrs) => {
-                if name != "Validation" {
-                    bail!("unexpected validation root: {name}");
-                }
-                out.attrs = attrs;
-                expect_bare_tail(&mut r)?;
-                return Ok(out);
-            }
-            Ev::Eof => bail!("no Validation root"),
-            _ => {}
+    // Locate the `<Validation>` root. What may precede it is what
+    // [`expect_bare_tail`] allows after it, plus the declaration.
+    let mut take_root = |e: &quick_xml::events::BytesStart<'_>| -> Result<()> {
+        let name = e.name().as_ref().to_string();
+        if name != "Validation" {
+            bail!("unexpected validation root: {name}");
         }
+        out.attrs = attrs_of(e);
+        Ok(())
+    };
+    let paired = loop {
+        let mut buf = Vec::new();
+        let ev = r
+            .read_event_into(&mut buf)
+            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+        match ev {
+            Event::Start(e) => {
+                take_root(&e)?;
+                break true;
+            }
+            Event::Empty(e) => {
+                take_root(&e)?;
+                break false;
+            }
+            Event::Eof => bail!("no Validation root"),
+            Event::Decl(_) => {}
+            e if is_ignorable(&e) => {}
+            e => bail!("validation part carries content before its root: {e:?}"),
+        }
+    };
+    if !paired {
+        expect_bare_tail(&mut r)?;
+        return Ok(out);
     }
     let mut known = 0usize;
     while let Some(child) = next_val_child(&mut r, false)? {
@@ -1281,6 +1342,88 @@ fn parse_rule_set(attrs: Attrs, inner: Option<String>) -> Result<RuleSet> {
     Ok(out)
 }
 
+/// The text of a formula element — `RuleFilter`, `RuleTest` — as the
+/// model holds it: character data with every reference decoded, or an
+/// error. The crate-wide [`plain_text_of`] cannot serve here. Its
+/// `unescape` stops collecting a reference after eleven bytes, so a
+/// valid `&#0000000000065;` came out as a NUL and a literal `065;` —
+/// which the writer then emitted, though XML allows no NUL. It also
+/// reconstructs what it cannot decode and never fails. This part has an
+/// unmodeled fallback, so it decodes completely or refuses. Comments and
+/// processing instructions are dropped, as they are crate-wide.
+fn formula_text(raw: &str) -> Result<String> {
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(raw);
+    let mut out = String::new();
+    loop {
+        let mut buf = Vec::new();
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Text(t)) => {
+                // A `&` that did not tokenize as a reference is not one.
+                if t.as_ref().contains('&') {
+                    bail!("formula text carries a bare &: {:?}", t.as_ref());
+                }
+                out.push_str(t.as_ref());
+            }
+            Ok(Event::CData(t)) => out.push_str(t.as_ref()),
+            Ok(Event::GeneralRef(reference)) => {
+                out.push(decode_reference(reference.as_ref())?);
+            }
+            Ok(Event::Eof) => return Ok(out),
+            Ok(_) => {}
+            Err(e) => return Err(anyhow::anyhow!("XML error in a formula: {e}")),
+        }
+    }
+}
+
+/// One reference — what stands between `&` and `;` — decoded as XML
+/// defines it: a predefined entity, or a character reference, decimal or
+/// hexadecimal, of any length. Anything else is an error: an undefined
+/// name, a malformed number, or a code that is not a character XML
+/// allows.
+pub(crate) fn decode_reference(name: &str) -> Result<char> {
+    match name {
+        "amp" => return Ok('&'),
+        "lt" => return Ok('<'),
+        "gt" => return Ok('>'),
+        "apos" => return Ok('\''),
+        "quot" => return Ok('"'),
+        _ => {}
+    }
+    let invalid = || anyhow::anyhow!("not an XML reference: &{name};");
+    let (digits, hexadecimal) = match name.as_bytes() {
+        [b'#', b'x', digits @ ..] => (digits, true),
+        [b'#', digits @ ..] => (digits, false),
+        _ => return Err(invalid()),
+    };
+    let digits = std::str::from_utf8(digits).expect("a slice of a str");
+    let plain_digits = digits.bytes().all(|b| {
+        if hexadecimal {
+            b.is_ascii_hexdigit()
+        } else {
+            b.is_ascii_digit()
+        }
+    });
+    let code = u32::from_str_radix(digits, if hexadecimal { 16 } else { 10 }).ok();
+    match code.filter(|_| plain_digits).and_then(char::from_u32) {
+        Some(c) if is_xml_char(c) => Ok(c),
+        _ => Err(invalid()),
+    }
+}
+
+/// Whether a character is in XML 1.0's `Char` production: no control
+/// characters but tab, line feed, and carriage return; no surrogates.
+fn is_xml_char(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n'
+            | '\r'
+            | '\u{20}'..='\u{D7FF}'
+            | '\u{E000}'..='\u{FFFD}'
+            | '\u{10000}'..
+    )
+}
+
 /// `<Rule>`: its attributes and its two string-content children.
 fn parse_rule(attrs: Attrs, inner: Option<String>) -> Result<Rule> {
     let mut out = Rule {
@@ -1302,10 +1445,10 @@ fn parse_rule(attrs: Attrs, inner: Option<String>) -> Result<Rule> {
         let plain = c.attrs.is_empty() && !c.has_markup();
         match c.name.as_str() {
             "RuleFilter" if plain && out.rule_filter.is_none() => {
-                out.rule_filter = Some(plain_text_of(c.inner.as_deref().unwrap_or("")));
+                out.rule_filter = Some(formula_text(c.inner.as_deref().unwrap_or(""))?);
             }
             "RuleTest" if plain && out.rule_test.is_none() => {
-                out.rule_test = Some(plain_text_of(c.inner.as_deref().unwrap_or("")));
+                out.rule_test = Some(formula_text(c.inner.as_deref().unwrap_or(""))?);
             }
             _ => out.raw.push((known, c.to_raw())),
         }

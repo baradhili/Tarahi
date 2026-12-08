@@ -25,7 +25,6 @@ use crate::model::{
     Attrs, Cell, Document, IndexChild, Issue, Master, Page, RawEl, Rule, RuleSet, Section, Shape,
     ShapeFlow, Sheet, Validation, ValidationProperties,
 };
-use crate::opc::unescape;
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const NS_MAIN: &str = "http://schemas.microsoft.com/office/visio/2012/main";
@@ -740,13 +739,15 @@ fn push_rule(out: &mut String, rule: &Rule) {
 }
 
 /// A string-content element, `<RuleFilter>` or `<RuleTest>`; an empty
-/// one as `<RuleFilter/>`, the shipped spelling.
+/// one as `<RuleFilter/>`, the shipped spelling. Carriage returns are
+/// emitted as `&#13;` so XML line-end normalization does not fold them
+/// to LF on a later read.
 fn push_formula(out: &mut String, tag: &str, formula: &str) {
     if formula.is_empty() {
         push_open(out, tag, &[], true);
     } else {
         push_open(out, tag, &[], false);
-        out.push_str(&esc_text(formula));
+        out.push_str(&esc_text(formula).replace('\r', "&#13;"));
         push_close(out, tag);
     }
 }
@@ -2383,10 +2384,13 @@ pub fn canonical_form(bytes: &[u8]) -> String {
                 }
             }
             Ok(Event::GeneralRef(r)) => {
-                let mut ent = String::from("&");
-                ent.push_str(r.as_ref());
-                ent.push(';');
-                let txt = unescape(ent.as_bytes());
+                // Decoded completely — the crate's `unescape` stops a
+                // long reference after eleven bytes and mis-reads it. A
+                // reference XML does not define stays as written.
+                let txt = match crate::parse::decode_reference(r.as_ref()) {
+                    Ok(c) => c.to_string(),
+                    Err(_) => format!("&{};", r.as_ref()),
+                };
                 if !txt.trim().is_empty() {
                     out.push_str(&esc_text(&txt));
                 }

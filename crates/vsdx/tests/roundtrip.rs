@@ -899,8 +899,9 @@ fn validation_part_keeps_its_stored_spelling() {
 /// validation — the part unmodeled — and the save copies it verbatim.
 /// The ways a part can be unreadable: cut off mid-markup; cut off after
 /// whole children but before its root closes (which must not read as a
-/// shorter valid part); and whole, but with a malformed tail after the
-/// root that a save must not drop.
+/// shorter valid part); whole, but with a malformed tail after the root
+/// that a save must not drop; and whole, but carrying an attribute the
+/// parser cannot read, which the attribute lists would otherwise drop.
 #[test]
 fn unreadable_validation_part_opens_unmodeled() {
     let tmp = tempfile::tempdir().unwrap();
@@ -910,6 +911,7 @@ fn unreadable_validation_part_opens_unmodeled() {
          <Rule ID='1' NameU='LooseLead'><RuleTest>Width &gt; 1</RuleTest></Rule></RuleSet></RuleSets>"
             .to_string(),
         format!("{VALIDATION_PART}<"),
+        VALIDATION_PART.replace("<Issues>", "<Issues Dup='1' Dup='2'>"),
     ];
     for (i, xml) in xmls.iter().enumerate() {
         let src = write_validation_package(
