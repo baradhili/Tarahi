@@ -23,7 +23,7 @@ fallback="0.1.0"
 
 release_version() {
   local name="${1#v}"
-  if [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[A-Za-z0-9]+)?$ ]]; then
+  if [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[A-Za-z])?$ ]]; then
     printf '%s\n' "$name"
   else
     printf '%s\n' "$fallback"
@@ -52,6 +52,8 @@ if [[ "${1:-}" == "--self-test" ]]; then
   check 528-release-version-guard 0.1.0     # the regression: a digit first, not a version
   check v0.2 0.1.0
   check v0.2.22-rc1 0.1.0
+  check 0.2.23.123 0.1.0
+  check 0.2.23.ab 0.1.0
   check "" 0.1.0
   exit "$failed"
 fi
