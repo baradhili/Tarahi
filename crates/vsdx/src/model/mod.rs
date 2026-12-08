@@ -10,12 +10,14 @@
 //! ShapeSheet and its child containers; [`shape`]/[`master`]/[`page`]/
 //! [`style`] the document entities; [`document`] the parsed document and
 //! master/style inheritance resolution; [`env`] the instance evaluation
-//! environments; and [`snap_glue`] the DocumentSettings snap & glue
-//! settings.
+//! environments; [`snap_glue`] the DocumentSettings snap & glue
+//! settings; and [`legacy_colors`] the extracted Visio 2003–2010 colour
+//! sets behind `User.msvThemeColors`.
 
 mod cell;
 mod document;
 mod env;
+mod legacy_colors;
 mod master;
 mod page;
 mod raw;
@@ -27,6 +29,7 @@ mod style;
 pub use cell::{Cell, Row, Section};
 pub use document::{DocItem, Document, MediaRef};
 pub use env::{instance_env, qualified_env};
+pub use legacy_colors::{legacy_color_theme, LegacyColorTheme, LEGACY_COLOR_THEMES};
 pub use master::Master;
 pub use page::Page;
 pub use raw::{Attrs, RawEl};
