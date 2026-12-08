@@ -1,0 +1,79 @@
+name: arch-pkg
+
+# #526: the Arch package script (packaging/arch/build-pkg.sh) first ran
+# for real on the v0.2.22 tag push — and failed there, blocking the
+# release. release.yml is its home, but that job needs the linux job's
+# release tarball, so nothing exercised the script before a tag. This
+# workflow runs it on a stand-in tarball, so a PR that breaks it goes red
+# on the PR instead of on tag day. Path-gated like the #459 docs-only
+# skip: PRs that touch neither the packaging nor the release workflow pay
+# nothing for it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/arch-pkg.yml"
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/arch-pkg.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Same shape as ci.yml's (#459): a superseded PR run cancels itself, a
+# main push never does.
+concurrency:
+  group: arch-pkg-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-pkg:
+    # Renovate PRs are reviewed and verified manually before being applied
+    # (#99/#101), like every ci.yml job. github.head_ref is empty on push
+    # and dispatch events, so those still run.
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    # build-pkg.sh re-execs into the digest-pinned archlinux:base-devel
+    # image when the host has no makepkg — ~1 GB to pull once, then four
+    # builds of a few seconds each.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the stand-in release tarballs
+        run: |
+          set -euo pipefail
+          # Only the tree build-pkg.sh and PKGBUILD.in read: the top-level
+          # directory package() extracts from, holding the three payload
+          # paths the script verifies after makepkg. Two shapes of the
+          # name, since everything is derived from it — a plain version
+          # and a CI-iteration prerelease (vX.Y.Z.<letter>), which the
+          # script rewrites to pacman's tilde ordering.
+          for arch in x86_64 aarch64; do
+            for version in 0.0.0 0.0.0.a; do
+              root="tarahi-$version-linux-$arch"
+              mkdir -p "dist/$root/usr/bin" "dist/$root/usr/share/applications"
+              printf '#!/bin/sh\n' > "dist/$root/usr/bin/tarahi"
+              printf '#!/bin/sh\n' > "dist/$root/usr/bin/tarahi-cli"
+              printf '[Desktop Entry]\n' > "dist/$root/usr/share/applications/tarahi.desktop"
+              chmod 0755 "dist/$root/usr/bin/tarahi" "dist/$root/usr/bin/tarahi-cli"
+              tar -C dist -czf "dist/$root.tar.gz" "$root"
+            done
+          done
+      - name: Build the .pkg.tar.zst from each stand-in
+        # The script verifies its own output (metadata, payload) and exits
+        # non-zero when any of it is wrong; the test -s pins the output
+        # contract on top — the package lands under the agreed name.
+        run: |
+          set -euo pipefail
+          for arch in x86_64 aarch64; do
+            for version in 0.0.0 0.0.0.a; do
+              name="tarahi-$version-linux-$arch"
+              bash packaging/arch/build-pkg.sh "dist/$name.tar.gz" dist-arch
+              test -s "dist-arch/$name.pkg.tar.zst"
+            done
+          done
