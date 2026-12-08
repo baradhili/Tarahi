@@ -1598,6 +1598,44 @@ fn validation_reader_accepts_what_may_follow_the_root() {
     }
 }
 
+/// The reader refuses an attribute it cannot read, wherever it is
+/// (CodeRabbit on PR #523). The attribute lists drop such an attribute —
+/// a duplicate, a bare one — so `<Issues broken='x' broken='y'/>` used to
+/// parse with one `broken`, and a save wrote the tag without the other.
+/// `canonical_form` drops the same attribute on both sides, so the
+/// verifier called the changed part equal. That includes tags nested in
+/// a child kept verbatim, whose inner XML is reconstructed from the same
+/// attribute lists.
+#[test]
+fn validation_reader_refuses_an_attribute_it_cannot_read() {
+    for xml in [
+        "<Validation xmlns='a' xmlns='b'/>",
+        "<Validation><Issues broken='x' broken='y'/></Validation>",
+        "<Validation><Issues broken/></Validation>",
+        "<Validation><Extension><Inner broken='1' broken='2'/></Extension></Validation>",
+        "<Validation><Extension><Inner broken/></Extension></Validation>",
+        "<Validation><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'><RuleFilter>a<b Hint broken/></RuleFilter></Rule></RuleSet></RuleSets></Validation>",
+    ] {
+        assert!(
+            crate::parse::parse_validation_xml(xml).is_err(),
+            "{xml:?} should not parse"
+        );
+    }
+}
+
+/// A CDATA section is character data, not markup: text in it that looks
+/// like a tag with a broken attribute does not make the part's
+/// attributes malformed.
+#[test]
+fn validation_reader_reads_cdata_that_looks_like_a_broken_tag() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'><RuleFilter><![CDATA[<a x='1' x='2' b/>]]></RuleFilter></Rule></RuleSet></RuleSets></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+    let rule = validation.rule(1, 1).unwrap();
+    assert_eq!(rule.rule_filter.as_deref(), Some("<a x='1' x='2' b/>"));
+}
+
 /// A formula wrapped in a CDATA section is character data like any
 /// other (CodeRabbit on #470): it reads typed, so the read API surfaces
 /// the formula, and the writer's escaped spelling is canonically equal

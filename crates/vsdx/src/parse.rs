@@ -1196,13 +1196,41 @@ fn expect_bare_tail(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
     }
 }
 
+/// Every attribute of every tag in the part must read. The attribute
+/// lists are built with `flatten()`, which drops an attribute the parser
+/// reports in error — a duplicate, a bare one — and so does
+/// [`crate::write::canonical_form`]: a part carrying one would parse,
+/// lose the attribute on save, and still verify as equal. One pass over
+/// the raw XML sees every tag, the nested ones a verbatim child's inner
+/// XML is reconstructed from included. Malformed XML itself is left to
+/// the parse proper, which reports it in its own words.
+fn check_attributes(xml: &str) -> Result<()> {
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(xml);
+    loop {
+        let mut buf = Vec::new();
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let tag = e.name().as_ref().to_string();
+                for attribute in e.attributes() {
+                    attribute
+                        .map_err(|e| anyhow::anyhow!("malformed attribute in <{tag}>: {e}"))?;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return Ok(()),
+            Ok(_) => {}
+        }
+    }
+}
+
 /// Parse the validation part (`visio/validation.xml`): its
 /// `<Validation>` root and everything under it. The part name is the
 /// caller's to record. A part that is not whole — no root, another
-/// root, one cut off before it closes, content after it, or character
-/// data among its elements — is an error, which leaves the opener its
-/// unmodeled fallback.
+/// root, one cut off before it closes, content after it, character data
+/// among its elements, or an attribute the parser cannot read — is an
+/// error, which leaves the opener its unmodeled fallback.
 pub(crate) fn parse_validation_xml(xml: &str) -> Result<Validation> {
+    check_attributes(xml)?;
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(xml);
     let mut out = Validation::default();
