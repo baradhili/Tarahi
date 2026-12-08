@@ -885,21 +885,26 @@ fn validation_part_keeps_its_stored_spelling() {
 /// #470: a validation part this reader cannot make sense of does not
 /// refuse the document. It opens as it did before the model gained
 /// validation — the part unmodeled — and the save copies it verbatim.
-/// Both ways a part can be unreadable: cut off mid-markup, and cut off
-/// after whole children but before its root closes (which must not read
-/// as a shorter valid part).
+/// The ways a part can be unreadable: cut off mid-markup; cut off after
+/// whole children but before its root closes (which must not read as a
+/// shorter valid part); and whole, but with a malformed tail after the
+/// root that a save must not drop.
 #[test]
 fn unreadable_validation_part_opens_unmodeled() {
     let tmp = tempfile::tempdir().unwrap();
-    for (i, xml) in [
-        "<Validation><RuleSets><RuleSet ID='1' NameU='cut off mid",
+    let xmls = [
+        "<Validation><RuleSets><RuleSet ID='1' NameU='cut off mid".to_string(),
         "<Validation><ValidationProperties ShowIgnored='0'/><RuleSets><RuleSet ID='1' NameU='Checks'>\
-         <Rule ID='1' NameU='LooseLead'><RuleTest>Width &gt; 1</RuleTest></Rule></RuleSet></RuleSets>",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let src = write_validation_package(tmp.path(), &format!("broken-{i}.vstx"), Some(("visio/validation.xml", xml)));
+         <Rule ID='1' NameU='LooseLead'><RuleTest>Width &gt; 1</RuleTest></Rule></RuleSet></RuleSets>"
+            .to_string(),
+        format!("{VALIDATION_PART}<"),
+    ];
+    for (i, xml) in xmls.iter().enumerate() {
+        let src = write_validation_package(
+            tmp.path(),
+            &format!("broken-{i}.vstx"),
+            Some(("visio/validation.xml", xml)),
+        );
         let out = tmp.path().join(format!("rewritten-{i}.vstx"));
         let doc = assert_round_trip(&src, &out);
         assert!(

@@ -1489,7 +1489,10 @@ fn validation_built_in_code_writes_from_its_fields() {
 /// The reader refuses what is not a validation part (#470) — the
 /// condition the opener's unmodeled fallback stands on. That includes a
 /// part cut off before its root closes, even after a complete child: a
-/// truncated part must not read as a shorter valid one.
+/// truncated part must not read as a shorter valid one. And a part with
+/// content after its root (CodeRabbit on #470): the tail is neither
+/// modeled nor written, and a malformed one is not even caught by the
+/// round-trip verifier, so it must refuse rather than save without it.
 #[test]
 fn validation_reader_refuses_what_is_not_a_validation_part() {
     for xml in [
@@ -1500,10 +1503,79 @@ fn validation_reader_refuses_what_is_not_a_validation_part() {
         "<Validation><RuleSets>",
         "<Validation><RuleSets/><Issues/>",
         "<Validation><RuleSets><RuleSet ID='1' NameU='Checks'><Rule ID='1' NameU='LooseLead'/></RuleSet></RuleSets>",
+        "<Validation/>junk",
+        "<Validation><Issues/></Validation><",
+        "<Validation><Issues/></Validation>trailing text",
+        "<Validation><Issues/></Validation><Validation/>",
     ] {
         assert!(
             crate::parse::parse_validation_xml(xml).is_err(),
             "{xml:?} should not parse"
         );
     }
+}
+
+/// What may follow the root (#470): the whitespace, comments, and
+/// processing instructions a save or a person leaves after it — and,
+/// before the root, a declaration. The part still parses, whole.
+#[test]
+fn validation_reader_accepts_what_may_follow_the_root() {
+    for (xml, carries_issues) in [
+        ("<Validation/>", false),
+        ("<Validation>\n  <Issues/>\n</Validation>\n", true),
+        (
+            "<Validation><Issues/></Validation><!-- saved by a tool -->\n<?tool hint?>",
+            true,
+        ),
+        (
+            "<?xml version='1.0' encoding='utf-8'?>\n<!-- drafting notes -->\n<Validation><Issues/></Validation>\n",
+            true,
+        ),
+    ] {
+        let validation = crate::parse::parse_validation_xml(xml)
+            .unwrap_or_else(|e| panic!("{xml:?} should parse: {e:#}"));
+        assert_eq!(
+            validation.issues.is_some(),
+            carries_issues,
+            "{xml:?}: the part did not read whole"
+        );
+    }
+}
+
+/// A formula wrapped in a CDATA section is character data like any
+/// other (CodeRabbit on #470): it reads typed, so the read API surfaces
+/// the formula, and the writer's escaped spelling is canonically equal
+/// to the source — also when CDATA sections and entity references share
+/// one element. A `RuleTest` with a child element inside is still not
+/// character data, and stays verbatim.
+///
+/// The spaces here sit inside a CDATA section, not alone between two
+/// character-data events: `canonical_form` drops a whitespace-only text
+/// node wherever it finds one (#522), so such a source and its
+/// re-serialization compare unequal until that is fixed.
+#[test]
+fn validation_reads_cdata_formulas_as_text() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='Sizing'>
+<Rule ID='1' NameU='TooWide'><RuleFilter><![CDATA[HASCATEGORY("Lead")]]></RuleFilter><RuleTest><![CDATA[Width > 1 ]]>&amp;<![CDATA[ Height < 2]]></RuleTest></Rule>
+<Rule ID='2' NameU='Nested'><RuleTest>Width &gt; 1<Hint Kind='soft'/></RuleTest></Rule>
+</RuleSet></RuleSets></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+
+    let wide = validation.rule(1, 1).unwrap();
+    assert_eq!(wide.rule_filter.as_deref(), Some(r#"HASCATEGORY("Lead")"#));
+    assert_eq!(wide.rule_test.as_deref(), Some("Width > 1 & Height < 2"));
+    assert!(wide.raw.is_empty(), "character data needs no verbatim copy");
+
+    let nested = validation.rule(1, 2).unwrap();
+    assert_eq!(
+        (nested.rule_filter.is_none(), nested.rule_test.is_none()),
+        (true, true)
+    );
+    assert_eq!(nested.raw.len(), 1);
+    assert_eq!(
+        (nested.raw[0].0, nested.raw[0].1.name.as_str()),
+        (0, "RuleTest")
+    );
 }

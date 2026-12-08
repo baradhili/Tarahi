@@ -1074,11 +1074,27 @@ impl ValChild {
             .is_none_or(|inner| inner.trim().is_empty())
     }
 
-    /// Whether the element carries child markup.
+    /// Whether the element carries anything but character data — child
+    /// elements, or content the reader cannot read. A string-content
+    /// element (`RuleFilter`, `RuleTest`) is modeled by type only when
+    /// this is false: text, entity references, and CDATA sections all
+    /// decode to the one string the typed form holds, while anything
+    /// else would be lost. A CDATA section's `<![CDATA[` is not child
+    /// markup, so it is read as events, not searched for `<`.
     fn has_markup(&self) -> bool {
-        self.inner
-            .as_deref()
-            .is_some_and(|inner| inner.contains('<'))
+        use quick_xml::events::Event;
+        let Some(inner) = self.inner.as_deref() else {
+            return false;
+        };
+        let mut r = quick_xml::Reader::from_str(inner);
+        loop {
+            let mut buf = Vec::new();
+            match r.read_event_into(&mut buf) {
+                Ok(Event::Eof) => return false,
+                Ok(Event::Text(_) | Event::GeneralRef(_) | Event::CData(_)) => {}
+                Ok(_) | Err(_) => return true,
+            }
+        }
     }
 
     /// The element as an unknown child, verbatim.
@@ -1135,9 +1151,32 @@ fn val_children(inner: &str, mut each: impl FnMut(ValChild) -> Result<()>) -> Re
     Ok(())
 }
 
+/// What may follow the root's end tag: whitespace, comments, and
+/// processing instructions — nothing else. Content after the root is
+/// neither modeled nor written, and a malformed tail is not even caught
+/// by the round-trip verifier ([`crate::write::canonical_form`] stops at
+/// the first XML error), so a save would drop it silently. A part with a
+/// tail refuses to parse instead, and stays an unmodeled byte-identical
+/// copy.
+fn expect_bare_tail(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
+    use quick_xml::events::Event;
+    loop {
+        let mut buf = Vec::new();
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Eof) => return Ok(()),
+            Ok(Event::Text(t)) if t.as_ref().trim().is_empty() => {}
+            Ok(Event::Comment(_)) | Ok(Event::PI(_)) => {}
+            Ok(_) => bail!("validation part carries content after its root"),
+            Err(e) => bail!("XML error after the validation root: {e}"),
+        }
+    }
+}
+
 /// Parse the validation part (`visio/validation.xml`): its
 /// `<Validation>` root and everything under it. The part name is the
-/// caller's to record.
+/// caller's to record. A part that is not whole — no root, another
+/// root, one cut off before it closes, or content after it — is an
+/// error, which leaves the opener its unmodeled fallback.
 pub(crate) fn parse_validation_xml(xml: &str) -> Result<Validation> {
     let mut r = quick_xml::Reader::from_str(xml);
     let mut out = Validation::default();
@@ -1156,6 +1195,7 @@ pub(crate) fn parse_validation_xml(xml: &str) -> Result<Validation> {
                     bail!("unexpected validation root: {name}");
                 }
                 out.attrs = attrs;
+                expect_bare_tail(&mut r)?;
                 return Ok(out);
             }
             Ev::Eof => bail!("no Validation root"),
@@ -1186,6 +1226,7 @@ pub(crate) fn parse_validation_xml(xml: &str) -> Result<Validation> {
             _ => out.raw.push((known, child.to_raw())),
         }
     }
+    expect_bare_tail(&mut r)?;
     Ok(out)
 }
 
@@ -1249,9 +1290,10 @@ fn parse_rule(attrs: Attrs, inner: Option<String>) -> Result<Rule> {
     };
     val_children(inner.as_deref().unwrap_or(""), |c| {
         let known = out.rule_filter.is_some() as usize + out.rule_test.is_some() as usize;
-        // A RuleFilter/RuleTest with nothing but text models by type; one
-        // with attributes or child markup — or a second of either, where
-        // the schema allows one — is an unknown child.
+        // A RuleFilter/RuleTest with nothing but character data — text,
+        // entity references, a CDATA section — models by type; one with
+        // attributes or anything else inside, or a second of either,
+        // where the schema allows one, is an unknown child.
         let plain = c.attrs.is_empty() && !c.has_markup();
         match c.name.as_str() {
             "RuleFilter" if plain && out.rule_filter.is_none() => {
