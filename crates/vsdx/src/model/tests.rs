@@ -1673,3 +1673,71 @@ fn validation_reads_cdata_formulas_as_text() {
         (0, "RuleTest")
     );
 }
+
+/// A character reference decodes completely, however long (CodeRabbit
+/// on PR #523): `&#0000000000065;` is `A`. The crate-wide `unescape`
+/// stops collecting a reference after eleven bytes — it read the zero
+/// prefix as NUL and left `065;` — and the writer then emitted the NUL,
+/// a character XML does not allow. Short references read as before.
+///
+/// No whitespace sits alone between two references here (#522).
+#[test]
+fn validation_decodes_character_references_completely() {
+    let xml = format!(
+        r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='Sizing'>
+<Rule ID='1' NameU='Padded'><RuleTest>&#0000000000065;&#x000000000041;</RuleTest></Rule>
+<Rule ID='2' NameU='Short'><RuleFilter>a&#65;b&#x43;c</RuleFilter><RuleTest>Width &gt; 1, &amp; a &lt; 2; &quot;d&quot;, &apos;e&apos;</RuleTest></Rule>
+</RuleSet></RuleSets></Validation>"#
+    );
+    let validation = round_trip_validation(&xml);
+    assert_eq!(
+        validation.rule(1, 1).unwrap().rule_test.as_deref(),
+        Some("AA")
+    );
+    let short = validation.rule(1, 2).unwrap();
+    assert_eq!(short.rule_filter.as_deref(), Some("aAbCc"));
+    assert_eq!(
+        short.rule_test.as_deref(),
+        Some("Width > 1, & a < 2; \"d\", 'e'")
+    );
+}
+
+/// A reference the formula fields cannot decode refuses the part
+/// (CodeRabbit on PR #523), so the fallback keeps the bytes: an
+/// undefined entity, a malformed number, a code that is not a character
+/// XML allows, or a `&` that does not end a reference. Either field,
+/// alone or among decodable text.
+#[test]
+fn validation_reader_refuses_a_reference_it_cannot_decode() {
+    for reference in [
+        "&foo;",
+        "&nbsp;",
+        "&#;",
+        "&#x;",
+        "&# 65;",
+        "&#+65;",
+        "&#X41;",
+        "&#x4G;",
+        "&#0;",
+        "&#1;",
+        "&#xB;",
+        "&#xD800;",
+        "&#x110000;",
+        "&",
+        "&amp",
+        "&#65",
+    ] {
+        for (field, other) in [
+            ("RuleTest", "<RuleFilter>a</RuleFilter>"),
+            ("RuleFilter", "<RuleTest>a</RuleTest>"),
+        ] {
+            let xml = format!(
+                r#"<Validation {VALIDATION_XMLNS}><RuleSets><RuleSet ID='1' NameU='Sizing'><Rule ID='1' NameU='Bad'>{other}<{field}>x {reference} y</{field}></Rule></RuleSet></RuleSets></Validation>"#
+            );
+            assert!(
+                crate::parse::parse_validation_xml(&xml).is_err(),
+                "{reference:?} in <{field}> should not parse"
+            );
+        }
+    }
+}

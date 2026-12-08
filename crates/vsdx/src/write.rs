@@ -25,7 +25,6 @@ use crate::model::{
     Attrs, Cell, Document, IndexChild, Issue, Master, Page, RawEl, Rule, RuleSet, Section, Shape,
     ShapeFlow, Sheet, Validation, ValidationProperties,
 };
-use crate::opc::unescape;
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const NS_MAIN: &str = "http://schemas.microsoft.com/office/visio/2012/main";
@@ -2383,10 +2382,13 @@ pub fn canonical_form(bytes: &[u8]) -> String {
                 }
             }
             Ok(Event::GeneralRef(r)) => {
-                let mut ent = String::from("&");
-                ent.push_str(r.as_ref());
-                ent.push(';');
-                let txt = unescape(ent.as_bytes());
+                // Decoded completely — the crate's `unescape` stops a
+                // long reference after eleven bytes and mis-reads it. A
+                // reference XML does not define stays as written.
+                let txt = match crate::parse::decode_reference(r.as_ref()) {
+                    Ok(c) => c.to_string(),
+                    Err(_) => format!("&{};", r.as_ref()),
+                };
                 if !txt.trim().is_empty() {
                     out.push_str(&esc_text(&txt));
                 }
