@@ -852,21 +852,34 @@ const PUBLISHED_SLOTS: [LegacyColorRole; 11] = [
 fn legacy_colors_match_the_published_measurement() {
     assert_eq!(PUBLISHED_MEASUREMENT.len(), LEGACY_COLOR_THEMES.len());
     let mut cells = 0;
-    for &(selector, ref row) in &PUBLISHED_MEASUREMENT {
-        let theme = legacy_color_theme(selector).expect("selector in the module");
+    for theme in &LEGACY_COLOR_THEMES {
+        // Driven by the model's selectors, not the fixture's rows: each one
+        // must find exactly one published row, so equal row counts cannot
+        // let a duplicated fixture key hide a missing selector.
+        let mut rows = PUBLISHED_MEASUREMENT
+            .iter()
+            .filter(|&&(selector, _)| selector == theme.selector);
+        let (_, row) = rows
+            .next()
+            .unwrap_or_else(|| panic!("no published row for selector {}", theme.selector));
+        assert!(
+            rows.next().is_none(),
+            "more than one published row for selector {}",
+            theme.selector
+        );
         for (role, published) in PUBLISHED_SLOTS.iter().zip(row) {
             assert_eq!(
                 theme.color(*role),
                 *published,
                 "{} (selector {}), {}",
                 theme.name,
-                selector,
+                theme.selector,
                 role.name()
             );
             cells += 1;
         }
     }
-    assert_eq!(cells, PUBLISHED_MEASUREMENT.len() * PUBLISHED_SLOTS.len());
+    assert_eq!(cells, LEGACY_COLOR_THEMES.len() * PUBLISHED_SLOTS.len());
 }
 
 /// The connector colour is the one field the published table does not
