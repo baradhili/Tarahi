@@ -126,8 +126,9 @@ jobs:
       - name: Version
         id: ver
         run: |
-          VER="${GITHUB_REF_NAME#v}"
-          case "$VER" in [0-9]*) ;; *) VER="0.1.0" ;; esac
+          # The grammar lives in packaging/release-version.sh (#528): a
+          # tag's vX.Y.Z[.<letter>], or 0.1.0 for any other ref.
+          VER="$(bash packaging/release-version.sh)"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           # Package version: a prerelease tag vX.Y.Z.<letter> becomes
           # X.Y.Z~<letter>, which dpkg and rpm sort before X.Y.Z, so the
@@ -390,8 +391,9 @@ jobs:
         id: ver
         shell: bash
         run: |
-          VER="${GITHUB_REF_NAME#v}"
-          case "$VER" in [0-9]*) ;; *) VER="0.1.0" ;; esac
+          # The grammar lives in packaging/release-version.sh (#528): a
+          # tag's vX.Y.Z[.<letter>], or 0.1.0 for any other ref.
+          VER="$(bash packaging/release-version.sh)"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build binary
         env:
@@ -442,8 +444,9 @@ jobs:
       - name: Version
         id: ver
         run: |
-          VER="${GITHUB_REF_NAME#v}"
-          case "$VER" in [0-9]*) ;; *) VER="0.1.0" ;; esac
+          # The grammar lives in packaging/release-version.sh (#528): a
+          # tag's vX.Y.Z[.<letter>], or 0.1.0 for any other ref.
+          VER="$(bash packaging/release-version.sh)"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build universal binary
         run: |
