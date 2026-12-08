@@ -6597,3 +6597,100 @@ fn assert_core_properties_in_the_root_rels(pkg: &vsdx::opc::Package) {
         pkg.part_names()
     );
 }
+
+// -- mis-kinded manifest declarations (#484) ------------------------------------
+
+/// The standard package parts as a flat list, for the manifest
+/// variants below (the `Pkg` knobs cannot spell a rewritten
+/// declaration).
+fn standard_parts(ct: String) -> Vec<(String, Vec<u8>)> {
+    vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]
+}
+
+/// #484: a declaration typed under the WRONG element name — the
+/// rels Default written as `<Override Extension="rels" …/>` — binds
+/// the OPENER as a Default (its reader has always keyed on the
+/// attributes), so the validator must select the same declaration,
+/// not report every sidecar it covers as uncovered. The opener's
+/// agreement is asserted on the effective type, and a repair with
+/// nothing real to fix leaves the package byte-identical (the
+/// rebuild gate refuses a mis-kinded manifest, so no rewrite of it).
+#[test]
+fn a_miskinded_override_types_the_sidecars_in_both_readers() {
+    let ct = content_types(false).replace(
+        r#"<Default Extension="rels""#,
+        r#"<Override Extension="rels""#,
+    );
+    let bytes = build_pkg(standard_parts(ct));
+    let diags = validate_bytes(&bytes);
+    assert!(diags.is_empty(), "got: {diags:?}");
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("_rels/.rels").as_deref(),
+        Some("application/vnd.openxmlformats-package.relationships+xml"),
+        "the opener reads the mis-kinded declaration as the rels Default"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(fixed, bytes);
+}
+
+/// #484, the mirror shape: the document Override written as
+/// `<Default PartName="…" …/>` binds the OPENER as an Override, and
+/// the validator must agree — the part it types is covered, not
+/// reported, and still opens as the main document part.
+#[test]
+fn a_miskinded_default_types_its_part_in_both_readers() {
+    let ct = content_types(false).replace(
+        r#"<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>"#,
+        r#"<Default PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>"#,
+    );
+    let bytes = build_pkg(standard_parts(ct));
+    let diags = validate_bytes(&bytes);
+    assert!(diags.is_empty(), "got: {diags:?}");
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/document.xml").as_deref(),
+        Some("application/vnd.ms-visio.drawing.main+xml"),
+        "the opener reads the mis-kinded declaration as the Override"
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 1, "the package still opens");
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(fixed, bytes);
+}
+
+/// The NAME still gates candidacy in both readers (#484): a
+/// `<Foo Extension="rels" …/>` is no declaration for the opener's
+/// bare-name check, so the validator must not bind it either — the
+/// sidecars are genuinely uncovered, the opener types them nothing,
+/// and the coverage errors are the true diagnosis.
+#[test]
+fn a_foreign_named_declaration_binds_neither_reader() {
+    let ct =
+        content_types(false).replace(r#"<Default Extension="rels""#, r#"<Foo Extension="rels""#);
+    let bytes = build_pkg(standard_parts(ct));
+    let missing: Vec<_> = validate_bytes(&bytes)
+        .into_iter()
+        .filter(|d| d.rule_id == "opc-content-type-missing")
+        .collect();
+    assert_eq!(missing.len(), 3, "the three sidecars: {missing:?}");
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("_rels/.rels"),
+        None,
+        "the opener binds the foreign name nothing either"
+    );
+}
