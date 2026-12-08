@@ -1,12 +1,14 @@
 #!/bin/sh
-# pre-push hook — the clippy zero-warning regression gate (#140, owner
-# decision 2026-10-28: pre-push hook, not CI). The workspace baseline
-# is zero clippy warnings (#61); this keeps it enforced at the last
+# pre-push hook — the local mirror of CI's fmt and clippy gates (the
+# clippy half: #140, owner decision 2026-10-28, pre-push hook not CI;
+# the fmt half: #507, after PR #505 pushed clippy-clean and still
+# went red on CI's fmt job). The workspace baseline is zero clippy
+# warnings (#61) and rustfmt-clean; both are enforced at the last
 # moment before code leaves the machine.
 #
-# The invocation must be `--workspace --all-targets` exactly: plain
-# workspace runs silently skip the vendored third_party/craft-ui fork
-# (an automatic workspace member via path dependency), and it was
+# The clippy invocation must be `--workspace --all-targets` exactly:
+# plain workspace runs silently skip the vendored third_party/craft-ui
+# fork (an automatic workspace member via path dependency), and it was
 # precisely the fork's test targets that carried the old 111 deny
 # errors (#61's constraint).
 #
@@ -15,12 +17,23 @@
 #
 # Emergency bypass for a single push (keep it rare — the zero
 # baseline is the point): CLIPPY_SKIP=1 git push ...
+# FMT_SKIP=1 git push ...            (fmt leg only)
 
 [ -n "$CLIPPY_SKIP" ] && exit 0
 
 if ! command -v cargo >/dev/null 2>&1; then
-    echo "warning: cargo not found; push not clippy-gated." >&2
+    echo "warning: cargo not found; push not fmt- or clippy-gated." >&2
     exit 0
+fi
+
+# fmt first (#507): near-instant, and exactly what the CI fmt job
+# runs — a formatting miss should never be the thing CI catches.
+if [ -z "$FMT_SKIP" ]; then
+    if ! cargo fmt --all -- --check; then
+        echo "error: rustfmt diff above — run 'cargo fmt --all' and re-push" >&2
+        echo "        (bypass for one push: FMT_SKIP=1 git push ...)" >&2
+        exit 1
+    fi
 fi
 
 # Hooks run from the repo top; cargo finds the workspace from here.
