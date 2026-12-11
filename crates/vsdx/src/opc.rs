@@ -376,7 +376,7 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     // through the root's declarations alone misread a wrapper's
     // `<ct:Default>` as this namespace's and let a foreign declaration
     // overwrite the real one in the maps below.
-    let mut scopes: Vec<Vec<(String, String)>> = Vec::new();
+    let mut scopes = NsScopes::new();
     let mut r = Reader::from_str(xml);
     let mut buf = Vec::new();
     loop {
@@ -384,19 +384,13 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
         let is_start = matches!(&event, Ok(Event::Start(_)));
         match event {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let mut in_scope = scopes.last().cloned().unwrap_or_default();
-                for (p, uri) in ns_bindings(&e) {
-                    match in_scope.iter_mut().find(|(q, _)| *q == p) {
-                        Some(slot) => slot.1 = uri,
-                        None => in_scope.push((p, uri)),
-                    }
-                }
+                scopes.push(&e);
                 let name = e.name();
                 let qname: &str = name.as_ref();
                 let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
                 let candidate = local == "Default" || local == "Override";
                 let in_ct_ns =
-                    prefix.is_empty() || resolve_ns(qname, &in_scope).as_deref() == Some(OPC_CT_NS);
+                    prefix.is_empty() || scopes.resolve(qname).as_deref() == Some(OPC_CT_NS);
                 if candidate && in_ct_ns {
                     let mut ext = None;
                     let mut ct: Option<String> = None;
@@ -438,8 +432,9 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                         }
                     }
                 }
-                if is_start {
-                    scopes.push(in_scope);
+                if !is_start {
+                    // An empty element's declarations do not outlive it.
+                    scopes.pop();
                 }
             }
             Ok(Event::End(_)) => {
@@ -653,6 +648,72 @@ pub(crate) fn resolve_ns(qname: &str, bindings: &[(String, String)]) -> Option<S
         .iter()
         .find(|(p, _)| p == prefix)
         .map(|(_, uri)| uri.clone())
+}
+
+/// Namespace bindings with XML SCOPE: one active map, each pushed
+/// element recording only the bindings it changed and [`NsScopes::pop`]
+/// restoring them. A snapshot per element — the other way to hold
+/// scope — copies the full map into every one of them, B×D tuples for a
+/// manifest B bindings deep, where an element's own declarations are
+/// all it contributes.
+pub(crate) struct NsScopes {
+    active: Vec<(String, String)>,
+    /// Per pushed element: the bindings it replaced, with the value
+    /// each had before — `None` for a prefix it introduced.
+    undo: Vec<Vec<(String, Option<String>)>>,
+}
+
+impl NsScopes {
+    pub(crate) fn new() -> Self {
+        NsScopes {
+            active: Vec::new(),
+            undo: Vec::new(),
+        }
+    }
+
+    /// Enter `e`'s scope: its declarations replace the active bindings
+    /// for their prefixes, the previous ones recorded for
+    /// [`NsScopes::pop`]. Call BEFORE resolving the element's own name
+    /// — its declarations are in scope for itself.
+    pub(crate) fn push(&mut self, e: &quick_xml::events::BytesStart) {
+        let mut changed = Vec::new();
+        for (p, uri) in ns_bindings(e) {
+            let prev = self
+                .active
+                .iter()
+                .find(|(q, _)| *q == p)
+                .map(|(_, u)| u.clone());
+            match self.active.iter_mut().find(|(q, _)| *q == p) {
+                Some(slot) => slot.1 = uri,
+                None => self.active.push((p.clone(), uri)),
+            }
+            changed.push((p, prev));
+        }
+        self.undo.push(changed);
+    }
+
+    /// Leave the innermost pushed scope, restoring what it changed.
+    pub(crate) fn pop(&mut self) {
+        let Some(changed) = self.undo.pop() else {
+            return;
+        };
+        for (p, prev) in changed {
+            match prev {
+                Some(uri) => {
+                    if let Some(slot) = self.active.iter_mut().find(|(q, _)| *q == p) {
+                        slot.1 = uri;
+                    }
+                }
+                None => self.active.retain(|(q, _)| *q != p),
+            }
+        }
+    }
+
+    /// The namespace `qname`'s prefix resolves to through the bindings
+    /// active where it sits.
+    pub(crate) fn resolve(&self, qname: &str) -> Option<String> {
+        resolve_ns(qname, &self.active)
+    }
 }
 
 /// Minimal XML attribute-value unescape: the five predefined entities plus
