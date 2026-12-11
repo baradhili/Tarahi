@@ -1609,17 +1609,24 @@ fn root_closing_tag(text: &str, local: &str, ns: &str) -> Option<(String, usize)
     }
 }
 
-/// The prefix the document's FIRST element binds `ns` to, when its
-/// local name is `local` — `None` for any other element.
+/// The prefix the document's FIRST element binds `ns` to — the prefix
+/// of its OWN name ("" for an unprefixed element, through the default
+/// namespace) — `None` for any other element, and for one whose own
+/// name resolves elsewhere: a root that merely DECLARES the namespace
+/// under another prefix (`<r:Relationships xmlns:r="…foreign…"
+/// xmlns:opcr="…the namespace…"/>`) is not a root in it, and a child
+/// spliced there — in any prefix — lands in a document no reader
+/// matches. The caller rebuilds.
 fn root_prefix(e: &quick_xml::events::BytesStart<'_>, local: &str, ns: &str) -> Option<String> {
     let name = e.name();
     let qname: &str = name.as_ref();
     if qname.rsplit_once(':').map_or(qname, |(_, l)| l) != local {
         return None;
     }
+    let own = qname.split_once(':').map_or("", |(p, _)| p);
     crate::opc::ns_bindings(e)
         .into_iter()
-        .find(|(_, uri)| uri == ns)
+        .find(|(p, uri)| p == own && uri == ns)
         .map(|(prefix, _)| prefix)
 }
 
