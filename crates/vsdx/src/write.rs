@@ -1770,9 +1770,15 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
     // shape OPC reserves one of per key. The direct child owns the
     // key: a nested one gives way to it, whatever their document
     // order; among nested ones alone the LAST binding wins, as the
-    // opener's map takes it.
+    // opener's map takes it. Each list keeps an INDEX of where its
+    // keys sit, so setting a declaration costs its own key, not a
+    // rescan of everything collected before it (the retain-per-direct
+    // was quadratic in the declarations).
     let mut direct_exts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut direct_parts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut default_idx: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    let mut part_idx: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     loop {
         buf.clear();
         let event = r.read_event_into(&mut buf);
@@ -1845,43 +1851,33 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                         }
                         match crate::opc::ct_declaration(ext, ct, pn) {
                             Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
+                                // One entry per key, set through the
+                                // index: the LAST binding for the key
+                                // wins — `bmp` and `BMP` normalize
+                                // together and rebuild as one Default —
+                                // and a direct child displaces a nested
+                                // one (below) without rescanning what is
+                                // already collected.
                                 if depth == 1 {
-                                    defaults.retain(|(e, _): &(String, String)| {
-                                        !e.eq_ignore_ascii_case(&ext)
-                                    });
                                     direct_exts.insert(ext.clone());
-                                    defaults.push((ext, ct));
-                                } else if !direct_exts.contains(&ext) {
-                                    // Nested alone: the LAST binding wins,
-                                    // as the opener's map takes it — `bmp`
-                                    // and `BMP` normalize together and
-                                    // rebuild as one Default.
-                                    match defaults
-                                        .iter_mut()
-                                        .find(|(e, _)| e.eq_ignore_ascii_case(&ext))
-                                    {
-                                        Some(slot) => slot.1 = ct,
-                                        None => defaults.push((ext, ct)),
-                                    }
+                                }
+                                if depth == 1 || !direct_exts.contains(&ext) {
+                                    set_indexed(
+                                        &mut defaults,
+                                        &mut default_idx,
+                                        ext.clone(),
+                                        (ext, ct),
+                                    );
                                 }
                             }
                             Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
                                 let name = format!("/{pn}");
                                 let key = name.to_ascii_lowercase();
                                 if depth == 1 {
-                                    overrides.retain(|(p, _): &(String, String)| {
-                                        !p.eq_ignore_ascii_case(&name)
-                                    });
-                                    direct_parts.insert(key);
-                                    overrides.push((name, ct));
+                                    direct_parts.insert(key.clone());
+                                    set_indexed(&mut overrides, &mut part_idx, key, (name, ct));
                                 } else if !direct_parts.contains(&key) {
-                                    match overrides
-                                        .iter_mut()
-                                        .find(|(p, _)| p.eq_ignore_ascii_case(&name))
-                                    {
-                                        Some(slot) => slot.1 = ct,
-                                        None => overrides.push((name, ct)),
-                                    }
+                                    set_indexed(&mut overrides, &mut part_idx, key, (name, ct));
                                 }
                             }
                             None => return None,
@@ -1919,6 +1915,26 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
         }
     }
     recognized.then_some((defaults, overrides))
+}
+
+/// Set one keyed declaration in `list`, REPLACING the entry the index
+/// holds for `key` — one entry per key, and setting one costs its own
+/// key instead of a scan of the list (the direct-child retains and the
+/// nested `find`s were quadratic in the declarations collected).
+fn set_indexed(
+    list: &mut Vec<ContentTypePair>,
+    index: &mut std::collections::HashMap<String, usize>,
+    key: String,
+    value: impl Into<ContentTypePair>,
+) {
+    let value = value.into();
+    match index.get(&key) {
+        Some(&i) => list[i] = value,
+        None => {
+            index.insert(key, list.len());
+            list.push(value);
+        }
+    }
 }
 
 /// See to it that `part` carries an Override of type `ct`: the
@@ -2215,17 +2231,24 @@ fn media_content_type(ext: &str) -> Option<&'static str> {
 /// normalized and compared case-insensitively — and carrying a
 /// NON-EMPTY `ContentType`, without which the declaration types the
 /// picture `""` for the opener and is not usable cover (the review
-/// round after `ba443a0`). The writer's own `parse_content_types`
-/// collects declarations at ANY depth, as the opener reads them — a
-/// Default nested inside a wrapper element thereby suppressed this
-/// pass's addition while the saved picture stayed uncovered for
-/// `dc validate`, which counts direct children only.
+/// round after `ba443a0`). The LAST such binding decides, as the
+/// opener's last-wins map takes it: a usable `Extension="png"`
+/// followed by an empty `Extension="PNG"` leaves the extension typed
+/// `""`, whatever the first match said. The writer's own
+/// `parse_content_types` collects declarations at ANY depth, as the
+/// opener reads them — a Default nested inside a wrapper element
+/// thereby suppressed this pass's addition while the saved picture
+/// stayed uncovered for `dc validate`, which counts direct children
+/// only.
 fn manifest_declares_default(text: &str, ext: &str) -> bool {
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(text);
     let mut buf = Vec::new();
     let mut bindings: Vec<(String, String)> = Vec::new();
     let mut depth = 0usize;
+    // The LAST direct binding for the extension decides, as the
+    // opener's map takes it.
+    let mut last_binding_usable = false;
     loop {
         buf.clear();
         let event = r.read_event_into(&mut buf);
@@ -2290,12 +2313,18 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
                     // and left the save shipping that, so the pass
                     // adds a real Default beside it (both readers take
                     // the last of the pair; the next manifest rebuild
-                    // keeps one, the direct one that binds).
+                    // keeps one, the direct one that binds). And the
+                    // LAST matching binding is the one that decides
+                    // (CodeRabbit round on 4e95bfa): the opener's map
+                    // is last-wins, so `Extension="png"` usable
+                    // followed by `Extension="PNG"` EMPTY leaves the
+                    // extension typed `""` — stopping at the first
+                    // match suppressed the addition and shipped that.
                     if let Some(crate::opc::CtDeclaration::Default(declared, ct)) =
                         crate::opc::ct_declaration(d_ext, d_ct, None)
                     {
-                        if !ct.is_empty() && declared.eq_ignore_ascii_case(ext) {
-                            return true;
+                        if declared.eq_ignore_ascii_case(ext) {
+                            last_binding_usable = !ct.is_empty();
                         }
                     }
                 }
@@ -2309,7 +2338,7 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
             _ => {}
         }
     }
-    false
+    last_binding_usable
 }
 
 /// See to it the manifest declares a Default for every extension the
@@ -2390,11 +2419,19 @@ fn ensure_media_defaults(
             let Some((mut defaults, overrides)) = parse_content_types(&stored) else {
                 return;
             };
-            defaults.extend(
-                added
-                    .iter()
-                    .map(|(ext, ct)| ((*ext).to_string(), (*ct).to_string())),
-            );
+            // REPLACE what a collected entry already holds for the
+            // extension — the not-usable case this pass repairs (an
+            // empty ContentType) collects an entry, and extending
+            // beside it would rebuild them as siblings.
+            for (ext, ct) in &added {
+                let slot = defaults
+                    .iter_mut()
+                    .find(|(e, _)| e.eq_ignore_ascii_case(ext));
+                match slot {
+                    Some(slot) => *slot = ((*ext).to_string(), (*ct).to_string()),
+                    None => defaults.push(((*ext).to_string(), (*ct).to_string())),
+                }
+            }
             build_content_types(&defaults, &overrides)
         }
     };

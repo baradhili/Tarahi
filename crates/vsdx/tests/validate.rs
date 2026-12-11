@@ -8078,3 +8078,40 @@ fn nested_defaults_for_one_extension_rebuild_as_one() {
         "the LAST nested binding is the one kept: {out}"
     );
 }
+
+/// The LAST direct binding for the extension decides — the opener's
+/// map is last-wins, so a usable `Extension="png"` followed by an
+/// empty `Extension="PNG"` leaves the extension typed `Some("")`. The
+/// have-check stopped at the FIRST match, counted the extension
+/// covered, and suppressed the addition — the picture shipped typed
+/// `""`. The final binding is what the check reads now.
+#[test]
+fn a_later_empty_binding_empties_an_earlier_usable_one() {
+    let ct = SETTLED_MANIFEST.replacen(
+        "</Types>",
+        concat!(
+            r#"<Default Extension="png" ContentType="image/png"/>"#,
+            "\n",
+            r#"<Default Extension="PNG" ContentType=""/>"#,
+            "\n</Types>",
+        ),
+        1,
+    );
+    let bytes = settled_package(&ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct.replacen("</Types>", &format!("{PNG_DEFAULT}</Types>"), 1),
+        "the final binding is empty, so the real Default is added"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "the spliced Default is the last one; the opener takes it"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
