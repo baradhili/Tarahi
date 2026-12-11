@@ -27,6 +27,9 @@ use crate::model::{
 };
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+/// The namespace of `[Content_Types].xml` — `CT_` alone names content
+/// types; this one names their element namespace.
+const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const NS_MAIN: &str = "http://schemas.microsoft.com/office/visio/2012/main";
 const NS_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const VISIO_REL: &str = "http://schemas.microsoft.com/visio/2010/relationships";
@@ -1516,8 +1519,18 @@ fn push_rel_entry(e: &quick_xml::events::BytesStart<'_>, out: &mut Vec<RelEntry>
 /// when the sidecar has no closing tag to splice in front of (the
 /// caller rebuilds).
 fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
-    let text = String::from_utf8_lossy(bytes);
-    let (prefix, root_end) = rels_root(&text)?;
+    // Lossless text or rebuild (CodeRabbit round on #533): a lossy
+    // decode replaces the bytes it cannot read, and a splice whose
+    // promise is that every OTHER byte keeps its place must not ship
+    // replacement characters in them.
+    let text = std::str::from_utf8(bytes).ok()?;
+    let (prefix, root_end) = rels_root(text)?;
+    Some(spliced(text, root_end, &rel_markup(&prefix, entry)))
+}
+
+/// One `<Relationship>` entry's markup, in the prefix the root binds
+/// the OPC relationships namespace to.
+fn rel_markup(prefix: &str, entry: &RelEntry) -> String {
     let qname = if prefix.is_empty() {
         "Relationship".to_string()
     } else {
@@ -1528,42 +1541,53 @@ fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
     } else {
         ""
     };
-    let rel = format!(
+    format!(
         r#"<{qname} Id="{}" Type="{}" Target="{}"{mode}/>"#,
         esc_attr(&entry.id),
         esc_attr(&entry.type_),
         esc_attr(&entry.target)
-    );
-    let mut out = String::with_capacity(text.len() + rel.len());
-    out.push_str(&text[..root_end]);
-    out.push_str(&rel);
-    out.push_str(&text[root_end..]);
-    Some(out.into_bytes())
+    )
+}
+
+/// `text` with `child` inserted at byte offset `at` — the splice both
+/// surgical appends are made of: a pure insertion, every stored byte
+/// kept on its side of it.
+fn spliced(text: &str, at: usize, child: &str) -> Vec<u8> {
+    let mut out = String::with_capacity(text.len() + child.len());
+    out.push_str(&text[..at]);
+    out.push_str(child);
+    out.push_str(&text[at..]);
+    out.into_bytes()
 }
 
 /// The rels ROOT of a stored sidecar: the prefix it binds the OPC
 /// relationships namespace to ("" for a default binding) and the byte
-/// offset of its closing tag. `None` when the first element is not an
-/// OPC rels root, when that root is self-closing (no closing tag to
-/// splice in front of), or when the input ends or fails to parse
-/// before the reader meets the root's closing tag — the caller
-/// rebuilds.
+/// offset of its closing tag — the terms of [`root_closing_tag`].
 fn rels_root(text: &str) -> Option<(String, usize)> {
+    root_closing_tag(text, "Relationships", REL_NS)
+}
+
+/// The `Types` ROOT of a stored manifest, on the same terms: the prefix
+/// it binds the OPC content-types namespace to, and the byte offset of
+/// its closing tag.
+fn types_root(text: &str) -> Option<(String, usize)> {
+    root_closing_tag(text, "Types", CT_NS)
+}
+
+/// The ROOT of a stored part as the XML reader finds it: the prefix it
+/// binds `ns` to ("" for a default binding) and the byte offset of its
+/// closing tag. `None` when the first element is not `local` in `ns`,
+/// when that root is self-closing (no closing tag to splice in front
+/// of), or when the input ends or fails to parse before the reader
+/// meets the root's closing tag — the caller rebuilds.
+fn root_closing_tag(text: &str, local: &str, ns: &str) -> Option<(String, usize)> {
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(text);
     let mut buf = Vec::new();
     let prefix = loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => {
-                break match classify_rels_element(&e, &[]) {
-                    RelClass::Root(bindings) => bindings
-                        .iter()
-                        .find(|(_, uri)| uri == REL_NS)
-                        .map(|(p, _)| p.clone()),
-                    _ => None,
-                }?;
-            }
+            Ok(Event::Start(e)) => break root_prefix(&e, local, ns)?,
             Ok(Event::Empty(_)) | Ok(Event::Eof) | Err(_) => return None,
             _ => {}
         }
@@ -1592,6 +1616,54 @@ fn rels_root(text: &str) -> Option<(String, usize)> {
             _ => {}
         }
     }
+}
+
+/// The prefix the document's FIRST element binds `ns` to — the prefix
+/// of its OWN name ("" for an unprefixed element, through the default
+/// namespace) — `None` for any other element, and for one whose own
+/// name resolves elsewhere: a root that merely DECLARES the namespace
+/// under another prefix (`<r:Relationships xmlns:r="…foreign…"
+/// xmlns:opcr="…the namespace…"/>`) is not a root in it, and a child
+/// spliced there — in any prefix — lands in a document no reader
+/// matches. The caller rebuilds.
+fn root_prefix(e: &quick_xml::events::BytesStart<'_>, local: &str, ns: &str) -> Option<String> {
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    if qname.rsplit_once(':').map_or(qname, |(_, l)| l) != local {
+        return None;
+    }
+    let own = qname.split_once(':').map_or("", |(p, _)| p);
+    crate::opc::ns_bindings(e)
+        .into_iter()
+        .find(|(p, uri)| p == own && uri == ns)
+        .map(|(prefix, _)| prefix)
+}
+
+/// Splice the pictures' `<Default …/>` declarations in front of the
+/// manifest root's closing tag, by the rule of
+/// [`append_rel_surgically`] (#483): every other byte of the stored
+/// manifest keeps its place, and whatever follows the root's closing
+/// tag stays as stored. Each declaration is emitted in the prefix the
+/// root itself binds the OPC content-types namespace to — unprefixed
+/// under a default binding, `ct:`-prefixed under a `ct:` root, where
+/// an unprefixed child would sit in no namespace. `None` when the root
+/// has no closing tag to splice in front of (the caller rebuilds).
+fn append_defaults_surgically(text: &str, defaults: &[(&str, &str)]) -> Option<Vec<u8>> {
+    let (prefix, root_end) = types_root(text)?;
+    let qname = if prefix.is_empty() {
+        "Default".to_string()
+    } else {
+        format!("{prefix}:Default")
+    };
+    let mut added = String::new();
+    for (ext, ct) in defaults {
+        added.push_str(&format!(
+            r#"<{qname} Extension="{}" ContentType="{}"/>"#,
+            esc_attr(ext),
+            esc_attr(ct)
+        ));
+    }
+    Some(spliced(text, root_end, &added))
 }
 
 /// Insert `bytes` at `key`, CLAIMING the stored spelling when the
@@ -1650,12 +1722,26 @@ type ContentTypePair = (String, String);
 /// it (a page restore, the windows append) rewrote it carrying only
 /// the NEW declaration — silently dropping every existing one. The
 /// root must be `Types` in the OPC content-types namespace (any
-/// prefix) and entries are direct children resolving into the same
-/// namespace, with child re-declarations merged over the root's.
+/// prefix); declarations are collected at ANY depth, as the opener
+/// reads them, each resolving through the bindings active WHERE IT
+/// SITS ([`crate::opc::NsScopes`]) — a wrapper that rebinds a prefix
+/// takes it away from everything inside it, and resolving through
+/// the root's declarations alone collected the wrapper's foreign
+/// `<ct:Default>` as this namespace's, so a rebuild re-emitted it
+/// over the real one (the opener's reader gained the same scope rule
+/// in `16ae0f8`; this is its mirror on the write side). A nested
+/// element's re-declarations bind only within it, so a `Types`
+/// nested in the root cannot change how a later sibling reads.
 ///
-/// `None` when the manifest is NOT RECOGNIZED: the reader met no
-/// `Types` root in that namespace, or failed before the end of the
-/// input. Such a manifest and a recognized one with no declarations
+/// `None` when the manifest is NOT RECOGNIZED: the bytes do not
+/// decode as UTF-8 (a rebuild would rewrite them from a LOSSY read,
+/// replacing what they say), the reader met no `Types` root in that
+/// namespace, failed before the end of the input, or met a
+/// declaration whose attribute set binds nothing (#532 — the shared
+/// kinding rule [`crate::opc::ct_declaration`] refuses it; a rebuild
+/// would re-emit it with a synthesized empty attribute, a
+/// declaration the opener then bound). Such a manifest
+/// and a recognized one with no declarations
 /// both used to parse as two empty lists, so a pass that rebuilt the
 /// manifest from them wrote one carrying only its own addition. A
 /// manifest the opener reads but this reader does not (the opener
@@ -1665,84 +1751,163 @@ type ContentTypePair = (String, String);
 /// `None` is one the caller must leave as stored.
 fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<ContentTypePair>)> {
     use quick_xml::events::Event;
-    const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
-    let text = String::from_utf8_lossy(bytes);
-    let mut r = quick_xml::Reader::from_str(&text);
+    // Not lossy: a rebuild writes what this returns, and a lossy read
+    // would replace the undecodable bytes it never understood.
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return None;
+    };
+    let mut r = quick_xml::Reader::from_str(text);
     let mut defaults = Vec::new();
     let mut overrides = Vec::new();
     let mut buf = Vec::new();
-    let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut scopes = crate::opc::NsScopes::new();
     let mut recognized = false;
     let mut depth = 0usize;
+    // One Default per EXTENSION and one Override per PART in what a
+    // rebuild re-emits: the media pass splices a DIRECT child (#483)
+    // beside a NESTED one the manifest may already carry, and
+    // collecting both would rebuild them as siblings — a declaration
+    // shape OPC reserves one of per key. The direct child owns the
+    // key: a nested one gives way to it, whatever their document
+    // order; among nested ones alone the LAST binding wins, as the
+    // opener's map takes it. Each list keeps an INDEX of where its
+    // keys sit, so setting a declaration costs its own key, not a
+    // rescan of everything collected before it (the retain-per-direct
+    // was quadratic in the declarations).
+    let mut direct_exts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut direct_parts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut default_idx: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    let mut part_idx: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     loop {
         buf.clear();
         let event = r.read_event_into(&mut buf);
         let is_start = matches!(&event, Ok(Event::Start(_)));
         match event {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                scopes.push(&e);
                 let name = e.name();
                 let qname: &str = name.as_ref();
                 let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
-                let mut in_scope = bindings.clone();
-                for (prefix, uri) in crate::opc::ns_bindings(&e) {
-                    match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
-                        Some(slot) => slot.1 = uri,
-                        None => in_scope.push((prefix, uri)),
-                    }
-                }
                 match local {
                     "Types" => {
-                        // Only the document's own root fixes the bindings
-                        // its declarations resolve through: a `Types`
-                        // element NESTED in the root, re-declaring a
-                        // namespace, must not change how a later
-                        // declaration reads. Declarations are collected
-                        // at ANY depth, as the opener reads them.
-                        if depth == 0
-                            && crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS)
-                        {
-                            bindings = in_scope;
+                        // Only the document's own root recognizes the
+                        // manifest — the same rule the validator's
+                        // reader applies to a foreign root.
+                        if depth == 0 && scopes.resolve(qname).as_deref() == Some(CT_NS) {
                             recognized = true;
                         }
-                        // A foreign root parses as nothing — the
-                        // same rule the validator's reader applies.
                     }
-                    "Default"
-                        if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) =>
-                    {
-                        let mut ext = String::new();
-                        let mut ct = String::new();
+                    // The kind is the shared attribute rule (#532): the
+                    // opener and the validator kind a declaration by its
+                    // ATTRIBUTES (`ct_declaration`), so a mis-kinded
+                    // `<Override Extension="rels" …/>` is the rels Default
+                    // in all three readers alike, and a rebuild re-emits it
+                    // in its canonical kind — where the element's own name
+                    // used to decide, the re-emission dropped the binding
+                    // and synthesized an empty attribute in its place. A
+                    // declaration whose attribute set binds nothing makes
+                    // the whole manifest unrecognized: the callers leave it
+                    // as stored (the writer's form of the validator's
+                    // `ct_rebuildable` refusal) rather than rebuild one
+                    // carrying a declaration with a synthesized attribute.
+                    "Default" | "Override" if scopes.resolve(qname).as_deref() == Some(CT_NS) => {
+                        let mut ext = None;
+                        let mut ct = None;
+                        let mut pn = None;
                         for a in e.attributes().flatten() {
-                            match a.key.as_ref() {
-                                "Extension" => ext = a.value.to_string(),
-                                "ContentType" => ct = a.value.to_string(),
-                                _ => {}
+                            // NORMALIZED, as the opener and the validator
+                            // read them (CodeRabbit round on #533): a raw
+                            // value would take `Extension="p&#x6e;g"` for
+                            // a spelling other than `png` — the media
+                            // have-check read it undeclared and added a
+                            // second effective Default, and a rebuild
+                            // re-escaped the entity a second time. And a
+                            // PRESENT attribute that does not decode is
+                            // not an absent one: `.ok()` re-kinded the
+                            // declaration from the attributes that did —
+                            // a `<Default Extension="&unknown;"
+                            // PartName=… ContentType=…/>` became an
+                            // Override the opener never makes, and a
+                            // rebuild wrote the phantom over the part's
+                            // real declaration. Nothing here can re-emit
+                            // what the bytes say; such a manifest is
+                            // declined below, whole.
+                            let key = a.key.as_ref();
+                            if !matches!(key, "Extension" | "ContentType" | "PartName") {
+                                continue;
+                            }
+                            match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                                Ok(v) => {
+                                    let v = v.into_owned();
+                                    match key {
+                                        "Extension" => ext = Some(v),
+                                        "ContentType" => ct = Some(v),
+                                        _ => pn = Some(v),
+                                    }
+                                }
+                                Err(_) => return None,
                             }
                         }
-                        defaults.push((ext, ct));
-                    }
-                    "Override"
-                        if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) =>
-                    {
-                        let mut part = String::new();
-                        let mut ct = String::new();
-                        for a in e.attributes().flatten() {
-                            match a.key.as_ref() {
-                                "PartName" => part = a.value.to_string(),
-                                "ContentType" => ct = a.value.to_string(),
-                                _ => {}
+                        match crate::opc::ct_declaration(ext, ct, pn) {
+                            Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
+                                // One entry per key, set through the
+                                // index: the LAST binding for the key
+                                // wins — `bmp` and `BMP` normalize
+                                // together and rebuild as one Default —
+                                // and a direct child displaces a nested
+                                // one (below) without rescanning what is
+                                // already collected.
+                                if depth == 1 {
+                                    direct_exts.insert(ext.clone());
+                                }
+                                if depth == 1 || !direct_exts.contains(&ext) {
+                                    set_indexed(
+                                        &mut defaults,
+                                        &mut default_idx,
+                                        ext.clone(),
+                                        (ext, ct),
+                                    );
+                                }
                             }
+                            Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
+                                let name = format!("/{pn}");
+                                let key = name.to_ascii_lowercase();
+                                if depth == 1 {
+                                    direct_parts.insert(key.clone());
+                                    set_indexed(&mut overrides, &mut part_idx, key, (name, ct));
+                                } else if !direct_parts.contains(&key) {
+                                    set_indexed(&mut overrides, &mut part_idx, key, (name, ct));
+                                }
+                            }
+                            None => return None,
                         }
-                        overrides.push((part, ct));
                     }
                     _ => {}
                 }
                 if is_start {
                     depth += 1;
+                } else {
+                    // An empty element's declarations do not outlive it.
+                    scopes.pop();
                 }
             }
-            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::Eof) => break,
+            Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
+                scopes.pop();
+            }
+            Ok(Event::Eof) => {
+                // EOF at nonzero depth is a TRUNCATED manifest — the
+                // reader holds a prefix of its declarations, and a
+                // rebuild from a prefix silently replaces the stored
+                // bytes with them (CodeRabbit round on #533; the same
+                // rule the mid-stream `Err` below keeps). A self-closing
+                // root sits at depth zero and stays rebuildable.
+                if depth != 0 {
+                    return None;
+                }
+                break;
+            }
             // A stream that fails mid-way yields a prefix of its
             // declarations — not a manifest to rebuild from.
             Err(_) => return None,
@@ -1750,6 +1915,26 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
         }
     }
     recognized.then_some((defaults, overrides))
+}
+
+/// Set one keyed declaration in `list`, REPLACING the entry the index
+/// holds for `key` — one entry per key, and setting one costs its own
+/// key instead of a scan of the list (the direct-child retains and the
+/// nested `find`s were quadratic in the declarations collected).
+fn set_indexed(
+    list: &mut Vec<ContentTypePair>,
+    index: &mut std::collections::HashMap<String, usize>,
+    key: String,
+    value: impl Into<ContentTypePair>,
+) {
+    let value = value.into();
+    match index.get(&key) {
+        Some(&i) => list[i] = value,
+        None => {
+            index.insert(key, list.len());
+            list.push(value);
+        }
+    }
 }
 
 /// See to it that `part` carries an Override of type `ct`: the
@@ -1904,11 +2089,9 @@ fn ensure_visio_parts(
     }
 }
 
-/// Synchronize `parts` with the model's page set: new pages get their
-/// part, a pages-index relationship, and a content-types override;
-/// removed pages lose all three. No page-set change → nothing rewritten.
 /// Materialize runtime-added media (#113, picture insertion): the
-/// parts themselves, the owning page parts' relationship entries, and
+/// parts themselves, the owning page parts' relationship entries —
+/// spliced into the stored sidecars where they can be (#533) — and
 /// the `[Content_Types].xml` default for each used extension. No-op
 /// for documents without `extra_media`, so pure round-trips never
 /// touch these parts.
@@ -1937,69 +2120,322 @@ fn reconcile_media(
         for m in media {
             parts.insert(m.part.clone(), m.bytes.clone());
         }
-        // Rebuild the page part's rels: retained entries + media.
+        // The page part's rels: SURGICAL first (#533) — splice each
+        // picture's entry in front of the root's closing tag, as the
+        // document rels appends do, so a comment, a prefix spelling, an
+        // attribute or a child element the writer does not model keeps
+        // its bytes. A picture a stored entry the OPENER READS already
+        // binds needs nothing; the rebuild serves the rest — a stored
+        // entry the opener does not read can be holding a picture's id
+        // (dropping it is what frees the id; the GUI allocates past the
+        // entries the opener reads), and a sidecar with no closing tag
+        // to splice in front of (none at all, a self-closing root, or a
+        // root in a namespace this reader does not recognize) is
+        // rebuilt the same way.
         let rels = rels_part_of(page_part);
-        let mut entries = match parts.get(&rels) {
-            Some(bytes) => parse_rels(bytes),
-            None => match pkg.part(&rels) {
-                Some(bytes) => parse_rels(bytes),
-                None => Vec::new(),
-            },
+        let stored: Option<Vec<u8>> = parts
+            .get(&rels)
+            .cloned()
+            .or_else(|| pkg.part(&rels).map(<[u8]>::to_vec));
+        let entries = stored.as_deref().map(parse_rels).unwrap_or_default();
+        // Whether the OPENER reads this sidecar at all: only a
+        // `Relationships` root in the OPC relationships namespace, the
+        // root the splice appends in front of. A FOREIGN root hides
+        // even the entries this reader collects from children that
+        // carry their own binding to the namespace — an entry under it
+        // must not pass for already binding the picture, or the no-op
+        // leaves the sidecar exactly as unresolvable as it was, and
+        // only the rebuild makes the picture resolvable again.
+        let recognized = stored
+            .as_deref()
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(rels_root)
+            .is_some();
+        let entry_for = |m: &crate::model::MediaRef| RelEntry {
+            id: m.rid.clone(),
+            type_: rel_type("image"),
+            target: relative_target(&dir_of(page_part), &m.part),
+            external: false,
+            read: true,
         };
-        // Only what the opener reads: an incomplete entry must not pass
-        // for already holding a picture's id, and is never rebuilt.
-        entries.retain(|e| e.read);
-        for m in media {
-            if entries.iter().any(|e| e.id == m.rid) {
-                continue;
+        // Each picture without a READ entry under its id — one per id,
+        // as the rebuild's have-check keeps it.
+        let mut unbound: Vec<&crate::model::MediaRef> = Vec::new();
+        for m in media.iter().copied() {
+            if recognized && entries.iter().any(|e| e.read && e.id == m.rid) {
+                continue; // already bound where the opener reads it
             }
-            entries.push(RelEntry {
-                id: m.rid.clone(),
-                type_: rel_type("image"),
-                target: relative_target(&dir_of(page_part), &m.part),
-                external: false,
-                read: true,
-            });
+            if unbound.iter().any(|u| u.rid == m.rid) {
+                continue; // one entry per id
+            }
+            unbound.push(m);
         }
-        parts.insert(rels, build_rels(&entries));
-    }
-    // Content types: ensure a Default per used extension.
-    let ct = "[Content_Types].xml";
-    let ct_bytes: Vec<u8> = parts
-        .get(ct)
-        .cloned()
-        .or_else(|| pkg.part(ct).map(<[u8]>::to_vec))
-        .unwrap_or_default();
-    let mut xml = String::from_utf8_lossy(&ct_bytes).into_owned();
-    if !xml.is_empty() {
-        let mut changed = false;
-        for ext in doc
-            .extra_media
+        if unbound.is_empty() {
+            continue; // nothing to append, so nothing is rewritten
+        }
+        let collides = media
             .iter()
-            .map(|m| m.ext.as_str())
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            let marker = format!("Extension=\"{ext}\"");
-            if !xml.contains(&marker) {
-                let default = format!(
-                    "<Default Extension=\"{ext}\" ContentType=\"{}\"/>",
-                    match ext {
-                        "png" => "image/png",
-                        "jpeg" | "jpg" => "image/jpeg",
-                        "gif" => "image/gif",
-                        _ => continue,
+            .any(|m| entries.iter().any(|e| !e.read && e.id == m.rid));
+        // ONE root-finding and ONE splice for every picture on the page
+        // (CodeRabbit round on #533): appending each entry through
+        // `append_rel_surgically` re-scanned and re-copied the whole
+        // sidecar per picture. Lossless text or rebuild, as there — a
+        // splice whose promise is that every other byte keeps its place
+        // must not ship replacement characters in them.
+        let spliced = (!collides)
+            .then(|| {
+                let text = std::str::from_utf8(stored.as_deref()?).ok()?;
+                let (prefix, root_end) = rels_root(text)?;
+                let mut added = String::new();
+                for m in &unbound {
+                    added.push_str(&rel_markup(&prefix, &entry_for(m)));
+                }
+                Some(spliced(text, root_end, &added))
+            })
+            .flatten();
+        let new_bytes = spliced.unwrap_or_else(|| {
+            // The rebuild: only what the opener reads — an incomplete
+            // entry must not pass for already holding a picture's id,
+            // and is never rebuilt — plus the pictures.
+            let mut entries = entries;
+            entries.retain(|e| e.read);
+            for m in media {
+                if entries.iter().any(|e| e.id == m.rid) {
+                    continue;
+                }
+                entries.push(entry_for(m));
+            }
+            build_rels(&entries)
+        });
+        parts.insert(rels, new_bytes);
+    }
+    ensure_media_defaults(parts, doc, pkg);
+}
+
+/// The content type the writer declares a picture's extension with:
+/// `None` for an extension it has no type for, which then stays
+/// undeclared — for `dc validate` to report.
+fn media_content_type(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpeg" | "jpg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+/// Whether the manifest declares a Default for `ext` the way the
+/// VALIDATOR counts declarations (CodeRabbit round on #533): a DIRECT
+/// child of a recognized `Types` root, in the OPC content-types
+/// namespace, kinded by the shared attribute rule, its `Extension`
+/// normalized and compared case-insensitively — and carrying a
+/// NON-EMPTY `ContentType`, without which the declaration types the
+/// picture `""` for the opener and is not usable cover (the review
+/// round after `ba443a0`). The LAST such binding decides, as the
+/// opener's last-wins map takes it: a usable `Extension="png"`
+/// followed by an empty `Extension="PNG"` leaves the extension typed
+/// `""`, whatever the first match said. The writer's own
+/// `parse_content_types` collects declarations at ANY depth, as the
+/// opener reads them — a Default nested inside a wrapper element
+/// thereby suppressed this pass's addition while the saved picture
+/// stayed uncovered for `dc validate`, which counts direct children
+/// only.
+fn manifest_declares_default(text: &str, ext: &str) -> bool {
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(text);
+    let mut buf = Vec::new();
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut depth = 0usize;
+    // The LAST direct binding for the extension decides, as the
+    // opener's map takes it.
+    let mut last_binding_usable = false;
+    loop {
+        buf.clear();
+        let event = r.read_event_into(&mut buf);
+        let is_start = matches!(&event, Ok(Event::Start(_)));
+        match event {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let mut in_scope = bindings.clone();
+                for (prefix, uri) in crate::opc::ns_bindings(&e) {
+                    match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
+                        Some(slot) => slot.1 = uri,
+                        None => in_scope.push((prefix, uri)),
                     }
-                );
-                if let Some(pos) = xml.rfind("</Types>") {
-                    xml.insert_str(pos, &default);
-                    changed = true;
+                }
+                let name = e.name();
+                let qname: &str = name.as_ref();
+                let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
+                if depth == 0 {
+                    // The first element is the root; nothing else at
+                    // this depth can carry direct declarations.
+                    if local != "Types"
+                        || crate::opc::resolve_ns(qname, &in_scope).as_deref() != Some(CT_NS)
+                    {
+                        return false;
+                    }
+                    bindings = in_scope;
+                } else if depth == 1
+                    && matches!(local, "Default" | "Override")
+                    // The OPENER's candidacy (CodeRabbit round on
+                    // de74a12): an UNPREFIXED declaration binds by its
+                    // bare name whatever its default namespace — the
+                    // reader this file's next open goes through — so a
+                    // direct `<Default xmlns="urn:other"
+                    // Extension="png" ContentType=…/>` types every png
+                    // part for the opener. Counting it undeclared added
+                    // `image/png` beside it and RETYPED the parts the
+                    // open before the save typed differently; the
+                    // opener's binding is what the pass preserves.
+                    && (prefix.is_empty()
+                        || crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS))
+                {
+                    let mut d_ext = None;
+                    let mut d_ct = None;
+                    for a in e.attributes().flatten() {
+                        if a.key.as_ref() == "Extension" {
+                            d_ext = a
+                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                .ok()
+                                .map(|v| v.into_owned());
+                        } else if a.key.as_ref() == "ContentType" {
+                            d_ct = a
+                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                .ok()
+                                .map(|v| v.into_owned());
+                        }
+                    }
+                    // The shared kinding: an `Extension` makes it a
+                    // Default whatever the element is named — the
+                    // mis-kinded `<Override Extension= …/>` binds as
+                    // one for the validator too (#484). A Default
+                    // whose ContentType value is EMPTY is not usable
+                    // cover — it types the picture `""` for the opener
+                    // and left the save shipping that, so the pass
+                    // adds a real Default beside it (both readers take
+                    // the last of the pair; the next manifest rebuild
+                    // keeps one, the direct one that binds). And the
+                    // LAST matching binding is the one that decides
+                    // (CodeRabbit round on 4e95bfa): the opener's map
+                    // is last-wins, so `Extension="png"` usable
+                    // followed by `Extension="PNG"` EMPTY leaves the
+                    // extension typed `""` — stopping at the first
+                    // match suppressed the addition and shipped that.
+                    if let Some(crate::opc::CtDeclaration::Default(declared, ct)) =
+                        crate::opc::ct_declaration(d_ext, d_ct, None)
+                    {
+                        if declared.eq_ignore_ascii_case(ext) {
+                            last_binding_usable = !ct.is_empty();
+                        }
+                    }
+                }
+                if is_start {
+                    depth += 1;
                 }
             }
-        }
-        if changed {
-            parts.insert(ct.to_string(), xml.into_bytes());
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Eof) => break,
+            Err(_) => return false,
+            _ => {}
         }
     }
+    last_binding_usable
+}
+
+/// See to it the manifest declares a Default for every extension the
+/// inserted pictures use and the writer has a type for (#483) — on the
+/// footing of the other manifest passes, the reader they share.
+///
+/// The pass used to keep its own string surgery, which lost three
+/// ways. The position was the last literal `</Types>`: a prefixed root
+/// closes as `</ct:Types>`, so no position was found and the Default
+/// was silently not added — the manifest of a Python/ElementTree round
+/// of the package, the #434 class. With the tag spelled again in a
+/// comment or processing instruction after the root, the Default went
+/// in there, where no reader sees it. And the have-check was the
+/// substring `Extension="png"`: a declaration XML spells with other
+/// whitespace, other quotes, or the extension in another case (they
+/// compare case-insensitively, in the opener and the validator both)
+/// read as absent and won a SECOND Default. The Default is now spliced
+/// by the rule of the rels appends ([`append_defaults_surgically`]) —
+/// where the XML reader finds the root's closing tag, in the root's
+/// own prefix — and the have-check is the reader's.
+///
+/// A manifest the writer cannot read — absent, undecodable, or one
+/// whose root none of the readers recognize — is left as stored, as
+/// every other pass leaves it: the picture's part and relationship
+/// are the model's to write, the manifest is not the writer's to
+/// rewrite from nothing. A root the splice recognizes but whose
+/// declarations do not all bind still takes the Default: the splice
+/// rewrites nothing of what is there, so the refusal the REBUILD
+/// needs (#532) does not apply to it — a nested or incomplete
+/// declaration blocking the splice took a Default away from a picture
+/// the pass never needed to touch the offending declaration for.
+fn ensure_media_defaults(
+    parts: &mut BTreeMap<String, Vec<u8>>,
+    doc: &Document,
+    pkg: &crate::opc::Package,
+) {
+    const MANIFEST: &str = "[Content_Types].xml";
+    let Some(stored) = parts
+        .get(MANIFEST)
+        .cloned()
+        .or_else(|| pkg.part(MANIFEST).map(<[u8]>::to_vec))
+    else {
+        return; // no manifest to declare the pictures in
+    };
+    // A lossy read would rewrite the bytes it cannot decode.
+    let Ok(text) = std::str::from_utf8(&stored) else {
+        return;
+    };
+    // The validator-rule have-check, once per DISTINCT extension — a
+    // picture a page does not own aside, every media item of one
+    // extension asks the same question of the same manifest.
+    let mut declared: BTreeMap<&str, bool> = BTreeMap::new();
+    for m in &doc.extra_media {
+        if !declared.contains_key(m.ext.as_str()) {
+            declared.insert(m.ext.as_str(), manifest_declares_default(text, &m.ext));
+        }
+    }
+    // The extensions that still want a Default, in a deterministic
+    // order, each with the type the writer declares it with.
+    let mut missing: BTreeMap<&str, &str> = BTreeMap::new();
+    for (ext, is_declared) in declared {
+        if let Some(ct) = media_content_type(ext).filter(|_| !is_declared) {
+            missing.insert(ext, ct);
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let added: Vec<(&str, &str)> = missing.into_iter().collect();
+    // SPLICE first — it needs only a recognized root with a closing
+    // tag. The REBUILD (a root with no closing tag: self-closing, or a
+    // stream that ends first) demands the whole manifest parse, every
+    // declaration binding, or the manifest is left as stored and the
+    // picture's part is reported uncovered.
+    let rewritten = match append_defaults_surgically(text, &added) {
+        Some(bytes) => bytes,
+        None => {
+            let Some((mut defaults, overrides)) = parse_content_types(&stored) else {
+                return;
+            };
+            // REPLACE what a collected entry already holds for the
+            // extension — the not-usable case this pass repairs (an
+            // empty ContentType) collects an entry, and extending
+            // beside it would rebuild them as siblings.
+            for (ext, ct) in &added {
+                let slot = defaults
+                    .iter_mut()
+                    .find(|(e, _)| e.eq_ignore_ascii_case(ext));
+                match slot {
+                    Some(slot) => *slot = ((*ext).to_string(), (*ct).to_string()),
+                    None => defaults.push(((*ext).to_string(), (*ct).to_string())),
+                }
+            }
+            build_content_types(&defaults, &overrides)
+        }
+    };
+    parts.insert(MANIFEST.to_string(), rewritten);
 }
 
 fn reconcile_page_parts(

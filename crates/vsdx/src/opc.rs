@@ -350,23 +350,60 @@ pub(crate) fn ct_declaration(
 /// The `[Content_Types].xml` declarations as the OPENER reads them —
 /// and, the validator's main-part mirror sharing it, the one reading
 /// protection follows. Lenient, as this reader always was: the root
-/// element is not examined, a `Default`/`Override` is known by its
-/// bare (unprefixed) name whatever its namespace or depth, and the
-/// kinding of a candidate is the shared [`ct_declaration`] rule. An
-/// XML error fails the OPEN (the caller's `?`), so a manifest this
-/// rejects has no main part left to protect.
+/// element is not examined, an UNPREFIXED `Default`/`Override` is
+/// known by its bare name whatever its namespace or depth, and the
+/// kinding of a candidate is the shared [`ct_declaration`] rule. A
+/// PREFIXED one (`<ct:Default …/>`, the form Python's ElementTree
+/// writes and the writer splices into a prefixed manifest, #483) binds
+/// when its prefix resolves to the OPC content-types namespace through
+/// the bindings active where it sits — a wrapper that rebinds the
+/// prefix takes it away, as XML namespace scope does — #490's step 1;
+/// before it, a declaration every other reader honoured was invisible
+/// here, and a picture saved into a prefixed manifest came back with
+/// no content type through [`Package::content_type_of`]. An XML error
+/// fails the OPEN (the caller's `?`), so a manifest this rejects has
+/// no main part left to protect.
 pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
 
     let mut defaults = HashMap::new();
     let mut overrides = HashMap::new();
+    // Namespace SCOPE, pushed and popped with the elements (CodeRabbit
+    // round on #490 step 1): a wrapper that rebinds a prefix takes it
+    // away from everything inside it, and a prefixed declaration
+    // resolves through the bindings active WHERE IT SITS — resolving
+    // through the root's declarations alone misread a wrapper's
+    // `<ct:Default>` as this namespace's and let a foreign declaration
+    // overwrite the real one in the maps below.
+    let mut scopes = NsScopes::new();
     let mut r = Reader::from_str(xml);
     let mut buf = Vec::new();
+    let mut depth = 0usize;
+    // DIRECT-child precedence (CodeRabbit round on #490 step 1): a
+    // declaration nested in a wrapper used to replace a direct child's
+    // for the same extension or part — the map insert is last-wins —
+    // so a nested `ct:Override` retyping the main drawing to
+    // `application/xml` stopped the open where the pre-prefixed reader
+    // found the part. The direct child is the spec-conformant
+    // declaration; nested ones (which this reader takes only in
+    // lenience) may not displace it, either direction in document
+    // order. Among nested ones alone the last still wins, as before.
+    let mut direct_exts: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut direct_parts: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
-        match r.read_event_into(&mut buf) {
+        let event = r.read_event_into(&mut buf);
+        let is_start = matches!(&event, Ok(Event::Start(_)));
+        match event {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                if e.name().as_ref() == "Default" || e.name().as_ref() == "Override" {
+                scopes.push(&e);
+                let name = e.name();
+                let qname: &str = name.as_ref();
+                let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
+                let candidate = local == "Default" || local == "Override";
+                let in_ct_ns =
+                    prefix.is_empty() || scopes.resolve(qname).as_deref() == Some(OPC_CT_NS);
+                if candidate && in_ct_ns {
                     let mut ext = None;
                     let mut ct: Option<String> = None;
                     let mut pn = None;
@@ -397,16 +434,38 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                         }
                     }
                     if let Some(binding) = ct_declaration(ext, ct, pn) {
+                        let direct = depth == 1;
                         match binding {
                             CtDeclaration::Default(ext, ct) => {
-                                defaults.insert(ext, ct);
+                                if direct || !direct_exts.contains(&ext) {
+                                    defaults.insert(ext.clone(), ct);
+                                    if direct {
+                                        direct_exts.insert(ext);
+                                    }
+                                }
                             }
                             CtDeclaration::Override(pn, ct) => {
-                                overrides.insert(pn, ct);
+                                let key = pn.to_ascii_lowercase();
+                                if direct || !direct_parts.contains(&key) {
+                                    overrides.insert(pn, ct);
+                                    if direct {
+                                        direct_parts.insert(key);
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                if is_start {
+                    depth += 1;
+                } else {
+                    // An empty element's declarations do not outlive it.
+                    scopes.pop();
+                }
+            }
+            Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
+                scopes.pop();
             }
             Ok(Event::Eof) => break,
             Err(e) => return Err(OpcError::BadRels(format!("content types: {e}"))),
@@ -473,6 +532,12 @@ fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String
 
 /// The OPC relationships namespace.
 pub(crate) const OPC_RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+/// The OPC content-types namespace — the namespace a
+/// `[Content_Types].xml` element sits in when it sits in one at all
+/// (the lenient manifest reader also takes the unprefixed spelling;
+/// a PREFIXED declaration binds only under this URI, #490 step 1).
+pub(crate) const OPC_CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 
 /// The rels-root check: the LOCAL name must be `Relationships` AND
 /// the element must sit in the OPC relationships namespace (any
@@ -610,6 +675,67 @@ pub(crate) fn resolve_ns(qname: &str, bindings: &[(String, String)]) -> Option<S
         .iter()
         .find(|(p, _)| p == prefix)
         .map(|(_, uri)| uri.clone())
+}
+
+/// Namespace bindings with XML SCOPE: one active map, each pushed
+/// element recording only the bindings it changed and [`NsScopes::pop`]
+/// restoring them. A snapshot per element — the other way to hold
+/// scope — copies the full map into every one of them, B×D tuples for a
+/// manifest B bindings deep, where an element's own declarations are
+/// all it contributes; the map keeps a push O(its own declarations),
+/// not O(every binding in scope).
+pub(crate) struct NsScopes {
+    active: std::collections::HashMap<String, String>,
+    /// Per pushed element: the bindings it replaced, with the value
+    /// each had before — `None` for a prefix it introduced.
+    undo: Vec<Vec<(String, Option<String>)>>,
+}
+
+impl NsScopes {
+    pub(crate) fn new() -> Self {
+        NsScopes {
+            active: std::collections::HashMap::new(),
+            undo: Vec::new(),
+        }
+    }
+
+    /// Enter `e`'s scope: its declarations replace the active bindings
+    /// for their prefixes, the previous ones recorded for
+    /// [`NsScopes::pop`]. Call BEFORE resolving the element's own name
+    /// — its declarations are in scope for itself.
+    pub(crate) fn push(&mut self, e: &quick_xml::events::BytesStart) {
+        let mut changed = Vec::new();
+        for (p, uri) in ns_bindings(e) {
+            // `insert` hands back the binding being replaced.
+            let prev = self.active.insert(p.clone(), uri);
+            changed.push((p, prev));
+        }
+        self.undo.push(changed);
+    }
+
+    /// Leave the innermost pushed scope, restoring what it changed.
+    pub(crate) fn pop(&mut self) {
+        let Some(changed) = self.undo.pop() else {
+            return;
+        };
+        for (p, prev) in changed {
+            match prev {
+                Some(uri) => {
+                    self.active.insert(p, uri);
+                }
+                None => {
+                    self.active.remove(&p);
+                }
+            }
+        }
+    }
+
+    /// The namespace `qname`'s prefix resolves to through the bindings
+    /// active where it sits.
+    pub(crate) fn resolve(&self, qname: &str) -> Option<String> {
+        let prefix = qname.split_once(':').map_or("", |(p, _)| p);
+        self.active.get(prefix).cloned()
+    }
 }
 
 /// Minimal XML attribute-value unescape: the five predefined entities plus
