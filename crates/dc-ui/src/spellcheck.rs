@@ -142,6 +142,9 @@ impl SpellState {
             crate::l10n::L10n::ZhHans => "en",
             crate::l10n::L10n::Ja => "en",
             crate::l10n::L10n::Ko => "en",
+            // Cyrillic has a hunspell dictionary (hunspell-ru); the
+            // stem scan falls back to en_US when none is installed.
+            crate::l10n::L10n::Ru => "ru",
         }
     }
 

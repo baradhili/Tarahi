@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(to_native_surface(&drawing1), "Drawing1");
         // A full title composes clean in EVERY shipped catalog (fa's
         // whole-chrome isolation is the sharpest case; es, zh-Hans,
-        // and the ja/ko wave join the set with #282).
+        // the ja/ko wave, and ru join the set with #282).
         for lang in [
             L10n::En,
             L10n::De,
@@ -489,6 +489,7 @@ mod tests {
             L10n::ZhHans,
             L10n::Ja,
             L10n::Ko,
+            L10n::Ru,
         ] {
             let name = strs_for(lang).msg_drawing_n(1);
             let title = to_native_surface(&format!("{name} - Tarahi"));
@@ -532,6 +533,11 @@ mod tests {
         assert_eq!(parse_locale("ko"), Some(L10n::Ko));
         assert_eq!(parse_locale("ko_KR.UTF-8"), Some(L10n::Ko));
         assert_eq!(parse_locale("ko_KR.eucKR"), Some(L10n::Ko));
+        // #282 ru: same single-script story — ru_RU (and any other
+        // territory) resolve by the plain code-prefix rule.
+        assert_eq!(parse_locale("ru"), Some(L10n::Ru));
+        assert_eq!(parse_locale("ru_RU.UTF-8"), Some(L10n::Ru));
+        assert_eq!(parse_locale("ru_RU.KOI8-R"), Some(L10n::Ru));
     }
 
     // Test seam: persistence against an explicit path (the real
