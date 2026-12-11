@@ -1717,8 +1717,12 @@ type ContentTypePair = (String, String);
 /// namespace, with child re-declarations merged over the root's.
 ///
 /// `None` when the manifest is NOT RECOGNIZED: the reader met no
-/// `Types` root in that namespace, or failed before the end of the
-/// input. Such a manifest and a recognized one with no declarations
+/// `Types` root in that namespace, failed before the end of the
+/// input, or met a declaration whose attribute set binds nothing
+/// (#532 — the shared kinding rule [`crate::opc::ct_declaration`]
+/// refuses it; a rebuild would re-emit it with a synthesized empty
+/// attribute, a declaration the opener then bound). Such a manifest
+/// and a recognized one with no declarations
 /// both used to parse as two empty lists, so a pass that rebuilt the
 /// manifest from them wrote one carrying only its own addition. A
 /// manifest the opener reads but this reader does not (the opener
@@ -1769,33 +1773,42 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                         // A foreign root parses as nothing — the
                         // same rule the validator's reader applies.
                     }
-                    "Default"
+                    // The kind is the shared attribute rule (#532): the
+                    // opener and the validator kind a declaration by its
+                    // ATTRIBUTES (`ct_declaration`), so a mis-kinded
+                    // `<Override Extension="rels" …/>` is the rels Default
+                    // in all three readers alike, and a rebuild re-emits it
+                    // in its canonical kind — where the element's own name
+                    // used to decide, the re-emission dropped the binding
+                    // and synthesized an empty attribute in its place. A
+                    // declaration whose attribute set binds nothing makes
+                    // the whole manifest unrecognized: the callers leave it
+                    // as stored (the writer's form of the validator's
+                    // `ct_rebuildable` refusal) rather than rebuild one
+                    // carrying a declaration with a synthesized attribute.
+                    "Default" | "Override"
                         if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) =>
                     {
-                        let mut ext = String::new();
-                        let mut ct = String::new();
+                        let mut ext = None;
+                        let mut ct = None;
+                        let mut pn = None;
                         for a in e.attributes().flatten() {
                             match a.key.as_ref() {
-                                "Extension" => ext = a.value.to_string(),
-                                "ContentType" => ct = a.value.to_string(),
+                                "Extension" => ext = Some(a.value.to_string()),
+                                "ContentType" => ct = Some(a.value.to_string()),
+                                "PartName" => pn = Some(a.value.to_string()),
                                 _ => {}
                             }
                         }
-                        defaults.push((ext, ct));
-                    }
-                    "Override"
-                        if crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS) =>
-                    {
-                        let mut part = String::new();
-                        let mut ct = String::new();
-                        for a in e.attributes().flatten() {
-                            match a.key.as_ref() {
-                                "PartName" => part = a.value.to_string(),
-                                "ContentType" => ct = a.value.to_string(),
-                                _ => {}
+                        match crate::opc::ct_declaration(ext, ct, pn) {
+                            Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
+                                defaults.push((ext, ct))
                             }
+                            Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
+                                overrides.push((format!("/{pn}"), ct))
+                            }
+                            None => return None,
                         }
-                        overrides.push((part, ct));
                     }
                     _ => {}
                 }

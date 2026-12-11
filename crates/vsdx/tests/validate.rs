@@ -7022,3 +7022,141 @@ fn a_default_bound_manifest_gains_one_declaration_per_extension() {
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
+
+// -- a save keeps a declaration's binding (#532) ------------------------------------
+//
+// The writer's manifest reader kinds a declaration by its ELEMENT name
+// and reads that kind's attributes into Strings that start empty — so
+// a mis-kinded declaration (#484's shape, read by the opener and the
+// validator through the shared attribute rule) came back from a
+// manifest-rebuilding save as a declaration with an EMPTY attribute,
+// and the binding it carried was gone. An incomplete one was re-emitted
+// the same way, synthesizing an attribute the source lacks.
+
+/// #532: the rels Default written as an `<Override Extension="rels" …/>`
+/// — mis-kinded, but one the opener and the validator bind as the rels
+/// Default (#484 made the readers agree). A save that rebuilds the
+/// manifest (the windows addition) used to re-emit it as
+/// `<Override PartName="" …/>`: the rels Default was gone, every sidecar
+/// it covered came back uncovered, and the save reported nothing. The
+/// kind is the shared attribute rule now, so the rebuild carries the
+/// declaration in its canonical kind and the binding survives.
+#[test]
+fn a_miskinded_declaration_survives_a_save_with_its_binding() {
+    let ct = content_types(false).replace(
+        r#"<Default Extension="rels""#,
+        r#"<Override Extension="rels""#,
+    );
+    let bytes = package_under(&ct);
+    assert!(
+        validate_bytes(&bytes).is_empty(),
+        "the fixture opens and validates clean — #484 made the readers agree: {:?}",
+        validate_bytes(&bytes)
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "[Content_Types].xml");
+    assert!(
+        out.contains(r#"<Default Extension="rels""#),
+        "the rels Default is re-emitted in its canonical kind: {out}"
+    );
+    assert!(
+        !out.contains(r#"PartName="""#),
+        "no empty PartName is synthesized: {out}"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("_rels/.rels").as_deref(),
+        Some("application/vnd.openxmlformats-package.relationships+xml"),
+        "the opener types the sidecar after the save"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/windows.xml").as_deref(),
+        Some("application/vnd.ms-visio.windows+xml"),
+        "the save still declares its windows part"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+/// #532, the mirror shape: the document Override written as a
+/// `<Default PartName="/visio/document.xml" …/>`. The old reader took a
+/// Default by Extension and ContentType, so the rebuild re-emitted it as
+/// `<Default Extension="" …/>` and the main document's Override was
+/// gone — the part fell to whatever else might cover it, and nothing
+/// did. The binding survives in the canonical Override now.
+#[test]
+fn a_miskinded_document_override_survives_a_save_with_its_binding() {
+    let ct = content_types(false).replace(
+        r#"<Override PartName="/visio/document.xml""#,
+        r#"<Default PartName="/visio/document.xml""#,
+    );
+    let bytes = package_under(&ct);
+    assert!(
+        validate_bytes(&bytes).is_empty(),
+        "the fixture opens and validates clean: {:?}",
+        validate_bytes(&bytes)
+    );
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "[Content_Types].xml");
+    assert!(
+        out.contains(r#"<Override PartName="/visio/document.xml""#),
+        "the document Override is re-emitted in its canonical kind: {out}"
+    );
+    assert!(
+        !out.contains(r#"Extension="""#),
+        "no empty Extension is synthesized: {out}"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/document.xml").as_deref(),
+        Some("application/vnd.ms-visio.drawing.main+xml"),
+        "the opener types the document part after the save"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+/// #532: a declaration whose attribute set binds NOTHING — the cases
+/// the shared rule refuses — is not one to rebuild from. The old reader
+/// took a Default by Extension and ContentType whatever was missing and
+/// re-emitted it with a synthesized empty attribute, a declaration the
+/// OPENER then bound (`Extension="png" ContentType=""`). The save now
+/// declines the manifest entirely, the writer's form of the validator's
+/// `ct_rebuildable` refusal: it keeps its bytes, and its windows part
+/// is not added — nothing half-done — as for a manifest the reader does
+/// not recognize. (The mis-kinded-but-COMPLETE
+/// `<Override Extension="png" ContentType="image/png"/>` is the other
+/// way round: it binds, as the png Default, so the save rebuilds and
+/// keeps its binding — the two tests above.)
+#[test]
+fn an_incomplete_declaration_leaves_the_manifest_as_stored_through_a_save() {
+    for declaration in [
+        r#"<Default Extension="png"/>"#,
+        r#"<Default ContentType="image/png"/>"#,
+        r#"<Override PartName="/visio/media/image1.png"/>"#,
+        r#"<Override ContentType="image/png"/>"#,
+    ] {
+        let ct = content_types(false).replace("</Types>", &format!("{declaration}</Types>"));
+        let bytes = package_under(&ct);
+        let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+        let saved = save_doc(&doc);
+        assert_eq!(
+            extract_part(&saved, "[Content_Types].xml"),
+            ct,
+            "{declaration}: the manifest keeps its bytes"
+        );
+        assert!(
+            !zip_names(&saved)
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case("visio/windows.xml")),
+            "{declaration}: no windows part without the declaration the pass cannot add"
+        );
+        assert_eq!(
+            rules(&validate_bytes(&saved)),
+            rules(&validate_bytes(&bytes)),
+            "{declaration}: the save adds no defect and hides none"
+        );
+    }
+}
