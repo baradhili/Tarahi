@@ -7839,3 +7839,36 @@ fn a_nested_default_gives_way_to_the_direct_one_in_a_rebuild() {
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
+
+/// A Default whose `ContentType` VALUE is empty is not usable cover:
+/// the opener types the picture `Some("")` — not `image/png` — and the
+/// validator counts the part covered, so the have-check's suppression
+/// shipped the useless declaration unchanged with validate green. Only
+/// a declaration carrying a non-empty ContentType suppresses the
+/// addition (the case-insensitive complete spellings are the loop in
+/// `a_declared_extension_is_recognized_in_its_stored_spelling`); the
+/// empty one keeps its bytes beside the Default spliced in, both
+/// readers take the last of the pair, and the next manifest rebuild
+/// keeps the one that binds.
+#[test]
+fn an_empty_content_type_default_does_not_cover_the_picture() {
+    let empty = r#"<Default Extension="png" ContentType=""/>"#;
+    let ct = SETTLED_MANIFEST.replacen("</Types>", &format!("{empty}\n</Types>"), 1);
+    let bytes = settled_package(&ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct.replacen("</Types>", &format!("{PNG_DEFAULT}</Types>"), 1),
+        "the empty declaration does not suppress the real one"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "the opener takes the spliced Default over the empty one"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}

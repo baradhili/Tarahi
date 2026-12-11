@@ -2174,12 +2174,14 @@ fn media_content_type(ext: &str) -> Option<&'static str> {
 /// VALIDATOR counts declarations (CodeRabbit round on #533): a DIRECT
 /// child of a recognized `Types` root, in the OPC content-types
 /// namespace, kinded by the shared attribute rule, its `Extension`
-/// normalized and compared case-insensitively. The writer's own
-/// `parse_content_types` collects declarations at ANY depth, as the
-/// opener reads them — a Default nested inside a wrapper element
-/// thereby suppressed this pass's addition while the saved picture
-/// stayed uncovered for `dc validate`, which counts direct children
-/// only.
+/// normalized and compared case-insensitively — and carrying a
+/// NON-EMPTY `ContentType`, without which the declaration types the
+/// picture `""` for the opener and is not usable cover (the review
+/// round after `ba443a0`). The writer's own `parse_content_types`
+/// collects declarations at ANY depth, as the opener reads them — a
+/// Default nested inside a wrapper element thereby suppressed this
+/// pass's addition while the saved picture stayed uncovered for
+/// `dc validate`, which counts direct children only.
 fn manifest_declares_default(text: &str, ext: &str) -> bool {
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(text);
@@ -2233,11 +2235,17 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
                     // The shared kinding: an `Extension` makes it a
                     // Default whatever the element is named — the
                     // mis-kinded `<Override Extension= …/>` binds as
-                    // one for the validator too (#484).
-                    if let Some(crate::opc::CtDeclaration::Default(declared, _)) =
+                    // one for the validator too (#484). A Default
+                    // whose ContentType value is EMPTY is not usable
+                    // cover — it types the picture `""` for the opener
+                    // and left the save shipping that, so the pass
+                    // adds a real Default beside it (both readers take
+                    // the last of the pair; the next manifest rebuild
+                    // keeps one, the direct one that binds).
+                    if let Some(crate::opc::CtDeclaration::Default(declared, ct)) =
                         crate::opc::ct_declaration(d_ext, d_ct, None)
                     {
-                        if declared.eq_ignore_ascii_case(ext) {
+                        if !ct.is_empty() && declared.eq_ignore_ascii_case(ext) {
                             return true;
                         }
                     }
