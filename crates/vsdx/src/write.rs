@@ -27,6 +27,9 @@ use crate::model::{
 };
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+/// The namespace of `[Content_Types].xml` — `CT_` alone names content
+/// types; this one names their element namespace.
+const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const NS_MAIN: &str = "http://schemas.microsoft.com/office/visio/2012/main";
 const NS_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const VISIO_REL: &str = "http://schemas.microsoft.com/visio/2010/relationships";
@@ -1534,36 +1537,48 @@ fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
         esc_attr(&entry.type_),
         esc_attr(&entry.target)
     );
-    let mut out = String::with_capacity(text.len() + rel.len());
-    out.push_str(&text[..root_end]);
-    out.push_str(&rel);
-    out.push_str(&text[root_end..]);
-    Some(out.into_bytes())
+    Some(spliced(&text, root_end, &rel))
+}
+
+/// `text` with `child` inserted at byte offset `at` — the splice both
+/// surgical appends are made of: a pure insertion, every stored byte
+/// kept on its side of it.
+fn spliced(text: &str, at: usize, child: &str) -> Vec<u8> {
+    let mut out = String::with_capacity(text.len() + child.len());
+    out.push_str(&text[..at]);
+    out.push_str(child);
+    out.push_str(&text[at..]);
+    out.into_bytes()
 }
 
 /// The rels ROOT of a stored sidecar: the prefix it binds the OPC
 /// relationships namespace to ("" for a default binding) and the byte
-/// offset of its closing tag. `None` when the first element is not an
-/// OPC rels root, when that root is self-closing (no closing tag to
-/// splice in front of), or when the input ends or fails to parse
-/// before the reader meets the root's closing tag — the caller
-/// rebuilds.
+/// offset of its closing tag — the terms of [`root_closing_tag`].
 fn rels_root(text: &str) -> Option<(String, usize)> {
+    root_closing_tag(text, "Relationships", REL_NS)
+}
+
+/// The `Types` ROOT of a stored manifest, on the same terms: the prefix
+/// it binds the OPC content-types namespace to, and the byte offset of
+/// its closing tag.
+fn types_root(text: &str) -> Option<(String, usize)> {
+    root_closing_tag(text, "Types", CT_NS)
+}
+
+/// The ROOT of a stored part as the XML reader finds it: the prefix it
+/// binds `ns` to ("" for a default binding) and the byte offset of its
+/// closing tag. `None` when the first element is not `local` in `ns`,
+/// when that root is self-closing (no closing tag to splice in front
+/// of), or when the input ends or fails to parse before the reader
+/// meets the root's closing tag — the caller rebuilds.
+fn root_closing_tag(text: &str, local: &str, ns: &str) -> Option<(String, usize)> {
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(text);
     let mut buf = Vec::new();
     let prefix = loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => {
-                break match classify_rels_element(&e, &[]) {
-                    RelClass::Root(bindings) => bindings
-                        .iter()
-                        .find(|(_, uri)| uri == REL_NS)
-                        .map(|(p, _)| p.clone()),
-                    _ => None,
-                }?;
-            }
+            Ok(Event::Start(e)) => break root_prefix(&e, local, ns)?,
             Ok(Event::Empty(_)) | Ok(Event::Eof) | Err(_) => return None,
             _ => {}
         }
@@ -1592,6 +1607,47 @@ fn rels_root(text: &str) -> Option<(String, usize)> {
             _ => {}
         }
     }
+}
+
+/// The prefix the document's FIRST element binds `ns` to, when its
+/// local name is `local` — `None` for any other element.
+fn root_prefix(e: &quick_xml::events::BytesStart<'_>, local: &str, ns: &str) -> Option<String> {
+    let name = e.name();
+    let qname: &str = name.as_ref();
+    if qname.rsplit_once(':').map_or(qname, |(_, l)| l) != local {
+        return None;
+    }
+    crate::opc::ns_bindings(e)
+        .into_iter()
+        .find(|(_, uri)| uri == ns)
+        .map(|(prefix, _)| prefix)
+}
+
+/// Splice the pictures' `<Default …/>` declarations in front of the
+/// manifest root's closing tag, by the rule of
+/// [`append_rel_surgically`] (#483): every other byte of the stored
+/// manifest keeps its place, and whatever follows the root's closing
+/// tag stays as stored. Each declaration is emitted in the prefix the
+/// root itself binds the OPC content-types namespace to — unprefixed
+/// under a default binding, `ct:`-prefixed under a `ct:` root, where
+/// an unprefixed child would sit in no namespace. `None` when the root
+/// has no closing tag to splice in front of (the caller rebuilds).
+fn append_defaults_surgically(text: &str, defaults: &[(&str, &str)]) -> Option<Vec<u8>> {
+    let (prefix, root_end) = types_root(text)?;
+    let qname = if prefix.is_empty() {
+        "Default".to_string()
+    } else {
+        format!("{prefix}:Default")
+    };
+    let mut added = String::new();
+    for (ext, ct) in defaults {
+        added.push_str(&format!(
+            r#"<{qname} Extension="{}" ContentType="{}"/>"#,
+            esc_attr(ext),
+            esc_attr(ct)
+        ));
+    }
+    Some(spliced(text, root_end, &added))
 }
 
 /// Insert `bytes` at `key`, CLAIMING the stored spelling when the
@@ -1665,7 +1721,6 @@ type ContentTypePair = (String, String);
 /// `None` is one the caller must leave as stored.
 fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<ContentTypePair>)> {
     use quick_xml::events::Event;
-    const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
     let text = String::from_utf8_lossy(bytes);
     let mut r = quick_xml::Reader::from_str(&text);
     let mut defaults = Vec::new();
@@ -1904,9 +1959,6 @@ fn ensure_visio_parts(
     }
 }
 
-/// Synchronize `parts` with the model's page set: new pages get their
-/// part, a pages-index relationship, and a content-types override;
-/// removed pages lose all three. No page-set change → nothing rewritten.
 /// Materialize runtime-added media (#113, picture insertion): the
 /// parts themselves, the owning page parts' relationship entries, and
 /// the `[Content_Types].xml` default for each used extension. No-op
@@ -1963,43 +2015,90 @@ fn reconcile_media(
         }
         parts.insert(rels, build_rels(&entries));
     }
-    // Content types: ensure a Default per used extension.
-    let ct = "[Content_Types].xml";
-    let ct_bytes: Vec<u8> = parts
-        .get(ct)
+    ensure_media_defaults(parts, doc, pkg);
+}
+
+/// The content type the writer declares a picture's extension with:
+/// `None` for an extension it has no type for, which then stays
+/// undeclared — for `dc validate` to report.
+fn media_content_type(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpeg" | "jpg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+/// See to it the manifest declares a Default for every extension the
+/// inserted pictures use and the writer has a type for (#483) — on the
+/// footing of the other manifest passes, the reader they share.
+///
+/// The pass used to keep its own string surgery, which lost three
+/// ways. The position was the last literal `</Types>`: a prefixed root
+/// closes as `</ct:Types>`, so no position was found and the Default
+/// was silently not added — the manifest of a Python/ElementTree round
+/// of the package, the #434 class. With the tag spelled again in a
+/// comment or processing instruction after the root, the Default went
+/// in there, where no reader sees it. And the have-check was the
+/// substring `Extension="png"`: a declaration XML spells with other
+/// whitespace, other quotes, or the extension in another case (they
+/// compare case-insensitively, in the opener and the validator both)
+/// read as absent and won a SECOND Default. The Default is now spliced
+/// by the rule of the rels appends ([`append_defaults_surgically`]) —
+/// where the XML reader finds the root's closing tag, in the root's
+/// own prefix — and the have-check is the reader's.
+///
+/// A manifest the writer cannot read — absent, undecodable, or not
+/// recognized by the reader — is left as stored, as every other pass
+/// leaves it: the picture's part and relationship are the model's to
+/// write, the manifest is not the writer's to rewrite from nothing.
+fn ensure_media_defaults(
+    parts: &mut BTreeMap<String, Vec<u8>>,
+    doc: &Document,
+    pkg: &crate::opc::Package,
+) {
+    const MANIFEST: &str = "[Content_Types].xml";
+    let Some(stored) = parts
+        .get(MANIFEST)
         .cloned()
-        .or_else(|| pkg.part(ct).map(<[u8]>::to_vec))
-        .unwrap_or_default();
-    let mut xml = String::from_utf8_lossy(&ct_bytes).into_owned();
-    if !xml.is_empty() {
-        let mut changed = false;
-        for ext in doc
-            .extra_media
+        .or_else(|| pkg.part(MANIFEST).map(<[u8]>::to_vec))
+    else {
+        return; // no manifest to declare the pictures in
+    };
+    // A lossy read would rewrite the bytes it cannot decode.
+    let Ok(text) = std::str::from_utf8(&stored) else {
+        return;
+    };
+    let Some((mut defaults, overrides)) = parse_content_types(&stored) else {
+        return;
+    };
+    // The extensions that still want a Default, in a deterministic
+    // order, each with the type the writer declares it with.
+    let mut missing: BTreeMap<&str, &str> = BTreeMap::new();
+    for m in &doc.extra_media {
+        let declared = defaults
             .iter()
-            .map(|m| m.ext.as_str())
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            let marker = format!("Extension=\"{ext}\"");
-            if !xml.contains(&marker) {
-                let default = format!(
-                    "<Default Extension=\"{ext}\" ContentType=\"{}\"/>",
-                    match ext {
-                        "png" => "image/png",
-                        "jpeg" | "jpg" => "image/jpeg",
-                        "gif" => "image/gif",
-                        _ => continue,
-                    }
-                );
-                if let Some(pos) = xml.rfind("</Types>") {
-                    xml.insert_str(pos, &default);
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            parts.insert(ct.to_string(), xml.into_bytes());
+            .any(|(ext, _)| ext.eq_ignore_ascii_case(&m.ext));
+        if let Some(ct) = media_content_type(&m.ext).filter(|_| !declared) {
+            missing.insert(m.ext.as_str(), ct);
         }
     }
+    if missing.is_empty() {
+        return;
+    }
+    let added: Vec<(&str, &str)> = missing.into_iter().collect();
+    let rewritten = append_defaults_surgically(text, &added).unwrap_or_else(|| {
+        // No closing tag to splice in front of: rebuild from what the
+        // reader read, the Default with it.
+        defaults.extend(
+            added
+                .iter()
+                .map(|(ext, ct)| ((*ext).to_string(), (*ct).to_string())),
+        );
+        build_content_types(&defaults, &overrides)
+    });
+    parts.insert(MANIFEST.to_string(), rewritten);
 }
 
 fn reconcile_page_parts(

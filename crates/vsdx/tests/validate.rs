@@ -6694,3 +6694,331 @@ fn a_foreign_named_declaration_binds_neither_reader() {
         "the opener binds the foreign name nothing either"
     );
 }
+
+// -- an inserted picture's content-type Default (#483) ------------------------------------
+
+/// A picture on the fixture's page, as the GUI's insert leaves the
+/// model (#113): the media part, its bytes, and the relationship id the
+/// shape's `ForeignData` references ride `extra_media` to the writer.
+fn push_picture(doc: &mut vsdx::model::Document, n: u32, ext: &str) {
+    doc.extra_media.push(vsdx::model::MediaRef {
+        part: format!("visio/media/image{n}.{ext}"),
+        bytes: format!("picture {n}").into_bytes(),
+        page: doc.pages[0].id,
+        rid: format!("rId{n}"),
+        ext: ext.to_string(),
+    });
+}
+
+/// The standard drawing WITH the windows part — stored, related, and
+/// declared. A package without one has the save add it and rebuild the
+/// manifest to declare it, so with it the media pass is the only one
+/// that touches the manifest when a picture is saved.
+fn settled_package(ct: impl AsRef<[u8]>) -> Vec<u8> {
+    let windows = r#"<?xml version="1.0" encoding="utf-8"?>
+<Windows xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Window ID='0'><Cell N='WindowWidth' V='8'/></Window>
+</Windows>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/windows" Target="windows.xml"/>
+</Relationships>"#;
+    build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.as_ref().to_vec()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/windows.xml".into(), windows.into()),
+    ])
+}
+
+/// The whole manifest under a default binding: every declaration the
+/// fixture needs, and no `png` Default.
+const SETTLED_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="/visio/windows.xml" ContentType="application/vnd.ms-visio.windows+xml"/>
+</Types>"#;
+
+/// The Default the writer declares a PNG picture with.
+const PNG_DEFAULT: &str = r#"<Default Extension="png" ContentType="image/png"/>"#;
+
+/// The same manifest as a Python/ElementTree round of the package
+/// writes it — every element under one prefix, the namespace bound to
+/// the prefix instead of by default. The #434 spelling, met in the
+/// manifest.
+fn elementtree_spelling(prefix: &str) -> String {
+    SETTLED_MANIFEST
+        .replacen(
+            r#"<Types xmlns=""#,
+            &format!("<{prefix}:Types xmlns:{prefix}=\""),
+            1,
+        )
+        .replace("<Default ", &format!("<{prefix}:Default "))
+        .replace("<Override ", &format!("<{prefix}:Override "))
+        .replacen("</Types>", &format!("</{prefix}:Types>"), 1)
+}
+
+/// #483: a picture inserted into a package whose manifest is PREFIXED.
+/// The media pass placed its Default in front of the last literal
+/// `</Types>`; a prefixed root closes as `</ct:Types>`, so no position
+/// was found and the Default was silently not added — the save
+/// succeeded with the picture's part uncovered. It is now spliced in
+/// front of the root's closing tag, in the prefix the root binds the
+/// namespace to, and every other byte of the manifest keeps its place.
+#[test]
+fn an_inserted_picture_is_declared_in_a_prefixed_manifest() {
+    for prefix in ["ct", "ns0"] {
+        let ct = elementtree_spelling(prefix);
+        let bytes = settled_package(&ct);
+        let before = validate_bytes(&bytes);
+        assert!(
+            before.is_empty(),
+            "{prefix}: the fixture is clean: {before:?}"
+        );
+        let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+        push_picture(&mut doc, 1, "png");
+        let saved = save_doc(&doc);
+        assert_eq!(
+            extract_part(&saved, "[Content_Types].xml"),
+            ct.replacen(
+                &format!("</{prefix}:Types>"),
+                &format!(
+                    "<{prefix}:Default Extension=\"png\" ContentType=\"image/png\"/></{prefix}:Types>"
+                ),
+                1,
+            ),
+            "{prefix}: the Default is spliced in front of the root's closing tag, in its prefix"
+        );
+        let diags = validate_bytes(&saved);
+        assert!(
+            diags.is_empty(),
+            "{prefix}: the saved package is clean: {diags:?}"
+        );
+    }
+}
+
+/// The media pass runs before `ensure_visio_parts`, which rebuilds the
+/// manifest from what the media pass left whenever a package without a
+/// windows part is saved. The rebuild reads the manifest
+/// namespace-aware, so a Default written in the root's prefix is
+/// carried into the rebuilt — canonical — manifest, which the opener
+/// reads as well.
+#[test]
+fn a_default_spliced_into_a_prefixed_manifest_survives_the_windows_rebuild() {
+    // No windows part and no windows Override: the save must add the
+    // part, and rebuilds the manifest to declare it.
+    let windows_override = "<ct:Override PartName=\"/visio/windows.xml\" ContentType=\"application/vnd.ms-visio.windows+xml\"/>\n";
+    let ct = elementtree_spelling("ct").replace(windows_override, "");
+    let bytes = package_under(&ct);
+    let before = validate_bytes(&bytes);
+    assert!(before.is_empty(), "the fixture is clean: {before:?}");
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "the rebuilt manifest declares the picture"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+/// The have-check was a substring — `Extension="png"` — so a
+/// declaration XML spells any other way read as absent, and the pass
+/// added a SECOND Default for the extension: whitespace around the
+/// equals sign, single quotes, an extension in another case (they
+/// compare case-insensitively, in the opener and the validator both).
+/// The check goes through the manifest reader now, and a manifest that
+/// already declares the extension is saved byte for byte.
+#[test]
+fn a_declared_extension_is_recognized_in_its_stored_spelling() {
+    for declared in [
+        PNG_DEFAULT,
+        r#"<Default Extension = "png" ContentType='image/png'/>"#,
+        r#"<Default Extension="PNG" ContentType="image/png"/>"#,
+    ] {
+        let ct = SETTLED_MANIFEST.replacen("</Types>", &format!("{declared}\n</Types>"), 1);
+        let bytes = settled_package(&ct);
+        let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+        push_picture(&mut doc, 1, "png");
+        let saved = save_doc(&doc);
+        assert_eq!(
+            extract_part(&saved, "[Content_Types].xml"),
+            ct,
+            "{declared}: nothing to add, so nothing is rewritten"
+        );
+        let diags = validate_bytes(&saved);
+        assert!(
+            diags.is_empty(),
+            "{declared}: the saved package is clean: {diags:?}"
+        );
+    }
+}
+
+/// The position was the LAST `</Types>` in the part. With the tag
+/// spelled again in a comment or a processing instruction AFTER the
+/// root, the Default landed there — inside the comment, where no
+/// reader sees it — and the picture stayed uncovered. The splice sits
+/// where the XML reader finds the ROOT's closing tag; the tail keeps
+/// its bytes.
+#[test]
+fn a_tail_after_the_root_cannot_capture_the_default() {
+    for tail in ["\n<!-- </Types> -->", "\n<?tool </Types> ?>"] {
+        let bytes = settled_package(format!("{SETTLED_MANIFEST}{tail}"));
+        let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+        push_picture(&mut doc, 1, "png");
+        let saved = save_doc(&doc);
+        assert_eq!(
+            extract_part(&saved, "[Content_Types].xml"),
+            SETTLED_MANIFEST.replacen("</Types>", &format!("{PNG_DEFAULT}</Types>"), 1) + tail,
+            "{tail:?}: the Default sits in front of the root's closing tag"
+        );
+        let diags = validate_bytes(&saved);
+        assert!(
+            diags.is_empty(),
+            "{tail:?}: the saved package is clean: {diags:?}"
+        );
+    }
+}
+
+/// The rule every other manifest pass keeps: a manifest the writer's
+/// reader does not recognize is not the writer's to write into. The
+/// picture's part and its relationship are the model's and are
+/// written; its Default is not, and the report is what it was before
+/// the save — the save adds no defect and hides none. The string
+/// surgery used to splice an unprefixed `<Default>` in regardless of
+/// what the root bound.
+#[test]
+fn an_inserted_picture_leaves_an_unrecognized_manifest_as_stored() {
+    let ct = MANIFEST_WITHOUT_NAMESPACE.replace(
+        "<Default Extension=\"png\" ContentType=\"image/png\"/>\n",
+        "",
+    );
+    let bytes = package_under(&ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct,
+        "every stored byte stays"
+    );
+    assert_eq!(
+        extract_part_bytes(&saved, "visio/media/image1.png"),
+        b"picture 1",
+        "the picture's part is written"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.rel_target("visio/pages/page1.xml", "image").as_deref(),
+        Some("visio/media/image1.png"),
+        "and its relationship"
+    );
+    assert_eq!(
+        rules(&validate_bytes(&saved)),
+        rules(&validate_bytes(&bytes)),
+        "the save adds no defect and hides none"
+    );
+}
+
+/// A manifest that does not decode as UTF-8 is not recognized either:
+/// a lossy read would have rewritten it with the undecodable bytes
+/// replaced. It keeps its bytes; the picture's part and relationship
+/// are written as above.
+#[test]
+fn an_inserted_picture_leaves_an_undecodable_manifest_as_stored() {
+    // A raw 0xFF inside a comment is no character in any XML encoding
+    // the writer reads.
+    let mut ct = SETTLED_MANIFEST.as_bytes().to_vec();
+    let end = ct.len() - "</Types>".len();
+    ct.splice(end..end, *b"<!-- \xFF -->");
+    let bytes = settled_package(ct.clone());
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    let out = extract_part_bytes(&saved, "[Content_Types].xml");
+    assert!(
+        out.windows(b"<!-- \xFF -->".len())
+            .any(|w| w == b"<!-- \xFF -->"),
+        "the undecodable byte is not rewritten: {}",
+        String::from_utf8_lossy(&out)
+    );
+    assert_eq!(out, ct, "every stored byte stays, the undecodable one too");
+    assert_eq!(
+        extract_part_bytes(&saved, "visio/media/image1.png"),
+        b"picture 1",
+        "the picture's part is written"
+    );
+    assert_eq!(
+        rules(&validate_bytes(&saved)),
+        rules(&validate_bytes(&bytes)),
+        "the save adds no defect and hides none"
+    );
+}
+
+/// A recognized manifest with a self-closing root has no closing tag
+/// to splice in front of. The pass then rebuilds it from what it read
+/// — nothing — plus its own Default, as the rels append rebuilds a
+/// sidecar it cannot splice into; there was nothing in it to lose.
+#[test]
+fn an_empty_recognized_manifest_is_rebuilt_with_the_default() {
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#;
+    let mut doc = vsdx::parse::parse_bytes(&package_under(ct)).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "the pass declares the part it writes"
+    );
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml")
+            .matches("Extension=\"png\"")
+            .count(),
+        1,
+        "declared once"
+    );
+}
+
+/// The control: under a default binding the pass still SPLICES — one
+/// declaration per extension the pictures use, in front of
+/// `</Types>`, everything else byte for byte. A rebuild from the
+/// parsed declarations would drop the comment the author wrote.
+#[test]
+fn a_default_bound_manifest_gains_one_declaration_per_extension() {
+    let ct = SETTLED_MANIFEST.replacen("</Types>", "<!-- media follow --></Types>", 1);
+    let bytes = settled_package(&ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    push_picture(&mut doc, 2, "jpeg");
+    push_picture(&mut doc, 3, "png");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct.replacen(
+            "</Types>",
+            &format!(
+                "<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>{PNG_DEFAULT}</Types>"
+            ),
+            1,
+        ),
+        "each extension is declared once, past the comment"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
