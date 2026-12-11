@@ -379,6 +379,18 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     let mut scopes = NsScopes::new();
     let mut r = Reader::from_str(xml);
     let mut buf = Vec::new();
+    let mut depth = 0usize;
+    // DIRECT-child precedence (CodeRabbit round on #490 step 1): a
+    // declaration nested in a wrapper used to replace a direct child's
+    // for the same extension or part — the map insert is last-wins —
+    // so a nested `ct:Override` retyping the main drawing to
+    // `application/xml` stopped the open where the pre-prefixed reader
+    // found the part. The direct child is the spec-conformant
+    // declaration; nested ones (which this reader takes only in
+    // lenience) may not displace it, either direction in document
+    // order. Among nested ones alone the last still wins, as before.
+    let mut direct_exts: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut direct_parts: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
         let event = r.read_event_into(&mut buf);
         let is_start = matches!(&event, Ok(Event::Start(_)));
@@ -422,22 +434,37 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                         }
                     }
                     if let Some(binding) = ct_declaration(ext, ct, pn) {
+                        let direct = depth == 1;
                         match binding {
                             CtDeclaration::Default(ext, ct) => {
-                                defaults.insert(ext, ct);
+                                if direct || !direct_exts.contains(&ext) {
+                                    defaults.insert(ext.clone(), ct);
+                                    if direct {
+                                        direct_exts.insert(ext);
+                                    }
+                                }
                             }
                             CtDeclaration::Override(pn, ct) => {
-                                overrides.insert(pn, ct);
+                                let key = pn.to_ascii_lowercase();
+                                if direct || !direct_parts.contains(&key) {
+                                    overrides.insert(pn, ct);
+                                    if direct {
+                                        direct_parts.insert(key);
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                if !is_start {
+                if is_start {
+                    depth += 1;
+                } else {
                     // An empty element's declarations do not outlive it.
                     scopes.pop();
                 }
             }
             Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
                 scopes.pop();
             }
             Ok(Event::Eof) => break,
@@ -655,9 +682,10 @@ pub(crate) fn resolve_ns(qname: &str, bindings: &[(String, String)]) -> Option<S
 /// restoring them. A snapshot per element — the other way to hold
 /// scope — copies the full map into every one of them, B×D tuples for a
 /// manifest B bindings deep, where an element's own declarations are
-/// all it contributes.
+/// all it contributes; the map keeps a push O(its own declarations),
+/// not O(every binding in scope).
 pub(crate) struct NsScopes {
-    active: Vec<(String, String)>,
+    active: std::collections::HashMap<String, String>,
     /// Per pushed element: the bindings it replaced, with the value
     /// each had before — `None` for a prefix it introduced.
     undo: Vec<Vec<(String, Option<String>)>>,
@@ -666,7 +694,7 @@ pub(crate) struct NsScopes {
 impl NsScopes {
     pub(crate) fn new() -> Self {
         NsScopes {
-            active: Vec::new(),
+            active: std::collections::HashMap::new(),
             undo: Vec::new(),
         }
     }
@@ -678,15 +706,8 @@ impl NsScopes {
     pub(crate) fn push(&mut self, e: &quick_xml::events::BytesStart) {
         let mut changed = Vec::new();
         for (p, uri) in ns_bindings(e) {
-            let prev = self
-                .active
-                .iter()
-                .find(|(q, _)| *q == p)
-                .map(|(_, u)| u.clone());
-            match self.active.iter_mut().find(|(q, _)| *q == p) {
-                Some(slot) => slot.1 = uri,
-                None => self.active.push((p.clone(), uri)),
-            }
+            // `insert` hands back the binding being replaced.
+            let prev = self.active.insert(p.clone(), uri);
             changed.push((p, prev));
         }
         self.undo.push(changed);
@@ -700,11 +721,11 @@ impl NsScopes {
         for (p, prev) in changed {
             match prev {
                 Some(uri) => {
-                    if let Some(slot) = self.active.iter_mut().find(|(q, _)| *q == p) {
-                        slot.1 = uri;
-                    }
+                    self.active.insert(p, uri);
                 }
-                None => self.active.retain(|(q, _)| *q != p),
+                None => {
+                    self.active.remove(&p);
+                }
             }
         }
     }
@@ -712,7 +733,8 @@ impl NsScopes {
     /// The namespace `qname`'s prefix resolves to through the bindings
     /// active where it sits.
     pub(crate) fn resolve(&self, qname: &str) -> Option<String> {
-        resolve_ns(qname, &self.active)
+        let prefix = qname.split_once(':').map_or("", |(p, _)| p);
+        self.active.get(prefix).cloned()
     }
 }
 

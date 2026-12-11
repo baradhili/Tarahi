@@ -7872,3 +7872,209 @@ fn an_empty_content_type_default_does_not_cover_the_picture() {
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
+
+// -- the PR review rounds on the branch --------------------------------------
+//
+// Six inline comments on the PR: the have-check counts what the OPENER
+// binds; the opener takes a DIRECT declaration over a nested one for
+// the same key; the writer's reader declines a present-but-undecodable
+// attribute; one Override per part and the last nested binding per
+// extension survive a rebuild; and NsScopes indexes its active
+// bindings by prefix.
+
+/// An UNPREFIXED direct Default under a FOREIGN default namespace is
+/// what the OPENER binds — its bare-name lenience — so a `custom.png`
+/// part it types opens typed. Counting the declaration absent (the
+/// have-check required the OPC namespace) added `image/png` beside it,
+/// and the later declaration retyped every png part the open before
+/// the save typed differently. The opener's binding is what the pass
+/// preserves now: the manifest keeps its bytes, the picture part and
+/// relationship are still written, and the parts the declaration does
+/// not cover stay reported.
+#[test]
+fn a_foreign_namespaced_default_still_declares_for_the_opener() {
+    let foreign = r#"<Default xmlns="urn:example:other" Extension="png" ContentType="application/x-private-png"/>"#;
+    let ct = SETTLED_MANIFEST.replacen("</Types>", &format!("{foreign}\n</Types>"), 1);
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.clone().into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        (
+            "custom.png".into(),
+            b"a png part the package came with".to_vec(),
+        ),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct,
+        "the opener's binding is preserved; no Default is added beside it"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("custom.png").as_deref(),
+        Some("application/x-private-png"),
+        "the part the package came with keeps the type the opener gave it"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("application/x-private-png"),
+        "one Default for the extension: the inserted picture rides the stored binding"
+    );
+    // The validator counts OPC-namespaced direct children only, so the
+    // png parts it does not cover stay reported — honestly red, not
+    // silently retyped.
+    assert_eq!(
+        rules(&validate_bytes(&saved)),
+        vec!["opc-content-type-missing"; 2],
+        "custom.png and the inserted picture are the reported ones"
+    );
+}
+
+/// A NESTED declaration may not retype a DIRECT one in the opener's
+/// maps: the map insert is last-wins, so a wrapper's `Override` for a
+/// part a direct child declares replaced it — and where the package's
+/// main part is found by its type, the open failed. The direct child
+/// is the spec-conformant declaration; it owns the key whatever the
+/// document order. Nested ones keep their last-wins among themselves.
+#[test]
+fn a_nested_declaration_cannot_retype_a_direct_one_for_the_opener() {
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="png" ContentType="image/png"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Wrap xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Override PartName="/visio/document.xml" ContentType="application/xml"/>
+<Default Extension="png" ContentType="image/x-foreign"/>
+</Wrap>
+</Types>"#
+        .to_string();
+    let bytes = package_under(&ct);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/document.xml").as_deref(),
+        Some("application/vnd.ms-visio.drawing.main+xml"),
+        "the direct Override owns the part; the nested one cannot retype it"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "the direct Default owns the extension likewise"
+    );
+}
+
+/// The same direct-child precedence on the WRITE side, where it is one
+/// Override per part in a rebuild: a wrapper's `Override` for a part a
+/// direct child declares was collected beside it, and the rebuild
+/// wrote both — a shape OPC reserves one of, with the content type on
+/// reopen decided by the reader's map order.
+#[test]
+fn a_nested_override_gives_way_to_the_direct_one_in_a_rebuild() {
+    let nested = concat!(
+        r#"<Wrap xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/xml"/></Wrap>"#
+    );
+    let ct = SETTLED_MANIFEST
+        .replace(
+            "<Override PartName=\"/visio/windows.xml\" ContentType=\"application/vnd.ms-visio.windows+xml\"/>\n",
+            "",
+        )
+        .replacen("</Types>", &format!("{nested}</Types>"), 1);
+    let bytes = package_under(&ct);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "[Content_Types].xml");
+    assert_eq!(
+        out.matches(r#"PartName="/visio/pages/page1.xml""#).count(),
+        1,
+        "one Override for the part, not nested and direct as siblings: {out}"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/pages/page1.xml").as_deref(),
+        Some("application/vnd.ms-visio.page+xml"),
+        "the direct child's binding is the one kept"
+    );
+}
+
+/// A PRESENT attribute that does not decode is not an absent one: the
+/// writer's reader read `.ok()`, so `Extension="&unknown;"` looked
+/// missing and a `<Default … PartName=… ContentType=…/>` was kinded an
+/// Override — one the opener never makes — for a rebuild to write over
+/// the part's real declaration. Such a manifest is declined whole now
+/// and left as stored.
+#[test]
+fn an_undecodable_attribute_leaves_the_manifest_as_stored() {
+    let broken = concat!(
+        r#"<Default Extension="&unknown;" PartName="/visio/document.xml""#,
+        r#" ContentType="application/xml"/>"#
+    );
+    let ct = SETTLED_MANIFEST
+        .replace(
+            "<Override PartName=\"/visio/windows.xml\" ContentType=\"application/vnd.ms-visio.windows+xml\"/>\n",
+            "",
+        )
+        .replacen("</Types>", &format!("{broken}</Types>"), 1);
+    let bytes = package_under(&ct);
+    let before = rules(&validate_bytes(&bytes));
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct,
+        "the manifest is left as stored; nothing is rebuilt from a declaration the bytes do not settle"
+    );
+    assert!(
+        !zip_names(&saved).iter().any(|n| n.contains("windows")),
+        "no windows part goes in without the declaration the pass cannot add"
+    );
+    assert_eq!(rules(&validate_bytes(&saved)), before);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/document.xml").as_deref(),
+        Some("application/vnd.ms-visio.drawing.main+xml"),
+        "the part's real declaration stands for the opener"
+    );
+}
+
+/// One Default per extension among NESTED declarations too: `bmp` and
+/// `BMP` normalize together, and a rebuild collected both — the guard
+/// only knew direct-versus-nested. Among nested ones alone the LAST
+/// binding wins, as the opener's map takes it.
+#[test]
+fn nested_defaults_for_one_extension_rebuild_as_one() {
+    let nested = concat!(
+        r#"<Wrap xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Default Extension="bmp" ContentType="image/x-first"/>"#,
+        r#"<Default Extension="BMP" ContentType="image/x-second"/></Wrap>"#
+    );
+    let ct = SETTLED_MANIFEST
+        .replace(
+            "<Override PartName=\"/visio/windows.xml\" ContentType=\"application/vnd.ms-visio.windows+xml\"/>\n",
+            "",
+        )
+        .replacen("</Types>", &format!("{nested}</Types>"), 1);
+    let bytes = package_under(&ct);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "[Content_Types].xml");
+    assert_eq!(
+        out.matches(r#"Extension="bmp""#).count(),
+        1,
+        "one Default for the extension, whatever the case it was spelled in: {out}"
+    );
+    assert!(
+        out.contains(r#"<Default Extension="bmp" ContentType="image/x-second"/>"#),
+        "the LAST nested binding is the one kept: {out}"
+    );
+}

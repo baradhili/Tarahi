@@ -1763,13 +1763,16 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
     let mut scopes = crate::opc::NsScopes::new();
     let mut recognized = false;
     let mut depth = 0usize;
-    // One Default per EXTENSION in what a rebuild re-emits: the media
-    // pass splices a DIRECT child (#483) beside a NESTED one the
-    // manifest may already carry, and collecting both would rebuild
-    // them as siblings — a declaration shape OPC reserves one of per
-    // extension. The direct child owns the extension: a nested one
-    // gives way to it, whatever their document order.
+    // One Default per EXTENSION and one Override per PART in what a
+    // rebuild re-emits: the media pass splices a DIRECT child (#483)
+    // beside a NESTED one the manifest may already carry, and
+    // collecting both would rebuild them as siblings — a declaration
+    // shape OPC reserves one of per key. The direct child owns the
+    // key: a nested one gives way to it, whatever their document
+    // order; among nested ones alone the LAST binding wins, as the
+    // opener's map takes it.
     let mut direct_exts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut direct_parts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     loop {
         buf.clear();
         let event = r.read_event_into(&mut buf);
@@ -1813,20 +1816,31 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                             // a spelling other than `png` — the media
                             // have-check read it undeclared and added a
                             // second effective Default, and a rebuild
-                            // re-escaped the entity a second time. A value
-                            // that does not normalize leaves the attribute
-                            // missing here and the declaration — the whole
-                            // manifest — declined below.
-                            let value = || {
-                                a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                    .ok()
-                                    .map(|v| v.into_owned())
-                            };
-                            match a.key.as_ref() {
-                                "Extension" => ext = value(),
-                                "ContentType" => ct = value(),
-                                "PartName" => pn = value(),
-                                _ => {}
+                            // re-escaped the entity a second time. And a
+                            // PRESENT attribute that does not decode is
+                            // not an absent one: `.ok()` re-kinded the
+                            // declaration from the attributes that did —
+                            // a `<Default Extension="&unknown;"
+                            // PartName=… ContentType=…/>` became an
+                            // Override the opener never makes, and a
+                            // rebuild wrote the phantom over the part's
+                            // real declaration. Nothing here can re-emit
+                            // what the bytes say; such a manifest is
+                            // declined below, whole.
+                            let key = a.key.as_ref();
+                            if !matches!(key, "Extension" | "ContentType" | "PartName") {
+                                continue;
+                            }
+                            match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                                Ok(v) => {
+                                    let v = v.into_owned();
+                                    match key {
+                                        "Extension" => ext = Some(v),
+                                        "ContentType" => ct = Some(v),
+                                        _ => pn = Some(v),
+                                    }
+                                }
+                                Err(_) => return None,
                             }
                         }
                         match crate::opc::ct_declaration(ext, ct, pn) {
@@ -1838,13 +1852,37 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                                     direct_exts.insert(ext.clone());
                                     defaults.push((ext, ct));
                                 } else if !direct_exts.contains(&ext) {
-                                    // A direct child already owns this
-                                    // extension; the nested one gives way.
-                                    defaults.push((ext, ct));
+                                    // Nested alone: the LAST binding wins,
+                                    // as the opener's map takes it — `bmp`
+                                    // and `BMP` normalize together and
+                                    // rebuild as one Default.
+                                    match defaults
+                                        .iter_mut()
+                                        .find(|(e, _)| e.eq_ignore_ascii_case(&ext))
+                                    {
+                                        Some(slot) => slot.1 = ct,
+                                        None => defaults.push((ext, ct)),
+                                    }
                                 }
                             }
                             Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
-                                overrides.push((format!("/{pn}"), ct))
+                                let name = format!("/{pn}");
+                                let key = name.to_ascii_lowercase();
+                                if depth == 1 {
+                                    overrides.retain(|(p, _): &(String, String)| {
+                                        !p.eq_ignore_ascii_case(&name)
+                                    });
+                                    direct_parts.insert(key);
+                                    overrides.push((name, ct));
+                                } else if !direct_parts.contains(&key) {
+                                    match overrides
+                                        .iter_mut()
+                                        .find(|(p, _)| p.eq_ignore_ascii_case(&name))
+                                    {
+                                        Some(slot) => slot.1 = ct,
+                                        None => overrides.push((name, ct)),
+                                    }
+                                }
                             }
                             None => return None,
                         }
@@ -2203,7 +2241,7 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
                 }
                 let name = e.name();
                 let qname: &str = name.as_ref();
-                let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+                let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
                 if depth == 0 {
                     // The first element is the root; nothing else at
                     // this depth can carry direct declarations.
@@ -2215,7 +2253,18 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
                     bindings = in_scope;
                 } else if depth == 1
                     && matches!(local, "Default" | "Override")
-                    && crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS)
+                    // The OPENER's candidacy (CodeRabbit round on
+                    // de74a12): an UNPREFIXED declaration binds by its
+                    // bare name whatever its default namespace — the
+                    // reader this file's next open goes through — so a
+                    // direct `<Default xmlns="urn:other"
+                    // Extension="png" ContentType=…/>` types every png
+                    // part for the opener. Counting it undeclared added
+                    // `image/png` beside it and RETYPED the parts the
+                    // open before the save typed differently; the
+                    // opener's binding is what the pass preserves.
+                    && (prefix.is_empty()
+                        || crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS))
                 {
                     let mut d_ext = None;
                     let mut d_ct = None;
