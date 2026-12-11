@@ -7160,3 +7160,220 @@ fn an_incomplete_declaration_leaves_the_manifest_as_stored_through_a_save() {
         );
     }
 }
+
+// -- the picture's own relationship is spliced, not rebuilt (#533) --------------------
+//
+// The media pass rebuilt the page's rels sidecar from its parsed
+// entries whenever a page had media, so a sidecar carrying anything
+// `RelEntry` cannot represent — a comment, a prefixed root (#434's
+// spelling), an attribute or child element the writer does not model —
+// lost it on the save that inserted a picture, where every other
+// relationship append in the writer splices first and keeps those
+// bytes.
+
+/// #533: the append is surgical now, by the rule of the document rels
+/// appends — the picture's entry is spliced in front of the root's
+/// closing tag, in the prefix the root itself binds the OPC
+/// relationships namespace to, and every other byte of the sidecar
+/// keeps its place.
+#[test]
+fn a_picture_entry_is_spliced_into_the_stored_sidecar() {
+    let page_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- page rels -->
+<r:Relationships xmlns:r="http://schemas.openxmlformats.org/package/2006/relationships">
+<r:Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/help" TargetMode="External"/>
+</r:Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/_rels/page1.xml.rels".into(), page_rels.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 2, "png"); // rId2: past the stored rId1
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/page1.xml.rels"),
+        page_rels.replacen(
+            "</r:Relationships>",
+            r#"<r:Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image2.png"/></r:Relationships>"#,
+            1,
+        ),
+        "the entry is spliced in front of the root's closing tag, in its prefix, everything else byte for byte"
+    );
+    assert_eq!(
+        extract_part_bytes(&saved, "visio/media/image2.png"),
+        b"picture 2",
+        "the picture's part is written"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.rel_target("visio/pages/page1.xml", "image").as_deref(),
+        Some("visio/media/image2.png"),
+        "the opener resolves the picture"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+/// #533: even a picture whose relationship the stored sidecar already
+/// carried rewrote it — the pass rebuilt the sidecar unconditionally.
+/// Nothing to append means nothing to write: the sidecar keeps its
+/// bytes, comment and all.
+#[test]
+fn an_already_bound_picture_leaves_the_sidecar_as_stored() {
+    let page_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<!-- the picture's own entry -->
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image1.png"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/_rels/page1.xml.rels".into(), page_rels.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    // The picture rides under the id and part the stored entry already
+    // binds — as a re-save of a saved drawing does.
+    doc.extra_media.push(vsdx::model::MediaRef {
+        part: "visio/media/image1.png".into(),
+        bytes: b"picture 1".to_vec(),
+        page: doc.pages[0].id,
+        rid: "rId2".into(),
+        ext: "png".into(),
+    });
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "visio/pages/_rels/page1.xml.rels"),
+        page_rels,
+        "nothing to append, so nothing is rewritten — the comment stays"
+    );
+    assert_eq!(
+        extract_part_bytes(&saved, "visio/media/image1.png"),
+        b"picture 1",
+        "the picture's part is written"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+/// #533, pinned for the new path: a sidecar whose root merely DECLARES
+/// the OPC relationships namespace under another prefix is not a root
+/// in it (the guard on the shared root finder) — the opener reads none
+/// of its entries, and a splice would write the picture's entry into a
+/// document no reader matches. The append falls back to the rebuild,
+/// from what the opener reads plus the picture.
+#[test]
+fn a_foreign_root_sidecar_is_rebuilt_not_spliced_into() {
+    let page_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<r:Relationships xmlns:r="http://example.invalid/foreign" xmlns:opcr="http://schemas.openxmlformats.org/package/2006/relationships">
+<r:Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/help" TargetMode="External"/>
+</r:Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/_rels/page1.xml.rels".into(), page_rels.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 2, "png");
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "visio/pages/_rels/page1.xml.rels");
+    assert!(
+        !out.contains("example.invalid/foreign"),
+        "no entry is spliced into a root no reader matches: {out}"
+    );
+    assert!(
+        out.contains(
+            r#"<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image2.png"/>"#
+        ),
+        "the rebuilt sidecar binds the picture: {out}"
+    );
+    assert_eq!(
+        out.matches("<Relationship ").count(),
+        1,
+        "from what the opener reads (nothing) plus the picture: {out}"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.rel_target("visio/pages/page1.xml", "image").as_deref(),
+        Some("visio/media/image2.png"),
+        "the opener resolves the picture"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+/// #533, pinned for the new path: a self-closing root has no closing
+/// tag to splice in front of — the append falls back to the rebuild,
+/// as the document rels appends do.
+#[test]
+fn a_self_closing_root_sidecar_is_rebuilt_for_the_picture() {
+    let page_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/_rels/page1.xml.rels".into(), page_rels.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "visio/pages/_rels/page1.xml.rels");
+    assert!(
+        out.contains(
+            r#"<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image1.png"/>"#
+        ),
+        "the rebuilt sidecar binds the picture: {out}"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.rel_target("visio/pages/page1.xml", "image").as_deref(),
+        Some("visio/media/image1.png"),
+        "the opener resolves the picture"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}

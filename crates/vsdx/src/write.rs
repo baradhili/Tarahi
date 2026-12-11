@@ -1980,7 +1980,8 @@ fn ensure_visio_parts(
 }
 
 /// Materialize runtime-added media (#113, picture insertion): the
-/// parts themselves, the owning page parts' relationship entries, and
+/// parts themselves, the owning page parts' relationship entries —
+/// spliced into the stored sidecars where they can be (#533) — and
 /// the `[Content_Types].xml` default for each used extension. No-op
 /// for documents without `extra_media`, so pure round-trips never
 /// touch these parts.
@@ -2009,31 +2010,76 @@ fn reconcile_media(
         for m in media {
             parts.insert(m.part.clone(), m.bytes.clone());
         }
-        // Rebuild the page part's rels: retained entries + media.
+        // The page part's rels: SURGICAL first (#533) — splice each
+        // picture's entry in front of the root's closing tag, as the
+        // document rels appends do, so a comment, a prefix spelling, an
+        // attribute or a child element the writer does not model keeps
+        // its bytes. A picture a stored entry the OPENER READS already
+        // binds needs nothing; the rebuild serves the rest — a stored
+        // entry the opener does not read can be holding a picture's id
+        // (dropping it is what frees the id; the GUI allocates past the
+        // entries the opener reads), and a sidecar with no closing tag
+        // to splice in front of (none at all, a self-closing root, or a
+        // root in a namespace this reader does not recognize) is
+        // rebuilt the same way.
         let rels = rels_part_of(page_part);
-        let mut entries = match parts.get(&rels) {
-            Some(bytes) => parse_rels(bytes),
-            None => match pkg.part(&rels) {
-                Some(bytes) => parse_rels(bytes),
-                None => Vec::new(),
-            },
+        let stored: Option<Vec<u8>> = parts
+            .get(&rels)
+            .cloned()
+            .or_else(|| pkg.part(&rels).map(<[u8]>::to_vec));
+        let entries = stored.as_deref().map(parse_rels).unwrap_or_default();
+        let entry_for = |m: &crate::model::MediaRef| RelEntry {
+            id: m.rid.clone(),
+            type_: rel_type("image"),
+            target: relative_target(&dir_of(page_part), &m.part),
+            external: false,
+            read: true,
         };
-        // Only what the opener reads: an incomplete entry must not pass
-        // for already holding a picture's id, and is never rebuilt.
-        entries.retain(|e| e.read);
-        for m in media {
-            if entries.iter().any(|e| e.id == m.rid) {
-                continue;
+        // Each picture without a READ entry under its id — one per id,
+        // as the rebuild's have-check keeps it.
+        let mut unbound: Vec<&crate::model::MediaRef> = Vec::new();
+        for m in media.iter().copied() {
+            if entries.iter().any(|e| e.read && e.id == m.rid) {
+                continue; // already bound
             }
-            entries.push(RelEntry {
-                id: m.rid.clone(),
-                type_: rel_type("image"),
-                target: relative_target(&dir_of(page_part), &m.part),
-                external: false,
-                read: true,
-            });
+            if unbound.iter().any(|u| u.rid == m.rid) {
+                continue; // one entry per id
+            }
+            unbound.push(m);
         }
-        parts.insert(rels, build_rels(&entries));
+        if unbound.is_empty() {
+            continue; // nothing to append, so nothing is rewritten
+        }
+        let collides = media
+            .iter()
+            .any(|m| entries.iter().any(|e| !e.read && e.id == m.rid));
+        let spliced = (!collides)
+            .then(|| {
+                let mut bytes = stored.clone()?;
+                for m in &unbound {
+                    match append_rel_surgically(&bytes, &entry_for(m)) {
+                        Some(b) => bytes = b,
+                        None => return None, // no closing tag to splice in front of
+                    }
+                }
+                Some(bytes)
+            })
+            .flatten();
+        let new_bytes = spliced.unwrap_or_else(|| {
+            // The rebuild: only what the opener reads — an incomplete
+            // entry must not pass for already holding a picture's id,
+            // and is never rebuilt — plus the pictures.
+            let mut entries = entries;
+            entries.retain(|e| e.read);
+            for m in media {
+                if entries.iter().any(|e| e.id == m.rid) {
+                    continue;
+                }
+                entries.push(entry_for(m));
+            }
+            build_rels(&entries)
+        });
+        parts.insert(rels, new_bytes);
     }
     ensure_media_defaults(parts, doc, pkg);
 }
