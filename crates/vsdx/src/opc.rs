@@ -350,9 +350,16 @@ pub(crate) fn ct_declaration(
 /// The `[Content_Types].xml` declarations as the OPENER reads them —
 /// and, the validator's main-part mirror sharing it, the one reading
 /// protection follows. Lenient, as this reader always was: the root
-/// element is not examined, a `Default`/`Override` is known by its
-/// bare (unprefixed) name whatever its namespace or depth, and the
-/// kinding of a candidate is the shared [`ct_declaration`] rule. An
+/// element is not examined, an UNPREFIXED `Default`/`Override` is
+/// known by its bare name whatever its namespace or depth, and the
+/// kinding of a candidate is the shared [`ct_declaration`] rule. A
+/// PREFIXED one (`<ct:Default …/>`, the form Python's ElementTree
+/// writes and the writer splices into a prefixed manifest, #483) binds
+/// when its prefix resolves to the OPC content-types namespace through
+/// the document root's declarations merged with its own — #490's step
+/// 1; before it, a declaration every other reader honoured was
+/// invisible here, and a picture saved into a prefixed manifest came
+/// back with no content type through [`Package::content_type_of`]. An
 /// XML error fails the OPEN (the caller's `?`), so a manifest this
 /// rejects has no main part left to protect.
 pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
@@ -361,12 +368,29 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
 
     let mut defaults = HashMap::new();
     let mut overrides = HashMap::new();
+    let mut root_bindings: Option<Vec<(String, String)>> = None;
     let mut r = Reader::from_str(xml);
     let mut buf = Vec::new();
     loop {
         match r.read_event_into(&mut buf) {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                if e.name().as_ref() == "Default" || e.name().as_ref() == "Override" {
+                let own_bindings = ns_bindings(&e);
+                let root = root_bindings.get_or_insert_with(|| own_bindings.clone());
+                let name = e.name();
+                let qname: &str = name.as_ref();
+                let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
+                let candidate = local == "Default" || local == "Override";
+                let in_ct_ns = prefix.is_empty() || {
+                    let mut in_scope = root.clone();
+                    for (p, uri) in &own_bindings {
+                        match in_scope.iter_mut().find(|(q, _)| q == p) {
+                            Some(slot) => slot.1 = uri.clone(),
+                            None => in_scope.push((p.clone(), uri.clone())),
+                        }
+                    }
+                    resolve_ns(qname, &in_scope).as_deref() == Some(OPC_CT_NS)
+                };
+                if candidate && in_ct_ns {
                     let mut ext = None;
                     let mut ct: Option<String> = None;
                     let mut pn = None;
@@ -473,6 +497,12 @@ fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String
 
 /// The OPC relationships namespace.
 pub(crate) const OPC_RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+/// The OPC content-types namespace — the namespace a
+/// `[Content_Types].xml` element sits in when it sits in one at all
+/// (the lenient manifest reader also takes the unprefixed spelling;
+/// a PREFIXED declaration binds only under this URI, #490 step 1).
+pub(crate) const OPC_CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 
 /// The rels-root check: the LOCAL name must be `Relationships` AND
 /// the element must sit in the OPC relationships namespace (any

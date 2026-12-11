@@ -6800,6 +6800,16 @@ fn an_inserted_picture_is_declared_in_a_prefixed_manifest() {
             ),
             "{prefix}: the Default is spliced in front of the root's closing tag, in its prefix"
         );
+        // #490 step 1: the OPENER reads the prefixed declaration this
+        // save emits — before it, the picture came back with no content
+        // type through `content_type_of`, a declaration every other
+        // reader honoured invisible to the one that opens the file.
+        let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+        assert_eq!(
+            pkg.content_type_of("visio/media/image1.png").as_deref(),
+            Some("image/png"),
+            "{prefix}: the opener types the picture"
+        );
         let diags = validate_bytes(&saved);
         assert!(
             diags.is_empty(),
