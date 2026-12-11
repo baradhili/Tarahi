@@ -454,7 +454,7 @@ filter-svg = SVG (векторная графика)
 find = Найти
 find-any-character = Любой символ
 
-find-caret-character = Символ крышки
+find-caret-character = Символ ^
 
 find-ellipsis = Найти…
 
