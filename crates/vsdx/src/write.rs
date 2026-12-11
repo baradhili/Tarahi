@@ -1519,8 +1519,18 @@ fn push_rel_entry(e: &quick_xml::events::BytesStart<'_>, out: &mut Vec<RelEntry>
 /// when the sidecar has no closing tag to splice in front of (the
 /// caller rebuilds).
 fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
-    let text = String::from_utf8_lossy(bytes);
-    let (prefix, root_end) = rels_root(&text)?;
+    // Lossless text or rebuild (CodeRabbit round on #533): a lossy
+    // decode replaces the bytes it cannot read, and a splice whose
+    // promise is that every OTHER byte keeps its place must not ship
+    // replacement characters in them.
+    let text = std::str::from_utf8(bytes).ok()?;
+    let (prefix, root_end) = rels_root(text)?;
+    Some(spliced(text, root_end, &rel_markup(&prefix, entry)))
+}
+
+/// One `<Relationship>` entry's markup, in the prefix the root binds
+/// the OPC relationships namespace to.
+fn rel_markup(prefix: &str, entry: &RelEntry) -> String {
     let qname = if prefix.is_empty() {
         "Relationship".to_string()
     } else {
@@ -1531,13 +1541,12 @@ fn append_rel_surgically(bytes: &[u8], entry: &RelEntry) -> Option<Vec<u8>> {
     } else {
         ""
     };
-    let rel = format!(
+    format!(
         r#"<{qname} Id="{}" Type="{}" Target="{}"{mode}/>"#,
         esc_attr(&entry.id),
         esc_attr(&entry.type_),
         esc_attr(&entry.target)
-    );
-    Some(spliced(&text, root_end, &rel))
+    )
 }
 
 /// `text` with `child` inserted at byte offset `at` — the splice both
@@ -1793,10 +1802,25 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                         let mut ct = None;
                         let mut pn = None;
                         for a in e.attributes().flatten() {
+                            // NORMALIZED, as the opener and the validator
+                            // read them (CodeRabbit round on #533): a raw
+                            // value would take `Extension="p&#x6e;g"` for
+                            // a spelling other than `png` — the media
+                            // have-check read it undeclared and added a
+                            // second effective Default, and a rebuild
+                            // re-escaped the entity a second time. A value
+                            // that does not normalize leaves the attribute
+                            // missing here and the declaration — the whole
+                            // manifest — declined below.
+                            let value = || {
+                                a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                    .ok()
+                                    .map(|v| v.into_owned())
+                            };
                             match a.key.as_ref() {
-                                "Extension" => ext = Some(a.value.to_string()),
-                                "ContentType" => ct = Some(a.value.to_string()),
-                                "PartName" => pn = Some(a.value.to_string()),
+                                "Extension" => ext = value(),
+                                "ContentType" => ct = value(),
+                                "PartName" => pn = value(),
                                 _ => {}
                             }
                         }
@@ -1817,7 +1841,18 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                 }
             }
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::Eof) => break,
+            Ok(Event::Eof) => {
+                // EOF at nonzero depth is a TRUNCATED manifest — the
+                // reader holds a prefix of its declarations, and a
+                // rebuild from a prefix silently replaces the stored
+                // bytes with them (CodeRabbit round on #533; the same
+                // rule the mid-stream `Err` below keeps). A self-closing
+                // root sits at depth zero and stays rebuildable.
+                if depth != 0 {
+                    return None;
+                }
+                break;
+            }
             // A stream that fails mid-way yields a prefix of its
             // declarations — not a manifest to rebuild from.
             Err(_) => return None,
@@ -2053,16 +2088,21 @@ fn reconcile_media(
         let collides = media
             .iter()
             .any(|m| entries.iter().any(|e| !e.read && e.id == m.rid));
+        // ONE root-finding and ONE splice for every picture on the page
+        // (CodeRabbit round on #533): appending each entry through
+        // `append_rel_surgically` re-scanned and re-copied the whole
+        // sidecar per picture. Lossless text or rebuild, as there — a
+        // splice whose promise is that every other byte keeps its place
+        // must not ship replacement characters in them.
         let spliced = (!collides)
             .then(|| {
-                let mut bytes = stored.clone()?;
+                let text = std::str::from_utf8(stored.as_deref()?).ok()?;
+                let (prefix, root_end) = rels_root(text)?;
+                let mut added = String::new();
                 for m in &unbound {
-                    match append_rel_surgically(&bytes, &entry_for(m)) {
-                        Some(b) => bytes = b,
-                        None => return None, // no closing tag to splice in front of
-                    }
+                    added.push_str(&rel_markup(&prefix, &entry_for(m)));
                 }
-                Some(bytes)
+                Some(spliced(text, root_end, &added))
             })
             .flatten();
         let new_bytes = spliced.unwrap_or_else(|| {
@@ -2094,6 +2134,91 @@ fn media_content_type(ext: &str) -> Option<&'static str> {
         "gif" => Some("image/gif"),
         _ => None,
     }
+}
+
+/// Whether the manifest declares a Default for `ext` the way the
+/// VALIDATOR counts declarations (CodeRabbit round on #533): a DIRECT
+/// child of a recognized `Types` root, in the OPC content-types
+/// namespace, kinded by the shared attribute rule, its `Extension`
+/// normalized and compared case-insensitively. The writer's own
+/// `parse_content_types` collects declarations at ANY depth, as the
+/// opener reads them — a Default nested inside a wrapper element
+/// thereby suppressed this pass's addition while the saved picture
+/// stayed uncovered for `dc validate`, which counts direct children
+/// only.
+fn manifest_declares_default(text: &str, ext: &str) -> bool {
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(text);
+    let mut buf = Vec::new();
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut depth = 0usize;
+    loop {
+        buf.clear();
+        let event = r.read_event_into(&mut buf);
+        let is_start = matches!(&event, Ok(Event::Start(_)));
+        match event {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let mut in_scope = bindings.clone();
+                for (prefix, uri) in crate::opc::ns_bindings(&e) {
+                    match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
+                        Some(slot) => slot.1 = uri,
+                        None => in_scope.push((prefix, uri)),
+                    }
+                }
+                let name = e.name();
+                let qname: &str = name.as_ref();
+                let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+                if depth == 0 {
+                    // The first element is the root; nothing else at
+                    // this depth can carry direct declarations.
+                    if local != "Types"
+                        || crate::opc::resolve_ns(qname, &in_scope).as_deref() != Some(CT_NS)
+                    {
+                        return false;
+                    }
+                    bindings = in_scope;
+                } else if depth == 1
+                    && matches!(local, "Default" | "Override")
+                    && crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS)
+                {
+                    let mut d_ext = None;
+                    let mut d_ct = None;
+                    for a in e.attributes().flatten() {
+                        if a.key.as_ref() == "Extension" {
+                            d_ext = a
+                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                .ok()
+                                .map(|v| v.into_owned());
+                        } else if a.key.as_ref() == "ContentType" {
+                            d_ct = a
+                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                .ok()
+                                .map(|v| v.into_owned());
+                        }
+                    }
+                    // The shared kinding: an `Extension` makes it a
+                    // Default whatever the element is named — the
+                    // mis-kinded `<Override Extension= …/>` binds as
+                    // one for the validator too (#484).
+                    if let Some(crate::opc::CtDeclaration::Default(declared, _)) =
+                        crate::opc::ct_declaration(d_ext, d_ct, None)
+                    {
+                        if declared.eq_ignore_ascii_case(ext) {
+                            return true;
+                        }
+                    }
+                }
+                if is_start {
+                    depth += 1;
+                }
+            }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Eof) => break,
+            Err(_) => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// See to it the manifest declares a Default for every extension the
@@ -2143,9 +2268,7 @@ fn ensure_media_defaults(
     // order, each with the type the writer declares it with.
     let mut missing: BTreeMap<&str, &str> = BTreeMap::new();
     for m in &doc.extra_media {
-        let declared = defaults
-            .iter()
-            .any(|(ext, _)| ext.eq_ignore_ascii_case(&m.ext));
+        let declared = manifest_declares_default(text, &m.ext);
         if let Some(ct) = media_content_type(&m.ext).filter(|_| !declared) {
             missing.insert(m.ext.as_str(), ct);
         }

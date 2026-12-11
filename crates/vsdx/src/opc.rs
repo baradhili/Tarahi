@@ -356,40 +356,47 @@ pub(crate) fn ct_declaration(
 /// PREFIXED one (`<ct:Default …/>`, the form Python's ElementTree
 /// writes and the writer splices into a prefixed manifest, #483) binds
 /// when its prefix resolves to the OPC content-types namespace through
-/// the document root's declarations merged with its own — #490's step
-/// 1; before it, a declaration every other reader honoured was
-/// invisible here, and a picture saved into a prefixed manifest came
-/// back with no content type through [`Package::content_type_of`]. An
-/// XML error fails the OPEN (the caller's `?`), so a manifest this
-/// rejects has no main part left to protect.
+/// the bindings active where it sits — a wrapper that rebinds the
+/// prefix takes it away, as XML namespace scope does — #490's step 1;
+/// before it, a declaration every other reader honoured was invisible
+/// here, and a picture saved into a prefixed manifest came back with
+/// no content type through [`Package::content_type_of`]. An XML error
+/// fails the OPEN (the caller's `?`), so a manifest this rejects has
+/// no main part left to protect.
 pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
 
     let mut defaults = HashMap::new();
     let mut overrides = HashMap::new();
-    let mut root_bindings: Option<Vec<(String, String)>> = None;
+    // Namespace SCOPE, pushed and popped with the elements (CodeRabbit
+    // round on #490 step 1): a wrapper that rebinds a prefix takes it
+    // away from everything inside it, and a prefixed declaration
+    // resolves through the bindings active WHERE IT SITS — resolving
+    // through the root's declarations alone misread a wrapper's
+    // `<ct:Default>` as this namespace's and let a foreign declaration
+    // overwrite the real one in the maps below.
+    let mut scopes: Vec<Vec<(String, String)>> = Vec::new();
     let mut r = Reader::from_str(xml);
     let mut buf = Vec::new();
     loop {
-        match r.read_event_into(&mut buf) {
+        let event = r.read_event_into(&mut buf);
+        let is_start = matches!(&event, Ok(Event::Start(_)));
+        match event {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let own_bindings = ns_bindings(&e);
-                let root = root_bindings.get_or_insert_with(|| own_bindings.clone());
+                let mut in_scope = scopes.last().cloned().unwrap_or_default();
+                for (p, uri) in ns_bindings(&e) {
+                    match in_scope.iter_mut().find(|(q, _)| *q == p) {
+                        Some(slot) => slot.1 = uri,
+                        None => in_scope.push((p, uri)),
+                    }
+                }
                 let name = e.name();
                 let qname: &str = name.as_ref();
                 let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
                 let candidate = local == "Default" || local == "Override";
-                let in_ct_ns = prefix.is_empty() || {
-                    let mut in_scope = root.clone();
-                    for (p, uri) in &own_bindings {
-                        match in_scope.iter_mut().find(|(q, _)| q == p) {
-                            Some(slot) => slot.1 = uri.clone(),
-                            None => in_scope.push((p.clone(), uri.clone())),
-                        }
-                    }
-                    resolve_ns(qname, &in_scope).as_deref() == Some(OPC_CT_NS)
-                };
+                let in_ct_ns =
+                    prefix.is_empty() || resolve_ns(qname, &in_scope).as_deref() == Some(OPC_CT_NS);
                 if candidate && in_ct_ns {
                     let mut ext = None;
                     let mut ct: Option<String> = None;
@@ -431,6 +438,12 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                         }
                     }
                 }
+                if is_start {
+                    scopes.push(in_scope);
+                }
+            }
+            Ok(Event::End(_)) => {
+                scopes.pop();
             }
             Ok(Event::Eof) => break,
             Err(e) => return Err(OpcError::BadRels(format!("content types: {e}"))),

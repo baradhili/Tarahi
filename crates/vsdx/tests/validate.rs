@@ -6837,6 +6837,19 @@ fn a_default_spliced_into_a_prefixed_manifest_survives_the_windows_rebuild() {
     push_picture(&mut doc, 1, "png");
     let saved = save_doc(&doc);
     let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    // The fixture has no windows part, so the save must have taken the
+    // REBUILD this test is about — otherwise the PNG assertion below
+    // could pass with the windows pass merely skipped.
+    assert_eq!(
+        pkg.content_type_of("visio/windows.xml").as_deref(),
+        Some("application/vnd.ms-visio.windows+xml"),
+        "the windows Override was rebuilt in"
+    );
+    assert_eq!(
+        pkg.rel_target("visio/document.xml", "windows").as_deref(),
+        Some("visio/windows.xml"),
+        "the windows relationship resolves"
+    );
     assert_eq!(
         pkg.content_type_of("visio/media/image1.png").as_deref(),
         Some("image/png"),
@@ -7211,20 +7224,30 @@ fn a_picture_entry_is_spliced_into_the_stored_sidecar() {
     ]);
     let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
     push_picture(&mut doc, 2, "png"); // rId2: past the stored rId1
+    push_picture(&mut doc, 3, "png"); // a second picture on the page
     let saved = save_doc(&doc);
     assert_eq!(
         extract_part(&saved, "visio/pages/_rels/page1.xml.rels"),
         page_rels.replacen(
             "</r:Relationships>",
-            r#"<r:Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image2.png"/></r:Relationships>"#,
+            concat!(
+                r#"<r:Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image2.png"/>"#,
+                r#"<r:Relationship Id="rId3" Type="http://schemas.microsoft.com/visio/2010/relationships/image" Target="../media/image3.png"/>"#,
+                "</r:Relationships>",
+            ),
             1,
         ),
-        "the entry is spliced in front of the root's closing tag, in its prefix, everything else byte for byte"
+        "both entries are spliced in front of the root's closing tag in one pass, in the root's prefix, everything else byte for byte"
     );
     assert_eq!(
         extract_part_bytes(&saved, "visio/media/image2.png"),
         b"picture 2",
-        "the picture's part is written"
+        "the first picture's part is written"
+    );
+    assert_eq!(
+        extract_part_bytes(&saved, "visio/media/image3.png"),
+        b"picture 3",
+        "the second picture's part is written"
     );
     let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
     assert_eq!(
@@ -7386,4 +7409,229 @@ fn a_self_closing_root_sidecar_is_rebuilt_for_the_picture() {
     );
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+// -- the local CodeRabbit round on the branch ------------------------------
+//
+// Findings from `coderabbit review` run locally over the branch after
+// #533: seven fixed (each test below, or an extension of an existing
+// one), one skipped — the malformed-tail-after-a-rels-root finding,
+// which is the deliberate round-10 rule the document rels appends keep:
+// whatever follows the root's closing tag stays as stored, chrome or
+// not, so a defect that was already present stays visible instead of a
+// rebuild quietly hiding it.
+
+/// EOF at nonzero depth is a TRUNCATED manifest — the reader holds a
+/// prefix of its declarations. The media pass's splice fails (no
+/// closing tag) and used to fall back to the REBUILD, silently
+/// replacing the truncated part with a canonical one built from the
+/// prefix; the other passes rebuilt it too. The whole reader declines
+/// now, as it already did for a stream that fails mid-way: the part
+/// keeps its bytes and no windows part goes in. The picture's own part
+/// and relationship are still the model's to write — into a package
+/// whose manifest cannot declare them, so the new uncovered part is
+/// REPORTED (the validator reads the prefix for diagnosis), the honest
+/// outcome for a save the operator must repair, not one it hides.
+#[test]
+fn a_truncated_manifest_is_left_as_stored_through_a_save() {
+    // A fixture with no windows part (so one being added would show),
+    // its manifest truncated after the last declaration.
+    let windows_override = "<Override PartName=\"/visio/windows.xml\" ContentType=\"application/vnd.ms-visio.windows+xml\"/>\n";
+    let settled = SETTLED_MANIFEST.replace(windows_override, "");
+    let ct = settled.strip_suffix("</Types>").unwrap();
+    let bytes = package_under(ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct,
+        "the truncated manifest keeps its bytes"
+    );
+    assert!(
+        !zip_names(&saved)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case("visio/windows.xml")),
+        "no windows part beside a manifest the writer cannot read"
+    );
+    assert_eq!(
+        extract_part_bytes(&saved, "visio/media/image1.png"),
+        b"picture 1",
+        "the picture's part is still the model's to write"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.rel_target("visio/pages/page1.xml", "image").as_deref(),
+        Some("visio/media/image1.png"),
+        "and its relationship"
+    );
+    assert_eq!(
+        rules(&validate_bytes(&bytes)),
+        ["xml-malformed"],
+        "the fixture's own defect, alone"
+    );
+    assert_eq!(
+        rules(&validate_bytes(&saved)),
+        ["opc-content-type-missing", "xml-malformed"],
+        "the uncovered picture is reported beside it, not hidden"
+    );
+}
+
+/// An attribute value the opener and the validator read NORMALIZED —
+/// `Extension="p&#x6e;g"` is `png` to them. The writer kept the raw
+/// reference: the media have-check read the extension undeclared and
+/// added a second effective PNG Default, and a rebuild re-escaped the
+/// entity a second time. The values are normalized on read now — a
+/// settled save with the extension declared touches nothing, and a
+/// rebuilding save re-emits the canonical spelling with the binding
+/// intact.
+#[test]
+fn an_entity_spelled_extension_is_declared_and_normalizes_on_rebuild() {
+    let declared = r#"<Default Extension="p&#x6e;g" ContentType="image/png"/>"#;
+    // Settled: nothing to add, so nothing is rewritten.
+    let ct = SETTLED_MANIFEST.replacen("</Types>", &format!("{declared}\n</Types>"), 1);
+    let bytes = settled_package(&ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct,
+        "the entity-spelled declaration reads as png; no second Default is added"
+    );
+    // Rebuilding (the windows addition): the re-emitted declaration is
+    // the canonical spelling, not the entity re-escaped. The fixture
+    // carries no windows Override, or the save would have nothing to
+    // rebuild.
+    let windows_override = "<Override PartName=\"/visio/windows.xml\" ContentType=\"application/vnd.ms-visio.windows+xml\"/>\n";
+    let ct = SETTLED_MANIFEST.replace(windows_override, "").replacen(
+        "</Types>",
+        &format!("{declared}\n</Types>"),
+        1,
+    );
+    let bytes = package_under(&ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "[Content_Types].xml");
+    assert!(
+        out.contains(r#"<Default Extension="png" ContentType="image/png"/>"#),
+        "the rebuilt manifest carries the normalized spelling: {out}"
+    );
+    assert!(
+        !out.contains("&#x6e;") && !out.contains("&amp;#x6e;"),
+        "the entity is not re-emitted and not double-escaped: {out}"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "the opener types the picture after the rebuild"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+/// The writer's manifest reader collects declarations at ANY depth, as
+/// the opener reads them; the VALIDATOR counts direct children of the
+/// `Types` root only. A Default nested inside a wrapper element
+/// thereby suppressed the media pass's addition — the save wrote the
+/// picture and its relationship and left the part uncovered for
+/// `dc validate`. The have-check counts direct children now, kinded by
+/// the shared attribute rule as the validator does.
+#[test]
+fn a_nested_default_does_not_cover_the_picture_for_the_validator() {
+    let nested = concat!(
+        r#"<Wrap xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Default Extension="png" ContentType="image/png"/></Wrap>"#
+    );
+    let ct = SETTLED_MANIFEST.replacen("</Types>", &format!("{nested}</Types>"), 1);
+    let bytes = settled_package(&ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct.replacen(
+            "</Types>",
+            r#"<Default Extension="png" ContentType="image/png"/></Types>"#,
+            1,
+        ),
+        "a DIRECT Default is spliced in beside the nested one: {}",
+        extract_part(&saved, "[Content_Types].xml")
+    );
+    let diags = validate_bytes(&saved);
+    assert!(
+        diags.is_empty(),
+        "the validator counts the direct child: {diags:?}"
+    );
+}
+
+/// A stored sidecar that does not decode as UTF-8 was spliced through
+/// a LOSSY read: the bytes it could not read came back as replacement
+/// characters while the splice reported success — a byte-preserving
+/// operation changing bytes outside its insertion. The splice requires
+/// lossless text now; anything else takes the rebuild.
+#[test]
+fn a_sidecar_that_does_not_decode_is_rebuilt_not_lossily_spliced() {
+    let page_rels: Vec<u8> = [
+        &b"<!-- \xFF a note -->"[..],
+        b"\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n",
+        b"</Relationships>",
+    ]
+    .concat();
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/pages/_rels/page1.xml.rels".into(), page_rels),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    let out = extract_part_bytes(&saved, "visio/pages/_rels/page1.xml.rels");
+    assert!(
+        !String::from_utf8_lossy(&out).contains('\u{FFFD}'),
+        "no replacement characters in a byte-preserving splice's output: {}",
+        String::from_utf8_lossy(&out)
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.rel_target("visio/pages/page1.xml", "image").as_deref(),
+        Some("visio/media/image1.png"),
+        "the rebuild binds the picture"
+    );
+}
+
+/// #490 step 1, refined by the round: a prefixed declaration resolves
+/// through the bindings active WHERE IT SITS. A wrapper that rebinds
+/// the prefix to a foreign namespace takes it away from everything
+/// inside — resolving through the root's declarations alone read the
+/// wrapper's `<ct:Default>` as this namespace's and let a foreign
+/// declaration overwrite the real one in the opener's maps.
+#[test]
+fn a_wrapper_rebinding_the_prefix_takes_it_away_from_the_declaration() {
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">
+<ct:Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<ct:Default Extension="png" ContentType="image/png"/>
+<w:Wrap xmlns:w="urn:example:wrap" xmlns:ct="urn:example:foreign"><ct:Default Extension="png" ContentType="image/x-foreign"/></w:Wrap>
+</ct:Types>"#;
+    let bytes = package_under(ct);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "the wrapper's rebinding takes the prefix away; the real Default stands"
+    );
 }
