@@ -53,23 +53,27 @@ pub fn font_db() -> Arc<usvg::fontdb::Database> {
         for bytes in pending_faces().lock().unwrap().iter() {
             db.load_font_data(bytes.clone());
         }
+        // The crate-root consts (#539): ONE embed of the Latin set
+        // for the whole crate — this array, textmetrics' database,
+        // and dc-ui's editor fallback all reference the same slices.
+        // Order is the fallback chain (see the const docs in lib.rs).
         const VENDORED: [&[u8]; 16] = [
-            include_bytes!("../assets/fonts/Carlito-Regular.ttf"),
-            include_bytes!("../assets/fonts/Carlito-Bold.ttf"),
-            include_bytes!("../assets/fonts/Carlito-Italic.ttf"),
-            include_bytes!("../assets/fonts/Carlito-BoldItalic.ttf"),
-            include_bytes!("../assets/fonts/LiberationSans-Regular.ttf"),
-            include_bytes!("../assets/fonts/LiberationSans-Bold.ttf"),
-            include_bytes!("../assets/fonts/LiberationSans-Italic.ttf"),
-            include_bytes!("../assets/fonts/LiberationSans-BoldItalic.ttf"),
-            include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf"),
-            include_bytes!("../assets/fonts/LiberationSerif-Bold.ttf"),
-            include_bytes!("../assets/fonts/LiberationSerif-Italic.ttf"),
-            include_bytes!("../assets/fonts/LiberationSerif-BoldItalic.ttf"),
-            include_bytes!("../assets/fonts/LiberationMono-Regular.ttf"),
-            include_bytes!("../assets/fonts/LiberationMono-Bold.ttf"),
-            include_bytes!("../assets/fonts/LiberationMono-Italic.ttf"),
-            include_bytes!("../assets/fonts/LiberationMono-BoldItalic.ttf"),
+            crate::CARLITO_REGULAR,
+            crate::CARLITO_BOLD,
+            crate::CARLITO_ITALIC,
+            crate::CARLITO_BOLD_ITALIC,
+            crate::LIBERATION_SANS_REGULAR,
+            crate::LIBERATION_SANS_BOLD,
+            crate::LIBERATION_SANS_ITALIC,
+            crate::LIBERATION_SANS_BOLD_ITALIC,
+            crate::LIBERATION_SERIF_REGULAR,
+            crate::LIBERATION_SERIF_BOLD,
+            crate::LIBERATION_SERIF_ITALIC,
+            crate::LIBERATION_SERIF_BOLD_ITALIC,
+            crate::LIBERATION_MONO_REGULAR,
+            crate::LIBERATION_MONO_BOLD,
+            crate::LIBERATION_MONO_ITALIC,
+            crate::LIBERATION_MONO_BOLD_ITALIC,
         ];
         for bytes in VENDORED {
             db.load_font_data(bytes.to_vec());
@@ -325,8 +329,8 @@ mod tests {
     /// system fonts — the same faces every machine (and CI) has.
     fn carlito_only_db() -> usvg::fontdb::Database {
         let mut db = usvg::fontdb::Database::new();
-        db.load_font_data(include_bytes!("../assets/fonts/Carlito-Regular.ttf").to_vec());
-        db.load_font_data(include_bytes!("../assets/fonts/Carlito-Bold.ttf").to_vec());
+        db.load_font_data(crate::CARLITO_REGULAR.to_vec());
+        db.load_font_data(crate::CARLITO_BOLD.to_vec());
         db
     }
 

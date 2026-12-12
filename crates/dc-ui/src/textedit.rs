@@ -630,17 +630,15 @@ fn overlay_font(
                 None => {
                     let name: Arc<str> =
                         Arc::from(format!("dc-canvas-carlito-{}", style_name(bold, italic)));
+                    // The accessors, not the consts (#539): a cross-crate
+                    // const reference re-embeds the bytes in THIS crate's
+                    // objects — tarahi carried a second full Carlito set
+                    // that way. The accessor bodies stay in dc.
                     let ttf: &[u8] = match (bold, italic) {
-                        (false, false) => {
-                            include_bytes!("../../dc/assets/fonts/Carlito-Regular.ttf")
-                        }
-                        (true, false) => include_bytes!("../../dc/assets/fonts/Carlito-Bold.ttf"),
-                        (false, true) => {
-                            include_bytes!("../../dc/assets/fonts/Carlito-Italic.ttf")
-                        }
-                        (true, true) => {
-                            include_bytes!("../../dc/assets/fonts/Carlito-BoldItalic.ttf")
-                        }
+                        (false, false) => dc::carlito_regular(),
+                        (true, false) => dc::carlito_bold(),
+                        (false, true) => dc::carlito_italic(),
+                        (true, true) => dc::carlito_bold_italic(),
                     };
                     let family = egui::FontFamily::Name(name.clone());
                     (family, 0.75, name, egui::FontData::from_static(ttf))

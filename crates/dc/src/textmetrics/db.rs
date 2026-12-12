@@ -6,24 +6,28 @@ use std::sync::OnceLock;
 /// upright face), and the Liberation metric faces (Sans/Serif/Mono × 4
 /// styles) make the Arial/Times New Roman/Courier New substitution
 /// chains resolve the face they NAME on every machine, not only hosts
-/// with Liberation installed. Licenses live beside the files.
+/// with Liberation installed. Licenses live beside the files. The
+/// entries are the crate-root consts (#539): ONE embed of the Latin
+/// set shared with the raster database — the same slices feed
+/// measure and raster, so #270's agreement holds by construction —
+/// in the shared load order (see the const docs in `lib.rs`).
 const EMBEDDED_FONTS: [&[u8]; 16] = [
-    include_bytes!("../../assets/fonts/Carlito-Regular.ttf"),
-    include_bytes!("../../assets/fonts/Carlito-Bold.ttf"),
-    include_bytes!("../../assets/fonts/Carlito-Italic.ttf"),
-    include_bytes!("../../assets/fonts/Carlito-BoldItalic.ttf"),
-    include_bytes!("../../assets/fonts/LiberationSans-Regular.ttf"),
-    include_bytes!("../../assets/fonts/LiberationSans-Bold.ttf"),
-    include_bytes!("../../assets/fonts/LiberationSans-Italic.ttf"),
-    include_bytes!("../../assets/fonts/LiberationSans-BoldItalic.ttf"),
-    include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf"),
-    include_bytes!("../../assets/fonts/LiberationSerif-Bold.ttf"),
-    include_bytes!("../../assets/fonts/LiberationSerif-Italic.ttf"),
-    include_bytes!("../../assets/fonts/LiberationSerif-BoldItalic.ttf"),
-    include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf"),
-    include_bytes!("../../assets/fonts/LiberationMono-Bold.ttf"),
-    include_bytes!("../../assets/fonts/LiberationMono-Italic.ttf"),
-    include_bytes!("../../assets/fonts/LiberationMono-BoldItalic.ttf"),
+    crate::CARLITO_REGULAR,
+    crate::CARLITO_BOLD,
+    crate::CARLITO_ITALIC,
+    crate::CARLITO_BOLD_ITALIC,
+    crate::LIBERATION_SANS_REGULAR,
+    crate::LIBERATION_SANS_BOLD,
+    crate::LIBERATION_SANS_ITALIC,
+    crate::LIBERATION_SANS_BOLD_ITALIC,
+    crate::LIBERATION_SERIF_REGULAR,
+    crate::LIBERATION_SERIF_BOLD,
+    crate::LIBERATION_SERIF_ITALIC,
+    crate::LIBERATION_SERIF_BOLD_ITALIC,
+    crate::LIBERATION_MONO_REGULAR,
+    crate::LIBERATION_MONO_BOLD,
+    crate::LIBERATION_MONO_ITALIC,
+    crate::LIBERATION_MONO_BOLD_ITALIC,
 ];
 
 /// CSS generic keywords the chain builder can emit — they resolve to

@@ -299,7 +299,7 @@ mod tests {
     /// of a synthetic two-font .ttc parse at index 0 afterward.
     #[test]
     fn ttc_face_extracts_as_a_standalone_sfnt() {
-        let font = include_bytes!("../../../dc/assets/fonts/Carlito-Regular.ttf");
+        let font = crate::CARLITO_REGULAR;
         // Wrap the font twice into a TTC, rebasing each copy's table
         // offsets to its position in the collection — what real
         // builders do (collection-relative offsets).

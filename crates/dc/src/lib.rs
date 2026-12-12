@@ -25,6 +25,109 @@ pub const VAZIRMATN_REGULAR: &[u8] =
 /// The bold weight of [`VAZIRMATN_REGULAR`].
 pub const VAZIRMATN_BOLD: &[u8] = include_bytes!("../assets/fonts/vazirmatn/Vazirmatn-Bold.ttf");
 
+/// The vendored Latin faces (GitHub #145, #539): Carlito — the
+/// style-complete metric-compatible Calibri stand-in that anchors the
+/// generic families — and the Liberation Sans/Serif/Mono sets that
+/// make the Arial/Times New Roman/Courier New substitution chains
+/// resolve the face they NAME on every machine. OFL; provenance and
+/// licenses beside the files in `assets/fonts/`. ONE embedded drop
+/// per face serves EVERY consumer — the raster font database
+/// (`raster::font_db`), the measurement database (`textmetrics`), and
+/// dc-ui's editor fallback (`textedit`, via the accessors below) —
+/// subject to the two single-copy rules the #539 forensics measured:
+///
+/// 1. WITHIN dc, a const's bytes materialize once per codegen unit
+///    that references them (consts have no stable symbol), so the
+///    release profile compiles dc with `codegen-units = 1` (see the
+///    workspace `Cargo.toml`) — otherwise the raster and textmetrics
+///    CGUs each carried a full copy into every binary.
+/// 2. ACROSS crates, a const's VALUE is re-created in the consuming
+///    crate's codegen, so dc-ui must not reference these consts
+///    directly (its objects re-embedded the Carlito set). Cross-crate
+///    consumers go through the `#[inline(never)]` accessors below,
+///    whose bodies — and therefore the bytes — stay in dc.
+///
+/// The order in the arrays that reference these consts is the
+/// databases' load order (usvg walks the database as loaded — the
+/// per-cluster fallback chain); keep `VENDORED`/`EMBEDDED_FONTS` in
+/// this order.
+pub const CARLITO_REGULAR: &[u8] = include_bytes!("../assets/fonts/Carlito-Regular.ttf");
+/// The bold weight of [`CARLITO_REGULAR`].
+pub const CARLITO_BOLD: &[u8] = include_bytes!("../assets/fonts/Carlito-Bold.ttf");
+/// The italic style of [`CARLITO_REGULAR`].
+pub const CARLITO_ITALIC: &[u8] = include_bytes!("../assets/fonts/Carlito-Italic.ttf");
+/// The bold-italic style of [`CARLITO_REGULAR`].
+pub const CARLITO_BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/Carlito-BoldItalic.ttf");
+/// The regular weight of the vendored Liberation Sans (Arial
+/// metric-compatible) set — see [`CARLITO_REGULAR`] for the one-drop
+/// contract.
+pub const LIBERATION_SANS_REGULAR: &[u8] =
+    include_bytes!("../assets/fonts/LiberationSans-Regular.ttf");
+/// The bold weight of [`LIBERATION_SANS_REGULAR`].
+pub const LIBERATION_SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/LiberationSans-Bold.ttf");
+/// The italic style of [`LIBERATION_SANS_REGULAR`].
+pub const LIBERATION_SANS_ITALIC: &[u8] =
+    include_bytes!("../assets/fonts/LiberationSans-Italic.ttf");
+/// The bold-italic style of [`LIBERATION_SANS_REGULAR`].
+pub const LIBERATION_SANS_BOLD_ITALIC: &[u8] =
+    include_bytes!("../assets/fonts/LiberationSans-BoldItalic.ttf");
+/// The regular weight of the vendored Liberation Serif (Times New
+/// Roman metric-compatible) set — see [`CARLITO_REGULAR`] for the
+/// one-drop contract.
+pub const LIBERATION_SERIF_REGULAR: &[u8] =
+    include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+/// The bold weight of [`LIBERATION_SERIF_REGULAR`].
+pub const LIBERATION_SERIF_BOLD: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Bold.ttf");
+/// The italic style of [`LIBERATION_SERIF_REGULAR`].
+pub const LIBERATION_SERIF_ITALIC: &[u8] =
+    include_bytes!("../assets/fonts/LiberationSerif-Italic.ttf");
+/// The bold-italic style of [`LIBERATION_SERIF_REGULAR`].
+pub const LIBERATION_SERIF_BOLD_ITALIC: &[u8] =
+    include_bytes!("../assets/fonts/LiberationSerif-BoldItalic.ttf");
+/// The regular weight of the vendored Liberation Mono (Courier New
+/// metric-compatible) set — see [`CARLITO_REGULAR`] for the one-drop
+/// contract.
+pub const LIBERATION_MONO_REGULAR: &[u8] =
+    include_bytes!("../assets/fonts/LiberationMono-Regular.ttf");
+/// The bold weight of [`LIBERATION_MONO_REGULAR`].
+pub const LIBERATION_MONO_BOLD: &[u8] = include_bytes!("../assets/fonts/LiberationMono-Bold.ttf");
+/// The italic style of [`LIBERATION_MONO_REGULAR`].
+pub const LIBERATION_MONO_ITALIC: &[u8] =
+    include_bytes!("../assets/fonts/LiberationMono-Italic.ttf");
+/// The bold-italic style of [`LIBERATION_MONO_REGULAR`].
+pub const LIBERATION_MONO_BOLD_ITALIC: &[u8] =
+    include_bytes!("../assets/fonts/LiberationMono-BoldItalic.ttf");
+
+/// Single-definition accessor for [`CARLITO_REGULAR`] — the ONLY form
+/// a cross-crate consumer may use (see the const docs: a direct const
+/// reference re-embeds the bytes in the consuming crate). dc-internal
+/// code references the consts directly.
+#[inline(never)]
+pub fn carlito_regular() -> &'static [u8] {
+    CARLITO_REGULAR
+}
+
+/// Single-definition accessor for [`CARLITO_BOLD`] — see
+/// [`carlito_regular`].
+#[inline(never)]
+pub fn carlito_bold() -> &'static [u8] {
+    CARLITO_BOLD
+}
+
+/// Single-definition accessor for [`CARLITO_ITALIC`] — see
+/// [`carlito_regular`].
+#[inline(never)]
+pub fn carlito_italic() -> &'static [u8] {
+    CARLITO_ITALIC
+}
+
+/// Single-definition accessor for [`CARLITO_BOLD_ITALIC`] — see
+/// [`carlito_regular`].
+#[inline(never)]
+pub fn carlito_bold_italic() -> &'static [u8] {
+    CARLITO_BOLD_ITALIC
+}
+
 /// The vendored CJK face (#282 zh-Hans wave — Noto Sans SC subset
 /// OTFs, OFL; provenance and license beside the files in
 /// `assets/fonts/noto-sc/`). Same one-drop contract as Vazirmatn:

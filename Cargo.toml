@@ -13,3 +13,13 @@ thiserror = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
 clap = { version = "4", features = ["derive"] }
+
+# #539: the vendored font consts' bytes materialize once per codegen
+# unit that references them (consts carry no stable symbol), so a
+# multi-CGU release build embedded the ~6.7 MB Latin set once for the
+# raster database's CGU and again for textmetrics' — in every binary
+# and the wasm payload. One codegen unit pins the bytes to dc's
+# single object; the cross-crate half of the rule is the
+# `#[inline(never)]` accessor pattern in `dc/src/lib.rs`.
+[profile.release.package.dc]
+codegen-units = 1
