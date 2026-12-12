@@ -3,8 +3,52 @@
 
 use super::*;
 
+/// The browser picker's filter group per dialog kind (#511) — the
+/// same labels and extensions the native dialogs carry; `None`
+/// offers any file (the Hyperlinks address browse).
+#[cfg(target_arch = "wasm32")]
+fn web_pick_filters(kind: PendingKind) -> (Option<String>, Vec<String>) {
+    let s = crate::i18n::strs();
+    let (label, exts): (Option<String>, &[&str]) = match kind {
+        PendingKind::Open => (Some(s.msg_visio_vsdx_family()), &["vsdx", "vstx", "vssx"]),
+        // #361: drawings only, the native repair picker's rule.
+        PendingKind::OpenRepair => (Some(s.msg_visio_vsdx_family()), &["vsdx", "vstx"]),
+        PendingKind::OpenStencil => (Some(s.msg_visio_stencil()), &["vssx"]),
+        PendingKind::OpenPicture => (Some(s.msg_pictures()), &["png", "jpg", "jpeg"]),
+        // Any file can be a hyperlink target (#71).
+        PendingKind::HyperlinkAddress => (None, &[]),
+        // Not offered on the web (the pane's Export button downloads
+        // directly); kept for symmetry with the native dialog.
+        PendingKind::ExportSave(format) => {
+            let label = match format {
+                dc::export::Format::Svg => s.msg_filter_svg(),
+                dc::export::Format::Png => s.msg_filter_png(),
+                dc::export::Format::Pdf => s.msg_filter_pdf(),
+            };
+            (Some(label), format.extensions())
+        }
+        // Resolved before any picker on the web (the virtual pick).
+        PendingKind::SaveAs => (None, &[]),
+    };
+    (
+        label,
+        exts.iter().map(|e| (*e).to_string()).collect::<Vec<_>>(),
+    )
+}
+
 impl App {
     pub(super) fn do_save(&mut self, save_as: bool) {
+        // Web (#511): there is no Save As dialog — the browser's
+        // download bar IS the save dialog, so both entries ride the
+        // same virtual flight (begin_dialog resolves SaveAs
+        // immediately under the default name, keeping the poll-side
+        // chains — Save & New, save-then-close — intact).
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = save_as;
+            self.begin_dialog(PendingKind::SaveAs);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if save_as || self.path.as_os_str().is_empty() {
             self.begin_dialog(PendingKind::SaveAs);
         } else {
@@ -49,6 +93,35 @@ impl App {
             .unwrap_or_else(|| crate::i18n::strs().msg_stencil_fallback());
         match self.stencils.open_file(&path) {
             Ok((ix, existing)) => {
+                self.stencil.reveal = Some(StencilId::Open(ix));
+                self.status = if existing {
+                    crate::i18n::strs().msg_stencil_stem_is_already_open_exp(stem)
+                } else {
+                    crate::i18n::strs().msg_opened_stencil_stem(stem)
+                };
+            }
+            Err(e) => self.status = crate::i18n::strs().msg_open_stencil_failed_e(format!("{e:#}")),
+        }
+    }
+
+    /// The browser stencil open (#511): the picked file's bytes parse
+    /// in place — no disk path exists, so the entry's pane identity
+    /// is the picked NAME and the dedupe/reveal/status semantics are
+    /// `open_stencil`'s.
+    pub(super) fn open_stencil_bytes(&mut self, name: String, bytes: Vec<u8>) {
+        let path = PathBuf::from(&name);
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| crate::i18n::strs().msg_stencil_fallback());
+        match vsdx::parse::parse_bytes(&bytes) {
+            Ok(doc) => {
+                let (ix, existing) = self.stencils.open_parsed(
+                    doc,
+                    path,
+                    stem.clone(),
+                    crate::stencil::Origin::File,
+                );
                 self.stencil.reveal = Some(StencilId::Open(ix));
                 self.status = if existing {
                     crate::i18n::strs().msg_stencil_stem_is_already_open_exp(stem)
@@ -326,6 +399,31 @@ impl App {
         // The native dialog is untestable headless (rfd opens GTK);
         // an armed preset answers in its place (tests only).
         let preset = self.dialog_preset_for_test.take();
+
+        // Web (#511): the browser halves. Save As resolves
+        // immediately — no dialog exists for it (the download bar is
+        // the save dialog), so the virtual pick is the default name.
+        // The pickers are rfd's async JS dialogs: the picked file's
+        // bytes land over the same channel on the next repaint.
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Native-only inputs (the preset seam, the start dir,
+            // the export-name default) stay consumed on this target.
+            let _ = (&tpl_start_dir, preset.as_ref(), &default_export_name);
+            match kind {
+                PendingKind::SaveAs => {
+                    let _ = tx.send(Some(crate::platform::Picked::Bytes {
+                        name: default_name,
+                        bytes: Vec::new(),
+                    }));
+                }
+                _ => {
+                    let (label, exts) = web_pick_filters(kind);
+                    crate::platform::spawn_pick(label, exts, tx);
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             let picked = match preset {
                 Some(p) => p,
@@ -388,7 +486,7 @@ impl App {
                     .save_file(),
                 },
             };
-            let _ = tx.send(picked);
+            let _ = tx.send(picked.map(crate::platform::Picked::Path));
         });
         self.dialog = Some(match kind {
             PendingKind::Open => PendingDialog::Open(rx),
@@ -440,7 +538,7 @@ impl App {
         let Some(dialog) = self.dialog.take() else {
             return;
         };
-        let (path, again) = match &dialog {
+        let (picked, again) = match &dialog {
             PendingDialog::Open(rx)
             | PendingDialog::OpenRepair(rx)
             | PendingDialog::SaveAs(rx)
@@ -458,7 +556,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
-        let Some(path) = path else {
+        let Some(picked) = picked else {
             // cancelled: drop any chained follow-up
             self.new_after_save = false;
             self.close_after_save = None;
@@ -467,59 +565,101 @@ impl App {
             self.new_target = None;
             return;
         };
-        match dialog {
-            // #224/#242: the picked-file parse runs on the worker via
-            // load() — the scrim's minimum display keeps it visible;
-            // a stencil still lands in the Shapes pane synchronously
-            // (#83, the routing inside load()).
-            PendingDialog::Open(_) => self.load(path),
-            // #361: the repair flight — same routing for a stencil,
-            // the document open carries the repair fallback.
-            PendingDialog::OpenRepair(_) => self.load_with_repair(path),
-            PendingDialog::OpenStencil(_) => self.open_stencil(path),
-            PendingDialog::OpenPicture(_) => self.insert_picture_file(&path),
-            // The picked export target lands in the pane's path field
-            // (#35); a typed/picked extension re-targets the format.
-            PendingDialog::ExportSave(_) => self.export_pane.set_path(path.clone()),
-            // The picked target lands in the open draft's Address
-            // field (#71), stored the way the document's toggle wants
-            // it (a path inside the document's directory shows as its
-            // relative form when the toggle is on — what 2016 shows).
-            PendingDialog::HyperlinkAddress(_) => {
-                let relative = self.relative_paths.get(&self.path);
-                let stored = crate::hyperlink::store_address(
-                    &path.to_string_lossy(),
-                    crate::hyperlink::doc_dir(&self.path),
-                    relative,
-                );
-                if let Some(d) = self.hyperlink_draft.as_mut() {
-                    d.address = stored;
-                }
-            }
-            PendingDialog::SaveAs(_) => {
-                self.save_to(&path);
-                if self.new_after_save {
-                    if self.dirty {
-                        // save failed — keep the document open, drop the chain
-                        self.new_after_save = false;
-                        self.new_target = None;
-                    } else {
-                        self.consume_new_target();
+        match picked {
+            crate::platform::Picked::Path(path) => match dialog {
+                // #224/#242: the picked-file parse runs on the worker via
+                // load() — the scrim's minimum display keeps it visible;
+                // a stencil still lands in the Shapes pane synchronously
+                // (#83, the routing inside load()).
+                PendingDialog::Open(_) => self.load(path),
+                // #361: the repair flight — same routing for a stencil,
+                // the document open carries the repair fallback.
+                PendingDialog::OpenRepair(_) => self.load_with_repair(path),
+                PendingDialog::OpenStencil(_) => self.open_stencil(path),
+                PendingDialog::OpenPicture(_) => self.insert_picture_file(&path),
+                // The picked export target lands in the pane's path field
+                // (#35); a typed/picked extension re-targets the format.
+                PendingDialog::ExportSave(_) => self.export_pane.set_path(path.clone()),
+                // The picked target lands in the open draft's Address
+                // field (#71), stored the way the document's toggle wants
+                // it (a path inside the document's directory shows as its
+                // relative form when the toggle is on — what 2016 shows).
+                PendingDialog::HyperlinkAddress(_) => {
+                    let relative = self.relative_paths.get(&self.path);
+                    let stored = crate::hyperlink::store_address(
+                        &path.to_string_lossy(),
+                        crate::hyperlink::doc_dir(&self.path),
+                        relative,
+                    );
+                    if let Some(d) = self.hyperlink_draft.as_mut() {
+                        d.address = stored;
                     }
-                } else if let Some(target) = self.close_after_save.take() {
-                    if !self.dirty {
-                        // save succeeded — the close continues (GitHub #65)
-                        self.finish_close(ctx, target);
-                    }
-                    // save failed — keep everything open
                 }
+                PendingDialog::SaveAs(_) => {
+                    self.save_to(&path);
+                    self.finish_save_chains(ctx);
+                }
+            },
+            // The browser picker's result (#511): a picked file's name
+            // and bytes, not a path. Only the open flavors produce
+            // these (Save As resolves through its immediate virtual
+            // pick; ExportSave's Browse is not offered on the web).
+            crate::platform::Picked::Bytes { name, bytes } => match dialog {
+                PendingDialog::Open(_) => self.load_bytes(name, bytes, false),
+                PendingDialog::OpenRepair(_) => self.load_bytes(name, bytes, true),
+                PendingDialog::OpenStencil(_) => self.open_stencil_bytes(name, bytes),
+                PendingDialog::OpenPicture(_) => self.insert_picture_bytes(&bytes),
+                PendingDialog::HyperlinkAddress(_) => {
+                    // A picked browser file addresses the draft by its
+                    // name — the same store form the native pick uses.
+                    let relative = self.relative_paths.get(&self.path);
+                    let stored = crate::hyperlink::store_address(
+                        &name,
+                        crate::hyperlink::doc_dir(&self.path),
+                        relative,
+                    );
+                    if let Some(d) = self.hyperlink_draft.as_mut() {
+                        d.address = stored;
+                    }
+                }
+                PendingDialog::ExportSave(_) => {
+                    self.export_pane.set_path(std::path::PathBuf::from(name));
+                }
+                PendingDialog::SaveAs(_) => {
+                    self.save_to(Path::new(&name));
+                    self.finish_save_chains(ctx);
+                }
+            },
+        }
+    }
+
+    /// The Save As poll's chained follow-ups (#65/#111): a "Save &
+    /// New" continues into its template target only on a clean save,
+    /// a save-then-close continues only into a clean save's close.
+    fn finish_save_chains(&mut self, ctx: &Context) {
+        if self.new_after_save {
+            if self.dirty {
+                // save failed — keep the document open, drop the chain
+                self.new_after_save = false;
+                self.new_target = None;
+            } else {
+                self.consume_new_target();
             }
+        } else if let Some(target) = self.close_after_save.take() {
+            if !self.dirty {
+                // save succeeded — the close continues (GitHub #65)
+                self.finish_close(ctx, target);
+            }
+            // save failed — keep everything open
         }
     }
 
     pub(super) fn save_to(&mut self, path: &Path) {
         let Some(ed) = self.ed() else { return };
-        match ed.save_as(path) {
+        // #511: one write call, two destinations — the native
+        // crash-safe file write, or (web) a browser download under
+        // the path's file name.
+        match crate::platform::write_document(ed, path) {
             Ok(()) => {
                 self.status = crate::i18n::strs().msg_saved_path(path.display().to_string());
                 self.dirty = false;
@@ -534,7 +674,7 @@ impl App {
                 self.clear_recovery_copy_for(path);
                 self.recent.record(path);
             }
-            Err(e) => self.status = crate::i18n::strs().msg_save_failed_e(format!("{e:#}")),
+            Err(e) => self.status = crate::i18n::strs().msg_save_failed_e(e),
         }
     }
 
@@ -604,7 +744,7 @@ impl App {
             return; // off (the Save page checkbox, or the 0 knob)
         };
         if self.autosave_last.elapsed() >= interval {
-            self.autosave_last = std::time::Instant::now();
+            self.autosave_last = web_time::Instant::now();
             for (ed, path, dirty) in self.each_document() {
                 if !dirty || path.as_os_str().is_empty() {
                     continue;

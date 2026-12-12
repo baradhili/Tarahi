@@ -104,6 +104,13 @@ cargo test -p dc-ui --test shell
 cargo test -p dc-ui --test interactions
 ```
 
+## Browser build
+
+The same GUI ships as a browser-ready static site (#511): `tarahi-web-<version>.zip`
+on every release plus a GitHub Pages demo, built from `crates/dc-web` with trunk
+(WASM, WebGPU with a WebGL2 fallback). See [docs/web.md](docs/web.md) for the
+build, the hosting notes, and the documented v1 limitations of the web build.
+
 ## Installers
 
 Release tags (`v*`) build installers through GitHub Actions

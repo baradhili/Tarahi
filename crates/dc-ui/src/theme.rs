@@ -351,30 +351,38 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
     // the bold entry only serves glyphs Regular lacks. The ja/ko wave
     // (#282) adds the JP and KR regional faces on the same contract
     // (provenance in dc/assets/fonts/noto-jp/ and noto-kr/).
-    fonts.font_data.insert(
-        "noto-sc".into(),
-        egui::FontData::from_static(dc::NOTO_SANS_SC_REGULAR).into(),
-    );
-    fonts.font_data.insert(
-        "noto-sc-bold".into(),
-        egui::FontData::from_static(dc::NOTO_SANS_SC_BOLD).into(),
-    );
-    fonts.font_data.insert(
-        "noto-jp".into(),
-        egui::FontData::from_static(dc::NOTO_SANS_JP_REGULAR).into(),
-    );
-    fonts.font_data.insert(
-        "noto-jp-bold".into(),
-        egui::FontData::from_static(dc::NOTO_SANS_JP_BOLD).into(),
-    );
-    fonts.font_data.insert(
-        "noto-kr".into(),
-        egui::FontData::from_static(dc::NOTO_SANS_KR_REGULAR).into(),
-    );
-    fonts.font_data.insert(
-        "noto-kr-bold".into(),
-        egui::FontData::from_static(dc::NOTO_SANS_KR_BOLD).into(),
-    );
+    // #511: the CJK faces are absent from the web payload (the consts
+    // are empty on wasm32) — no font_data entry and no family slot;
+    // CJK text falls through the browser's own chain (a documented
+    // web limitation). All three faces ship or none do, so one check
+    // gates the whole set.
+    let cjk_available = !dc::NOTO_SANS_SC_REGULAR.is_empty();
+    if cjk_available {
+        fonts.font_data.insert(
+            "noto-sc".into(),
+            egui::FontData::from_static(dc::NOTO_SANS_SC_REGULAR).into(),
+        );
+        fonts.font_data.insert(
+            "noto-sc-bold".into(),
+            egui::FontData::from_static(dc::NOTO_SANS_SC_BOLD).into(),
+        );
+        fonts.font_data.insert(
+            "noto-jp".into(),
+            egui::FontData::from_static(dc::NOTO_SANS_JP_REGULAR).into(),
+        );
+        fonts.font_data.insert(
+            "noto-jp-bold".into(),
+            egui::FontData::from_static(dc::NOTO_SANS_JP_BOLD).into(),
+        );
+        fonts.font_data.insert(
+            "noto-kr".into(),
+            egui::FontData::from_static(dc::NOTO_SANS_KR_REGULAR).into(),
+        );
+        fonts.font_data.insert(
+            "noto-kr-bold".into(),
+            egui::FontData::from_static(dc::NOTO_SANS_KR_BOLD).into(),
+        );
+    }
     // The CJK fallback ORDER follows the current language's regional
     // face — a Japanese shell paints Japanese glyph forms, a Chinese
     // one keeps the SC forms its golden pins. egui walks the family
@@ -412,14 +420,18 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
     prop.insert(1, "opensans-semibold".into());
     prop.push("vazirmatn".into());
     prop.push("vazirmatn-bold".into());
-    for (reg, bold) in cjk_family {
-        prop.push((*reg).into());
-        prop.push((*bold).into());
+    if cjk_available {
+        for (reg, bold) in cjk_family {
+            prop.push((*reg).into());
+            prop.push((*bold).into());
+        }
     }
     if let Some(mono) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
         mono.push("vazirmatn".into());
-        for (reg, _) in cjk_family {
-            mono.push((*reg).into());
+        if cjk_available {
+            for (reg, _) in cjk_family {
+                mono.push((*reg).into());
+            }
         }
     }
     // #212 (DS-019): a REAL semibold family for the chrome that asks
@@ -430,9 +442,11 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
     let mut semi = vec!["opensans-semibold".to_string()];
     semi.push("vazirmatn-bold".into());
     semi.push("vazirmatn".into());
-    for (reg, bold) in cjk_family {
-        semi.push((*bold).into());
-        semi.push((*reg).into());
+    if cjk_available {
+        for (reg, bold) in cjk_family {
+            semi.push((*bold).into());
+            semi.push((*reg).into());
+        }
     }
     fonts
         .families

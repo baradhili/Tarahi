@@ -842,6 +842,7 @@ options-theme = Tema
 options-theme-dark = Oscuro
 options-theme-follow-os = Seguir el sistema operativo
 options-theme-light = Claro
+options-theme-web-note = La versión web siempre se inicia con el tema claro; la detección del tema del sistema operativo no está disponible.
 options-user-name = Nombre de usuario:
 orientation = Orientación
 output-file = Archivo de salida

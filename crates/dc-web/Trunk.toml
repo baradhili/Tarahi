@@ -1,0 +1,13 @@
+# Build with: trunk build --release   (from crates/dc-web)
+# `public_url = "./"` keeps every asset URL relative, so the site
+# works from a domain root, under any sub-path (the GitHub Pages
+# demo), from a CDN bucket, and inside an <iframe> (#511).
+[build]
+target = "index.html"
+dist = "../../dist/web"
+public_url = "./"
+filehash = true
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8791

@@ -17,6 +17,8 @@
 //! artifacts — only the names, categories, and URLs of the public
 //! index (facts, not content).
 
+// #511: the reader trait rides the native-only download.
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -197,6 +199,7 @@ pub fn is_zip(bytes: &[u8]) -> bool {
 
 /// A download's in-memory ceiling — the largest shipped template is a
 /// few MB; anything past this is a server error, not a template.
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
 
 /// One user-initiated fetch of a catalog entry. Blocking — call from
@@ -205,6 +208,10 @@ const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
 /// `BlobNotFound` XML stub, a truncated body, a redirect to an error
 /// page) all fail the signature check and surface as errors, so a
 /// dead index entry degrades to a status note, never a corrupt file.
+///
+/// Web (#511): unreachable — the gallery lists no catalog entries —
+/// and ureq has no wasm build; the stub keeps the callers compiling.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -236,9 +243,17 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// The #511 web stub: catalog downloads are native-only in v1 — the
+/// gallery lists no catalog entries on wasm, so this never runs.
+#[cfg(target_arch = "wasm32")]
+pub fn download(_url: &str) -> Result<Vec<u8>, String> {
+    Err("template downloads are native-only in the web build".into())
+}
+
 /// Whether the ZIP end-of-central-directory signature appears in the
 /// body — every valid OPC package carries one (possibly followed by
 /// only the archive comment, bounded well under the download ceiling).
+#[cfg(not(target_arch = "wasm32"))]
 fn has_eocd(bytes: &[u8]) -> bool {
     const TAIL: usize = 65_536 + 22; // max comment + the fixed record
     let tail = &bytes[bytes.len().saturating_sub(TAIL)..];

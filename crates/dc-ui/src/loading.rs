@@ -15,7 +15,8 @@
 //! Headless determinism: the ctors pin no splash and tests land loads
 //! synchronously, so kittest never sees either overlay unless it asks.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 

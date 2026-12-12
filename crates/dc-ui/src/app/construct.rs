@@ -19,7 +19,7 @@ impl App {
         crate::i18n::init_from_disk();
         // #224: the branded boot moment — production only (the headless
         // ctors stay splash-free for kittest determinism).
-        app.splash = Some(std::time::Instant::now());
+        app.splash = Some(web_time::Instant::now());
         #[cfg(target_os = "linux")]
         {
             app.os_theme = Some(crate::os_theme::OsThemeWatcher::spawn());
@@ -71,22 +71,38 @@ impl App {
         // Production entry only: built-ins open from the extracted
         // My Shapes files (#104) — headless constructors stay on the
         // embedded fallback so they never touch the user's home.
-        app.stencil_disk = true;
+        // Web (#511): there is no My Shapes to extract to — the
+        // built-ins stay on the embedded bytes for the whole session
+        // (the disk path's own degradation rule).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            app.stencil_disk = true;
+        }
         // #105: the default stencil set auto-opens with the app
         // (Visio's companion set), and More Shapes shows the
         // configured categories in the configured order.
         app.stencil_prefs = crate::stencil::prefs::StencilPrefs::open();
         app.apply_stencil_preferences();
         app.open_default_stencils();
-        // #104: the built-in catalog also exists as real `.vssx`
-        // files under My Shapes — extracted on a BACKGROUND thread
-        // (missing or size-mismatched files rewritten and
-        // digest-verified) so users can open, copy, and inspect them
-        // like any stencil without the first run blocking or going
-        // silent (owner report 2026-10-30). Best-effort: an
-        // unwritable My Shapes degrades to the embedded bytes.
-        app.stencil_extract =
-            crate::stencil::disk::extract_catalog_async(Self::my_shapes_dir(), cc.egui_ctx.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // #104: the built-in catalog also exists as real `.vssx`
+            // files under My Shapes — extracted on a BACKGROUND thread
+            // (missing or size-mismatched files rewritten and
+            // digest-verified) so users can open, copy, and inspect them
+            // like any stencil without the first run blocking or going
+            // silent (owner report 2026-10-30). Best-effort: an
+            // unwritable My Shapes degrades to the embedded bytes.
+            app.stencil_extract = crate::stencil::disk::extract_catalog_async(
+                Self::my_shapes_dir(),
+                cc.egui_ctx.clone(),
+            );
+        }
+        // #511: the browser picker futures need the context to
+        // request the repaint that drains their results (egui web
+        // only paints on request).
+        #[cfg(target_arch = "wasm32")]
+        crate::platform::note_app_context(&cc.egui_ctx);
         if let Some(p) = path {
             // #242: the CLI entry's open rides the async flight like
             // every interactive open — the splash covers the boot and
@@ -284,7 +300,7 @@ impl App {
             // starts now (an ephemeral store keeps the tick inert:
             // `poll_autosave` runs only for a persisting store), and
             // no startup scan (tests plant recovery files explicitly).
-            autosave_last: std::time::Instant::now(),
+            autosave_last: web_time::Instant::now(),
             recoveries: Vec::new(),
             recovery_dismissed: false,
             restore_landing: None,

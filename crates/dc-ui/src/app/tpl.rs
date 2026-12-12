@@ -346,26 +346,29 @@ impl App {
     /// the blank card was clicked (the caller owns that flow).
     pub(super) fn backstage_new_page(&mut self, ui: &mut Ui, search_text: &mut str) -> bool {
         // Category filter row: All + every populated category.
-        ui.horizontal_wrapped(|ui| {
-            let mut all = egui::Button::new(
-                egui::RichText::new(crate::i18n::strs().msg_all_categories()).size(12.0),
-            );
-            if self.tpl.filter.is_none() {
-                all = all.fill(theme::shell_tokens(ui.visuals()).rail_selected);
-            }
-            if ui.add(all).clicked() {
-                self.tpl.filter = None;
-            }
-            for c in crate::templates::categories() {
-                let mut b = egui::Button::new(egui::RichText::new(c.label()).size(12.0));
-                if self.tpl.filter == Some(c) {
-                    b = b.fill(theme::shell_tokens(ui.visuals()).rail_selected);
+        // Web (#511): no catalog sections below — no chips either.
+        if !crate::platform::is_web() {
+            ui.horizontal_wrapped(|ui| {
+                let mut all = egui::Button::new(
+                    egui::RichText::new(crate::i18n::strs().msg_all_categories()).size(12.0),
+                );
+                if self.tpl.filter.is_none() {
+                    all = all.fill(theme::shell_tokens(ui.visuals()).rail_selected);
                 }
-                if ui.add(b).clicked() {
-                    self.tpl.filter = Some(c);
+                if ui.add(all).clicked() {
+                    self.tpl.filter = None;
                 }
-            }
-        });
+                for c in crate::templates::categories() {
+                    let mut b = egui::Button::new(egui::RichText::new(c.label()).size(12.0));
+                    if self.tpl.filter == Some(c) {
+                        b = b.fill(theme::shell_tokens(ui.visuals()).rail_selected);
+                    }
+                    if ui.add(b).clicked() {
+                        self.tpl.filter = Some(c);
+                    }
+                }
+            });
+        }
         ui.add_space(10.0);
         ui.weak(crate::i18n::strs().msg_new_page_note());
 
@@ -436,7 +439,13 @@ impl App {
                 // the selection), cards filtered by the search query —
                 // which also matches a category's own name (searching
                 // "network" keeps the Networks section).
-                for c in crate::templates::categories() {
+                // Web (#511): the downloadable catalog is native-only
+                // in v1 (no cache dir to land in, no fetch) — the
+                // Blank card and the user's own templates remain.
+                for c in crate::templates::categories()
+                    .into_iter()
+                    .filter(|_| !crate::platform::is_web())
+                {
                     if let Some(f) = self.tpl.filter {
                         if f != c {
                             continue;

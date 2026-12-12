@@ -198,7 +198,13 @@ impl Default for RasterPool {
     fn default() -> Self {
         // No worker threads in sync-forced (kittest) processes — posts
         // run inline anyway (see `post`), so don't strand idle threads.
-        Self::new(if svgimg::sync_forced() { 0 } else { 2 })
+        // Nor on wasm (#511): the browser has no threads, and the
+        // inline pool is exactly the sync seam.
+        Self::new(if svgimg::sync_forced() || cfg!(target_arch = "wasm32") {
+            0
+        } else {
+            2
+        })
     }
 }
 

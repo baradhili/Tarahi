@@ -59,6 +59,26 @@ jobs:
           done
           exit 1
 
+  web:
+    # #511: the browser build — a plain wasm32 compile of the dc-web
+    # package catches web rot (a native-only dependency or API
+    # creeping back into the dc-ui lib) per PR, not on tag day. The
+    # full trunk site build and the release zip live in release.yml.
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        # rustfmt is a dc-ui build dependency (#246/#271) — the
+        # fluent-typed build script pipes generated code through it,
+        # so even a wasm build of dc-ui needs it.
+        with:
+          components: rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p dc-web --target wasm32-unknown-unknown --locked
+
   file-sizes:
     # #364: the file-size guard — a warning-only measuring stick for the
     # decomposition effort: files over the 1,500-line cap are reported

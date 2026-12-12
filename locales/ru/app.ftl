@@ -770,6 +770,7 @@ options-theme = Тема
 options-theme-dark = Темная
 options-theme-follow-os = Как в операционной системе
 options-theme-light = Светлая
+options-theme-web-note = Веб-версия всегда запускается со светлой темой; определение темы ОС недоступно.
 options-user-name = Имя пользователя:
 orientation = Ориентация
 output-file = Выходной файл

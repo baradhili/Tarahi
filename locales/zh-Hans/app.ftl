@@ -752,6 +752,7 @@ options-theme = 主题
 options-theme-dark = 深色
 options-theme-follow-os = 跟随操作系统
 options-theme-light = 浅色
+options-theme-web-note = 网页版始终以浅色主题启动；不支持检测操作系统主题。
 options-user-name = 用户名:
 orientation = 方向
 output-file = 输出文件

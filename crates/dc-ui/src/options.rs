@@ -675,6 +675,12 @@ fn general_page(ui: &mut egui::Ui, draft: &mut Draft) {
             draft.theme = choice;
         }
     }
+    // #511: the web platform label — the browser build reports where
+    // it runs and why Follow-OS reads as Light (gridcraft's
+    // backstage/options pattern).
+    if crate::platform::is_web() {
+        ui.weak(i18n::strs().msg_options_theme_web_note());
+    }
 }
 
 /// The Save page: AutoRecover interval + location (the settings the

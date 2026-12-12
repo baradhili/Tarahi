@@ -985,6 +985,7 @@ dependencies = [
  "egui_kittest",
  "fluent-typed",
  "image",
+ "js-sys",
  "pollster",
  "regex",
  "resvg",
@@ -994,8 +995,24 @@ dependencies = [
  "tempfile",
  "ureq",
  "vsdx",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "winresource",
  "zip",
+]
+
+[[package]]
+name = "dc-web"
+version = "0.1.0"
+dependencies = [
+ "dc-ui",
+ "eframe",
+ "egui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

@@ -978,7 +978,7 @@ impl App {
     /// #224: arm/clear the splash moment directly (the kittest path —
     /// `App::new`'s production splash is ctor-bound).
     #[doc(hidden)]
-    pub fn debug_splash_for_test(&mut self, started: Option<std::time::Instant>) {
+    pub fn debug_splash_for_test(&mut self, started: Option<web_time::Instant>) {
         self.splash = started;
     }
 

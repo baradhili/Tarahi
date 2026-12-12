@@ -4790,6 +4790,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "options-theme-web-note",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "options-user-name",
         attribute: None,
         vars: &[],
@@ -7994,14 +8001,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..56299,
-            Self::En => 56299..110865,
-            Self::Es => 110865..170316,
-            Self::Fa => 170316..241237,
-            Self::Ja => 241237..301906,
-            Self::Ko => 301906..357508,
-            Self::Ru => 357508..437975,
-            Self::ZhHans => 437975..486492,
+            Self::De => 0..56429,
+            Self::En => 56429..111119,
+            Self::Es => 111119..170714,
+            Self::Fa => 170714..241809,
+            Self::Ja => 241809..302607,
+            Self::Ko => 302607..358337,
+            Self::Ru => 358337..438976,
+            Self::ZhHans => 438976..487594,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10602,6 +10609,9 @@ impl L10nLanguage {
     }
     pub fn msg_options_theme_light(&self) -> String {
         self.0.msg("options-theme-light", None).unwrap()
+    }
+    pub fn msg_options_theme_web_note(&self) -> String {
+        self.0.msg("options-theme-web-note", None).unwrap()
     }
     pub fn msg_options_user_name(&self) -> String {
         self.0.msg("options-user-name", None).unwrap()

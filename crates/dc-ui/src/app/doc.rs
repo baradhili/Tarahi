@@ -71,6 +71,70 @@ impl App {
         self.begin_async_load_inner(path, None, true);
     }
 
+    /// The browser document open (#511): the picked file's bytes
+    /// parse in place (wasm has no worker threads) and land through
+    /// the shared [`App::finish_load`], with the document's "path"
+    /// as the picked NAME — Save downloads under it. The #361
+    /// repair flight carries the same fallback, from the in-memory
+    /// bytes.
+    pub(super) fn load_bytes(&mut self, name: String, bytes: Vec<u8>, repair: bool) {
+        // Visio semantics, the `load` rule: a picked .vssx lands in
+        // the Shapes pane, not the editor (#83).
+        if name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("vssx"))
+        {
+            self.open_stencil_bytes(name, bytes);
+            return;
+        }
+        self.status = format!("Opening {name}…");
+        // A panicking parse must surface as a failed open, not a dead
+        // app (#242's rule — the worker's guard, moved inline).
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            vsdx::parse::parse_bytes(&bytes)
+        }))
+        .unwrap_or_else(|p| {
+            Err(anyhow::anyhow!(
+                "the parse panicked: {}",
+                p.downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_else(|| "unknown panic".into())
+            ))
+        })
+        .map_err(|e| format!("{e:#}"));
+        // #361: ONLY a failed plain parse runs the fallback (the
+        // `repair_fallback` rule), reading the bytes it already has.
+        let (result, repairs) = if repair && result.is_err() {
+            let (fixed, applied) = vsdx::validate::repair_package(&bytes);
+            if applied.is_empty() {
+                (result, Vec::new())
+            } else {
+                let reparse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    vsdx::parse::parse_bytes(&fixed)
+                }))
+                .unwrap_or_else(|p| {
+                    Err(anyhow::anyhow!(
+                        "the repaired parse panicked: {}",
+                        p.downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_else(|| "unknown panic".into())
+                    ))
+                })
+                .map_err(|e| format!("{e:#}"));
+                (reparse, applied)
+            }
+        } else {
+            (result, Vec::new())
+        };
+        let path = PathBuf::from(&name);
+        let loaded = self.finish_load(path.clone(), result, None);
+        if loaded {
+            self.land_repairs(&path, repairs);
+        }
+    }
+
     /// #224: the async open — the parse runs on a worker thread (the
     /// same pattern as the rfd pick) so a large .vsdx never freezes the
     /// frame loop. The overlay + status line cover the flight; the
@@ -145,7 +209,7 @@ impl App {
         );
         self.loading = Some(InflightLoad {
             path,
-            started: std::time::Instant::now(),
+            started: web_time::Instant::now(),
             rx,
             result: None,
             repairs: Vec::new(),
@@ -386,7 +450,7 @@ impl App {
     /// means still in flight (the caller draws the overlay + the
     /// status heartbeat); the landing goes through
     /// [`App::finish_load`].
-    pub(super) fn poll_loading(&mut self) -> Option<(PathBuf, std::time::Instant)> {
+    pub(super) fn poll_loading(&mut self) -> Option<(PathBuf, web_time::Instant)> {
         let mut load = self.loading.take()?;
         // Drain the worker's result into the flight's own slot (#242):
         // a value pulled early stays on the flight until the minimum

@@ -505,9 +505,87 @@ jobs:
           name: macos
           path: dist/*
 
+  web:
+    # #511: the browser release — the trunk site packaged as
+    # tarahi-web-<version>.zip (a self-contained static site), plus
+    # the GitHub Pages demo artifact. Runs on tags and the weekly
+    # dry-run like every build leg; only the publish below is
+    # tag-gated.
+    if: ${{ !inputs.linux_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        # rustfmt: the dc-ui fluent-typed build dependency (#246/#271).
+        with:
+          components: rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install trunk (pinned)
+        # Pinned like cargo-deb/cargo-generate-rpm above (#461): a
+        # floating trunk can change the glue/wasm layout between
+        # tags. Trunk downloads its own matching wasm-bindgen-cli.
+        run: cargo install trunk@0.21.14 --locked
+      - name: Version
+        id: ver
+        run: |
+          # The grammar lives in packaging/release-version.sh (#528).
+          VER="$(bash packaging/release-version.sh)"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Package the web build
+        env:
+          TARAHI_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          bash packaging/web/package.sh
+          test -s "dist/tarahi-web-${{ steps.ver.outputs.version }}.zip"
+      - name: Stage the Pages demo
+        # The build is path-relative (public_url = "./"), so the bare
+        # site serves unchanged from the repository's Pages subpath.
+        run: |
+          mkdir -p dist/pages-site
+          cp -R dist/web/. dist/pages-site/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: dist/tarahi-web-*.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-pages-site
+          path: dist/pages-site/*
+
+  pages:
+    # #511: the GitHub Pages demo, deployed on release tags only (the
+    # cadence decision: tag-day, not per-main nightly — the artifact
+    # is ~100 MB and a nightly would re-upload it daily).
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Pages deployment needs its own grant; the workflow-wide
+      # contents: write is not enough (and is deliberately not
+      # broadened).
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-pages-site
+          path: site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, windows, macos, arch]
+    needs: [linux, windows, macos, arch, web]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -552,6 +630,10 @@ jobs:
           done
           copy "Tarahi_${v}_windows_x64.zip" "tarahi-${v}-windows-x64-portable.zip"
           copy "Tarahi_${v}_universal.dmg" "tarahi-${v}-macos-universal.dmg"
+          # #511: the browser zip is already launcher-shaped under the
+          # tarahi-web name; the launcher copy gives it the
+          # <app>-<version>-<os>-<arch> grammar (web/wasm32).
+          copy "tarahi-web-${v}.zip" "tarahi-${v}-web-wasm32.zip"
           sha256sum -- * > ../SHA256SUMS.txt
           mv ../SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt
