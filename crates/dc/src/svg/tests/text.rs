@@ -1949,6 +1949,49 @@ fn bullets_place_text_at_the_tab_stop() {
     );
 }
 
+/// #437: a stored BulletFontSize of -1 is -100 % (a fraction of the
+/// text size), so the bullet glyph is drawn at the text size, not at
+/// one hundredth of it.
+#[test]
+fn bullet_font_size_minus_one_is_the_text_size() {
+    let doc = Document::default();
+    let mut s = Shape::default();
+    s.sheet.text = Some("bulleted".into());
+    s.sheet.set_cell("Width", Cell::value("4.0"));
+    s.sheet.set_cell("LeftMargin", Cell::value("0"));
+    s.sheet.set_cell("RightMargin", Cell::value("0"));
+    s.sheet.children.push(SheetChild::Section(Section {
+        name: "Paragraph".into(),
+        rows: vec![Row {
+            cells: vec![
+                ("Bullet".to_string(), Cell::value("1")),
+                ("HorzAlign".to_string(), Cell::value("0")),
+                ("BulletFontSize".to_string(), Cell::value("-1")),
+            ],
+            ..Row::default()
+        }],
+        ..Section::default()
+    }));
+    let chain = [&s];
+    let mut out = String::new();
+    emit_text(
+        &doc, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+    );
+    let scale: f64 = out
+        .split("scale(")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .and_then(|v| v.parse().ok())
+        .expect("a bullet path scale");
+    // No Char size is set, so the text size is the 0.13888 in default;
+    // the glyph scale is printed to 5 decimals, hence the 1e-5 tolerance.
+    let text_size = 0.13888;
+    assert!(
+        (scale - text_size).abs() < 1e-5,
+        "BulletFontSize -1 (-100 %) must draw the glyph at the text size {text_size}, not 1 %: scale={scale} {out}"
+    );
+}
+
 /// Final local CodeRabbit pass: numeric Bullet values that fail
 /// the style filter are UNSUPPORTED STYLES, not custom text —
 /// "-1"/"1.5" arm nothing (the old filter conflated them with
