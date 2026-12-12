@@ -89,6 +89,52 @@ pub const NOTO_SANS_KR_REGULAR: &[u8] = &[];
 #[cfg(target_arch = "wasm32")]
 pub const NOTO_SANS_KR_BOLD: &[u8] = &[];
 
+// #546: a cross-crate reference to a `const` re-creates its bytes in
+// every consuming crate's codegen (tarahi carried a second Vazirmatn
+// copy). Consumers read the faces through these `#[inline(never)]`
+// accessors instead, so the bytes stay in dc alone. Each returns its
+// const unchanged, including the empty wasm stand-ins (#511).
+/// The Vazirmatn Regular face bytes (#546 accessor).
+#[inline(never)]
+pub fn vazirmatn_regular() -> &'static [u8] {
+    VAZIRMATN_REGULAR
+}
+/// The Vazirmatn Bold face bytes (#546 accessor).
+#[inline(never)]
+pub fn vazirmatn_bold() -> &'static [u8] {
+    VAZIRMATN_BOLD
+}
+/// The Noto Sans SC Regular face bytes (#546 accessor).
+#[inline(never)]
+pub fn noto_sans_sc_regular() -> &'static [u8] {
+    NOTO_SANS_SC_REGULAR
+}
+/// The Noto Sans SC Bold face bytes (#546 accessor).
+#[inline(never)]
+pub fn noto_sans_sc_bold() -> &'static [u8] {
+    NOTO_SANS_SC_BOLD
+}
+/// The Noto Sans JP Regular face bytes (#546 accessor).
+#[inline(never)]
+pub fn noto_sans_jp_regular() -> &'static [u8] {
+    NOTO_SANS_JP_REGULAR
+}
+/// The Noto Sans JP Bold face bytes (#546 accessor).
+#[inline(never)]
+pub fn noto_sans_jp_bold() -> &'static [u8] {
+    NOTO_SANS_JP_BOLD
+}
+/// The Noto Sans KR Regular face bytes (#546 accessor).
+#[inline(never)]
+pub fn noto_sans_kr_regular() -> &'static [u8] {
+    NOTO_SANS_KR_REGULAR
+}
+/// The Noto Sans KR Bold face bytes (#546 accessor).
+#[inline(never)]
+pub fn noto_sans_kr_bold() -> &'static [u8] {
+    NOTO_SANS_KR_BOLD
+}
+
 /// The CJK face order BOTH the registration below and the measurement
 /// chain (`svg.rs`'s fallback chain, which must copy the raster db's
 /// per-cluster order) resolve runs through: the family each face
