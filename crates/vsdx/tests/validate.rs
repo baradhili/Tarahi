@@ -5678,6 +5678,650 @@ fn an_external_master_relationship_survives_a_save() {
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
 
+// -- an external relationship is not a binding ---------------------------------
+//
+// The binding direction of the same root (#488, after #482 stopped
+// the reconciles from DELETING external entries): the reconciles'
+// target lookups — the "already added" test and the rebind search
+// with its binding-exists skip — and the document link-existence
+// checks all counted an EXTERNAL entry as an internal one. An
+// external entry whose target text names a page or master part was
+// REBOUND to the added entry's index rId (its Id changed, its
+// TargetMode kept), so the part gained no internal relationship and
+// reopened EMPTY; a matching target made a new part look already
+// bound, so its relationship was never appended; and a document
+// sidecar whose only `/windows` or `/masters` relationship is
+// external stood in for the link, leaving the part written but
+// unlinked. Internal entries alone are bindings.
+
+#[test]
+fn an_external_entry_is_not_rebound_to_an_added_page() {
+    // rId8 is an external page link whose target text names the very
+    // part a page is added at. The reconcile used to find it by that
+    // text and REBIND it to the page's index rId — the external entry
+    // came out with a changed Id and the page with NO internal
+    // relationship, reopening empty.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId8" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page2.xml" TargetMode="External"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 1, "the external entry binds no page");
+    push_added_page(&mut doc, "visio/pages/page2.xml", None);
+    let saved = save_doc(&doc);
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 2);
+    assert_eq!(
+        reopened.pages[1].part, "visio/pages/page2.xml",
+        "the added page is bound to its part"
+    );
+    assert_eq!(
+        reopened.pages[1].shapes.len(),
+        1,
+        "and reopens with its contents"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/pages/pages.xml");
+    assert!(
+        entries
+            .iter()
+            .any(|(id, _, target, external)| id == "rId8" && *external && target == "page2.xml"),
+        "the external entry keeps its Id and TargetMode: {entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|(_, _, target, external)| !*external && target == "visio/pages/page2.xml"),
+        "the page gains an internal relationship of its own: {entries:?}"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "the saved package carries no error: {diags:?}"
+    );
+}
+
+#[test]
+fn an_external_entry_is_not_rebound_to_an_added_master() {
+    // The masters reconcile had the same shape: rId8, an external
+    // master link naming the part an import arrives at, was rebound
+    // to the import's index rId — Id changed, TargetMode kept, and
+    // the imported master reopened empty.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Master ID='7' NameU='Master box' r:id='rId1'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
+<Relationship Id="rId8" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master2.xml" TargetMode="External"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/><Override PartName="/visio/masters/master1.xml" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+        ("visio/masters/master1.xml".into(), MASTER1_CONTENTS.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.masters.len(), 1, "the external entry binds no master");
+    // An import the way ImportMaster leaves the model: a fresh id, a
+    // part of its own, no relationship of its own.
+    let mut imported = doc.masters[0].clone();
+    imported.id = 8;
+    imported.name_u = Some("Imported".into());
+    imported
+        .attrs
+        .retain(|(k, _)| !(k.len() > 2 && k.ends_with(":id")));
+    for (k, v) in imported.attrs.iter_mut() {
+        match k.as_str() {
+            "ID" => *v = "8".to_string(),
+            "NameU" => *v = "Imported".to_string(),
+            _ => {}
+        }
+    }
+    imported
+        .children
+        .retain(|c| !matches!(c, vsdx::model::IndexChild::Rel(_)));
+    imported.part = "visio/masters/master2.xml".to_string();
+    doc.masters.push(imported);
+    let saved = save_doc(&doc);
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 2);
+    let by_id = |id: i64| reopened.masters.iter().find(|m| m.id == id);
+    assert_eq!(
+        by_id(8).unwrap().part,
+        "visio/masters/master2.xml",
+        "the import is bound to its part"
+    );
+    assert_eq!(
+        by_id(8).unwrap().shapes.len(),
+        1,
+        "and reopens with its contents"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/masters/masters.xml");
+    assert!(
+        entries
+            .iter()
+            .any(|(id, _, target, external)| id == "rId8" && *external && target == "master2.xml"),
+        "the external entry keeps its Id and TargetMode: {entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|(_, _, target, external)| !*external && target == "visio/masters/master2.xml"),
+        "the import gains an internal relationship of its own: {entries:?}"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "the saved package carries no error: {diags:?}"
+    );
+}
+
+#[test]
+fn an_added_page_whose_own_rid_an_entry_holds_gains_no_duplicate_id() {
+    // The append path's complement to the rebind guards above (#488
+    // review): a directly-built model can name an own r:id the
+    // sidecar already holds — dc's own commands allocate past every
+    // stored Id, externals included, so they never do. Honoring it
+    // would carry two relationships under one id; the page keeps its
+    // honest unresolved warning instead, and the external entry
+    // stays untouched.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId8" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page2.xml" TargetMode="External"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_added_page(&mut doc, "visio/pages/page2.xml", Some("rId8"));
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/pages/pages.xml");
+    assert_eq!(
+        entries.iter().filter(|(id, ..)| id == "rId8").count(),
+        1,
+        "one relationship under the held id, not two: {entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .all(|(id, _, _, external)| id != "rId8" || *external),
+        "the held id stays the external entry's alone: {entries:?}"
+    );
+    assert!(
+        !entries
+            .iter()
+            .any(|(_, _, target, external)| !*external && target == "visio/pages/page2.xml"),
+        "no internal relationship is appended under the held id: {entries:?}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 2);
+    assert_eq!(
+        reopened.pages[1].part, "",
+        "the page keeps its honest unresolved state"
+    );
+    assert!(reopened.pages[1].shapes.is_empty());
+    let diags = validate_bytes(&saved);
+    assert_eq!(
+        rules(&diags),
+        ["opc-index-rel-unresolved"],
+        "the honest warning, and nothing else: {diags:?}"
+    );
+}
+
+#[test]
+fn an_added_master_whose_own_rid_an_entry_holds_gains_no_duplicate_id() {
+    // The masters append, same as the pages one (#488 review): an
+    // import a directly-built model names rId8 — the id the external
+    // entry holds — keeps its honest unresolved warning instead of a
+    // second relationship under the id.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Master ID='7' NameU='Master box' r:id='rId1'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
+<Relationship Id="rId8" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master2.xml" TargetMode="External"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/><Override PartName="/visio/masters/master1.xml" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+        ("visio/masters/master1.xml".into(), MASTER1_CONTENTS.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    // The import, named rId8 — the id the external entry holds.
+    let mut imported = doc.masters[0].clone();
+    imported.id = 8;
+    imported.name_u = Some("Imported".into());
+    imported
+        .attrs
+        .retain(|(k, _)| !(k.len() > 2 && k.ends_with(":id")));
+    for (k, v) in imported.attrs.iter_mut() {
+        match k.as_str() {
+            "ID" => *v = "8".to_string(),
+            "NameU" => *v = "Imported".to_string(),
+            _ => {}
+        }
+    }
+    imported
+        .children
+        .retain(|c| !matches!(c, vsdx::model::IndexChild::Rel(_)));
+    imported.attrs.push(("r:id".into(), "rId8".into()));
+    imported.part = "visio/masters/master2.xml".to_string();
+    doc.masters.push(imported);
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/masters/masters.xml");
+    assert_eq!(
+        entries.iter().filter(|(id, ..)| id == "rId8").count(),
+        1,
+        "one relationship under the held id, not two: {entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .all(|(id, _, _, external)| id != "rId8" || *external),
+        "the held id stays the external entry's alone: {entries:?}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 2);
+    let by_id = |id: i64| reopened.masters.iter().find(|m| m.id == id);
+    assert_eq!(
+        by_id(8).unwrap().part,
+        "",
+        "the import keeps its honest unresolved state"
+    );
+    assert!(by_id(8).unwrap().shapes.is_empty());
+    let diags = validate_bytes(&saved);
+    assert_eq!(
+        rules(&diags),
+        ["opc-index-rel-unresolved"],
+        "the honest warning, and nothing else: {diags:?}"
+    );
+}
+
+#[test]
+fn an_external_windows_relationship_stands_in_for_no_link() {
+    // The document sidecar's only windows relationship is external:
+    // the part was written anyway — with no internal link beside the
+    // external entry, and the opener ignores an external entry, so
+    // the part opened unbound. The link is appended past it now.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/windows" Target="windows.xml" TargetMode="External"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    assert!(
+        zip_names(&saved).iter().any(|n| n == "visio/windows.xml"),
+        "the windows part is written"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/document.xml");
+    assert!(
+        entries
+            .iter()
+            .any(|(id, _, target, external)| id == "rId2" && *external && target == "windows.xml"),
+        "the external entry keeps its Id and TargetMode: {entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|(_, _, target, external)| !*external && target == "visio/windows.xml"),
+        "the part is linked by an internal relationship: {entries:?}"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/windows.xml").as_deref(),
+        Some("application/vnd.ms-visio.windows+xml"),
+        "and declared"
+    );
+
+    // A sidecar that already carries the internal link is left alone:
+    // the part and its declaration are still written (the fixture
+    // ships neither), but no second link is appended.
+    let doc_rels = doc_rels.replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId3" Type="http://schemas.microsoft.com/visio/2010/relationships/windows" Target="windows.xml"/></Relationships>"#,
+    );
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        (
+            "visio/_rels/document.xml.rels".into(),
+            doc_rels.clone().into(),
+        ),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "visio/_rels/document.xml.rels"),
+        doc_rels,
+        "the sidecar is left alone"
+    );
+    assert!(
+        zip_names(&saved).iter().any(|n| n == "visio/windows.xml"),
+        "the windows part is still written"
+    );
+}
+
+#[test]
+fn an_external_masters_relationship_stands_in_for_no_link() {
+    // The package ships without a masters part; the document
+    // sidecar's only masters relationship is external. A master
+    // imported afterwards synthesizes the index — which was written
+    // with no internal document link beside the external entry, so
+    // the reopened document saw no masters part at all.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml" TargetMode="External"/>
+</Relationships>"#;
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert!(
+        doc.masters_part.is_none(),
+        "the external entry stands in for no masters part"
+    );
+    // An import the way ImportMaster leaves the model: fresh id, its
+    // own part, no relationship of its own.
+    doc.masters.push(vsdx::model::Master {
+        id: 1,
+        name_u: Some("Imported".into()),
+        attrs: vec![
+            ("ID".into(), "1".into()),
+            ("NameU".into(), "Imported".into()),
+            ("BaseID".into(), "{NO-MASTERS-1}".into()),
+        ],
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            type_: Some("Shape".into()),
+            sheet: {
+                let mut s = vsdx::model::Sheet::default();
+                s.set_cell("Width", vsdx::model::Cell::value("1"));
+                s.set_cell("Height", vsdx::model::Cell::value("1"));
+                s
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        part: "visio/masters/master1.xml".into(),
+        ..vsdx::model::Master::default()
+    });
+    let saved = save_doc(&doc);
+    assert!(
+        zip_names(&saved)
+            .iter()
+            .any(|n| n == "visio/masters/masters.xml"),
+        "the masters index is synthesized"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/document.xml");
+    assert!(
+        entries.iter().any(|(id, _, target, external)| id == "rId2"
+            && *external
+            && target == "masters/masters.xml"),
+        "the external entry keeps its Id and TargetMode: {entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|(_, _, target, external)| !*external && target == "visio/masters/masters.xml"),
+        "the index is linked by an internal relationship: {entries:?}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 1);
+    assert_eq!(
+        reopened.masters[0].part, "visio/masters/master1.xml",
+        "the import is bound to its part"
+    );
+    assert_eq!(reopened.masters[0].shapes.len(), 1, "contents bound");
+}
+
+// -- id allocation past a hostile sidecar --------------------------------------
+//
+// The rels appends drew their new id as `1 + max` over the stored
+// ones (#488 review): a sidecar naming `rId4294967295` — u32::MAX —
+// overflowed the increment, a PANIC in debug builds and a wrapped
+// `rId0` (a duplicate waiting) in release ones. The allocation is
+// checked now and falls back to the first hole among the stored ids.
+
+/// The document sidecar of the family's fixtures plus one entry at
+/// `rId4294967295` — u32::MAX, the id that exhausts the space.
+fn doc_rels_with_last_rid() -> String {
+    DOC_RELS.replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId4294967295" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/help" TargetMode="External"/></Relationships>"#,
+    )
+}
+
+#[test]
+fn a_sidecar_naming_the_last_rid_still_links_a_synthesized_masters_index() {
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        (
+            "visio/_rels/document.xml.rels".into(),
+            doc_rels_with_last_rid().into(),
+        ),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert!(doc.masters_part.is_none());
+    // An import the way ImportMaster leaves the model, as in the
+    // synthesis test above.
+    doc.masters.push(vsdx::model::Master {
+        id: 1,
+        name_u: Some("Imported".into()),
+        attrs: vec![
+            ("ID".into(), "1".into()),
+            ("NameU".into(), "Imported".into()),
+            ("BaseID".into(), "{LAST-RID-1}".into()),
+        ],
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            type_: Some("Shape".into()),
+            sheet: {
+                let mut s = vsdx::model::Sheet::default();
+                s.set_cell("Width", vsdx::model::Cell::value("1"));
+                s.set_cell("Height", vsdx::model::Cell::value("1"));
+                s
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        part: "visio/masters/master1.xml".into(),
+        ..vsdx::model::Master::default()
+    });
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/document.xml");
+    let mut ids: Vec<&str> = entries.iter().map(|(id, ..)| id.as_str()).collect();
+    let total = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "no id is emitted twice: {entries:?}");
+    assert!(
+        entries.iter().any(|(id, _, target, external)| id == "rId2"
+            && !*external
+            && target == "visio/masters/masters.xml"),
+        "the link takes the first hole past rId1: {entries:?}"
+    );
+    assert!(
+        entries.iter().any(|(id, ..)| id == "rId4294967295"),
+        "the exhausting entry stays: {entries:?}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 1);
+    assert_eq!(reopened.masters[0].shapes.len(), 1, "contents bound");
+}
+
+#[test]
+fn a_sidecar_naming_the_last_rid_still_links_the_windows_part() {
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        (
+            "visio/_rels/document.xml.rels".into(),
+            doc_rels_with_last_rid().into(),
+        ),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    assert!(
+        zip_names(&saved).iter().any(|n| n == "visio/windows.xml"),
+        "the windows part is written"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/document.xml");
+    let mut ids: Vec<&str> = entries.iter().map(|(id, ..)| id.as_str()).collect();
+    let total = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "no id is emitted twice: {entries:?}");
+    assert!(
+        entries.iter().any(|(id, _, target, external)| id == "rId2"
+            && !*external
+            && target == "visio/windows.xml"),
+        "the link takes the first hole past rId1: {entries:?}"
+    );
+    assert!(
+        entries.iter().any(|(id, ..)| id == "rId4294967295"),
+        "the exhausting entry stays: {entries:?}"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/windows.xml").as_deref(),
+        Some("application/vnd.ms-visio.windows+xml"),
+        "and the part is declared"
+    );
+}
+
 // -- an incomplete relationship is never rebuilt -------------------------------
 //
 // The opener reads an entry whose Id, Type and Target are all PRESENT

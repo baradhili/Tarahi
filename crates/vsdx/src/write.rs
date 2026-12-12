@@ -357,6 +357,24 @@ fn rels_rid_floor<'a>(ids: impl Iterator<Item = &'a str>) -> u32 {
         .unwrap_or(0)
 }
 
+/// The next `rIdN` past every used id, the shared allocator of the
+/// rels appends (#488 review): the plain `1 + max` met a sidecar
+/// naming `rId4294967295` — `u32::MAX` — and overflowed, a panic in
+/// debug builds and a wrapped `rId0` (a duplicate waiting) in release
+/// ones. The increment is checked; when the numeric space is
+/// exhausted the first HOLE among the used ids is taken — a finite
+/// id list always leaves one — so an appended entry never shares an
+/// id with a stored one however hostile the sidecar.
+fn next_free_rid(used: &[String]) -> String {
+    match rels_rid_floor(used.iter().map(String::as_str)).checked_add(1) {
+        Some(n) => format!("rId{n}"),
+        None => (1u32..)
+            .map(|n| format!("rId{n}"))
+            .find(|id| !used.contains(id))
+            .expect("a finite id list leaves a free rId"),
+    }
+}
+
 /// The floor every rId of one index is synthesized past: the highest
 /// numeric rId among the relationships the OPENER reads on the index
 /// part. The index serializer and the rels reconciliation both allocate
@@ -1024,19 +1042,20 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                     Some(bytes) => parse_rels(bytes),
                     None => Vec::new(),
                 };
-                let have_masters = entries.iter().any(|e| e.type_ == rel_type("masters"));
+                // An INTERNAL relationship alone links the index
+                // (#488): a sidecar whose only masters entry is
+                // external stands in for no link — the opener
+                // ignores it, so the synthesized index would open
+                // unbound.
+                let have_masters = entries
+                    .iter()
+                    .any(|e| !e.external && e.type_ == rel_type("masters"));
                 if !have_masters {
                     // Past EVERY stored entry, an incomplete one too: the
                     // splice keeps them all under their own ids.
-                    let next = 1 + entries
-                        .iter()
-                        .filter_map(|e| {
-                            e.id.strip_prefix("rId").and_then(|n| n.parse::<u32>().ok())
-                        })
-                        .max()
-                        .unwrap_or(0);
+                    let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
                     let entry = RelEntry {
-                        id: format!("rId{next}"),
+                        id: next_free_rid(&ids),
                         type_: rel_type("masters"),
                         target: relative_target(&dir_of(&doc.doc_part), &mp),
                         external: false,
@@ -2055,16 +2074,18 @@ fn ensure_visio_parts(
         // relationship alone.
         let stored = get_folded(parts, &doc_rels);
         let mut entries = stored.map(|b| parse_rels(b)).unwrap_or_default();
-        if !entries.iter().any(|e| e.type_ == rel_type("windows")) {
+        // An INTERNAL relationship alone links the part (#488): an
+        // external entry of the type stands in for no link — the
+        // opener ignores it — so the link is appended beside it.
+        if !entries
+            .iter()
+            .any(|e| !e.external && e.type_ == rel_type("windows"))
+        {
             // Past EVERY stored entry, an incomplete one too: the
             // splice keeps them all under their own ids.
-            let next = 1 + entries
-                .iter()
-                .filter_map(|e| e.id.strip_prefix("rId").and_then(|n| n.parse::<u32>().ok()))
-                .max()
-                .unwrap_or(0);
+            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
             let entry = RelEntry {
-                id: format!("rId{next}"),
+                id: next_free_rid(&ids),
                 type_: rel_type("windows"),
                 target: relative_target(&dir, &windows),
                 external: false,
@@ -2452,8 +2473,12 @@ fn reconcile_page_parts(
         Some(bytes) => parse_rels(bytes).into_iter().filter(|e| e.read).collect(),
         None => Vec::new(),
     };
+    // Internal entries alone are bindings (#488): an external entry
+    // whose target text names a page part is not that page's link, so
+    // it must not make a page added at that path look already bound.
     let src_targets: Vec<String> = src_entries
         .iter()
+        .filter(|e| !e.external)
         .map(|e| resolve_target(&index_dir, &e.target))
         .collect();
 
@@ -2543,10 +2568,13 @@ fn reconcile_page_parts(
     for (i, page) in &added {
         let rid = own_rid(&page.attrs, &page.children).unwrap_or_else(|| rids[*i].clone());
         // The binding this page needs may already exist (round 10):
-        // an entry with the SELECTED id already targeting the part
-        // (case-fold) needs no change at all.
+        // an INTERNAL entry with the SELECTED id already targeting the
+        // part (case-fold) needs no change at all — an external entry
+        // is no binding however well its id and target match (#488).
         if entries.iter().any(|e| {
-            e.id == rid && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part)
+            !e.external
+                && e.id == rid
+                && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part)
         }) {
             continue;
         }
@@ -2557,11 +2585,15 @@ fn reconcile_page_parts(
         // another index entry still selects that id (round 10): the
         // page keeps its honest unresolved warning instead of
         // orphaning the other entry's binding. Names compare under
-        // OPC equivalence.
-        match entries
-            .iter()
-            .position(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part))
-        {
+        // OPC equivalence, and INTERNAL entries alone are rebinding
+        // candidates (#488): an external one whose target text names
+        // the part stays untouched — Id and TargetMode unchanged —
+        // and the page takes the append path below under a free id
+        // (the synthesis floor counts every entry the opener reads,
+        // externals included).
+        match entries.iter().position(|e| {
+            !e.external && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part)
+        }) {
             Some(i) => {
                 let held = entries[i].id.clone();
                 if rids.iter().any(|r| r != &rid && r == &held) {
@@ -2584,6 +2616,17 @@ fn reconcile_page_parts(
                 }
             }
             None => {
+                // The append carries the same id rule as the rebind
+                // above (#488 review): an own rid a SURVIVING entry
+                // already holds — an external one, or an internal one
+                // bound elsewhere — cannot be honored without two
+                // relationships under one id, and the page keeps its
+                // honest unresolved warning instead. (dc's own
+                // commands allocate past every stored Id, externals
+                // included, so they never name one.)
+                if entries.iter().any(|e| e.id == rid) {
+                    continue;
+                }
                 entries.push(RelEntry {
                     id: rid,
                     type_: rel_type("page"),
@@ -2646,8 +2689,12 @@ fn reconcile_master_parts(
         Some(bytes) => parse_rels(bytes).into_iter().filter(|e| e.read).collect(),
         None => Vec::new(),
     };
+    // Internal entries alone are bindings, as in the pages loop
+    // (#488): an external entry naming an imported master's part is
+    // not that master's link.
     let src_targets: Vec<String> = src_entries
         .iter()
+        .filter(|e| !e.external)
         .map(|e| resolve_target(&index_dir, &e.target))
         .collect();
 
@@ -2718,15 +2765,21 @@ fn reconcile_master_parts(
     let mut rels_changed = !removed.is_empty();
     for (i, m) in &added {
         let rid = own_rid(&m.attrs, &m.children).unwrap_or_else(|| rids[*i].clone());
+        // Internal entries alone, as in the pages loop (#488): the
+        // skip and the rebind search both ignore an external entry
+        // however well its id or target matches, so it keeps its Id
+        // and TargetMode and the master takes the append path under a
+        // free id.
         if entries.iter().any(|e| {
-            e.id == rid && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part)
+            !e.external
+                && e.id == rid
+                && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part)
         }) {
             continue;
         }
-        match entries
-            .iter()
-            .position(|e| resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part))
-        {
+        match entries.iter().position(|e| {
+            !e.external && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part)
+        }) {
             Some(i) => {
                 let held = entries[i].id.clone();
                 if rids.iter().any(|r| r != &rid && r == &held) {
@@ -2747,6 +2800,13 @@ fn reconcile_master_parts(
                 }
             }
             None => {
+                // Same id rule as the pages append (#488 review): an
+                // own rid a surviving entry already holds is not
+                // honored — no two relationships under one id — and
+                // the master keeps its honest unresolved warning.
+                if entries.iter().any(|e| e.id == rid) {
+                    continue;
+                }
                 entries.push(RelEntry {
                     id: rid,
                     type_: rel_type("master"),
