@@ -21,7 +21,7 @@ static LANG_LOCK: Mutex<()> = Mutex::new(());
 
 /// The shipped catalogs — every one must satisfy every structural
 /// check. A new language is a folder here plus its `language-name`.
-const LOCALES: &[&str] = &["en", "de", "fa", "es", "zh-Hans", "ja", "ko"];
+const LOCALES: &[&str] = &["en", "de", "fa", "es", "zh-Hans", "ja", "ko", "ru"];
 
 /// Panic-safe: restores English even when an assertion fails mid-test,
 /// so a leaked German setting can't flip parallel tests in this binary.
@@ -1095,5 +1095,49 @@ fn tellme_matches_german_and_english_words() {
     assert!(
         harness.query_by_label("Raster").is_some(),
         "the English anchor matched under the German catalog"
+    );
+}
+
+/// Same harness, Russian catalog (#282's ru wave): Cyrillic renders
+/// through the shell's vendored OpenSans (it already carries the
+/// Cyrillic block — no extra fallback was needed for this language)
+/// while the chrome stays LTR. The golden pins the translated chrome
+/// — tofu boxes or clipped labels fail it.
+#[test]
+fn language_switch_renders_russian_shell() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let mut app = App::with_blank();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Ru);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    for _ in 0..6 {
+        harness.run(); // let the canvas layer textures settle
+    }
+    // The Russian catalog's File tab — the chrome must come from the
+    // catalog, not hardcoded English, and the Cyrillic glyphs must
+    // come from the shell's default faces (not tofu).
+    harness.get_by_label_contains("Файл");
+    harness.snapshot_options(
+        "i18n_russian_shell",
+        &egui_kittest::SnapshotOptions::new().max_failed_pixels(
+            // The Cyrillic chrome's widths land one glyph-quad edge on
+            // a half-pixel boundary that the Metal and DX12
+            // rasterizers round the other way (CI macOS+Windows:
+            // exactly ONE pixel over the 0.6 YIQ threshold,
+            // byte-identical histograms on both; Vulkan/Linux renders
+            // the golden byte-exact). One pixel is the smallest
+            // allowance that passes — and far below any visible
+            // chrome change (a moved label or tofu lights up
+            // hundreds). Linux stays at zero: the strict path where
+            // the golden reproduces exactly.
+            egui_kittest::OsThreshold::new(0).macos(1).windows(1),
+        ),
     );
 }

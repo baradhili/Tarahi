@@ -44,6 +44,11 @@ pub(crate) struct SpellState {
     /// The dictionary list the dialog's dropdown offers (refreshed on
     /// pass start; local discovery may add entries after boot).
     langs: Vec<LangEntry>,
+    /// The cached effective dictionary stem for the UI language:
+    /// `(ui subtag, stem)` resolved at the mutable seams (production
+    /// boot, language change) so the per-frame status bar never
+    /// scans. `None` until then — headless names the subtag.
+    ui_stem: Option<(&'static str, String)>,
 }
 
 impl SpellState {
@@ -65,6 +70,7 @@ impl SpellState {
             custom: Vec::new(),
             ignore_all: Vec::new(),
             langs: Vec::new(),
+            ui_stem: None,
         }
     }
 
@@ -120,15 +126,42 @@ impl SpellState {
     }
 
     /// #209 step 5: the proofing language the status bar names — the
-    /// chosen dictionary stem, else the UI language's check language
-    /// (the primary subtag; no dictionary disk scan, which the
-    /// per-frame status bar must not pay and the headless ctors
-    /// forbid).
+    /// chosen dictionary stem, else the cached effective stem for the
+    /// UI language (resolved at boot and on language change by
+    /// [`Self::refresh_ui_stem`]; the per-frame path never scans),
+    /// else the UI language's check subtag (headless before any
+    /// resolution — the pinning rule).
     pub(crate) fn proofing_stem(&self) -> String {
         if !self.lang.is_empty() {
             return self.lang.clone();
         }
-        Self::ui_check_lang().to_string()
+        let wanted = Self::ui_check_lang();
+        if let Some((sub, stem)) = &self.ui_stem {
+            if *sub == wanted {
+                return stem.clone();
+            }
+        }
+        wanted.to_string()
+    }
+
+    /// Resolve and cache the EFFECTIVE dictionary stem for the UI
+    /// language — the scan [`Self::resolve_lang`] runs at pass start,
+    /// hoisted to the two mutable seams that own it (production boot,
+    /// after discovery and the config dirs are registered; the
+    /// language-change handler). The status bar can then name the
+    /// language a pass would really check: a `ru` UI on a machine
+    /// with no Russian dictionary reads English, not a Russian label
+    /// the check would not honor (#282 review round). Headless
+    /// instances never call this — they name the subtag until a pass
+    /// pins the stem into `lang`.
+    pub(crate) fn refresh_ui_stem(&mut self) {
+        let wanted = Self::ui_check_lang();
+        let stem = spellcheck::available()
+            .into_iter()
+            .find(|e| e.stem.starts_with(wanted))
+            .map(|e| e.stem)
+            .unwrap_or_else(|| "en_US".to_string());
+        self.ui_stem = Some((wanted, stem));
     }
     /// The check language the current UI language resolves to (the
     /// primary subtag; no CJK hunspell path — #298 — so the CJK UIs
@@ -142,6 +175,9 @@ impl SpellState {
             crate::l10n::L10n::ZhHans => "en",
             crate::l10n::L10n::Ja => "en",
             crate::l10n::L10n::Ko => "en",
+            // Cyrillic has a hunspell dictionary (hunspell-ru); the
+            // stem scan falls back to en_US when none is installed.
+            crate::l10n::L10n::Ru => "ru",
         }
     }
 
@@ -500,6 +536,27 @@ mod tests {
             pages: vec![page],
             ..Document::default()
         }
+    }
+
+    /// #282 review round: the status-bar stem names the chosen
+    /// dictionary, else the cached effective stem, else the subtag —
+    /// and the per-frame path never scans. The local-scan list is
+    /// emptied (dc's machine-independence hook), so the resolution
+    /// sees the embedded dictionaries only and stays deterministic.
+    #[test]
+    fn proofing_stem_prefers_chosen_then_resolved_then_subtag() {
+        spellcheck::set_local_dirs_for_test(Vec::new());
+        let mut s = SpellState::headless();
+        // Cold (headless never resolves): the UI language's subtag.
+        assert_eq!(s.proofing_stem(), "en");
+        // A chosen dictionary always wins.
+        s.lang = "de_DE_frami".into();
+        assert_eq!(s.proofing_stem(), "de_DE_frami");
+        // After the mutable-seam refresh: the embedded en dictionary —
+        // the language a pass would really check, not the subtag.
+        s.lang.clear();
+        s.refresh_ui_stem();
+        assert_eq!(s.proofing_stem(), "en_US");
     }
 
     /// CodeRabbit round: Change All must not leave the scan offset
