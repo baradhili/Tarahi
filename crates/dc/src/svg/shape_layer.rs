@@ -1027,14 +1027,11 @@ pub(crate) fn merged_own_geometry(
             // PR #381).
             //
             // Which cells are fractions follows the painter: every Rel*
-            // coordinate goes through `rel_adjust` except a
-            // RelEllipticalArcTo's A/B control point, which it reads as
-            // is, so that one keeps the dimensional scaling (CodeRabbit
-            // on PR #381, third round).
-            let rel_fraction = |t: Option<&str>, name: &str| {
-                t.is_some_and(|t| t.starts_with("Rel"))
-                    && !(t == Some("RelEllipticalArcTo") && matches!(name, "A" | "B"))
-            };
+            // coordinate (X/Y and an arc's A/B control point) goes through
+            // `rel_adjust`, so none of them takes the master→instance
+            // dimensional scaling (#436).
+            let rel_fraction =
+                |t: Option<&str>, _name: &str| t.is_some_and(|t| t.starts_with("Rel"));
             // Pair each inline row with the master row of the SAME
             // IX. Inline copies drop rows whose cells are fully
             // inherited-identical, keeping the survivors' original
@@ -1876,9 +1873,15 @@ fn render_geometry(
                 // unit 32, C the angle unit 81 — MisterDiagram #233
                 // rider; we only read today, preserve-bytes covers
                 // round-trips.)
+                // A/B are fractions of Width/Height on a Rel* row, like
+                // X/Y (#436); an absolute row reads them as inches.
                 let m = (
-                    ctrl[0].unwrap_or((cur.0 + x) / 2.0),
-                    ctrl[1].unwrap_or((cur.1 + y) / 2.0),
+                    ctrl[0].map_or((cur.0 + x) / 2.0, |a| {
+                        rel_adjust(t, a, 0.0, width, height).0
+                    }),
+                    ctrl[1].map_or((cur.1 + y) / 2.0, |b| {
+                        rel_adjust(t, 0.0, b, width, height).1
+                    }),
                 );
                 let c_ang = ctrl[2].unwrap_or(0.0);
                 let d_cell = ctrl[3];
