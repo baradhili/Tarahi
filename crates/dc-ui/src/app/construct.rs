@@ -63,6 +63,11 @@ impl App {
                 .map(|b| vec![b.join("diagramcraft").join("dictionaries")])
                 .unwrap_or_default(),
         );
+        // #282 review: resolve the status bar's proofing label against
+        // the now-registered dictionaries — before the first frame, so
+        // the chip never names a language the check would not use
+        // (e.g. a ru UI without a Russian dictionary reads English).
+        app.spell.refresh_ui_stem();
         // Production entry only: built-ins open from the extracted
         // My Shapes files (#104) — headless constructors stay on the
         // embedded fallback so they never touch the user's home.

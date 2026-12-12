@@ -173,6 +173,12 @@ impl App {
             match persisted {
                 Ok(()) => {
                     self.lang_write_failed = false;
+                    // The effective dictionary follows the language
+                    // (ru with hunspell-ru installed, de, fa…) —
+                    // refresh the status bar's cached stem at the one
+                    // mutable seam a language change owns (#282
+                    // review).
+                    self.spell.refresh_ui_stem();
                     self.status = crate::i18n::strs().msg_applies_to_the_ribbon_menus_and();
                 }
                 Err(e) => {
