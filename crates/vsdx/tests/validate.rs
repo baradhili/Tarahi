@@ -6186,6 +6186,142 @@ fn an_external_masters_relationship_stands_in_for_no_link() {
     assert_eq!(reopened.masters[0].shapes.len(), 1, "contents bound");
 }
 
+// -- id allocation past a hostile sidecar --------------------------------------
+//
+// The rels appends drew their new id as `1 + max` over the stored
+// ones (#488 review): a sidecar naming `rId4294967295` — u32::MAX —
+// overflowed the increment, a PANIC in debug builds and a wrapped
+// `rId0` (a duplicate waiting) in release ones. The allocation is
+// checked now and falls back to the first hole among the stored ids.
+
+/// The document sidecar of the family's fixtures plus one entry at
+/// `rId4294967295` — u32::MAX, the id that exhausts the space.
+fn doc_rels_with_last_rid() -> String {
+    DOC_RELS.replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId4294967295" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/help" TargetMode="External"/></Relationships>"#,
+    )
+}
+
+#[test]
+fn a_sidecar_naming_the_last_rid_still_links_a_synthesized_masters_index() {
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        (
+            "visio/_rels/document.xml.rels".into(),
+            doc_rels_with_last_rid().into(),
+        ),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert!(doc.masters_part.is_none());
+    // An import the way ImportMaster leaves the model, as in the
+    // synthesis test above.
+    doc.masters.push(vsdx::model::Master {
+        id: 1,
+        name_u: Some("Imported".into()),
+        attrs: vec![
+            ("ID".into(), "1".into()),
+            ("NameU".into(), "Imported".into()),
+            ("BaseID".into(), "{LAST-RID-1}".into()),
+        ],
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            type_: Some("Shape".into()),
+            sheet: {
+                let mut s = vsdx::model::Sheet::default();
+                s.set_cell("Width", vsdx::model::Cell::value("1"));
+                s.set_cell("Height", vsdx::model::Cell::value("1"));
+                s
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        part: "visio/masters/master1.xml".into(),
+        ..vsdx::model::Master::default()
+    });
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/document.xml");
+    let mut ids: Vec<&str> = entries.iter().map(|(id, ..)| id.as_str()).collect();
+    let total = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "no id is emitted twice: {entries:?}");
+    assert!(
+        entries.iter().any(|(id, _, target, external)| id == "rId2"
+            && !*external
+            && target == "visio/masters/masters.xml"),
+        "the link takes the first hole past rId1: {entries:?}"
+    );
+    assert!(
+        entries.iter().any(|(id, ..)| id == "rId4294967295"),
+        "the exhausting entry stays: {entries:?}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 1);
+    assert_eq!(reopened.masters[0].shapes.len(), 1, "contents bound");
+}
+
+#[test]
+fn a_sidecar_naming_the_last_rid_still_links_the_windows_part() {
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        (
+            "visio/_rels/document.xml.rels".into(),
+            doc_rels_with_last_rid().into(),
+        ),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    assert!(
+        zip_names(&saved).iter().any(|n| n == "visio/windows.xml"),
+        "the windows part is written"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/document.xml");
+    let mut ids: Vec<&str> = entries.iter().map(|(id, ..)| id.as_str()).collect();
+    let total = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "no id is emitted twice: {entries:?}");
+    assert!(
+        entries.iter().any(|(id, _, target, external)| id == "rId2"
+            && !*external
+            && target == "visio/windows.xml"),
+        "the link takes the first hole past rId1: {entries:?}"
+    );
+    assert!(
+        entries.iter().any(|(id, ..)| id == "rId4294967295"),
+        "the exhausting entry stays: {entries:?}"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/windows.xml").as_deref(),
+        Some("application/vnd.ms-visio.windows+xml"),
+        "and the part is declared"
+    );
+}
+
 // -- an incomplete relationship is never rebuilt -------------------------------
 //
 // The opener reads an entry whose Id, Type and Target are all PRESENT

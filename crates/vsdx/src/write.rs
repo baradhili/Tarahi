@@ -357,6 +357,24 @@ fn rels_rid_floor<'a>(ids: impl Iterator<Item = &'a str>) -> u32 {
         .unwrap_or(0)
 }
 
+/// The next `rIdN` past every used id, the shared allocator of the
+/// rels appends (#488 review): the plain `1 + max` met a sidecar
+/// naming `rId4294967295` — `u32::MAX` — and overflowed, a panic in
+/// debug builds and a wrapped `rId0` (a duplicate waiting) in release
+/// ones. The increment is checked; when the numeric space is
+/// exhausted the first HOLE among the used ids is taken — a finite
+/// id list always leaves one — so an appended entry never shares an
+/// id with a stored one however hostile the sidecar.
+fn next_free_rid(used: &[String]) -> String {
+    match rels_rid_floor(used.iter().map(String::as_str)).checked_add(1) {
+        Some(n) => format!("rId{n}"),
+        None => (1u32..)
+            .map(|n| format!("rId{n}"))
+            .find(|id| !used.contains(id))
+            .expect("a finite id list leaves a free rId"),
+    }
+}
+
 /// The floor every rId of one index is synthesized past: the highest
 /// numeric rId among the relationships the OPENER reads on the index
 /// part. The index serializer and the rels reconciliation both allocate
@@ -1035,15 +1053,9 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                 if !have_masters {
                     // Past EVERY stored entry, an incomplete one too: the
                     // splice keeps them all under their own ids.
-                    let next = 1 + entries
-                        .iter()
-                        .filter_map(|e| {
-                            e.id.strip_prefix("rId").and_then(|n| n.parse::<u32>().ok())
-                        })
-                        .max()
-                        .unwrap_or(0);
+                    let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
                     let entry = RelEntry {
-                        id: format!("rId{next}"),
+                        id: next_free_rid(&ids),
                         type_: rel_type("masters"),
                         target: relative_target(&dir_of(&doc.doc_part), &mp),
                         external: false,
@@ -2071,13 +2083,9 @@ fn ensure_visio_parts(
         {
             // Past EVERY stored entry, an incomplete one too: the
             // splice keeps them all under their own ids.
-            let next = 1 + entries
-                .iter()
-                .filter_map(|e| e.id.strip_prefix("rId").and_then(|n| n.parse::<u32>().ok()))
-                .max()
-                .unwrap_or(0);
+            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
             let entry = RelEntry {
-                id: format!("rId{next}"),
+                id: next_free_rid(&ids),
                 type_: rel_type("windows"),
                 target: relative_target(&dir, &windows),
                 external: false,
