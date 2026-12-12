@@ -156,8 +156,8 @@ pub struct BulletSpec {
     /// BulletFont — the bullet's own face family; `None` inherits the
     /// paragraph font (the measured rule: BulletFont 0 inherits).
     pub font: Option<String>,
-    /// Bullet size in inches: BulletFontSize < 0 is a percentage of
-    /// the text size (default −100 % = the text size); ≥ 0 is an
+    /// Bullet size in inches: BulletFontSize < 0 is a fraction of
+    /// the text size (default −1 = −100 % = the text size); ≥ 0 is an
     /// absolute size in Char.Size inches (the > 100 % case stays an
     /// open question on #231 — unwitnessed).
     pub size: f64,
@@ -498,13 +498,16 @@ pub(crate) fn resolve_text_block(
             .and_then(|c| c.v.clone())
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty() && v.parse::<f64>().is_err());
-        // BulletFontSize: negative = percent of the text size
-        // (default −100 %), ≥ 0 = absolute inches.
+        // BulletFontSize: negative = a fraction of the text size
+        // (default −1 = −100 %), ≥ 0 = absolute inches. The stored
+        // form of −100 % is −1 (#437). A magnitude above 1 (e.g. a
+        // legacy −100) keeps the percent reading, so it is not 100×.
         let pct = para_cell("BulletFontSize")
             .and_then(|c| c.numeric())
-            .unwrap_or(-100.0);
+            .unwrap_or(-1.0);
         let size = if pct < 0.0 {
-            pct.abs() / 100.0 * font_size
+            let fraction = if pct < -1.0 { pct.abs() / 100.0 } else { pct.abs() };
+            fraction * font_size
         } else if pct == 0.0 {
             // 0 = the size of the first character after the bullet
             // ([MS-VSDX] BulletFontSize — PR #284 review round 3):
