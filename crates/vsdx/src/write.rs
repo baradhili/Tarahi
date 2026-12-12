@@ -2608,6 +2608,17 @@ fn reconcile_page_parts(
                 }
             }
             None => {
+                // The append carries the same id rule as the rebind
+                // above (#488 review): an own rid a SURVIVING entry
+                // already holds — an external one, or an internal one
+                // bound elsewhere — cannot be honored without two
+                // relationships under one id, and the page keeps its
+                // honest unresolved warning instead. (dc's own
+                // commands allocate past every stored Id, externals
+                // included, so they never name one.)
+                if entries.iter().any(|e| e.id == rid) {
+                    continue;
+                }
                 entries.push(RelEntry {
                     id: rid,
                     type_: rel_type("page"),
@@ -2781,6 +2792,13 @@ fn reconcile_master_parts(
                 }
             }
             None => {
+                // Same id rule as the pages append (#488 review): an
+                // own rid a surviving entry already holds is not
+                // honored — no two relationships under one id — and
+                // the master keeps its honest unresolved warning.
+                if entries.iter().any(|e| e.id == rid) {
+                    continue;
+                }
                 entries.push(RelEntry {
                     id: rid,
                     type_: rel_type("master"),
