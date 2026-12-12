@@ -9,7 +9,7 @@
 | `index.html` | The page. It loads everything through relative URLs. |
 | `tarahi-web-<hash>.js` | wasm-bindgen glue (generated, ES module) |
 | `tarahi-web-<hash>_bg.wasm` | The app |
-| `_headers`, `.htaccess` | Sample header rules for Netlify/Cloudflare Pages and Apache |
+| `_headers`, `.htaccess` | Sample header rules for Netlify and Apache (`_headers` is Cloudflare-Pages-shaped too — see the size note below) |
 
 There is no server-side code. Upload the folder's contents anywhere
 that serves static files.
@@ -25,6 +25,13 @@ CJK Noto faces are NOT in the web payload (a #511 decision; see
 stencils, so expect a first load on the order of tens of MB over the
 wire even with gzip/Brotli on. Serve it somewhere with generous
 caching (below) — the hashed asset names make that safe.
+
+**Cloudflare Pages cannot serve this package as-is**: it caps each
+asset at 25 MiB and the wasm module is far over that (compression
+does not lift an upload cap). Netlify, GitHub Pages, and any
+plain static host without a per-asset cap work; on Cloudflare,
+serve the oversized `.wasm` from R2 (or another origin) and the
+rest of the site from Pages.
 
 ## Any path works
 

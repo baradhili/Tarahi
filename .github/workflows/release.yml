@@ -593,6 +593,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          # #511 review: the download-all default would also merge the
+          # Pages-site artifact (a whole website) into dist/ — its loose
+          # files would ride the checksums and the release assets. The
+          # release takes exactly the shippable artifacts; the Pages
+          # site is the pages job's own download.
+          pattern: "{linux-*,arch-*,windows,macos,web}"
       - name: Launcher asset names and SHA256SUMS.txt
         # The ArtCraft Launcher (storytold/craft-launcher, #372) picks a
         # release asset named <app>-<version>-<os>-<arch>[-portable].<ext>

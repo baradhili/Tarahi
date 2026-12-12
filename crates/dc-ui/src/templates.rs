@@ -422,6 +422,9 @@ mod tests {
     /// counts as a package — a lone local-header magic (a truncated
     /// transfer that still read cleanly to EOF) is rejected so it
     /// never reaches the cache rename (review round).
+    /// #511: the helper is native-only (its caller, the download, is)
+    /// — the test matches its gate so a wasm test build resolves it.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     #[test]
     fn zip_completeness_requires_the_eocd_record() {
         // A whole EOCD: the 22-byte fixed record (comment len 0).

@@ -90,6 +90,12 @@ impl App {
         self.status = format!("Opening {name}…");
         // A panicking parse must surface as a failed open, not a dead
         // app (#242's rule — the worker's guard, moved inline).
+        // #511 review: this guard is live on wasm only while the
+        // target links the unwind runtime — rustc 1.100's
+        // wasm32-unknown-unknown does (the shipped binary carries
+        // `__rust_panic_cleanup`/`rust_begin_unwind`); an
+        // abort-on-panic toolchain would make these catches dead and
+        // a panicky parse fatal.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             vsdx::parse::parse_bytes(&bytes)
         }))

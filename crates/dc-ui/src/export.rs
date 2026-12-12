@@ -349,6 +349,7 @@ impl ExportPane {
                 Ok((files, notes)) => {
                     let mut downloaded = 0usize;
                     let mut failure = None;
+                    let count = files.len();
                     for (name, bytes) in files {
                         match crate::platform::download(&name, &bytes) {
                             Ok(()) => {
@@ -368,6 +369,22 @@ impl ExportPane {
                             for note in notes {
                                 msg.push(' ');
                                 msg.push_str(&note);
+                            }
+                            // Multi-file honesty (#511 review): `download`
+                            // succeeding means the anchor dispatched, not
+                            // that the browser kept the file — Chromium
+                            // gates the 2nd+ downloads of a gesture
+                            // behind an "allow multiple downloads"
+                            // permission that, left unanswered, drops
+                            // them silently. The count is files
+                            // dispatched; the caveat says so (the dpi
+                            // note's plain-string precedent — these
+                            // notes are status suffixes, not routed
+                            // chrome).
+                            if count > 1 {
+                                msg.push_str(
+                                    " (the browser may ask permission for the additional downloads)",
+                                );
                             }
                             Some(msg)
                         }
