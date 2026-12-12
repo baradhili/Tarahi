@@ -753,6 +753,7 @@ options-theme = テーマ
 options-theme-dark = ダーク
 options-theme-follow-os = オペレーティング システムに従う
 options-theme-light = ライト
+options-theme-web-note = Web 版は常にライトテーマで起動します。OS のテーマ検出は利用できません。
 options-user-name = ユーザー名:
 orientation = 向き
 output-file = 出力ファイル

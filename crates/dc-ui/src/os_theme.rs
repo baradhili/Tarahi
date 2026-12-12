@@ -36,6 +36,7 @@ pub fn from_portal(value: u32) -> Option<ThemePreference> {
 }
 
 /// Extract the uint32 from a gdbus `ReadOne` reply, e.g. `(uint32 1,)`.
+#[cfg(not(target_arch = "wasm32"))]
 fn portal_uint(out: &str) -> Option<u32> {
     let i = out.find("uint32 ")? + "uint32 ".len();
     let rest = &out[i..];
@@ -85,19 +86,26 @@ pub fn probe_os() -> Option<(&'static str, ThemePreference)> {
     None
 }
 
-/// One-shot startup detection. On non-Linux targets eframe follows the
-/// OS theme natively, so the preference is `System` and nothing is
-/// probed.
+/// One-shot startup detection. On non-Linux desktop targets eframe
+/// follows the OS theme natively, so the preference is `System` and
+/// nothing is probed. The web build (#511) has no OS to ask: the
+/// fixed startup mode is Light — the app's native Visio look — and
+/// the Options General page carries the "web build" note there.
+/// Light/Dark remain manual choices; Follow-OS reads as Light.
 pub fn detect() -> ThemePreference {
-    #[cfg(target_os = "linux")]
+    #[cfg(target_arch = "wasm32")]
+    {
+        ThemePreference::Light
+    }
+    #[cfg(all(not(target_os = "linux"), not(target_arch = "wasm32")))]
+    {
+        ThemePreference::System
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
     {
         probe_os()
             .map(|(_, pref)| pref)
             .unwrap_or(ThemePreference::Light)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        ThemePreference::System
     }
 }
 

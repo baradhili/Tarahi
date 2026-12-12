@@ -794,6 +794,7 @@ options-theme = پوسته
 options-theme-dark = تاریک
 options-theme-follow-os = پیروی از سیستم‌عامل
 options-theme-light = روشن
+options-theme-web-note = نسخهٔ وب همیشه با پوستهٔ روشن باز می‌شود؛ تشخیص پوستهٔ سیستم‌عامل در دسترس نیست.
 options-user-name = نام کاربر:
 orientation = جهت‌گیری
 output-file = پروندهٔ خروجی

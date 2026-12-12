@@ -11,7 +11,7 @@
 //! decomposition direction.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::Receiver;
 
 use dc::export::{self, Format, Options};
 use egui::{Context, Ui, Vec2};
@@ -224,6 +224,8 @@ impl ExportPane {
         ui.add_space(4.0);
         // #257: mirrored emission under RTL (horizontal, not
         // with_layout — see the pages row).
+        // Web (#511): no Browse — the browser's download bar is the
+        // save dialog; the path field still names the download.
         let mut browse_clicked = false;
         ui.horizontal(|ui| {
             let mut path_edit = |ui: &mut Ui| {
@@ -240,14 +242,20 @@ impl ExportPane {
                     }
                 }
             };
+            let browse = |ui: &mut Ui| {
+                if crate::platform::is_web() {
+                    return false;
+                }
+                ui.button(crate::i18n::strs().msg_browse()).clicked()
+            };
             if crate::i18n::rtl() {
-                if ui.button(crate::i18n::strs().msg_browse()).clicked() {
+                if browse(ui) {
                     browse_clicked = true;
                 }
                 path_edit(ui);
             } else {
                 path_edit(ui);
-                browse_clicked = ui.button(crate::i18n::strs().msg_browse()).clicked();
+                browse_clicked = browse(ui);
             }
         });
         if browse_clicked {
@@ -324,20 +332,85 @@ impl ExportPane {
             transparent,
             png_dpi: dpi,
         };
-        let doc = doc.clone();
-        let ctx = ctx.clone();
-        let (tx, rx) = channel();
-        self.in_flight = Some(rx);
-        self.note = None;
-        std::thread::spawn(move || {
-            let result = export::write_document(&doc, &path, &pages, format, &opts)
-                .map(|(files, notes)| (files.len(), notes))
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(result);
-            // Wake the UI: an idle window runs no frames, and the
-            // result is only drained from `App::draw`.
-            ctx.request_repaint();
-        });
+        // Web (#511): no worker thread and no disk — the pages render
+        // in place and download under the pane's name (multi-page
+        // exports carry the same `-N` suffixes the writer gives
+        // them; PDF stays one merged file). The note mirrors the
+        // worker poll's landing.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("drawing")
+                .to_string();
+            self.note = match export::document_bytes(doc, &stem, &pages, format, &opts) {
+                Ok((files, notes)) => {
+                    let mut downloaded = 0usize;
+                    let mut failure = None;
+                    let count = files.len();
+                    for (name, bytes) in files {
+                        match crate::platform::download(&name, &bytes) {
+                            Ok(()) => {
+                                downloaded += 1;
+                            }
+                            Err(e) => {
+                                failure.get_or_insert(e);
+                            }
+                        }
+                    }
+                    match failure {
+                        Some(e) => Some(crate::i18n::strs().msg_export_failed_e(e)),
+                        None => {
+                            // #218 review: a density the memory ceiling
+                            // reduced is REPORTED, never silently applied.
+                            let mut msg = crate::i18n::strs().msg_exported_files(downloaded);
+                            for note in notes {
+                                msg.push(' ');
+                                msg.push_str(&note);
+                            }
+                            // Multi-file honesty (#511 review): `download`
+                            // succeeding means the anchor dispatched, not
+                            // that the browser kept the file — Chromium
+                            // gates the 2nd+ downloads of a gesture
+                            // behind an "allow multiple downloads"
+                            // permission that, left unanswered, drops
+                            // them silently. The count is files
+                            // dispatched; the caveat says so (the dpi
+                            // note's plain-string precedent — these
+                            // notes are status suffixes, not routed
+                            // chrome).
+                            if count > 1 {
+                                msg.push_str(
+                                    " (the browser may ask permission for the additional downloads)",
+                                );
+                            }
+                            Some(msg)
+                        }
+                    }
+                }
+                Err(e) => Some(crate::i18n::strs().msg_export_failed_e(format!("{e:#}"))),
+            };
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let doc = doc.clone();
+            let ctx = ctx.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.in_flight = Some(rx);
+            self.note = None;
+            std::thread::spawn(move || {
+                let result = export::write_document(&doc, &path, &pages, format, &opts)
+                    .map(|(files, notes)| (files.len(), notes))
+                    .map_err(|e| format!("{e:#}"));
+                let _ = tx.send(result);
+                // Wake the UI: an idle window runs no frames, and the
+                // result is only drained from `App::draw`.
+                ctx.request_repaint();
+            });
+        }
     }
 
     /// The pane's last note (the export result message).

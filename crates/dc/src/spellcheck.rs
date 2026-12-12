@@ -428,8 +428,14 @@ fn scan_local_if_needed(r: &mut Registry) {
 
 /// The standard Hunspell dictionary locations per platform (Linux's
 /// myspell paths are what Debian/Ubuntu's hunspell packages populate).
+/// Web (#511): no system to scan — the embedded dictionaries are the
+/// whole set (a documented web limitation).
 fn system_dict_dirs() -> Vec<PathBuf> {
-    #[cfg(target_os = "linux")]
+    #[cfg(target_arch = "wasm32")]
+    {
+        Vec::new()
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
     {
         vec![
             PathBuf::from("/usr/share/hunspell"),

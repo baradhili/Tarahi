@@ -797,6 +797,7 @@ options-theme = Design
 options-theme-dark = Dunkel
 options-theme-follow-os = Dem Betriebssystem folgen
 options-theme-light = Hell
+options-theme-web-note = Die Web-Version startet immer im hellen Design; eine Erkennung des Betriebssystem-Designs gibt es nicht.
 options-user-name = Benutzername:
 orientation = Ausrichtung
 output-file = Ausgabedatei

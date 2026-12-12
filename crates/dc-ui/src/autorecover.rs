@@ -43,7 +43,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+// #511: std's SystemTime panics on wasm32-unknown-unknown; web-time
+// re-exports std on native and the browser clock on wasm.
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(target_arch = "wasm32")]
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use egui::Context;
 
@@ -179,6 +185,7 @@ fn publish_state() -> &'static Mutex<PublishState> {
 /// The write gate: snapshot publishes are serialized, so a slow write
 /// can never rename its OLDER clone over a later dispatch's newer one
 /// — publication order equals dispatch order (PR #419 review).
+#[cfg(not(target_arch = "wasm32"))]
 static WRITE_GATE: Mutex<()> = Mutex::new(());
 
 /// Bump (or start) an identity's generation and return it.
@@ -199,47 +206,58 @@ fn invalidate(key: &str) {
 /// frame boundary — a consistent read — and this thread owns it; the
 /// UI never waits on the disk). Best-effort: a failed snapshot is
 /// retried by the next tick, and nothing here touches the original.
+///
+/// Web (#511): AutoRecover needs a filesystem to stage snapshots to
+/// — the browser has none, so nothing dispatches (a documented
+/// limitation; the browser's own crash recovery covers reload).
 pub(crate) fn dispatch_snapshot(doc: vsdx::Document, original: PathBuf, dir: PathBuf) {
-    let key = key_of(&original);
-    let gen = next_gen(&key);
-    std::thread::spawn(move || {
-        // Stage the package (the slow half — no locks held).
-        let Some(stem) = stem_of(&original) else {
-            return; // untitled documents never autosave
-        };
-        let (snapshot, sidecar) = paths_for_key(&dir, &stem, &key);
-        let staged = dir.join(format!(
-            "{}-{}.autorecover.{}.staging",
-            stem,
-            hash64(&key),
-            gen
-        ));
-        let _ = std::fs::create_dir_all(&dir);
-        if vsdx::write::save(&doc, &staged).is_err() {
-            return; // retried by the next tick
-        }
-        // Publish under the gate (serialized), and only while this
-        // dispatch's generation is still current. The check and the
-        // rename hold the generations lock together — a clear (which
-        // bumps the generation under the same lock) cannot interleave.
-        let _gate = WRITE_GATE.lock().unwrap();
-        {
-            let st = publish_state().lock().unwrap();
-            if st.gens.get(&key) != Some(&gen) {
-                drop(st);
-                let _ = std::fs::remove_file(&staged);
-                return;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (doc, original, dir);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let key = key_of(&original);
+        let gen = next_gen(&key);
+        std::thread::spawn(move || {
+            // Stage the package (the slow half — no locks held).
+            let Some(stem) = stem_of(&original) else {
+                return; // untitled documents never autosave
+            };
+            let (snapshot, sidecar) = paths_for_key(&dir, &stem, &key);
+            let staged = dir.join(format!(
+                "{}-{}.autorecover.{}.staging",
+                stem,
+                hash64(&key),
+                gen
+            ));
+            let _ = std::fs::create_dir_all(&dir);
+            if vsdx::write::save(&doc, &staged).is_err() {
+                return; // retried by the next tick
             }
-        }
-        let renamed = std::fs::rename(&staged, &snapshot).is_ok();
-        if renamed {
-            let meta = serde_json::json!({
-                "version": 1,
-                "original": original.display().to_string(),
-            });
-            let _ = std::fs::write(&sidecar, meta.to_string());
-        }
-    });
+            // Publish under the gate (serialized), and only while this
+            // dispatch's generation is still current. The check and the
+            // rename hold the generations lock together — a clear (which
+            // bumps the generation under the same lock) cannot interleave.
+            let _gate = WRITE_GATE.lock().unwrap();
+            {
+                let st = publish_state().lock().unwrap();
+                if st.gens.get(&key) != Some(&gen) {
+                    drop(st);
+                    let _ = std::fs::remove_file(&staged);
+                    return;
+                }
+            }
+            let renamed = std::fs::rename(&staged, &snapshot).is_ok();
+            if renamed {
+                let meta = serde_json::json!({
+                    "version": 1,
+                    "original": original.display().to_string(),
+                });
+                let _ = std::fs::write(&sidecar, meta.to_string());
+            }
+        });
+    }
 }
 
 /// The synchronous write used by the tests: dispatch + run the whole
@@ -389,9 +407,14 @@ pub(crate) fn scan(dirs: &[PathBuf]) -> Vec<RecoveryEntry> {
                 continue;
             };
             let recovered = mtime_secs(&recovery_path);
+            // #511: metadata reports std's SystemTime; the field's
+            // type is the cfg-switched one (web-time on wasm) — the
+            // rebuild through the epoch distance is identity on
+            // native (any real file's mtime is post-epoch).
             let mtime = std::fs::metadata(&recovery_path)
                 .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
+                .map(|t| UNIX_EPOCH + t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default())
+                .unwrap_or(UNIX_EPOCH);
             let sidecar_path = dir.join(format!("{file_core}{SIDECAR_SUFFIX}"));
             let original = read_sidecar(&sidecar_path);
             // The issue's offer rule. No sidecar counts as "original
@@ -513,7 +536,7 @@ pub(crate) fn entry_files(entry: &RecoveryEntry) -> Vec<PathBuf> {
 /// epoch date, never a panic).
 pub(crate) fn epoch_secs_now() -> i64 {
     SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+        .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }

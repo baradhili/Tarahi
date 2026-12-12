@@ -523,7 +523,7 @@ fn canvas_jump_overlay_is_the_export_crossing_set() {
 fn dialog_pending_keeps_polling() {
     let ctx = Context::default();
     let mut app = App::with_doc_opt(None);
-    let (_tx, rx) = mpsc::channel::<Option<PathBuf>>();
+    let (_tx, rx) = mpsc::channel::<Option<crate::platform::Picked>>();
     app.dialog = Some(PendingDialog::Open(rx));
     app.poll_dialog(&ctx);
     assert!(app.dialog.is_some(), "unanswered dialog stays pending");
@@ -533,8 +533,11 @@ fn dialog_pending_keeps_polling() {
 fn dialog_answered_open_consumes_result() {
     let ctx = Context::default();
     let mut app = App::with_doc_opt(None);
-    let (tx, rx) = mpsc::channel::<Option<PathBuf>>();
-    tx.send(Some(PathBuf::from("/nonexistent/x.vsdx"))).unwrap();
+    let (tx, rx) = mpsc::channel::<Option<crate::platform::Picked>>();
+    tx.send(Some(crate::platform::Picked::Path(PathBuf::from(
+        "/nonexistent/x.vsdx",
+    ))))
+    .unwrap();
     app.dialog = Some(PendingDialog::Open(rx));
     app.poll_dialog(&ctx);
     assert!(app.dialog.is_none(), "answered dialog is consumed");
@@ -562,7 +565,7 @@ fn dialog_answered_open_consumes_result() {
 fn dialog_cancelled_is_silent() {
     let ctx = Context::default();
     let mut app = App::with_doc_opt(None);
-    let (tx, rx) = mpsc::channel::<Option<PathBuf>>();
+    let (tx, rx) = mpsc::channel::<Option<crate::platform::Picked>>();
     tx.send(None).unwrap();
     app.dialog = Some(PendingDialog::SaveAs(rx));
     app.poll_dialog(&ctx);

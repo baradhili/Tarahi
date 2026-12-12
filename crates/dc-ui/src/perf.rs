@@ -9,7 +9,7 @@
 //! atomic adds per recorded stage, noise next to the work measured.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use web_time::Instant;
 
 /// Which rasterization context a stage belongs to.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

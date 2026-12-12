@@ -506,7 +506,11 @@ pub(crate) fn resolve_text_block(
             .and_then(|c| c.numeric())
             .unwrap_or(-1.0);
         let size = if pct < 0.0 {
-            let fraction = if pct < -1.0 { pct.abs() / 100.0 } else { pct.abs() };
+            let fraction = if pct < -1.0 {
+                pct.abs() / 100.0
+            } else {
+                pct.abs()
+            };
             fraction * font_size
         } else if pct == 0.0 {
             // 0 = the size of the first character after the bullet

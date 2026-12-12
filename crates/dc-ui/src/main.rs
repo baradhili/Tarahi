@@ -1,5 +1,9 @@
 //! Launch the Tarahi desktop app: `dc-ui [file.vsdx|vstx|vssx]`.
+//! Desktop-only — the browser entry point is the `dc-web` crate
+//! (#511); this stub keeps a stray `--target wasm32` build of the
+//! package coherent instead of failing on `eframe::run_native`.
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     if let Err(error) = run() {
         // A GUI launch has no console, so the failure must not exit
@@ -101,4 +105,11 @@ fn window_icon() -> Option<egui::IconData> {
         width,
         height,
     })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    // Building the desktop binary for wasm is a packaging mistake;
+    // the honest failure is a message, not a link error.
+    eprintln!("tarahi (dc-ui) is the desktop binary; the browser build is crates/dc-web (trunk).");
 }

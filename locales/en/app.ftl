@@ -851,6 +851,7 @@ options-theme = Theme
 options-theme-dark = Dark
 options-theme-follow-os = Follow operating system
 options-theme-light = Light
+options-theme-web-note = The web build always starts in the light theme; operating-system theme detection is not available.
 options-user-name = User name:
 orientation = Orientation
 output-file = Output file

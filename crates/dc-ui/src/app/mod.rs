@@ -471,7 +471,7 @@ pub struct App {
     /// #224: the splash moment's start — the branded boot overlay
     /// shows until loading::SPLASH_SECS elapse, then the shell takes
     /// over. Headless ctors pin None so kittest never sees it.
-    splash: Option<std::time::Instant>,
+    splash: Option<web_time::Instant>,
     /// #224: the in-flight file open — the parse runs on a worker
     /// thread (the same pattern as the rfd pick); the overlay shows
     /// and the result lands through finish_load. The `Instant` drives
@@ -486,7 +486,7 @@ pub struct App {
     /// REPAIRED open carries (None = the plain opened note) — the
     /// drain installs it instead of the default so the repair count
     /// survives render completion.
-    rendering: Option<(PathBuf, std::time::Instant, Option<String>)>,
+    rendering: Option<(PathBuf, web_time::Instant, Option<String>)>,
     /// #242: the About window (the QAT Help button) — the Tarahi mark,
     /// wordmark, and the running version.
     about_open: bool,
@@ -617,7 +617,7 @@ pub struct App {
     /// sessions) snapshots when the interval elapses; untitled
     /// documents never autosave (owner decision 2026-11-28 — no stem
     /// to key a recovery file on).
-    autosave_last: std::time::Instant,
+    autosave_last: web_time::Instant,
     /// #213: the startup scan's recoverable documents (production ctor
     /// only) — the Document Recovery pane's entries until each is
     /// restored or discarded.
@@ -669,7 +669,7 @@ enum ColorTarget {
 /// repairs for the report dialog when the landing succeeds.
 struct InflightLoad {
     path: PathBuf,
-    started: std::time::Instant,
+    started: web_time::Instant,
     rx: mpsc::Receiver<(
         Result<vsdx::Document, String>,
         Vec<vsdx::validate::AppliedRepair>,
@@ -684,21 +684,21 @@ struct InflightLoad {
 }
 
 enum PendingDialog {
-    Open(Receiver<Option<PathBuf>>),
-    SaveAs(Receiver<Option<PathBuf>>),
+    Open(Receiver<Option<crate::platform::Picked>>),
+    SaveAs(Receiver<Option<crate::platform::Picked>>),
     /// "Open and Repair…" (#361): the picked file opens through the
     /// repair flight — plain parse first, then diagnose + repair +
     /// reopen on failure.
-    OpenRepair(Receiver<Option<PathBuf>>),
+    OpenRepair(Receiver<Option<crate::platform::Picked>>),
     /// "Open Existing Stencil…" (.vssx into the Shapes pane, #83).
-    OpenStencil(Receiver<Option<PathBuf>>),
+    OpenStencil(Receiver<Option<crate::platform::Picked>>),
     /// Insert ▸ Pictures (#113): a picked PNG/JPEG.
-    OpenPicture(Receiver<Option<PathBuf>>),
+    OpenPicture(Receiver<Option<crate::platform::Picked>>),
     /// Hyperlinks ▸ Address browse (#71): a picked target file for
     /// the draft's Address field.
-    HyperlinkAddress(Receiver<Option<PathBuf>>),
-    /// Backstage Export Browse… (#35): the picked output file.
-    ExportSave(Receiver<Option<PathBuf>>),
+    HyperlinkAddress(Receiver<Option<crate::platform::Picked>>),
+    /// Backstage Export page's Browse… (#35): the picked output file.
+    ExportSave(Receiver<Option<crate::platform::Picked>>),
 }
 
 #[derive(Clone, Copy)]

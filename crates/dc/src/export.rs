@@ -117,6 +117,48 @@ pub fn page_bytes(
     Ok(out)
 }
 
+/// The in-memory export result: each output's file name and bytes,
+/// plus the per-page caveats [`write_document`] surfaces.
+pub type NamedByteFiles = (Vec<(String, Vec<u8>)>, Vec<String>);
+
+/// Export to in-memory named files (#511 web): the same rendering
+/// and the same naming rules as [`write_document`] — one merged
+/// multi-page PDF, per-page `-N` suffixes once more than one page
+/// matches — with each entry's full file NAME (the caller supplies
+/// the stem) in place of a disk path. The browser build turns each
+/// entry into a download. The extension is the format's canonical
+/// one (the pane retargets the format on a typed extension, so the
+/// two agree).
+pub fn document_bytes(
+    doc: &vsdx::Document,
+    stem: &str,
+    pages: &[usize],
+    format: Format,
+    opts: &Options,
+) -> anyhow::Result<NamedByteFiles> {
+    if format == Format::Pdf {
+        let indices = resolve_pages(doc, pages)?;
+        let bytes = crate::pdf::pdf_bytes(doc, &indices, opts.transparent)?;
+        return Ok((vec![(format!("{stem}.pdf"), bytes)], Vec::new()));
+    }
+    let rendered = page_bytes(doc, pages, format, opts)?;
+    let notes: Vec<String> = rendered.iter().filter_map(|p| p.note.clone()).collect();
+    let ext = format.extensions().first().copied().unwrap_or("bin");
+    let numbered = rendered.len() > 1;
+    let files = rendered
+        .into_iter()
+        .map(|p| {
+            let name = if numbered {
+                format!("{stem}-{}.{ext}", p.page_no)
+            } else {
+                format!("{stem}.{ext}")
+            };
+            (name, p.bytes)
+        })
+        .collect();
+    Ok((files, notes))
+}
+
 /// Export and write to `out`: per-page files for SVG/PNG (`-N`
 /// suffixes once more than one page matches, the `dc render`
 /// convention), one merged multi-page file for PDF. Returns the files

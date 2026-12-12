@@ -139,17 +139,46 @@ eframe = { version = "0.38.0", features = ["glow"] }
 egui = "0.38"
 resvg = "0.50.0"
 serde_json = "1"
-rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
-# OS clipboard image paste (#113): the same arboard eframe already
-# carries (same version as Cargo.lock's).
-arboard = "3.7"
 vsdx = { version = "0.1.0", path = "../vsdx" }
 # Digest-verified built-in extraction to My Shapes (#104).
 sha2 = "0.11"
 # #246 i18n: typed Fluent accessors generated from the project-level
 # `locales/` catalogs (see build.rs; the generated src/l10n.rs is committed).
 fluent-typed = "0.10"
+# #511: std::time::Instant/SystemTime PANIC on wasm32-unknown-unknown;
+# web-time re-exports std on native and the browser clock on wasm —
+# the same substitution egui itself makes (already in the lock
+# through the egui 0.38 family).
+web-time = "1.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Native dialogs: xdg-portal on every desktop (no GTK linkage); the
+# wasm32 table below swaps in rfd's async JS dialogs.
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+# OS clipboard image paste (#113): the same arboard eframe already
+# carries (same version as Cargo.lock's).
+arboard = "3.7"
+# The template-catalog download (#111) — native-only in the v1 web
+# build (#511): ureq's blocking sockets have no wasm story, and the
+# catalog needs a writable cache dir anyway.
 ureq = "3.5.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The browser half of the #511 platform seam: async JS file dialogs
+# (open returns bytes, not paths) and the Blob+anchor save download.
+rfd = { version = "0.18.0", default-features = false }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlAnchorElement",
+    "Blob",
+    "BlobPropertyBag",
+    "Url",
+] }
 
 [build-dependencies]
 fluent-typed = { version = "0.10", features = ["build"] }

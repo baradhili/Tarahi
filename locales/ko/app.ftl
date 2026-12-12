@@ -754,6 +754,7 @@ options-theme = 테마
 options-theme-dark = 어둡게
 options-theme-follow-os = 운영 체제 따르기
 options-theme-light = 밝게
+options-theme-web-note = 웹 버전은 항상 밝은 테마로 시작합니다. OS 테마 감지는 사용할 수 없습니다.
 options-user-name = 사용자 이름:
 orientation = 방향
 output-file = 출력 파일

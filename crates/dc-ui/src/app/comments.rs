@@ -111,25 +111,41 @@ impl App {
         // moving together.
         let address =
             crate::hyperlink::resolve_address(address, crate::hyperlink::doc_dir(&self.path));
-        #[cfg(target_os = "linux")]
-        let open = "xdg-open";
-        #[cfg(target_os = "macos")]
-        let open = "open";
-        #[cfg(target_os = "windows")]
-        let open = "cmd";
-        #[cfg(target_os = "windows")]
-        let flag = "/C";
-        #[cfg(not(target_os = "windows"))]
-        let flag = "";
-        let mut cmd = std::process::Command::new(open);
-        if !flag.is_empty() {
-            cmd.arg(flag);
+        // #511: the browser opens links itself — `window.open` with
+        // `noopener` (the platform seam), not an OS opener.
+        #[cfg(target_arch = "wasm32")]
+        {
+            match crate::platform::open_url(&address) {
+                Ok(()) => {
+                    self.status = crate::i18n::strs().msg_opened_address(address.clone());
+                }
+                Err(e) => {
+                    self.status = crate::i18n::strs().msg_could_not_open_address_e(address, e);
+                }
+            }
         }
-        match cmd.arg(&address).spawn() {
-            Ok(_) => self.status = crate::i18n::strs().msg_opened_address(address.clone()),
-            Err(e) => {
-                self.status =
-                    crate::i18n::strs().msg_could_not_open_address_e(address, e.to_string())
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            #[cfg(target_os = "linux")]
+            let open = "xdg-open";
+            #[cfg(target_os = "macos")]
+            let open = "open";
+            #[cfg(target_os = "windows")]
+            let open = "cmd";
+            #[cfg(target_os = "windows")]
+            let flag = "/C";
+            #[cfg(not(target_os = "windows"))]
+            let flag = "";
+            let mut cmd = std::process::Command::new(open);
+            if !flag.is_empty() {
+                cmd.arg(flag);
+            }
+            match cmd.arg(&address).spawn() {
+                Ok(_) => self.status = crate::i18n::strs().msg_opened_address(address.clone()),
+                Err(e) => {
+                    self.status =
+                        crate::i18n::strs().msg_could_not_open_address_e(address, e.to_string())
+                }
             }
         }
     }

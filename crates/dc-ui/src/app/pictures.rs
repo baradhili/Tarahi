@@ -8,31 +8,42 @@ impl App {
     /// worker thread; the result lands via `os_image_rx` over the
     /// next frames and inserts as a picture.
     pub(super) fn paste_os_image(&mut self) {
-        if self.os_image_rx.is_some() {
-            return; // one probe at a time
+        // #511: OS clipboard-image paste is native-only in the v1 web
+        // build (a documented limitation) — the browser clipboard
+        // image API is a different, async surface. The same note the
+        // empty native probe shows covers it.
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.status = crate::i18n::strs().msg_no_picture_on_the_clipboard();
         }
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let img: Option<OsImage> = std::panic::catch_unwind(arboard::Clipboard::new)
-                .ok()
-                .and_then(|cb| cb.ok())
-                .and_then(|mut cb| {
-                    cb.get_image().ok().map(|i| {
-                        // RGBA bytes, row-major, top-down.
-                        let w = i.width;
-                        let h = i.height;
-                        let mut bytes = Vec::with_capacity(w * h * 4);
-                        for row in 0..h {
-                            let line = &i.bytes[row * w * 4..(row + 1) * w * 4];
-                            bytes.extend_from_slice(line);
-                        }
-                        (w as u32, h as u32, bytes)
-                    })
-                });
-            let _ = tx.send(img);
-        });
-        self.os_image_rx = Some(rx);
-        self.status = crate::i18n::strs().msg_checking_the_clipboard_for_a_pic();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.os_image_rx.is_some() {
+                return; // one probe at a time
+            }
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let img: Option<OsImage> = std::panic::catch_unwind(arboard::Clipboard::new)
+                    .ok()
+                    .and_then(|cb| cb.ok())
+                    .and_then(|mut cb| {
+                        cb.get_image().ok().map(|i| {
+                            // RGBA bytes, row-major, top-down.
+                            let w = i.width;
+                            let h = i.height;
+                            let mut bytes = Vec::with_capacity(w * h * 4);
+                            for row in 0..h {
+                                let line = &i.bytes[row * w * 4..(row + 1) * w * 4];
+                                bytes.extend_from_slice(line);
+                            }
+                            (w as u32, h as u32, bytes)
+                        })
+                    });
+                let _ = tx.send(img);
+            });
+            self.os_image_rx = Some(rx);
+            self.status = crate::i18n::strs().msg_checking_the_clipboard_for_a_pic();
+        }
     }
 
     /// #113: poll the OS image probe; a hit inserts as a picture.

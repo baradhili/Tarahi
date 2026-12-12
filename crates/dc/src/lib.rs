@@ -30,28 +30,64 @@ pub const VAZIRMATN_BOLD: &[u8] = include_bytes!("../assets/fonts/vazirmatn/Vazi
 /// `assets/fonts/noto-sc/`). Same one-drop contract as Vazirmatn:
 /// registered into the measurement and raster databases, and loaded
 /// into egui as the CJK fallback family by `theme::install_fonts`.
+///
+/// #511: the three CJK faces (~35 MB together) are NATIVE-only — a
+/// wasm binary carrying them would multiply its download several
+/// times over. On wasm32 the constants are EMPTY and every consumer
+/// ([`register_complex_script_faces`], dc-ui's
+/// `theme::install_fonts`) must treat an empty slice as "face
+/// absent": CJK clusters fall back down the Latin chain (the same
+/// behavior as an install without the faces). The documented web
+/// limitation and the lazy-load/subset follow-up live in
+/// `docs/web.md`.
+#[cfg(not(target_arch = "wasm32"))]
 pub const NOTO_SANS_SC_REGULAR: &[u8] =
     include_bytes!("../assets/fonts/noto-sc/NotoSansSC-Regular.otf");
 /// The bold weight of [`NOTO_SANS_SC_REGULAR`].
+#[cfg(not(target_arch = "wasm32"))]
 pub const NOTO_SANS_SC_BOLD: &[u8] = include_bytes!("../assets/fonts/noto-sc/NotoSansSC-Bold.otf");
+/// The empty web stand-in for [`NOTO_SANS_SC_REGULAR`] (#511).
+#[cfg(target_arch = "wasm32")]
+pub const NOTO_SANS_SC_REGULAR: &[u8] = &[];
+/// The empty web stand-in for [`NOTO_SANS_SC_BOLD`] (#511).
+#[cfg(target_arch = "wasm32")]
+pub const NOTO_SANS_SC_BOLD: &[u8] = &[];
 
 /// The vendored Japanese face (#282 ja/ko wave — Noto Sans JP subset
 /// OTFs, OFL; provenance and license beside the files in
 /// `assets/fonts/noto-jp/`). Kana + JIS kanji in the JP regional
-/// forms; no Hangul. Same one-drop contract as the SC drop.
+/// forms; no Hangul. Same one-drop contract as the SC drop — and the
+/// same #511 web exclusion (empty on wasm32).
+#[cfg(not(target_arch = "wasm32"))]
 pub const NOTO_SANS_JP_REGULAR: &[u8] =
     include_bytes!("../assets/fonts/noto-jp/NotoSansJP-Regular.otf");
 /// The bold weight of [`NOTO_SANS_JP_REGULAR`].
+#[cfg(not(target_arch = "wasm32"))]
 pub const NOTO_SANS_JP_BOLD: &[u8] = include_bytes!("../assets/fonts/noto-jp/NotoSansJP-Bold.otf");
+/// The empty web stand-in for [`NOTO_SANS_JP_REGULAR`] (#511).
+#[cfg(target_arch = "wasm32")]
+pub const NOTO_SANS_JP_REGULAR: &[u8] = &[];
+/// The empty web stand-in for [`NOTO_SANS_JP_BOLD`] (#511).
+#[cfg(target_arch = "wasm32")]
+pub const NOTO_SANS_JP_BOLD: &[u8] = &[];
 
 /// The vendored Korean face (#282 ja/ko wave — Noto Sans KR subset
 /// OTFs, OFL; provenance and license beside the files in
 /// `assets/fonts/noto-kr/`). Hangul syllables + KS X 1001 Hanja in
-/// the KR regional forms. Same one-drop contract as the SC drop.
+/// the KR regional forms. Same one-drop contract as the SC drop —
+/// and the same #511 web exclusion (empty on wasm32).
+#[cfg(not(target_arch = "wasm32"))]
 pub const NOTO_SANS_KR_REGULAR: &[u8] =
     include_bytes!("../assets/fonts/noto-kr/NotoSansKR-Regular.otf");
 /// The bold weight of [`NOTO_SANS_KR_REGULAR`].
+#[cfg(not(target_arch = "wasm32"))]
 pub const NOTO_SANS_KR_BOLD: &[u8] = include_bytes!("../assets/fonts/noto-kr/NotoSansKR-Bold.otf");
+/// The empty web stand-in for [`NOTO_SANS_KR_REGULAR`] (#511).
+#[cfg(target_arch = "wasm32")]
+pub const NOTO_SANS_KR_REGULAR: &[u8] = &[];
+/// The empty web stand-in for [`NOTO_SANS_KR_BOLD`] (#511).
+#[cfg(target_arch = "wasm32")]
+pub const NOTO_SANS_KR_BOLD: &[u8] = &[];
 
 /// The CJK face order BOTH the registration below and the measurement
 /// chain (`svg.rs`'s fallback chain, which must copy the raster db's
@@ -77,6 +113,10 @@ pub const CJK_FACE_ORDER: &[&str] = &["Noto Sans SC", "Noto Sans JP", "Noto Sans
 /// build; repeated constructors must not stack copies). Call before
 /// the first measurement or raster: `main` does it for the CLI,
 /// `theme::install_fonts` for every dc-ui context.
+///
+/// An EMPTY slice (#511: the CJK faces are absent from the web
+/// payload) registers nothing — the face is simply not in the chain,
+/// exactly like an install without it.
 pub fn register_complex_script_faces() {
     static DONE: std::sync::Once = std::sync::Once::new();
     DONE.call_once(|| {
@@ -89,7 +129,10 @@ pub fn register_complex_script_faces() {
             NOTO_SANS_JP_BOLD,
             NOTO_SANS_KR_REGULAR,
             NOTO_SANS_KR_BOLD,
-        ] {
+        ]
+        .into_iter()
+        .filter(|bytes| !bytes.is_empty())
+        {
             textmetrics::register_face_bytes(bytes.to_vec());
             raster::register_face_bytes(bytes.to_vec());
         }
