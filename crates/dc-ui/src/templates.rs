@@ -81,7 +81,7 @@ pub static CATALOG: &[TemplateEntry] = &[
     TemplateEntry { name: "Property buying flow", category: Category::General, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403429.vsdx" },
     // Flowcharts
     TemplateEntry { name: "Basic flowchart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf11712902.vstx" },
-    TemplateEntry { name: "Cross-functional flowchart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56636647.vstx" },
+    TemplateEntry { name: "Simple cross-functional flowchart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56636647.vstx" },
     TemplateEntry { name: "BPMN cross-functional chart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16393606.vstx" },
     // Networks
     TemplateEntry { name: "Basic home network", category: Category::Networks, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf78855695.vstx" },
@@ -148,10 +148,11 @@ pub struct StarterEntry {
 /// cache, works on the web build where the CDN catalog is
 /// native-only. A4/metric; US twins can follow the #156 twin pattern.
 /// Names stay English proper nouns like the catalog's (they identify
-/// the artifact), categories translate as chrome.
+/// the artifact), categories translate as chrome — and each is unique
+/// against the catalog, so no two cards on the page share a caption.
 pub static STARTERS: &[StarterEntry] = &[
     StarterEntry {
-        name: "Basic flowchart",
+        name: "Simple flowchart",
         category: Category::Flowcharts,
         bytes: include_bytes!("../assets/templates/basic-flowchart.vstx"),
     },
@@ -166,21 +167,39 @@ pub static STARTERS: &[StarterEntry] = &[
         bytes: include_bytes!("../assets/templates/cross-functional-flowchart.vstx"),
     },
     StarterEntry {
-        name: "Org chart",
+        name: "Simple org chart",
         category: Category::Business,
         bytes: include_bytes!("../assets/templates/org-chart.vstx"),
     },
     StarterEntry {
-        name: "Block diagram",
+        name: "Simple block diagram",
         category: Category::General,
         bytes: include_bytes!("../assets/templates/block-diagram.vstx"),
     },
     StarterEntry {
-        name: "Basic network",
+        name: "Simple network",
         category: Category::Networks,
         bytes: include_bytes!("../assets/templates/basic-network.vstx"),
     },
 ];
+
+/// The starter with this display name.
+pub fn starter_by_name(name: &str) -> Option<&'static StarterEntry> {
+    STARTERS.iter().find(|s| s.name == name)
+}
+
+/// The categories the starter set populates, first-seen order — the
+/// chip row's source on the web build, where the downloadable catalog
+/// is absent and the starters are the only categorised content.
+pub fn starter_categories() -> Vec<Category> {
+    let mut out = Vec::new();
+    for s in STARTERS {
+        if !out.contains(&s.category) {
+            out.push(s.category);
+        }
+    }
+    out
+}
 
 /// The CDN host every catalog URL must live on — the exact-path
 /// server the 2026-11-10 enumeration verified (also the guard the
@@ -400,6 +419,16 @@ mod tests {
         let before = names.len();
         names.dedup();
         assert_eq!(names.len(), before, "starter display names must be unique");
+        // Unique against the CATALOG too: both sets paint caption
+        // cards on the same New page, and an identically-captioned
+        // pair reads as one duplicated template.
+        for s in STARTERS {
+            assert!(
+                !CATALOG.iter().any(|e| e.name == s.name),
+                "{:?} is already a catalog entry's name",
+                s.name
+            );
+        }
         for s in STARTERS {
             assert!(is_zip(s.bytes), "{} is not a ZIP package", s.name);
             assert!(has_eocd(s.bytes), "{} lacks its EOCD record", s.name);

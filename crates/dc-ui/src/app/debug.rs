@@ -897,6 +897,16 @@ impl App {
     pub fn debug_tpl_loading_for_test(&self) -> bool {
         self.loading.is_some() || self.rendering.is_some()
     }
+    /// kittest (#111 S4): whether the gallery has a landed preview
+    /// for the built-in starter `name` (the embedded bytes parse
+    /// inline under the sync seam).
+    #[doc(hidden)]
+    pub fn debug_tpl_starter_preview_ready(&self, name: &str) -> bool {
+        self.tpl
+            .previews
+            .get(&format!("starter:{name}"))
+            .is_some_and(|p| p.svg.is_some())
+    }
     /// kittest (#111): set the backstage New page's search query (the
     /// TextEdit has no queryable label to type into).
     #[doc(hidden)]

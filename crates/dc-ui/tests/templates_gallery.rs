@@ -57,6 +57,13 @@ fn count_labels(h: &Harness<'static, App>, text: &str) -> usize {
     h.query_all_by_label_contains(text).count()
 }
 
+/// Exact-match count — for strings a longer label also contains (the
+/// "Built-in templates" heading vs the new-page note that mentions
+/// built-in templates in prose).
+fn count_exact_labels(h: &Harness<'static, App>, text: &str) -> usize {
+    h.query_all_by_label(text).count()
+}
+
 /// Pump until the async new-from-template flight lands (the scrim's
 /// minimum display is real time — the shell suite's deadline rule).
 fn pump_until_landed(h: &mut Harness<'static, App>, what: &str) {
@@ -240,6 +247,106 @@ fn cached_template_opens_untitled_with_preview() {
     assert!(
         h.state().debug_recent().is_empty(),
         "a template start records no MRU entry"
+    );
+}
+
+/// A BUILT-IN starter (#111 S4): the embedded section lists with the
+/// other cards (no dir, no network — the always-available floor), its
+/// preview renders inline from the bytes, and a click lands the same
+/// NEW UNTITLED drawing as a cached file — no path, no MRU entry, a
+/// status naming the starter.
+#[test]
+fn starter_click_opens_untitled_with_preview() {
+    let mut h = new_page_harness(backstage_new());
+
+    // The section and its cards are listed offline (no dir planted).
+    assert!(
+        count_labels(&h, "Built-in templates") > 0,
+        "the starters section is headed"
+    );
+    for card in [
+        "Simple flowchart",
+        "Basic diagram",
+        "Simple cross-functional flowchart",
+        "Simple org chart",
+        "Simple block diagram",
+        "Simple network",
+    ] {
+        assert!(count_labels(&h, card) > 0, "{card} is listed");
+    }
+    // The sync seam built the embedded package's preview inline.
+    assert!(
+        h.state()
+            .debug_tpl_starter_preview_ready("Simple flowchart"),
+        "the starter's preview rendered from the embedded bytes"
+    );
+
+    // Click: the bytes flight lands as an untitled copy.
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "the starter open");
+    assert!(h.state().debug_doc_open(), "a document landed");
+    assert_eq!(
+        h.state().debug_doc_path(),
+        "",
+        "the starter copy is untitled — nothing was written to My Shapes"
+    );
+    assert!(
+        h.state().debug_status().contains("Simple flowchart"),
+        "the status names the starter: {}",
+        h.state().debug_status()
+    );
+    assert!(
+        !h.state().debug_dirty(),
+        "a fresh starter copy is clean until edited"
+    );
+    assert!(
+        h.state().debug_recent().is_empty(),
+        "a starter start records no MRU entry"
+    );
+}
+
+/// The starters join the category chips and the search like every
+/// other card: a chip keeps its own category's starters and hides the
+/// rest, and a query narrows across the section.
+#[test]
+fn starters_join_the_search_and_category_filter() {
+    let mut h = new_page_harness(backstage_new());
+
+    click_label(&mut h, "Flowcharts");
+    h.run();
+    assert_eq!(h.state().debug_tpl_filter(), Some("flowcharts"));
+    assert!(
+        count_labels(&h, "Simple flowchart") > 0,
+        "the category's starter stays"
+    );
+    assert!(
+        count_labels(&h, "Simple org chart") == 0,
+        "other categories' starters are filtered out"
+    );
+
+    click_label(&mut h, "All");
+    h.run();
+    h.state_mut()
+        .set_backstage_search_for_test("network".into());
+    h.run();
+    assert!(
+        count_labels(&h, "Simple network") > 0,
+        "a matching starter is shown"
+    );
+    assert_eq!(
+        count_labels(&h, "Simple flowchart"),
+        0,
+        "non-matching starters are hidden"
+    );
+    // The section heading does not match the query and is not shown
+    // while cards are filtered (exact match — the new-page note
+    // mentions "Built-in templates" in prose, contains-matching it
+    // would always hit).
+    assert_eq!(
+        count_exact_labels(&h, "Built-in templates"),
+        0,
+        "the heading itself does not match the query"
     );
 }
 

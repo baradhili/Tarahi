@@ -541,6 +541,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "builtin-template-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "builtin-templates",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "bold",
         attribute: None,
         vars: &[],
@@ -8008,14 +8022,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..56474,
-            Self::En => 56474..111207,
-            Self::Es => 111207..170846,
-            Self::Fa => 170846..241986,
-            Self::Ja => 241986..302838,
-            Self::Ko => 302838..358611,
-            Self::Ru => 358611..439307,
-            Self::ZhHans => 439307..487967,
+            Self::De => 0..56647,
+            Self::En => 56647..111532,
+            Self::Es => 111532..171346,
+            Self::Fa => 171346..242722,
+            Self::Ja => 242722..303811,
+            Self::Ko => 303811..359823,
+            Self::Ru => 359823..440776,
+            Self::ZhHans => 440776..489578,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8335,6 +8349,12 @@ impl L10nLanguage {
     }
     pub fn msg_blank_drawing(&self) -> String {
         self.0.msg("blank-drawing", None).unwrap()
+    }
+    pub fn msg_builtin_template_tip(&self) -> String {
+        self.0.msg("builtin-template-tip", None).unwrap()
+    }
+    pub fn msg_builtin_templates(&self) -> String {
+        self.0.msg("builtin-templates", None).unwrap()
     }
     pub fn msg_bold(&self) -> String {
         self.0.msg("bold", None).unwrap()

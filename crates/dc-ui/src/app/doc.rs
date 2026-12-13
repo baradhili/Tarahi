@@ -161,6 +161,63 @@ impl App {
         self.begin_async_load_inner(path, Some(name), false);
     }
 
+    /// #111 S4: the built-in-starter variant — the package's bytes
+    /// are already in memory (an embedded asset, nothing to read from
+    /// disk), so the flight parses them and lands the same NEW
+    /// untitled drawing. The pseudo-path carries only the display
+    /// name (failure notes); the untitled landing records no path and
+    /// no MRU entry. Web (#511): no worker threads there — the
+    /// embedded packages are a few tens of KB, so the parse runs
+    /// inline and lands on the same frame.
+    pub(super) fn begin_async_load_bytes_as_new(&mut self, bytes: Vec<u8>, name: String) {
+        if self.loading.is_some() {
+            return; // one in-flight open at a time (modal for v1)
+        }
+        let parse = std::panic::AssertUnwindSafe(move || vsdx::parse::parse_bytes(&bytes));
+        if crate::platform::is_web() {
+            let result = std::panic::catch_unwind(parse)
+                .unwrap_or_else(|p| {
+                    Err(anyhow::anyhow!(
+                        "the parse panicked: {}",
+                        p.downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_else(|| "unknown panic".into())
+                    ))
+                })
+                .map_err(|e| format!("{e:#}"));
+            let pseudo = PathBuf::from(&name);
+            self.finish_load(pseudo, result, Some(name));
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            // A panicking parse must surface as a failed open, not a
+            // dead channel (#242) — same contract as the file flight.
+            let result = std::panic::catch_unwind(parse)
+                .unwrap_or_else(|p| {
+                    Err(anyhow::anyhow!(
+                        "the parse panicked: {}",
+                        p.downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_else(|| "unknown panic".into())
+                    ))
+                })
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send((result, Vec::new()));
+        });
+        self.status = crate::i18n::strs().msg_opening_file(&name);
+        self.loading = Some(InflightLoad {
+            path: PathBuf::from(&name),
+            started: web_time::Instant::now(),
+            rx,
+            result: None,
+            repairs: Vec::new(),
+            new_name: Some(name),
+        });
+    }
+
     fn begin_async_load_inner(&mut self, path: PathBuf, new_name: Option<String>, repair: bool) {
         if self.loading.is_some() {
             return; // one in-flight open at a time (modal for v1)
