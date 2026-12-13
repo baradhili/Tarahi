@@ -326,12 +326,48 @@ impl App {
         );
     }
 
+    /// Drop every document-scoped session state before an editor
+    /// swap: page and shape IDs collide across documents
+    /// (#267/#121/#115), so a session that outlives its document
+    /// would act on the incoming one's shapes.
+    pub(super) fn clear_document_scoped_sessions(&mut self) {
+        self.fields_open = None;
+        self.fields_caret = None;
+        self.fields_draft = None;
+        self.last_edit_caret = None;
+        self.spell.session = None;
+        self.find.session.matches.clear();
+        self.find.session.key = None;
+        self.find.session.nav_sel = None;
+        self.find.session.cursor = 0;
+        self.find.session.current = None;
+        self.repl.session.matches.clear();
+        self.repl.session.key = None;
+        self.repl.session.nav_sel = None;
+        self.repl.session.cursor = 0;
+        self.repl.session.current = None;
+        self.find.status = crate::find_dlg::FindStatus::Idle;
+    }
+
     /// The New-document landing (#111, split out of `start_new` so the
     /// New-from-template flight shares it exactly): the outgoing
     /// document is abandoned (clean, or explicitly discarded by the
     /// prompt), and `ed` becomes the new document — blank, or a
     /// template's parsed content — as an UNTITLED drawing.
     pub(super) fn land_new_document(&mut self, ed: Editor, status: String) {
+        // The live text edit commits against the OUTGOING document
+        // while it is still active — a surviving session would resolve
+        // its page/shape IDs against the new one and write the old
+        // draft's text there (IDs collide across documents; the same
+        // ownership rule as activate_doc, close_doc, and the open
+        // path — CodeRabbit round: the commit used to ride only the
+        // dirty branch, but a draft over a CLEAN document leaves
+        // `dirty` false until commit, so a starter/blank/template
+        // start let the draft cross the swap).
+        if self.text_edit.is_some() {
+            self.end_text_edit(true);
+        }
+        self.clear_document_scoped_sessions();
         self.confirm_new = false;
         self.new_after_save = false;
         self.close_after_save = None;

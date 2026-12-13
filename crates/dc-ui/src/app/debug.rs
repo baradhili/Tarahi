@@ -186,6 +186,13 @@ impl App {
     pub fn debug_text_edit(&self) -> Option<(i64, i64)> {
         self.text_edit.as_ref().map(|s| (s.page, s.shape))
     }
+    /// kittest (#111 S4 review): open the in-place editor on a shape
+    /// with a planted UNCOMMITTED draft — the session state the
+    /// draft-leak regression drives, without the pointer choreography.
+    #[doc(hidden)]
+    pub fn debug_begin_text_edit_for_test(&mut self, shape: i64, draft: &str) {
+        self.begin_text_edit(shape, draft.to_string());
+    }
     /// kittest: the screen rect the editor overlay covers — the
     /// shape's text block mapped through the live view (#22).
     #[doc(hidden)]

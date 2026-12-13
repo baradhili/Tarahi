@@ -58,14 +58,19 @@ struct Node {
 }
 
 /// One starter edge: node indices, an optional branch label, and
-/// whether the route is the org-chart drop-across-drop shape (down
-/// to mid-gap, across, down into the target's top) instead of the
-/// dominant-axis elbow.
+/// the route variant — the org-chart drop-across-drop shape (down to
+/// mid-gap, across, down into the target's top) or the decision
+/// loop-back (out the right sides, around, back in the right).
 struct Edge {
     from: usize,
     to: usize,
     label: Option<&'static str>,
     drop_across: bool,
+    /// A loop-back that leaves the FROM shape's right side and enters
+    /// the TO shape's right side — the decision No branch: a straight
+    /// return between vertically aligned shapes overlaps the forward
+    /// edge exactly (CodeRabbit round on the S4 asset).
+    side_loop: bool,
 }
 
 struct Starter {
@@ -140,30 +145,35 @@ static STARTERS: &[Starter] = &[
                 to: 1,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 1,
                 to: 2,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 2,
                 to: 3,
                 label: Some("Yes"),
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 2,
                 to: 4,
                 label: Some("No"),
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 3,
                 to: 4,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
         ],
     },
@@ -264,30 +274,35 @@ static STARTERS: &[Starter] = &[
                 to: 3,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 3,
                 to: 4,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 4,
                 to: 5,
                 label: Some("Yes"),
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 4,
                 to: 3,
                 label: Some("No"),
                 drop_across: false,
+                side_loop: true,
             },
             Edge {
                 from: 5,
                 to: 6,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
         ],
     },
@@ -336,18 +351,21 @@ static STARTERS: &[Starter] = &[
                 to: 1,
                 label: None,
                 drop_across: true,
+                side_loop: false,
             },
             Edge {
                 from: 0,
                 to: 2,
                 label: None,
                 drop_across: true,
+                side_loop: false,
             },
             Edge {
                 from: 0,
                 to: 3,
                 label: None,
                 drop_across: true,
+                side_loop: false,
             },
         ],
     },
@@ -396,18 +414,21 @@ static STARTERS: &[Starter] = &[
                 to: 1,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 1,
                 to: 2,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 1,
                 to: 3,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
         ],
     },
@@ -464,24 +485,28 @@ static STARTERS: &[Starter] = &[
                 to: 1,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 1,
                 to: 2,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 2,
                 to: 3,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
             Edge {
                 from: 2,
                 to: 4,
                 label: None,
                 drop_across: false,
+                side_loop: false,
             },
         ],
     },
@@ -673,10 +698,33 @@ fn build_starter(
             (from.0 + from.2 / 2.0, from.1 + from.3 / 2.0),
             (to.0 + to.2 / 2.0, to.1 + to.3 / 2.0),
         );
-        let begin = attach_point(*from, tc);
-        let end = attach_point(*to, fc);
+        // The loop-back leaves and enters on the shapes' RIGHT-edge
+        // midpoints, turning at a page x clear of both (0.55" of
+        // breathing room, inside the A4 margin).
+        let loop_x = if edge.side_loop {
+            ((from.0 + from.2).max(to.0 + to.2) + 0.55).min(A4.0 - 0.6)
+        } else {
+            0.0
+        };
+        let begin = if edge.side_loop {
+            (from.0 + from.2, from.1 + from.3 / 2.0)
+        } else {
+            attach_point(*from, tc)
+        };
+        let end = if edge.side_loop {
+            (to.0 + to.2, to.1 + to.3 / 2.0)
+        } else {
+            attach_point(*to, fc)
+        };
+        let route = if edge.side_loop {
+            Route::SideLoop(loop_x)
+        } else if edge.drop_across {
+            Route::DropAcross
+        } else {
+            Route::Auto
+        };
         let conn = next_shape_id(&ed.doc, page);
-        let mut shape = connector(conn, begin, end, edge.drop_across);
+        let mut shape = connector(conn, begin, end, route);
         bake_glue(&mut shape, true, ids[edge.from], begin);
         bake_glue(&mut shape, false, ids[edge.to], end);
         if let Some(label) = edge.label {
@@ -689,14 +737,22 @@ fn build_starter(
             // its Begin), like every XForm cell.
             seed_text(&mut shape, label);
             let (dx, dy) = (end.0 - begin.0, end.1 - begin.1);
-            let (off_x, off_y) = if dx.abs() >= dy.abs() {
-                (0.0, 0.18)
+            // A loop-back's label rides its vertical run, right of
+            // the turn column (the midpoint nudge would drop it on
+            // the shapes' column, under the forward edge).
+            let (pin_x, pin_y) = if edge.side_loop {
+                (loop_x - begin.0 + 0.3, dy / 2.0)
             } else {
-                (0.18, 0.0)
+                let (off_x, off_y) = if dx.abs() >= dy.abs() {
+                    (0.0, 0.18)
+                } else {
+                    (0.18, 0.0)
+                };
+                (dx / 2.0 + off_x, dy / 2.0 + off_y)
             };
             for (n, v) in [
-                ("TxtPinX", dx / 2.0 + off_x),
-                ("TxtPinY", dy / 2.0 + off_y),
+                ("TxtPinX", pin_x),
+                ("TxtPinY", pin_y),
                 ("TxtWidth", 0.6),
                 ("TxtHeight", 0.25),
                 ("TxtLocPinX", 0.3),
@@ -830,11 +886,25 @@ fn attach_point(rect: (f64, f64, f64, f64), toward: (f64, f64)) -> (f64, f64) {
     (c.0 + dx * t, c.1 + dy * t)
 }
 
+/// The authored route shape of one starter edge.
+enum Route {
+    /// Straight when aligned, else the dominant-axis elbow — the
+    /// default.
+    Auto,
+    /// The org-chart walk: down to the mid-gap, across, then down
+    /// into the target's top.
+    DropAcross,
+    /// The decision loop-back: out the right sides to `x`, around,
+    /// and back in — a straight return would overlap the forward
+    /// edge between vertically aligned shapes.
+    SideLoop(f64),
+}
+
 /// A synthetic dynamic connector (clean-room cells, no Microsoft
 /// content) from `begin` to `end`, page inches y-up: the corpus
 /// model — signed Width/Height derived from the endpoints, pin at
 /// the midpoint, an end arrowhead, and right-angle routing.
-fn connector(id: i64, begin: (f64, f64), end: (f64, f64), drop_across: bool) -> Shape {
+fn connector(id: i64, begin: (f64, f64), end: (f64, f64), route: Route) -> Shape {
     let (dx, dy) = (end.0 - begin.0, end.1 - begin.1);
     let mut s = Shape {
         id,
@@ -872,7 +942,10 @@ fn connector(id: i64, begin: (f64, f64), end: (f64, f64), drop_across: bool) -> 
     // renderer's head frames then find no end tangent and skip the
     // arrowhead (GitHub #555). Straight runs are MoveTo + LineTo
     // (the corpus arrows.vsdx shape); elbow runs add the corner row.
-    let straight = dx.abs() < 1e-9 || dy.abs() < 1e-9;
+    // Straight wins for an axis-aligned pair whatever the route
+    // flavor — a vertical drop-across would degenerate to repeated
+    // rows (#555) — except the loop-back, whose point is the detour.
+    let straight = !matches!(route, Route::SideLoop(_)) && (dx.abs() < 1e-9 || dy.abs() < 1e-9);
     let row = |ix: i64, t: &str, (x, y): (f64, f64)| Row {
         ix,
         t: Some(t.to_string()),
@@ -896,9 +969,17 @@ fn connector(id: i64, begin: (f64, f64), end: (f64, f64), drop_across: bool) -> 
         geo.cells.push((n.to_string(), Cell::value(v.to_string())));
     }
     geo.rows.push(row(1, "MoveTo", (0.0, 0.0)));
-    if straight {
+    if let Route::SideLoop(loop_x) = route {
+        // Out the right side, up (or down) the turn column, back in —
+        // every segment non-degenerate (#555): the turn column sits
+        // strictly right of both attach points.
+        let lx = loop_x - begin.0;
+        geo.rows.push(row(2, "LineTo", (lx, 0.0)));
+        geo.rows.push(row(3, "LineTo", (lx, dy)));
+        geo.rows.push(row(4, "LineTo", (dx, dy)));
+    } else if straight {
         geo.rows.push(row(2, "LineTo", (dx, dy)));
-    } else if drop_across {
+    } else if matches!(route, Route::DropAcross) {
         // The org-chart walk: drop to the mid-gap, across, then down
         // into the target's top — three interior points, all
         // non-degenerate (the #555 rule: no trailing duplicates).

@@ -18,6 +18,10 @@ fn new_page_harness(app: App) -> Harness<'static, App> {
     dc_ui::svgimg::pin_determinism_for_tests();
     let mut h = common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
+        // A starter's inline load (the sync seam) repaints through
+        // landing, repairs, and the first texture — more settle steps
+        // than the default 4 (the interactions harness's cap).
+        .with_max_steps(30)
         .build_ui_state(
             |ui, app: &mut App| {
                 dc_ui::theme::install(ui.ctx());
@@ -571,5 +575,56 @@ fn discard_consumes_the_prompt_even_when_the_target_stalls() {
     assert!(
         h.state().debug_doc_open() && h.state().debug_dirty(),
         "the dirty document is untouched"
+    );
+}
+
+/// A live, UNCOMMITTED text-edit draft must not cross a New landing:
+/// the session is page/shape-ID-scoped, and the starters' shape IDs
+/// collide with any document's — a surviving draft would commit its
+/// old text into the new drawing. The landing commits the draft
+/// against the OUTGOING document (clean or not) and drops the session
+/// (CodeRabbit round).
+#[test]
+fn a_live_draft_does_not_cross_a_starter_landing() {
+    let mut h = new_page_harness(backstage_new());
+
+    // First starter: an untitled clean drawing with shapes.
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "the first starter open");
+
+    // An uncommitted draft over shape 1 — the document stays CLEAN
+    // until commit, which is exactly the state the leak rode. The
+    // session is planted together with the backstage opening: this
+    // synthetic session's overlay must not draw (its canvas font
+    // registers lazily — see overlay_font), and the regression is the
+    // session crossing the LANDING, not the overlay's paint.
+    h.state_mut()
+        .debug_begin_text_edit_for_test(1, "DRAFT-LEAK");
+    assert!(h.state().debug_text_edit().is_some(), "the draft is live");
+    assert!(!h.state().debug_dirty(), "the document is still clean");
+    h.state_mut().open_backstage_for_test();
+    h.state_mut().set_backstage_page_for_test("new");
+    h.run();
+    click_label(&mut h, "Basic diagram");
+    h.run();
+    pump_until_landed(&mut h, "the second starter open");
+    assert!(
+        h.state().debug_text_edit().is_none(),
+        "the draft did not survive the landing"
+    );
+    // Shape 1 exists in both starters (the IDs collide — the leak's
+    // vector); the new one carries ITS own label, never the draft.
+    let second_text = h
+        .state()
+        .debug_shape_text(1)
+        .expect("the new starter's shape 1 exists");
+    assert_ne!(
+        second_text, "DRAFT-LEAK",
+        "the new starter's shape 1 kept its own label, not the draft"
+    );
+    assert_eq!(
+        second_text, "Main idea",
+        "the Basic diagram starter's own first label"
     );
 }

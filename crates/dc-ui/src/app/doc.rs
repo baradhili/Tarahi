@@ -177,7 +177,13 @@ impl App {
         // landing defers instead of replacing this drawing).
         self.supersede_pending_tpl_download();
         let parse = std::panic::AssertUnwindSafe(move || vsdx::parse::parse_bytes(&bytes));
-        if crate::platform::is_web() {
+        // The inline seam is the same one the starter PREVIEW rides:
+        // web (no worker threads) and the kittest sync pin (a landed
+        // copy must never leave a shell-visible gap mid-flight — the
+        // tests' per-pass `theme::install` font reset makes any
+        // first-draw-during-the-gap surface panic on its lazily
+        // registered overlay family).
+        if crate::svgimg::sync_forced() || crate::platform::is_web() {
             let result = std::panic::catch_unwind(parse)
                 .unwrap_or_else(|p| {
                     Err(anyhow::anyhow!(
@@ -360,28 +366,13 @@ impl App {
                     // open path preserves such a document by stashing
                     // it; the New landing must not discard it either.
                     if self.dirty && self.ed.is_some() {
+                        // The draft commits BEFORE the stash so the
+                        // stashed copy carries its text; the document-
+                        // scoped session clears ride the landing below
+                        // (clean or dirty alike).
                         if self.text_edit.is_some() {
                             self.end_text_edit(true);
                         }
-                        // The same document-scoped session clears the
-                        // open path runs before its swap — IDs collide
-                        // across documents (#267/#121/#115).
-                        self.fields_open = None;
-                        self.fields_caret = None;
-                        self.fields_draft = None;
-                        self.last_edit_caret = None;
-                        self.spell.session = None;
-                        self.find.session.matches.clear();
-                        self.find.session.key = None;
-                        self.find.session.nav_sel = None;
-                        self.find.session.cursor = 0;
-                        self.find.session.current = None;
-                        self.repl.session.matches.clear();
-                        self.repl.session.key = None;
-                        self.repl.session.nav_sel = None;
-                        self.repl.session.cursor = 0;
-                        self.repl.session.current = None;
-                        self.find.status = crate::find_dlg::FindStatus::Idle;
                         self.stash_active_doc();
                     }
                     self.land_new_document(
