@@ -1113,6 +1113,7 @@ task-panes-tip = Показ или скрытие областей задач (�
 tell-me = Поиск команд
 tell-me-tip = Поиск команд (Alt+Q)
 tell-me-what-you-want-to-do = Что вы хотите сделать?
+tellme-in-this-document = В этом документе
 template-download-deferred = { $name } загружен — когда будете готовы, выберите его в галерее еще раз.
 template-download-failed-e = Не удалось загрузить шаблон: { $e }
 template-download-in-progress = Загрузка шаблона уже идет.

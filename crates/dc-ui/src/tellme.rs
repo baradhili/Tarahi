@@ -190,8 +190,11 @@ pub fn field_id() -> egui::Id {
 
 /// One panel row (#204 steps 6–7): a search result, an idle "Try"
 /// suggestion (spec 3.1 — clicking / Enter populates the query, a
-/// drill-down), or the "Get Help on '<query>'" footer (spec 3.3.3/5 —
-/// basics: the stub window; real help depth is a follow-up issue).
+/// drill-down), or the "Get Help on '<query>'" footer (spec 3.3.3/5).
+/// #416 adds the document rows: shapes the live query matched in the
+/// drawing, after the commands — the Microsoft 365 Search tradition
+/// (matches across commands AND document objects).
+#[derive(Clone)]
 pub enum PanelRow {
     Result(CommandEntry),
     Try {
@@ -202,18 +205,66 @@ pub enum PanelRow {
         /// language.
         query: &'static str,
     },
+    /// One document match (#416): a shape whose text, name, or cell
+    /// content the query hit. Picking it navigates to the shape.
+    Doc {
+        /// A snippet of the matched content (never localized — it is
+        /// document content).
+        label: String,
+        /// The match to navigate to when picked.
+        hit: dc_core::find::FindMatch,
+    },
     /// The help footer, appended after the results under a divider —
-    /// the acceptance's "Get Help on '<query>'" opens the stub.
+    /// the acceptance's "Get Help on '<query>'" text; #416 routes its
+    /// pick to the Find dialog (pre-filled) with a document open, and
+    /// to the #204 help stub without one.
     Help {
         /// The localized footer text.
         label: String,
     },
 }
 
-/// The panel's rows for a query (#204 steps 2–7): the live search
-/// results while typing (capped), the help footer after them; the
-/// idle Try list while the query is empty.
-pub fn rows(ctx: &TabCtx, query: &str) -> Vec<PanelRow> {
+/// The document-row cap (#416): a handful of object matches keeps
+/// the panel compact — the Find dialog (the footer's target) owns
+/// the full occurrence list and cycling.
+const DOC_CAP: usize = 5;
+
+/// Build the document rows for a live query (#416): every page, every
+/// target class, the dialog's default modifiers (case-insensitive
+/// substring), the first hit in each of the first [`DOC_CAP`] shapes
+/// — the panel lists OBJECTS, not occurrences, and the bounded walk
+/// (`find_first_object_hits`, the Greptile #552 round) stops there
+/// instead of sweeping every occurrence first. Empty queries match
+/// nothing.
+pub fn doc_rows(doc: &vsdx::model::Document, query: &str) -> Vec<PanelRow> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    let opts = dc_core::find::FindOptions {
+        targets: dc_core::find::FindTargets::all(),
+        ..dc_core::find::FindOptions::default()
+    };
+    dc_core::find::find_first_object_hits(
+        doc,
+        query,
+        dc_core::find::FindScope::AllPages,
+        &opts,
+        DOC_CAP,
+    )
+    .into_iter()
+    .map(|m| PanelRow::Doc {
+        label: dc_core::find::match_snippet(doc, &m, 24),
+        hit: m,
+    })
+    .collect()
+}
+
+/// The panel's rows for a query (#204 steps 2–7, #416): the live
+/// search results while typing (capped), then the document rows the
+/// caller pre-built (the shell memoizes them — the search runs per
+/// query/revision, not per frame), then the help footer; the idle
+/// Try list while the query is empty.
+pub fn rows(ctx: &TabCtx, query: &str, doc: Vec<PanelRow>) -> Vec<PanelRow> {
     if query.trim().is_empty() {
         return try_rows();
     }
@@ -221,6 +272,7 @@ pub fn rows(ctx: &TabCtx, query: &str) -> Vec<PanelRow> {
         .into_iter()
         .map(|e| PanelRow::Result(e.clone()))
         .collect();
+    out.extend(doc);
     out.push(PanelRow::Help {
         label: crate::i18n::strs().msg_get_help_on(query),
     });
@@ -578,6 +630,113 @@ mod tests {
         let reg = registry(&ctx());
         assert!(search(&reg, "").is_empty());
         assert!(search(&reg, "   ").is_empty());
+    }
+
+    /// #416: `doc_rows` matches document objects — shape text, shape
+    /// name, shape data — first match per shape, capped. A page of
+    /// in-code fixtures (the dc-core `tests/find.rs` pattern).
+    #[test]
+    fn doc_rows_match_objects_first_per_shape_capped() {
+        use vsdx::model::{Cell, Document, Page, Row, Section, Shape, Sheet, SheetChild};
+        let text_shape = |id: i64, name_u: Option<&str>, raw: &str| Shape {
+            id,
+            name_u: name_u.map(str::to_string),
+            type_: Some("Shape".into()),
+            sheet: Sheet {
+                text_raw: Some(raw.to_string()),
+                text: Some(raw.to_string()),
+                ..Sheet::default()
+            },
+            ..Shape::default()
+        };
+        let prop_row = |name: &str, value: &str| Row {
+            n: Some(name.to_string()),
+            cells: vec![("Value".into(), Cell::value(value))],
+            ..Row::default()
+        };
+        let mut sheet = Sheet {
+            text_raw: Some("Widget notes".into()),
+            text: Some("Widget notes".into()),
+            ..Sheet::default()
+        };
+        sheet.children.push(SheetChild::Section(Section {
+            name: "Prop".into(),
+            rows: vec![prop_row("Cost", "roun trip")],
+            ..Section::default()
+        }));
+        let prop_shape = Shape {
+            id: 2,
+            type_: Some("Shape".into()),
+            sheet,
+            ..Shape::default()
+        };
+        let d = Document {
+            pages: vec![Page {
+                id: 1,
+                shapes: vec![
+                    text_shape(1, None, "hello roun world"),
+                    prop_shape,
+                    text_shape(3, Some("roun master"), "unrelated"),
+                ],
+                ..Page::default()
+            }],
+            ..Document::default()
+        };
+        // Text, data, and name all match — one row per OBJECT, in
+        // Find-Next (page, shape-tree, class) order.
+        let out = doc_rows(&d, "roun");
+        assert_eq!(
+            out.iter()
+                .map(|r| match r {
+                    PanelRow::Doc { hit, .. } => hit.shape,
+                    _ => unreachable!("doc_rows yields only Doc rows"),
+                })
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        // The labels are snippets of the matched content.
+        assert!(matches!(&out[0], PanelRow::Doc { label, .. } if label == "hello roun world"));
+        // Empty and whitespace queries match nothing.
+        assert!(doc_rows(&d, "").is_empty());
+        assert!(doc_rows(&d, "   ").is_empty());
+        // The cap: many objects, at most DOC_CAP rows.
+        let many = Document {
+            pages: vec![Page {
+                id: 1,
+                shapes: (0..9).map(|i| text_shape(i, None, "roun filler")).collect(),
+                ..Page::default()
+            }],
+            ..Document::default()
+        };
+        assert_eq!(doc_rows(&many, "roun").len(), DOC_CAP);
+    }
+
+    /// #416: the panel order — command matches, then the document
+    /// rows, then the Get-Help footer last.
+    #[test]
+    fn rows_order_commands_document_help() {
+        let d = vsdx::model::Document::default();
+        let doc = doc_rows(&d, "zzqqxy"); // no doc matches for this query
+        let out = rows(&ctx(), "zzqqxy", doc);
+        assert!(matches!(out.last(), Some(PanelRow::Help { .. })));
+        // Hand-built doc rows land between the results and the
+        // footer even when the command search found nothing.
+        let hit = dc_core::find::FindMatch {
+            page: 1,
+            shape: 1,
+            target: dc_core::find::FindTarget::Text { start: 0, len: 1 },
+        };
+        let doc = vec![PanelRow::Doc {
+            label: "x".into(),
+            hit,
+        }];
+        let out = rows(&ctx(), "zzqqxy", doc);
+        assert_eq!(out.len(), 2);
+        assert!(matches!(out[0], PanelRow::Doc { .. }));
+        assert!(matches!(out[1], PanelRow::Help { .. }));
+        // The idle query keeps the Try list — no doc rows, no footer.
+        let out = rows(&ctx(), "", Vec::new());
+        assert!(out.iter().all(|r| matches!(r, PanelRow::Try { .. })));
     }
 
     /// The acceptance walk against the real tree: typing "align"

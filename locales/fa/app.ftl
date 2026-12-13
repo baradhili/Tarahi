@@ -1150,6 +1150,7 @@ task-panes-tip = نمایش یا پنهان‌سازی قاب‌های کاری 
 tell-me = Tell Me
 tell-me-tip = Tell Me (Alt+Q)
 tell-me-what-you-want-to-do = بگویید چه کاری می‌خواهید بکنید
+tellme-in-this-document = در این سند
 template-download-deferred = { $name } دانلود شد — در صورت نیاز آن را دوباره از گالری انتخاب کنید.
 template-download-failed-e = دانلود قالب ناموفق بود: { $e }
 template-download-in-progress = یک دانلود قالب از قبل در جریان است.

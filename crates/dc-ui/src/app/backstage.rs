@@ -379,6 +379,11 @@ impl App {
         }
         self.stash_active_doc();
         self.ed = Some(incoming.ed);
+        // #416 (Greptile #552 round): the Tell Me document cache keys
+        // on (query, revision) and an activation bumps neither — drop
+        // it or the switched-in drawing answers with the previous
+        // one's rows.
+        self.tellme_doc_cache = None;
         self.path = incoming.path;
         self.dirty = incoming.dirty;
         self.shapesheets = std::mem::take(&mut incoming.shapesheets);
@@ -502,6 +507,10 @@ impl App {
         if !self.docs.is_empty() {
             let next = self.docs.remove(0);
             self.ed = Some(next.ed);
+            // Same as an activation (#416, Greptile #552 round): the
+            // promoted drawing must not inherit the closed one's
+            // Tell Me document rows.
+            self.tellme_doc_cache = None;
             self.path = next.path;
             self.dirty = next.dirty;
             self.shapesheets = next.shapesheets;

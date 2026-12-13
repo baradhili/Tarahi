@@ -1086,6 +1086,7 @@ task-panes-tip = 显示或隐藏任务窗格（平移和缩放、大小和位置
 tell-me = 告诉我
 tell-me-tip = 告诉我 (Alt+Q)
 tell-me-what-you-want-to-do = 告诉我你想做什么
+tellme-in-this-document = 在此文档中
 template-download-deferred = { $name } 已下载 — 准备好后可在库中再次选择。
 template-download-failed-e = 模板下载失败：{ $e }
 template-download-in-progress = 已有模板下载正在进行。

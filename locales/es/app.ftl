@@ -1225,6 +1225,7 @@ task-panes-tip = Mostrar u ocultar paneles de tareas (Panorámica y zoom, Tamañ
 tell-me = ¿Qué quieres hacer?
 tell-me-tip = ¿Qué quieres hacer? (Alt+Q)
 tell-me-what-you-want-to-do = ¿Qué quieres hacer?
+tellme-in-this-document = En este documento
 template-download-deferred = { $name } se descargó — elígela de nuevo en la galería cuando quieras.
 template-download-failed-e = Error al descargar la plantilla: { $e }
 template-download-in-progress = Ya hay una descarga de plantilla en curso.

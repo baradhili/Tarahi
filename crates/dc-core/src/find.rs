@@ -188,33 +188,7 @@ pub fn find_matches(
     if needle.is_empty() {
         return out;
     }
-    // Scope → the pages to walk, in document order.
-    let selected_pages: Option<HashSet<i64>> = match &scope {
-        FindScope::Selection(pairs) => Some(pairs.iter().map(|(p, _)| *p).collect()),
-        _ => None,
-    };
-    let pages: Vec<&Page> = doc
-        .pages
-        .iter()
-        .filter(|p| match &scope {
-            FindScope::AllPages => true,
-            FindScope::CurrentPage(id) => p.id == *id,
-            FindScope::Selection(_) => selected_pages
-                .as_ref()
-                .is_some_and(|set| set.contains(&p.id)),
-        })
-        .collect();
-    for page in pages {
-        let sel: Option<HashSet<i64>> = match &scope {
-            FindScope::Selection(pairs) => Some(
-                pairs
-                    .iter()
-                    .filter(|(p, _)| *p == page.id)
-                    .map(|(_, s)| *s)
-                    .collect(),
-            ),
-            _ => None,
-        };
+    for (page, sel) in scoped_pages(doc, &scope) {
         let search = Search {
             doc,
             needle,
@@ -225,6 +199,86 @@ pub fn find_matches(
         visit(&search, page.id, &page.shapes, &mut chain, false, &mut out);
     }
     out
+}
+
+/// A bounded OBJECT search (GitHub #416, Greptile round on #552):
+/// the FIRST match in each of the first `max_shapes` distinct
+/// shapes, in exactly the order [`find_matches`] yields its
+/// first-per-shape prefix — but the walk STOPS the moment the budget
+/// is spent, instead of collecting every occurrence first. Built for
+/// live typing (the Tell Me panel lists objects, not occurrences;
+/// the full sweep belongs to the Find dialog's button-press
+/// cadence). An empty needle or a zero budget matches nothing.
+pub fn find_first_object_hits(
+    doc: &Document,
+    needle: &str,
+    scope: FindScope<'_>,
+    opts: &FindOptions,
+    max_shapes: usize,
+) -> Vec<FindMatch> {
+    let mut out = Vec::new();
+    if needle.is_empty() || max_shapes == 0 {
+        return out;
+    }
+    let mut budget = max_shapes;
+    for (page, sel) in scoped_pages(doc, &scope) {
+        let search = Search {
+            doc,
+            needle,
+            opts,
+            sel: sel.as_ref(),
+        };
+        let mut chain: Vec<&Shape> = Vec::new();
+        if visit_first(
+            &search,
+            page.id,
+            &page.shapes,
+            &mut chain,
+            false,
+            &mut budget,
+            &mut out,
+        ) {
+            break;
+        }
+    }
+    out
+}
+
+/// Scope → the pages to walk with each page's selection filter, in
+/// document order (the shared plumbing of [`find_matches`] and
+/// [`find_first_object_hits`]; the caller builds its [`Search`]
+/// borrowing the filter it owns).
+fn scoped_pages<'a>(
+    doc: &'a Document,
+    scope: &FindScope<'_>,
+) -> Vec<(&'a Page, Option<HashSet<i64>>)> {
+    let selected_pages: Option<HashSet<i64>> = match scope {
+        FindScope::Selection(pairs) => Some(pairs.iter().map(|(p, _)| *p).collect()),
+        _ => None,
+    };
+    doc.pages
+        .iter()
+        .filter(|p| match scope {
+            FindScope::AllPages => true,
+            FindScope::CurrentPage(id) => p.id == *id,
+            FindScope::Selection(_) => selected_pages
+                .as_ref()
+                .is_some_and(|set| set.contains(&p.id)),
+        })
+        .map(|page| {
+            let sel: Option<HashSet<i64>> = match scope {
+                FindScope::Selection(pairs) => Some(
+                    pairs
+                        .iter()
+                        .filter(|(p, _)| *p == page.id)
+                        .map(|(_, s)| *s)
+                        .collect(),
+                ),
+                _ => None,
+            };
+            (page, sel)
+        })
+        .collect()
 }
 
 /// The walk's immutable context: the document, the needle, the
@@ -260,6 +314,48 @@ fn visit<'a>(
         visit(search, page, &s.sub_shapes, chain, now, out);
         chain.pop();
     }
+}
+
+/// The bounded walk behind [`find_first_object_hits`]: `visit`'s
+/// tree discipline, but each shape's matches land in a scratch
+/// buffer of which only the FIRST is kept, `budget` counts down per
+/// hit-carrying shape, and `true` (done) unwinds the whole
+/// recursion the moment it hits zero.
+fn visit_first<'a>(
+    search: &Search<'_>,
+    page: i64,
+    shapes: &'a [Shape],
+    chain: &mut Vec<&'a Shape>,
+    inside: bool,
+    budget: &mut usize,
+    out: &mut Vec<FindMatch>,
+) -> bool {
+    for s in shapes {
+        let now = match search.sel {
+            None => true,
+            Some(set) => inside || set.contains(&s.id),
+        };
+        chain.push(s);
+        if now {
+            let ancestors = &chain[..chain.len() - 1];
+            let mut scratch = Vec::new();
+            shape_matches(search, page, s, ancestors, &mut scratch);
+            if let Some(first) = scratch.first() {
+                out.push(first.clone());
+                *budget -= 1;
+                if *budget == 0 {
+                    chain.pop();
+                    return true;
+                }
+            }
+        }
+        let done = visit_first(search, page, &s.sub_shapes, chain, now, budget, out);
+        chain.pop();
+        if done {
+            return true;
+        }
+    }
+    false
 }
 
 /// Every match inside one shape, in target-class order (spec 2's
@@ -577,6 +673,123 @@ pub fn spans(hay: &str, needle: &str, opts: &FindOptions) -> Vec<(usize, usize)>
         } else {
             i += 1;
         }
+    }
+    out
+}
+
+/// A short display snippet for one match (GitHub #416's Tell Me
+/// document rows): the matched span plus `radius` characters of
+/// flanking context from its containing string, whitespace runs
+/// collapsed to single spaces and truncated edges marked with `…`.
+/// The panel row shows WHAT matched, not where — the Find dialog
+/// owns coordinates and occurrence cycling. Returns the empty string
+/// when the match does not resolve: a missing page or shape, or a
+/// span sitting past the resolved string's end — shape IDs are only
+/// unique among SIBLINGS, so a document that re-uses an ID across
+/// groups makes [`haystack_span`] resolve a hit against a same-ID
+/// shape's SHORTER string (Greptile round on #552); that is an
+/// identity collision inside one snapshot, not staleness.
+pub fn match_snippet(doc: &Document, m: &FindMatch, radius: usize) -> String {
+    let Some(page) = doc.pages.iter().find(|p| p.id == m.page) else {
+        return String::new();
+    };
+    let mut chain: Vec<&Shape> = Vec::new();
+    let Some((hay, start, len)) = haystack_span(doc, page.id, &page.shapes, &mut chain, m) else {
+        return String::new();
+    };
+    window(&hay, start, len, radius)
+}
+
+/// The containing string one match's span indexes, plus the span:
+/// the shape's plain text projection for `Text`, its `NameU` for
+/// `ShapeName`, and the row's effective `Value` for the cell
+/// classes — each exactly the string [`find_matches`] searched. The
+/// `chain` accumulates the ancestor walk so inherited text resolves
+/// through the master like the search itself did.
+fn haystack_span<'a>(
+    doc: &'a Document,
+    page: i64,
+    shapes: &'a [Shape],
+    chain: &mut Vec<&'a Shape>,
+    m: &FindMatch,
+) -> Option<(String, usize, usize)> {
+    for s in shapes {
+        chain.push(s);
+        if s.id == m.shape {
+            let ancestors = &chain[..chain.len() - 1];
+            let (hay, start, len) = match &m.target {
+                FindTarget::Text { start, len } => {
+                    let raw = effective_text_raw(doc, s, ancestors)?;
+                    let plain: String = text_pieces(&raw).iter().map(|p| p.plain()).collect();
+                    (plain, *start, *len)
+                }
+                FindTarget::ShapeName { start, len } => (s.name_u.clone()?, *start, *len),
+                FindTarget::ShapeData {
+                    section,
+                    row,
+                    start,
+                    len,
+                }
+                | FindTarget::UserCell {
+                    section,
+                    row,
+                    start,
+                    len,
+                } => {
+                    let sections: &[&str] = match m.target.class() {
+                        FindTargetClass::ShapeData => &vsdx::model::SHAPE_DATA_SECTIONS,
+                        _ => &["User"],
+                    };
+                    let (_, _, value, _) = resolve_cell(doc, page, s.id, sections, *section, row)?;
+                    (value, *start, *len)
+                }
+            };
+            return Some((hay, start, len));
+        }
+        if let Some(hit) = haystack_span(doc, page, &s.sub_shapes, chain, m) {
+            return Some(hit);
+        }
+        chain.pop();
+    }
+    None
+}
+
+/// Window `hay` around the `[start, start + len)` span: `radius`
+/// characters of context each side, whitespace runs collapsed, `…`
+/// where the string continues beyond the window. A span starting
+/// past the string's end does not resolve (the sibling-ID collision
+/// of [`match_snippet`]'s doc comment) — the empty string, never a
+/// slice with `lo > hi`.
+fn window(hay: &str, start: usize, len: usize, radius: usize) -> String {
+    let chars: Vec<char> = hay.chars().collect();
+    if start > chars.len() {
+        return String::new();
+    }
+    let end = (start + len).min(chars.len());
+    let lo = start.saturating_sub(radius);
+    let hi = (end + radius).min(chars.len());
+    let mut mid = String::new();
+    let mut pending_space = false;
+    for &c in &chars[lo..hi] {
+        if c.is_whitespace() {
+            if !mid.is_empty() {
+                pending_space = true;
+            }
+        } else {
+            if pending_space {
+                mid.push(' ');
+                pending_space = false;
+            }
+            mid.push(c);
+        }
+    }
+    let mut out = String::new();
+    if lo > 0 {
+        out.push('…');
+    }
+    out.push_str(&mid);
+    if hi < chars.len() {
+        out.push('…');
     }
     out
 }

@@ -203,6 +203,7 @@ impl App {
             tellme_sel: 0,
             tellme_enter: false,
             tellme_help: None,
+            tellme_doc_cache: None,
             chrome_epoch: 0,
             about_epoch: 0,
             tellme_help_epoch: 0,
@@ -400,6 +401,23 @@ impl App {
     #[doc(hidden)]
     pub fn debug_tellme_help_query(&self) -> Option<String> {
         self.tellme_help.clone()
+    }
+    /// #416 tests: whether the Find window is open, and the query
+    /// its session carries (the Get-Help footer's pre-fill).
+    #[doc(hidden)]
+    pub fn debug_find_open(&self) -> bool {
+        self.find.open
+    }
+    /// #416 tests: the Find session's live query.
+    #[doc(hidden)]
+    pub fn debug_find_query(&self) -> String {
+        self.find.session.query.clone()
+    }
+    /// #416 tests: the live selection's first (page, shape) pair —
+    /// a Tell Me document row's navigation lands there.
+    #[doc(hidden)]
+    pub fn debug_selection(&self) -> Option<(i64, i64)> {
+        self.sel_set.first().copied()
     }
     /// #204 tests: open the About window as if the QAT button had —
     /// for the Esc-ordering walk (the chrome-epoch review round).

@@ -301,6 +301,13 @@ pub struct App {
     /// query that opened it (real help content/pane depth is the
     /// follow-up issue per the plan's deferral).
     tellme_help: Option<String>,
+    /// #416: the memoized Tell Me document rows, keyed by (query,
+    /// document revision) — the object search runs per query/revision
+    /// change, never per frame (`rows()` itself stays rebuild-per-
+    /// frame like the command registry). The active-editor swaps that
+    /// bump neither (activation, close-promote — Greptile #552 round)
+    /// clear it in `backstage.rs`.
+    tellme_doc_cache: Option<((String, u64), Vec<crate::tellme::PanelRow>)>,
     /// #204 (CodeRabbit PR review): the open generation of the
     /// floating chrome windows — egui raises a freshly-shown or
     /// clicked window to the top, so Esc must close the most

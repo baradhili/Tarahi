@@ -9,7 +9,8 @@
 //! target class).
 
 use dc_core::find::{
-    find_matches, FindOptions, FindScope, FindTarget, FindTargetClass, FindTargets,
+    find_first_object_hits, find_matches, match_snippet, FindOptions, FindScope, FindTarget,
+    FindTargetClass, FindTargets,
 };
 use dc_core::{Command as _, ReplaceTextRange, Scope};
 use vsdx::model::{
@@ -1885,4 +1886,127 @@ fn a_placeholder_sibling_never_seeds_the_materialized_row() {
         Some("A;B"),
         "the matched row's Format survives too"
     );
+}
+
+/// #416's Tell Me document rows: `match_snippet` windows the matched
+/// span with flanking context — ellipses at truncated edges, runs of
+/// whitespace collapsed — over every target class, including a
+/// sub-shape of a group.
+#[test]
+fn match_snippet_windows_every_target_class() {
+    let d = doc(vec![page(
+        1,
+        vec![
+            text_shape(1, None, "the quick brown fox jumps over the lazy dog"),
+            rich_shape(
+                2,
+                Some("Widget"),
+                None,
+                vec![value_row("Cost", "paid in full")],
+                vec![],
+            ),
+            group(3, None, vec![text_shape(4, None, "deep roun hit")]),
+            text_shape(5, None, "one  two   three lazy four"),
+        ],
+    )]);
+    let all = FindOptions {
+        targets: FindTargets::all(),
+        ..FindOptions::default()
+    };
+    // Text: the span centers the window; both edges truncate.
+    let m = find_matches(&d, "fox", FindScope::AllPages, &all)[0].clone();
+    assert_eq!(match_snippet(&d, &m, 6), "…brown fox jumps…");
+    // Whitespace runs (spaces, newlines) collapse to one space; both
+    // edges truncate.
+    let m = find_matches(&d, "three", FindScope::AllPages, &all)[0].clone();
+    assert_eq!(match_snippet(&d, &m, 6), "…two three lazy…");
+    // Shape name: the NameU is the haystack.
+    let m = find_matches(&d, "idge", FindScope::AllPages, &all)[0].clone();
+    assert_eq!(match_snippet(&d, &m, 3), "Widget");
+    // Shape data: the row's effective Value; a wide-enough radius
+    // carries the whole string with no ellipses.
+    let m = find_matches(&d, "full", FindScope::AllPages, &all)[0].clone();
+    assert_eq!(match_snippet(&d, &m, 8), "paid in full");
+    // A sub-shape's text resolves through the group walk.
+    let m = find_matches(&d, "roun", FindScope::AllPages, &all)[0].clone();
+    assert_eq!(m.shape, 4);
+    assert_eq!(match_snippet(&d, &m, 5), "deep roun hit");
+}
+
+/// #552 Greptile round: a document that re-uses a shape ID across
+/// groups (IDs are sibling-scoped) makes `match_snippet` resolve a
+/// hit against the FIRST same-ID shape's shorter string — the span
+/// sits past its end, which must yield the empty string, never a
+/// `lo > hi` slice panic.
+#[test]
+fn match_snippet_survives_sibling_id_collision() {
+    let long = format!("{}roun tail", "x".repeat(30)); // "roun" at offset 30
+    let d = doc(vec![page(
+        1,
+        vec![
+            group(3, None, vec![text_shape(5, None, "ab")]),
+            group(4, None, vec![text_shape(5, None, &long)]),
+        ],
+    )]);
+    let all = FindOptions {
+        targets: FindTargets::all(),
+        ..FindOptions::default()
+    };
+    // Both id-5 shapes match; every hit resolves against the first
+    // one's two-character text — no panic, empty snippets past it.
+    let hits = find_matches(&d, "roun", FindScope::AllPages, &all);
+    assert_eq!(hits.len(), 1, "only the long-text shape matches");
+    assert_eq!(match_snippet(&d, &hits[0], 24), "");
+    // A span INSIDE the resolved string still windows fine.
+    let hits = find_matches(&d, "ab", FindScope::AllPages, &all);
+    assert_eq!(match_snippet(&d, &hits[0], 4), "ab");
+}
+
+/// #552 Greptile round: `find_first_object_hits` is the exact
+/// first-per-shape prefix of `find_matches`, stops after its shape
+/// budget, and its rows are one-per-shape in Find-Next order.
+#[test]
+fn find_first_object_hits_prefix_and_budget() {
+    let d = doc(vec![page(
+        1,
+        vec![
+            text_shape(1, None, "roun one roun"), // two occurrences, one object
+            text_shape(2, Some("roun name"), "no"),
+            group(3, None, vec![text_shape(4, None, "deep roun")]),
+            text_shape(5, None, "tail roun"),
+            text_shape(6, None, "miss"),
+        ],
+    )]);
+    let opts = FindOptions {
+        targets: FindTargets::all(),
+        ..FindOptions::default()
+    };
+    // The full sweep's first hit per shape, for reference.
+    let full = find_matches(&d, "roun", FindScope::AllPages, &opts);
+    let mut firsts: Vec<(i64, i64)> = Vec::new();
+    for m in &full {
+        if !firsts.contains(&(m.page, m.shape)) {
+            firsts.push((m.page, m.shape));
+        }
+    }
+    // Budget covers every object: identical prefix, first hit per
+    // shape (shape 1's second occurrence is not re-listed).
+    let all_hits = find_first_object_hits(&d, "roun", FindScope::AllPages, &opts, 9);
+    assert_eq!(
+        all_hits
+            .iter()
+            .map(|m| (m.page, m.shape))
+            .collect::<Vec<_>>(),
+        firsts
+    );
+    assert_eq!(
+        all_hits.iter().map(|m| m.shape).collect::<Vec<_>>(),
+        [1, 2, 4, 5]
+    );
+    // A smaller budget stops mid-tree: the first two objects only.
+    let capped = find_first_object_hits(&d, "roun", FindScope::AllPages, &opts, 2);
+    assert_eq!(capped.iter().map(|m| m.shape).collect::<Vec<_>>(), [1, 2]);
+    // Zero budget and empty needle match nothing.
+    assert!(find_first_object_hits(&d, "roun", FindScope::AllPages, &opts, 0).is_empty());
+    assert!(find_first_object_hits(&d, "", FindScope::AllPages, &opts, 3).is_empty());
 }

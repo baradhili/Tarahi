@@ -907,10 +907,10 @@ fn tellme_try_list_drills_down() {
     );
 }
 
-/// #204 step 7: an unmatched query shows the explicit "No matching
-/// commands" row (with the help footer below it), and the Get-Help
-/// footer opens the basic help window stub pre-filled with the query —
-/// Esc closes the stub.
+/// #204 step 7 / #416: an unmatched query shows the explicit "No
+/// matching commands" row (with the help footer below it), and the
+/// Get-Help footer opens the Find dialog pre-filled with the query
+/// when a document is open (the #416 reroute) — Esc closes it.
 #[test]
 fn tellme_no_results_and_get_help() {
     use egui_kittest::kittest::Queryable;
@@ -946,8 +946,8 @@ fn tellme_no_results_and_get_help() {
     harness.run();
     assert!(!harness.state().debug_tellme_open());
 
-    // The footer opens the stub window pre-filled with the query;
-    // Esc closes it.
+    // The footer opens the Find dialog pre-filled with the query
+    // (#416 — a document is open); Esc closes it.
     harness.get_by_label("Tell Me").click();
     harness.run();
     harness.get_by_label("Tell Me").type_text("grid");
@@ -959,24 +959,31 @@ fn tellme_no_results_and_get_help() {
         !harness.state().debug_tellme_open(),
         "picking help closed the panel"
     );
+    assert!(harness.state().debug_find_open(), "the Find dialog opened");
     assert_eq!(
-        harness.state().debug_tellme_help_query(),
-        Some("grid".to_string()),
-        "the stub opened pre-filled with the query"
+        harness.state().debug_find_query(),
+        "grid".to_string(),
+        "the Find dialog opened pre-filled with the query"
     );
-    harness.key_press(egui::Key::Escape);
-    harness.run();
     assert_eq!(
         harness.state().debug_tellme_help_query(),
         None,
-        "Esc closed the help stub"
+        "the help stub did not open — Find carries the query"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(
+        !harness.state().debug_find_open(),
+        "Esc closed the Find dialog"
     );
 }
 
 /// #204 (CodeRabbit review): egui raises a freshly-shown window to
 /// the top, so Esc closes the most recently OPENED of About and the
 /// Tell Me help stub — About opened after Help takes the first Esc,
-/// Help the second (and vice versa).
+/// Help the second (and vice versa). #416 moved the panel footer to
+/// the Find dialog, so the stub now opens from the Find dialog's own
+/// Help button — the walk rides that path.
 #[test]
 fn tellme_help_esc_ordering_with_about() {
     use egui_kittest::kittest::Queryable;
@@ -992,7 +999,8 @@ fn tellme_help_esc_ordering_with_about() {
             App::with_blank(),
         );
     harness.run();
-    // Help opens from the panel's footer.
+    // The footer opens the Find dialog (#416); its Help button opens
+    // the stub with the command's name.
     harness.get_by_label("Tell Me").click();
     harness.run();
     harness.get_by_label("Tell Me").type_text("grid");
@@ -1000,10 +1008,18 @@ fn tellme_help_esc_ordering_with_about() {
     harness.get_by_label_contains("Get help on").click();
     harness.hover_at(egui::Pos2::new(200.0, 400.0));
     harness.run();
+    assert!(harness.state().debug_find_open());
+    harness.get_by_label("Help").click();
+    harness.run();
     assert_eq!(
         harness.state().debug_tellme_help_query(),
-        Some("grid".to_string())
+        Some("Find".to_string())
     );
+    // Close the Find window first — the fixed-order Esc chain would
+    // otherwise take it before the epoch walk below.
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    assert!(!harness.state().debug_find_open());
     // About opens AFTER Help — egui raises it above; it owns Esc.
     harness.state_mut().debug_open_about_for_test();
     harness.run();
@@ -1016,7 +1032,7 @@ fn tellme_help_esc_ordering_with_about() {
     );
     assert_eq!(
         harness.state().debug_tellme_help_query(),
-        Some("grid".to_string()),
+        Some("Find".to_string()),
         "Help kept its state under About's Esc"
     );
     harness.key_press(egui::Key::Escape);
@@ -1025,5 +1041,80 @@ fn tellme_help_esc_ordering_with_about() {
         harness.state().debug_tellme_help_query(),
         None,
         "the second Esc closed Help"
+    );
+}
+
+/// #416: a live query matches document objects too (the Microsoft
+/// 365 Search tradition) — the panel shows the "In this document"
+/// section under the command matches, picking a row navigates to the
+/// shape, and with no COMMAND match at all the empty-state row stays
+/// suppressed because document rows count as results.
+#[test]
+fn tellme_document_rows_match_and_navigate() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut harness = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            App::with_doc(&fixture(tmp.path())),
+        );
+    harness.run();
+
+    // A query that matches the fixture shape's text ("hello visio")
+    // and no command: the section header + the document row show,
+    // and the "No matching commands" empty state stays suppressed.
+    harness.get_by_label("Tell Me").click();
+    harness.run();
+    harness.get_by_label("Tell Me").type_text("visio");
+    harness.run();
+    assert!(
+        harness.query_by_label("In this document").is_some(),
+        "the document section header is present"
+    );
+    assert!(
+        harness.query_by_label("hello visio").is_some(),
+        "the shape's text is a document row"
+    );
+    assert!(
+        harness.query_by_label("No matching commands").is_none(),
+        "document rows are results — no empty state"
+    );
+    assert!(
+        harness.query_by_label_contains("Get help on").is_some(),
+        "the footer is present"
+    );
+
+    // Picking the row navigates: the panel closes and the owning
+    // shape (fixture page 0, shape 1) is selected.
+    harness.get_by_label("hello visio").click();
+    harness.hover_at(egui::Pos2::new(200.0, 400.0));
+    harness.run();
+    assert!(!harness.state().debug_tellme_open(), "the panel closed");
+    assert_eq!(
+        harness.state().debug_selection(),
+        Some((0, 1)),
+        "the document row navigated to its shape"
+    );
+
+    // The footer still carries the query into the Find dialog.
+    harness.get_by_label("Tell Me").click();
+    harness.run();
+    harness.get_by_label("Tell Me").type_text("hello");
+    harness.run();
+    harness.get_by_label_contains("Get help on").click();
+    harness.hover_at(egui::Pos2::new(200.0, 400.0));
+    harness.run();
+    assert!(!harness.state().debug_tellme_open());
+    assert!(harness.state().debug_find_open());
+    assert_eq!(
+        harness.state().debug_find_query(),
+        "hello".to_string(),
+        "the footer pre-filled the Find dialog with the query"
     );
 }

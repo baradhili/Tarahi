@@ -207,6 +207,17 @@ impl App {
         Some(names)
     }
 
+    /// A Tell Me document row was picked (#416): commit any live
+    /// canvas text edit (the spell dialog's rule — the navigation
+    /// re-reads the document), then ride the same navigation Find
+    /// Next uses — page switch, selection, zoom-to-shape.
+    pub(super) fn tellme_goto_match(&mut self, m: &dc_core::FindMatch) {
+        if self.text_edit.is_some() {
+            self.end_text_edit(true);
+        }
+        self.navigate_match(m);
+    }
+
     /// Navigate to a match: switch to its page through the canonical
     /// page switch (the outgoing page's view and selection park under
     /// its id; group-edit resets — a bare `page_idx` write lost both,

@@ -1153,6 +1153,7 @@ task-panes-tip = Aufgabenbereiche ein- oder ausblenden (Verschieben & Zoomen, Gr
 tell-me = Tell Me
 tell-me-tip = Tell Me (Alt+Q)
 tell-me-what-you-want-to-do = Tell me — gewünschte Aktion eingeben
+tellme-in-this-document = In diesem Dokument
 template-download-deferred = { $name } wurde heruntergeladen — wählen Sie es bei Bedarf erneut aus der Galerie.
 template-download-failed-e = Vorlagen-Download fehlgeschlagen: { $e }
 template-download-in-progress = Ein Vorlagen-Download läuft bereits.

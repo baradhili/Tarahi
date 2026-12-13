@@ -6988,6 +6988,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "tellme-in-this-document",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "template-download-deferred",
         attribute: None,
         vars: &["name"],
@@ -8001,14 +8008,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..56429,
-            Self::En => 56429..111119,
-            Self::Es => 111119..170714,
-            Self::Fa => 170714..241809,
-            Self::Ja => 241809..302607,
-            Self::Ko => 302607..358337,
-            Self::Ru => 358337..438976,
-            Self::ZhHans => 438976..487594,
+            Self::De => 0..56474,
+            Self::En => 56474..111207,
+            Self::Es => 111207..170846,
+            Self::Fa => 170846..241986,
+            Self::Ja => 241986..302838,
+            Self::Ko => 302838..358611,
+            Self::Ru => 358611..439307,
+            Self::ZhHans => 439307..487967,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -11815,6 +11822,9 @@ impl L10nLanguage {
     }
     pub fn msg_tell_me_what_you_want_to_do(&self) -> String {
         self.0.msg("tell-me-what-you-want-to-do", None).unwrap()
+    }
+    pub fn msg_tellme_in_this_document(&self) -> String {
+        self.0.msg("tellme-in-this-document", None).unwrap()
     }
     /// $name (String) - template display name
     pub fn msg_template_download_deferred<F0: AsRef<str>>(&self, name: F0) -> String {

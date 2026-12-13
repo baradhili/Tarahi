@@ -700,19 +700,32 @@ impl App {
                                         self.tellme_query = query.to_string();
                                         self.tellme_sel = 0;
                                     }
-                                    // The Get-Help footer: open the
-                                    // stub with the query (#204 step
-                                    // 7) and close the panel.
+                                    // The Get-Help footer (#416):
+                                    // with a document open, the Find
+                                    // dialog pre-filled with the
+                                    // query; without one, #204's
+                                    // help stub.
                                     crate::tellme::PanelRow::Help { .. } => {
                                         let q = self.tellme_query.clone();
-                                        self.tellme_help = Some(q);
-                                        self.tellme_help_epoch = self.bump_chrome_epoch();
+                                        self.tellme_help_or_find(q);
                                         self.tellme_open = false;
                                         self.tellme_query.clear();
                                         self.tellme_sel = 0;
                                         ui.ctx().memory_mut(|m| {
                                             m.surrender_focus(crate::tellme::field_id())
                                         });
+                                    }
+                                    // A document row (#416): close
+                                    // and navigate to the shape.
+                                    crate::tellme::PanelRow::Doc { hit, .. } => {
+                                        let m = hit.clone();
+                                        self.tellme_open = false;
+                                        self.tellme_query.clear();
+                                        self.tellme_sel = 0;
+                                        ui.ctx().memory_mut(|m| {
+                                            m.surrender_focus(crate::tellme::field_id())
+                                        });
+                                        self.tellme_goto_match(&m);
                                     }
                                     // A faded row does nothing (the
                                     // acceptance rule).
@@ -740,20 +753,27 @@ impl App {
                         if self.tellme_open {
                             let rows = self.tellme_rows();
                             let idle = self.tellme_query.trim().is_empty();
-                            // #204 step 7: an unmatched query keeps the
-                            // explicit "No matching commands" row above
-                            // the help footer (the acceptance's rule).
+                            // #204 step 7 / #416: an unmatched query —
+                            // neither commands nor document objects —
+                            // keeps the explicit "No matching commands"
+                            // row above the help footer (the
+                            // acceptance's rule).
                             let no_results = !idle
                                 && rows.iter().all(|r| {
                                     !matches!(r, crate::tellme::PanelRow::Result(_))
+                                        && !matches!(r, crate::tellme::PanelRow::Doc { .. })
                                 });
                             self.tellme_sel = self.tellme_sel.min(rows.len().saturating_sub(1));
                             let sel = self.tellme_sel;
                             let rtl = crate::i18n::rtl();
                             let mut run: Option<Action> = None;
                             let mut drill: Option<&'static str> = None;
-                            // #204 step 7: the Get-Help footer was
-                            // picked — open the stub with the query.
+                            // #416: a document row was picked —
+                            // navigate to its shape after the popup
+                            // closes.
+                            let mut goto: Option<dc_core::find::FindMatch> = None;
+                            // #204 step 7 / #416: the Get-Help footer
+                            // was picked.
                             let mut help = false;
                             let mut close = false;
                             let mut hover: Option<usize> = None;
@@ -843,6 +863,12 @@ impl App {
                                         t.label_disabled,
                                     );
                                 }
+                                // #416: the document rows' category
+                                // header paints once, above the first
+                                // Doc row — the Try header's styled
+                                // label, mirroring the panel's own
+                                // grouping grammar.
+                                let mut doc_header = false;
                                 for (i, row) in rows.iter().enumerate() {
                                     // Spec 4.2's divider: the help
                                     // footer separates from the
@@ -858,6 +884,38 @@ impl App {
                                             Stroke::new(1.0, t.separator),
                                         );
                                     }
+                                    if matches!(row, crate::tellme::PanelRow::Doc { .. })
+                                        && !doc_header
+                                    {
+                                        doc_header = true;
+                                        let (hr, hresp) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width(), 18.0),
+                                            Sense::hover(),
+                                        );
+                                        hresp.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Label,
+                                                true,
+                                                crate::i18n::strs().msg_tellme_in_this_document(),
+                                            )
+                                        });
+                                        let hx = if rtl {
+                                            hr.left() + 4.0
+                                        } else {
+                                            hr.right() - 4.0
+                                        };
+                                        ui.painter().text(
+                                            Pos2::new(hx, hr.center().y),
+                                            if rtl {
+                                                egui::Align2::LEFT_CENTER
+                                            } else {
+                                                egui::Align2::RIGHT_CENTER
+                                            },
+                                            crate::i18n::strs().msg_tellme_in_this_document(),
+                                            egui::FontId::proportional(10.0),
+                                            t.hint,
+                                        );
+                                    }
                                     let (r, resp) = ui.allocate_exact_size(
                                         Vec2::new(ui.available_width(), 22.0),
                                         Sense::click(),
@@ -870,6 +928,7 @@ impl App {
                                             egui::Role::Button,
                                             matches!(row, crate::tellme::PanelRow::Try { .. })
                                                 || matches!(row, crate::tellme::PanelRow::Help { .. })
+                                                || matches!(row, crate::tellme::PanelRow::Doc { .. })
                                                 || matches!(row, crate::tellme::PanelRow::Result(e) if e.enabled),
                                             row_label(row),
                                         )
@@ -887,8 +946,11 @@ impl App {
                                         // Try rows are plain prompts —
                                         // always actionable — and the
                                         // help footer always opens its
-                                        // stub.
+                                        // target. Document rows are
+                                        // content hits, always
+                                        // navigable (#416).
                                         crate::tellme::PanelRow::Try { .. } => t.label,
+                                        crate::tellme::PanelRow::Doc { .. } => t.label,
                                         crate::tellme::PanelRow::Help { .. } => t.label,
                                     };
                                     match row {
@@ -977,6 +1039,57 @@ impl App {
                                                 drill = Some(query);
                                             }
                                         }
+                                        crate::tellme::PanelRow::Doc { label, hit } => {
+                                            // A document hit (#416): the
+                                            // shapes glyph + a snippet
+                                            // of the matched content,
+                                            // laid out like a result
+                                            // row; picking navigates to
+                                            // the shape.
+                                            let icon_r = Rect::from_min_size(
+                                                if rtl {
+                                                    r.right_top() + Vec2::new(-20.0, 2.0)
+                                                } else {
+                                                    r.left_top() + Vec2::new(2.0, 2.0)
+                                                },
+                                                Vec2::splat(18.0),
+                                            );
+                                            Icon::Shapes.paint(ui, icon_r, true);
+                                            let (tx, ta) = if rtl {
+                                                (
+                                                    Pos2::new(icon_r.left() - 4.0, r.center().y),
+                                                    egui::Align2::RIGHT_CENTER,
+                                                )
+                                            } else {
+                                                (
+                                                    Pos2::new(icon_r.right() + 4.0, r.center().y),
+                                                    egui::Align2::LEFT_CENTER,
+                                                )
+                                            };
+                                            // The snippet FITS the row —
+                                            // icon (18+2) + gap (4) +
+                                            // end margin (6) leave the
+                                            // rest, mirrored equally
+                                            // under RTL (Greptile #552
+                                            // round).
+                                            let shown = fitted_text(
+                                                ui.ctx(),
+                                                label,
+                                                egui::FontId::proportional(11.5),
+                                                r.width() - 30.0,
+                                            );
+                                            ui.painter().text(
+                                                tx,
+                                                ta,
+                                                shown,
+                                                egui::FontId::proportional(11.5),
+                                                label_color,
+                                            );
+                                            if resp.clicked() {
+                                                goto = Some(hit.clone());
+                                                close = true;
+                                            }
+                                        }
                                         crate::tellme::PanelRow::Help { label } => {
                                             // The footer row: our own
                                             // help glyph + the
@@ -1053,13 +1166,14 @@ impl App {
                                 });
                             }
                             if help {
-                                // The Get-Help footer was picked: the
-                                // panel closes and the stub window
-                                // opens pre-filled with the query
-                                // (#204 step 7, spec 3.3.3/5).
+                                // The Get-Help footer was picked
+                                // (#416): with a document open, the
+                                // Find dialog opens pre-filled with
+                                // the query; without one, #204's stub
+                                // window does. The panel closes
+                                // either way.
                                 let q = self.tellme_query.clone();
-                                        self.tellme_help = Some(q);
-                                        self.tellme_help_epoch = self.bump_chrome_epoch();
+                                self.tellme_help_or_find(q);
                                 self.tellme_open = false;
                                 self.tellme_query.clear();
                                 self.tellme_sel = 0;
@@ -1080,6 +1194,12 @@ impl App {
                             }
                             if let Some(a) = run {
                                 self.dispatch(a);
+                            }
+                            if let Some(m) = goto {
+                                // A document row's pick (#416):
+                                // navigate to the shape after the
+                                // panel state settled.
+                                self.tellme_goto_match(&m);
                             }
                         }
 
@@ -1153,13 +1273,56 @@ impl App {
         ui.add_space(2.0);
     }
 
-    /// #204 step 3: the Tell Me panel's rows — the flattened registry
-    /// searched with the live query, or the idle Try list while the
-    /// query is empty (step 6). Rebuilt per frame while the panel is
-    /// open (the same snapshot cost class as the keytips path), never
-    /// cached.
-    pub(super) fn tellme_rows(&self) -> Vec<crate::tellme::PanelRow> {
-        crate::tellme::rows(&self.ribbon_ctx(), &self.tellme_query)
+    /// #204 step 3 / #416: the Tell Me panel's rows — the flattened
+    /// registry searched with the live query, the document rows the
+    /// query matched (memoized), and the Get-Help footer; or the idle
+    /// Try list while the query is empty (step 6). Rebuilt per frame
+    /// while the panel is open (the same snapshot cost class as the
+    /// keytips path); only the document search is cached.
+    pub(super) fn tellme_rows(&mut self) -> Vec<crate::tellme::PanelRow> {
+        let query = self.tellme_query.clone();
+        let doc = self.tellme_doc_rows(&query);
+        crate::tellme::rows(&self.ribbon_ctx(), &query, doc)
+    }
+
+    /// The memoized document rows (#416): recompute when the query or
+    /// the document revision moved; nothing with no document or an
+    /// idle query. The no-document check comes BEFORE the cache — a
+    /// close does not bump the revision, so a cache keyed under the
+    /// now-closed document must never answer.
+    fn tellme_doc_rows(&mut self, query: &str) -> Vec<crate::tellme::PanelRow> {
+        if query.trim().is_empty() || self.ed.is_none() {
+            return Vec::new();
+        }
+        let key = (query.to_string(), self.version);
+        if let Some((k, rows)) = &self.tellme_doc_cache {
+            if *k == key {
+                return rows.clone();
+            }
+        }
+        let rows = match self.ed.as_ref() {
+            Some(ed) => crate::tellme::doc_rows(&ed.doc, query),
+            None => Vec::new(),
+        };
+        self.tellme_doc_cache = Some((key, rows.clone()));
+        rows
+    }
+
+    /// The Get-Help footer's pick (#416): with a document open it
+    /// opens the Find dialog pre-filled with the live query — the
+    /// observed shipped-panel wiring the owner confirmed (Visio
+    /// 2016's own help path is end-of-support dead, and Microsoft
+    /// 365's Search panel is the reference). With no document there
+    /// is nothing to search: #204's help-stub behavior stands.
+    fn tellme_help_or_find(&mut self, q: String) {
+        if self.ed.is_some() {
+            self.find.session.query = q;
+            self.find.status = crate::find_dlg::FindStatus::Idle;
+            self.find.open = true;
+        } else {
+            self.tellme_help = Some(q);
+            self.tellme_help_epoch = self.bump_chrome_epoch();
+        }
     }
 
     /// The per-frame ribbon snapshot (#252): every fact a tab's group
@@ -1574,13 +1737,46 @@ fn status_chip(
     enabled && resp.clicked()
 }
 
-/// The a11y label of a Tell Me panel row (#204 step 6): a result
-/// carries its command's name, a Try row its intent text, the help
-/// footer its "Get Help on '<query>'" text.
+/// The a11y label of a Tell Me panel row (#204 step 6, #416): a
+/// result carries its command's name, a Try row its intent text, a
+/// document row its content snippet, the help footer its "Get Help
+/// on '<query>'" text.
 fn row_label(row: &crate::tellme::PanelRow) -> &str {
     match row {
         crate::tellme::PanelRow::Result(e) => e.label.as_str(),
         crate::tellme::PanelRow::Try { label, .. } => label,
+        crate::tellme::PanelRow::Doc { label, .. } => label,
         crate::tellme::PanelRow::Help { label } => label,
     }
+}
+
+/// Fit `text` to `max_w` at `font`: the longest prefix (at least one
+/// character) that fits, with `…` marking the cut — document
+/// snippets can outrun the panel's row width and the painter has no
+/// ellipsis of its own (#416, Greptile #552 round). Text that
+/// already fits passes through untouched.
+fn fitted_text(ctx: &egui::Context, text: &str, font: egui::FontId, max_w: f32) -> String {
+    let layout = |s: &str| {
+        ctx.fonts_mut(|f| f.layout_delayed_color(s.to_string(), font.clone(), f32::INFINITY))
+            .size()
+            .x
+    };
+    if text.is_empty() || layout(text) <= max_w {
+        return text.to_string();
+    }
+    // Binary-search the longest prefixed-by-chars candidate that
+    // still fits alongside its ellipsis.
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 1usize;
+    let mut hi = chars.len() - 1;
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let cand: String = chars[..mid].iter().collect::<String>() + "…";
+        if layout(&cand) <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    chars[..lo].iter().collect::<String>() + "…"
 }
