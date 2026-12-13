@@ -2667,7 +2667,7 @@ fn merged_geometry_pairs_sections_by_ix_and_keeps_rel_fractions() {
 }
 
 #[test]
-fn merged_geometry_scales_relative_arc_controls() {
+fn merged_geometry_keeps_relative_arc_controls_as_fractions() {
     let mut master = shape_at(1, (0.5, 0.5), 1.0, 1.0, 0.0);
     push_geo(
         &mut master,
@@ -2701,8 +2701,8 @@ fn merged_geometry_scales_relative_arc_controls() {
     for (name, expected) in [
         ("X", 0.75),
         ("Y", 0.5),
-        ("A", 1.0),
-        ("B", 0.5),
+        ("A", 0.25),
+        ("B", 0.25),
         ("C", 0.5),
         ("D", 2.0),
     ] {
@@ -2769,10 +2769,10 @@ fn merged_geometry_evaluates_inherited_rel_formulas() {
 
 /// Inherited Rel* cells follow the painter (CodeRabbit on PR #381): a
 /// RelCubBezTo control point is a fraction (`rel_adjust` scales it at
-/// paint time) and passes through, while a RelEllipticalArcTo's A/B
-/// control point is read as is and keeps the master→instance scaling.
+/// paint time) and passes through, and so does a RelEllipticalArcTo's
+/// A/B control point, which is a fraction too (#436).
 #[test]
-fn merged_geometry_scales_rel_arc_controls_but_not_rel_bezier_controls() {
+fn merged_geometry_passes_rel_arc_and_bezier_control_fractions_through() {
     let mut master = shape_at(1, (0.5, 0.5), 1.0, 1.0, 0.0);
     push_geo(
         &mut master,
@@ -2834,13 +2834,13 @@ fn merged_geometry_scales_rel_arc_controls_but_not_rel_bezier_controls() {
             .unwrap_or_else(|| panic!("row {ix} {n}"))
     };
     assert!(
-        (num(2, "A") - 2.0).abs() < 1e-9,
-        "arc control scales: {}",
+        (num(2, "A") - 0.5).abs() < 1e-9,
+        "arc control stays a fraction: {}",
         num(2, "A")
     );
     assert!(
-        (num(2, "B") - 1.0).abs() < 1e-9,
-        "arc control scales: {}",
+        (num(2, "B") - 0.5).abs() < 1e-9,
+        "arc control stays a fraction: {}",
         num(2, "B")
     );
     assert!(
@@ -2852,5 +2852,60 @@ fn merged_geometry_scales_rel_arc_controls_but_not_rel_bezier_controls() {
         (num(3, "C") - 0.25).abs() < 1e-9,
         "bezier control stays: {}",
         num(3, "C")
+    );
+}
+
+/// #436: a RelEllipticalArcTo's A/B control point is a fraction of
+/// Width/Height like X/Y. The issue's shape (4 in × 1 in) has a half
+/// circle of radius 0.4 in through (2.0, 0.9); the old painter read A/B
+/// as inches and drew a radius-2.84 arc instead.
+#[test]
+fn rel_elliptical_arc_control_point_is_a_fraction_of_width_height() {
+    let mut s = shape_at(1, (2.0, 0.5), 4.0, 1.0, 0.0);
+    push_geo(
+        &mut s,
+        vec![
+            geo_row(1, "RelMoveTo", &[("X", 0.0), ("Y", 0.5)]),
+            geo_row(2, "RelLineTo", &[("X", 0.4), ("Y", 0.5)]),
+            geo_row(
+                3,
+                "RelEllipticalArcTo",
+                &[
+                    ("X", 0.6),
+                    ("Y", 0.5),
+                    ("A", 0.5),
+                    ("B", 0.9),
+                    ("C", 0.0),
+                    ("D", 1.0),
+                ],
+            ),
+            geo_row(4, "RelLineTo", &[("X", 1.0), ("Y", 0.5)]),
+        ],
+    );
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    // SVG y is flipped, so the arc runs from (1.6, -0.5) to (2.4, -0.5).
+    // Radius 0.4, small arc (large-arc 0), sweep 1: the half circle that
+    // bulges through (2.0, -0.9), i.e. (2.0, 0.9) in drawing inches.
+    let arc = svg
+        .split("A ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no arc in: {svg}"));
+    let tok: Vec<&str> = arc
+        .split(|c: char| c.is_whitespace() || c == 'L' || c == '"')
+        .filter(|s| !s.is_empty())
+        .take(7)
+        .collect();
+    assert_eq!(tok.len(), 7, "arc tokens: {arc}");
+    let n = |i: usize| tok[i].parse::<f64>().unwrap();
+    assert!(
+        (n(0) - 0.4).abs() < 1e-3 && (n(1) - 0.4).abs() < 1e-3,
+        "arc radius should be 0.4 in: {arc}"
+    );
+    assert_eq!(n(3), 0.0, "large-arc flag should be 0: {arc}");
+    assert_eq!(n(4), 1.0, "sweep flag should be 1 (bulge up): {arc}");
+    assert!(
+        (n(5) - 2.4).abs() < 1e-3 && (n(6) + 0.5).abs() < 1e-3,
+        "arc end point should be (2.4, -0.5): {arc}"
     );
 }
