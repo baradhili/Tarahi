@@ -406,6 +406,17 @@ fn starters_join_the_search_and_category_filter() {
         0,
         "the heading itself does not match the query"
     );
+
+    // The CATEGORY matches too, exactly like the catalog sections'
+    // cards: searching "business" keeps the Business starter (on web
+    // the translated chip is its only localized handle).
+    h.state_mut()
+        .set_backstage_search_for_test("business".into());
+    h.run();
+    assert!(
+        count_labels(&h, "Simple org chart") > 0,
+        "a category-name query finds that category's starter"
+    );
 }
 
 /// A dirty document gates the template click behind the unsaved-changes
@@ -578,31 +589,93 @@ fn discard_consumes_the_prompt_even_when_the_target_stalls() {
     );
 }
 
-/// A live, UNCOMMITTED text-edit draft must not cross a New landing:
-/// the session is page/shape-ID-scoped, and the starters' shape IDs
-/// collide with any document's — a surviving draft would commit its
-/// old text into the new drawing. The landing commits the draft
-/// against the OUTGOING document (clean or not) and drops the session
-/// (CodeRabbit round).
+/// A live, UNCOMMITTED draft makes the New decision PROMPT, not
+/// silently open: the gates (the template click, File → New) commit
+/// the draft before the dirty check, so in-progress typing reaches
+/// the unsaved-changes flow instead of going out with the abandoned
+/// editor (greptile P1 — the flight-side gate got the same hoist).
+/// The landing also drops the session itself: it is page/shape-ID
+/// scoped and the starters' IDs collide with any document's — a
+/// surviving draft would commit its text into the new drawing.
 #[test]
-fn a_live_draft_does_not_cross_a_starter_landing() {
+fn a_live_draft_prompts_before_a_starter_opens() {
     let mut h = new_page_harness(backstage_new());
 
-    // First starter: an untitled clean drawing with shapes.
     click_label(&mut h, "Simple flowchart");
     h.run();
     pump_until_landed(&mut h, "the first starter open");
 
-    // An uncommitted draft over shape 1 — the document stays CLEAN
-    // until commit, which is exactly the state the leak rode. The
-    // session is planted together with the backstage opening: this
-    // synthetic session's overlay must not draw (its canvas font
-    // registers lazily — see overlay_font), and the regression is the
-    // session crossing the LANDING, not the overlay's paint.
+    // A draft over a CLEAN document — the state the silent path rode.
     h.state_mut()
-        .debug_begin_text_edit_for_test(1, "DRAFT-LEAK");
-    assert!(h.state().debug_text_edit().is_some(), "the draft is live");
-    assert!(!h.state().debug_dirty(), "the document is still clean");
+        .debug_begin_text_edit_for_test(1, "DRAFT-KEEP");
+    assert!(!h.state().debug_dirty());
+    h.state_mut().open_backstage_for_test();
+    h.state_mut().set_backstage_page_for_test("new");
+    h.run();
+
+    click_label(&mut h, "Basic diagram");
+    h.run();
+    assert!(
+        count_labels(&h, "Discard & New") > 0,
+        "the unsaved-changes prompt is up over the committed draft"
+    );
+    assert!(
+        h.state().debug_text_edit().is_none(),
+        "the gate committed the draft"
+    );
+    click_label(&mut h, "Discard & New");
+    h.run();
+    pump_until_landed(&mut h, "the second starter open");
+    assert_eq!(
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Main idea"),
+        "Discard ran the parked starter target"
+    );
+}
+
+/// A blank New during a starter's load window keeps the blank: the
+/// landing drops the older New-flight instead of letting its worker
+/// replace the newer drawing (greptile P1 / CodeRabbit — the
+/// shortcuts run before the loading poll).
+#[test]
+fn a_blank_new_during_a_starter_flight_keeps_the_blank() {
+    let mut h = new_page_harness(backstage_new());
+
+    // A synthetic New-flight in flight; holding the sender keeps its
+    // worker "alive" (it never completes).
+    let _tx = h
+        .state_mut()
+        .debug_set_tpl_newflight_for_test("Simple flowchart");
+    assert!(h.state().debug_tpl_loading_for_test());
+
+    click_label(&mut h, "Blank drawing");
+    h.run();
+    assert!(
+        !h.state().debug_tpl_loading_for_test(),
+        "the landing invalidated the older New-flight"
+    );
+    assert!(h.state().debug_doc_open(), "the blank landed");
+    assert_eq!(
+        h.state().debug_shape_count(),
+        0,
+        "the newer blank is the active drawing, not the older starter"
+    );
+}
+
+/// Open ShapeSheet windows are shape-ID-scoped and do not survive a
+/// New landing — the clean path used to leave the old sheet
+/// resolving against the starter's shapes (CodeRabbit).
+#[test]
+fn shapesheets_do_not_survive_a_starter_landing() {
+    let mut h = new_page_harness(backstage_new());
+
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "the starter open");
+    h.state_mut().debug_toggle_shapesheet_for_test(1);
+    h.run();
+    assert!(h.state().debug_shapesheet_open(), "the sheet is open");
+
     h.state_mut().open_backstage_for_test();
     h.state_mut().set_backstage_page_for_test("new");
     h.run();
@@ -610,21 +683,94 @@ fn a_live_draft_does_not_cross_a_starter_landing() {
     h.run();
     pump_until_landed(&mut h, "the second starter open");
     assert!(
-        h.state().debug_text_edit().is_none(),
-        "the draft did not survive the landing"
+        !h.state().debug_shapesheet_open(),
+        "the outgoing document's sheet closed with it"
     );
-    // Shape 1 exists in both starters (the IDs collide — the leak's
-    // vector); the new one carries ITS own label, never the draft.
-    let second_text = h
-        .state()
-        .debug_shape_text(1)
-        .expect("the new starter's shape 1 exists");
-    assert_ne!(
-        second_text, "DRAFT-LEAK",
-        "the new starter's shape 1 kept its own label, not the draft"
+}
+
+/// Greptile P1: an uncommitted draft started DURING a native starter
+/// load leaves `dirty` false until commit — `finish_load` must commit
+/// the draft BEFORE its dirty check so the outgoing drawing is stashed
+/// as an inactive session instead of discarded silently.
+#[test]
+fn a_live_draft_during_a_starter_flight_is_stashed_not_lost() {
+    let mut h = new_page_harness(backstage_new());
+
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "the first starter open");
+
+    // Bootstrap the canvas overlay font on an empty draft first so a
+    // non-empty draft does not hit the pre-existing mid-pass `add_font`
+    // crash (#559); the test still keeps `dirty` false with a live
+    // non-empty draft on the canvas while the New-flight lands.
+    h.state_mut().debug_begin_text_edit_for_test(1, "");
+    h.run();
+
+    let tx = h
+        .state_mut()
+        .debug_set_tpl_newflight_for_test("Basic diagram");
+    h.state_mut()
+        .debug_begin_text_edit_for_test(1, "MID-FLIGHT-DRAFT");
+    assert!(!h.state().debug_dirty(), "draft leaves dirty false");
+
+    let incoming = vsdx::parse::parse_bytes(
+        dc_ui::templates::starter_by_name("Basic diagram")
+            .unwrap()
+            .bytes,
+    )
+    .unwrap();
+    tx.send((Ok(incoming), Vec::new())).unwrap();
+    pump_until_landed(&mut h, "the second starter open");
+
+    assert_eq!(
+        h.state().debug_open_doc_count(),
+        2,
+        "the mid-flight draft made the outgoing drawing dirty and stashed it"
+    );
+    assert!(
+        h.state().debug_text_edit().is_none(),
+        "the draft did not survive the swap"
     );
     assert_eq!(
-        second_text, "Main idea",
-        "the Basic diagram starter's own first label"
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Main idea"),
+        "the incoming starter was not overwritten by the outgoing draft"
     );
+}
+
+/// A starter starts an untitled DRAWING: saving it as `.vsdx` writes
+/// `drawing.main+xml` (not the source `.vstx`'s template kind), and
+/// Save As `.vstx` writes `template.main+xml` (PR #558 review).
+#[test]
+fn saving_a_starter_writes_drawing_for_vsdx_and_template_for_vstx() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = new_page_harness(backstage_new());
+
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "the starter open");
+
+    for (file, want) in [
+        ("out.vsdx", vsdx::opc::CT_DRAWING_MAIN),
+        ("out.vstx", vsdx::opc::CT_TEMPLATE_MAIN),
+    ] {
+        let dest = tmp.path().join(file);
+        h.state_mut().preset_save_as_for_test(Some(dest.clone()));
+        h.state_mut().open_backstage_for_test();
+        h.run();
+        click_label(&mut h, "Save As");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !dest.is_file() {
+            assert!(Instant::now() < deadline, "{file} was never written");
+            std::thread::sleep(Duration::from_millis(20));
+            h.run();
+        }
+        let doc = vsdx::parse::parse(&dest).unwrap();
+        assert_eq!(
+            doc.main_content_type.as_deref(),
+            Some(want),
+            "{file} must declare {want}"
+        );
+    }
 }

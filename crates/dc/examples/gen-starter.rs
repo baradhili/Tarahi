@@ -89,6 +89,26 @@ struct Starter {
 /// Page center (x) for balanced layouts.
 const CX: f64 = A4.0 / 2.0;
 
+/// One authored text-block cell value: a live formula (no cached `V`,
+/// so the V-first renderer evaluates against the shape's current
+/// `Width`/`Height` on every resize) or a fixed literal offset/strip
+/// height that stays constant across resizes.
+enum TxtVal {
+    Formula(&'static str),
+    Fixed(f64),
+}
+
+/// The six authored text-block cells, in the order the block array
+/// lists them.
+const TXT_CELLS: [&str; 6] = [
+    "TxtPinX",
+    "TxtPinY",
+    "TxtWidth",
+    "TxtHeight",
+    "TxtLocPinX",
+    "TxtLocPinY",
+];
+
 /// The flagship offline starter set (#111 S3) — the categories the
 /// 2026-11-10 research proposed, mirroring the CDN catalog's spread.
 static STARTERS: &[Starter] = &[
@@ -554,7 +574,7 @@ fn build_starter(
 
     let mut ids = Vec::with_capacity(starter.nodes.len());
     let mut rects = Vec::with_capacity(starter.nodes.len());
-    for node in starter.nodes {
+    for (ix, node) in starter.nodes.iter().enumerate() {
         let (id, rect) = match &node.kind {
             Kind::Master { stencil, master } => {
                 // The stencil parses like any VSDX-family package;
@@ -659,32 +679,84 @@ fn build_starter(
         // render resolves per-character. Master instances take the
         // Visio-default frame block; lane rectangles take a title
         // strip at the band's top, the swimlane reading order.
-        let (w, h) = (rect.2, rect.3);
+        //
+        // Size-dependent cells are FORMULA-authored with no cached `V`
+        // (the `dc-core` container-band and `rectangle` convention):
+        // `dc`'s renderer is V-first (a cached `V` shadows `F`), and
+        // resize refreshes `F="Inh"` master caches rather than local
+        // literals — uncached formulas re-evaluate live against the
+        // shape's current `Width`/`Height` on every resize, so labels
+        // stay centered and lane headings hug the top edge (greptile
+        // round). Fixed offsets (the below-art hang, strip heights)
+        // stay literal — they do not scale with the shape.
         let lane = matches!(node.kind, Kind::Rect { .. });
-        let (py, th, tw, lpy) = if lane {
-            (h - 0.19, 0.25, w, 0.125)
+        // A below-art label whose node also drops a connector straight
+        // down its center column (the network's Internet and Router)
+        // moves right of the drop line so the connector never crosses
+        // the label text.
+        let drops_down = starter.label_below
+            && starter.edges.iter().any(|e| {
+                let other = if e.from == ix {
+                    starter.nodes[e.to].at
+                } else if e.to == ix {
+                    starter.nodes[e.from].at
+                } else {
+                    return false;
+                };
+                (other.0 - node.at.0).abs() < 0.3 && other.1 < node.at.1 - 0.5
+            });
+        use TxtVal::{Fixed, Formula};
+        let block: [TxtVal; 6] = if lane {
+            [
+                Formula("Width*0.5"),
+                // The strip hugs the band's top however tall the lane.
+                Formula("Height-0.19"),
+                Formula("Width*1"),
+                Fixed(0.25),
+                Formula("Width*0.5"),
+                Fixed(0.125),
+            ]
         } else if starter.label_below {
-            // Network symbols: the label block hangs below the art.
-            (-0.13, 0.24, w + 0.25, 0.12)
+            // Network symbols: the label block hangs below the art,
+            // wide enough that narrow masters do not break mid-word
+            // ("Rout/er").
+            [
+                if drops_down {
+                    // Clear of the center-column drop (CodeRabbit
+                    // round): `(Width+0.205) - (Width*0.5+0.125)` puts
+                    // the block's left edge 0.08" right of the drop
+                    // line (`Width*0.5`) at every width.
+                    Formula("Width+0.205")
+                } else {
+                    Formula("Width*0.5")
+                },
+                Fixed(-0.13),
+                Formula("Width+0.25"),
+                Fixed(0.24),
+                Formula("Width*0.5+0.125"),
+                Fixed(0.12),
+            ]
         } else {
-            // Master instances: the frame block with growing room —
-            // narrow masters (the metric Router) otherwise break
-            // mid-word ("Rout/er").
-            (h / 2.0, h, w + 0.25, h / 2.0)
+            // Master instances: the frame block with growing room.
+            [
+                Formula("Width*0.5"),
+                Formula("Height*0.5"),
+                Formula("Width+0.25"),
+                Formula("Height*1"),
+                Formula("Width*0.5+0.125"),
+                Formula("Height*0.5"),
+            ]
         };
-        for (n, v) in [
-            ("TxtPinX", w / 2.0),
-            ("TxtPinY", py),
-            ("TxtWidth", tw),
-            ("TxtHeight", th),
-            ("TxtLocPinX", tw / 2.0),
-            ("TxtLocPinY", lpy),
-        ] {
-            ed.apply(SetCell::new(
-                Scope::Shape { page, shape: id },
-                n,
-                Cell::value(format!("{v:.6}")),
-            ))?;
+        for (name, val) in std::iter::zip(TXT_CELLS, block) {
+            let cell = match val {
+                Fixed(v) => Cell::value(format!("{v:.6}")),
+                Formula(f) => Cell {
+                    v: None,
+                    f: Some(f.to_string()),
+                    ..Cell::default()
+                },
+            };
+            ed.apply(SetCell::new(Scope::Shape { page, shape: id }, name, cell))?;
         }
     }
 
@@ -699,22 +771,40 @@ fn build_starter(
             (to.0 + to.2 / 2.0, to.1 + to.3 / 2.0),
         );
         // The loop-back leaves and enters on the shapes' RIGHT-edge
-        // midpoints, turning at a page x clear of both (0.55" of
-        // breathing room, inside the A4 margin).
+        // midpoints — pinned via STATIC connection-point glue
+        // (`ToPart = 100 + ix`, `PAR(PNT(...))`) rather than walkglue,
+        // so moving either shape keeps both ends on the right faces
+        // and the obstacle router preserves the right-side detour
+        // instead of flipping onto the center column (CodeRabbit
+        // round).
+        let (begin, from_static) = if edge.side_loop {
+            let (ix, pt) = right_connection_row(&ed.doc, page, ids[edge.from], *from)
+                .with_context(|| {
+                    format!(
+                        "side_loop source {} lacks a right connection point",
+                        ids[edge.from]
+                    )
+                })?;
+            (pt, Some(ix))
+        } else {
+            (attach_point(*from, tc), None)
+        };
+        let (end, to_static) = if edge.side_loop {
+            let (ix, pt) =
+                right_connection_row(&ed.doc, page, ids[edge.to], *to).with_context(|| {
+                    format!(
+                        "side_loop target {} lacks a right connection point",
+                        ids[edge.to]
+                    )
+                })?;
+            (pt, Some(ix))
+        } else {
+            (attach_point(*to, fc), None)
+        };
         let loop_x = if edge.side_loop {
-            ((from.0 + from.2).max(to.0 + to.2) + 0.55).min(A4.0 - 0.6)
+            (begin.0.max(end.0) + 0.55).min(A4.0 - 0.6)
         } else {
             0.0
-        };
-        let begin = if edge.side_loop {
-            (from.0 + from.2, from.1 + from.3 / 2.0)
-        } else {
-            attach_point(*from, tc)
-        };
-        let end = if edge.side_loop {
-            (to.0 + to.2, to.1 + to.3 / 2.0)
-        } else {
-            attach_point(*to, fc)
         };
         let route = if edge.side_loop {
             Route::SideLoop(loop_x)
@@ -725,8 +815,14 @@ fn build_starter(
         };
         let conn = next_shape_id(&ed.doc, page);
         let mut shape = connector(conn, begin, end, route);
-        bake_glue(&mut shape, true, ids[edge.from], begin);
-        bake_glue(&mut shape, false, ids[edge.to], end);
+        match from_static {
+            Some(ix) => bake_static_glue(&mut shape, true, ids[edge.from], ix, begin),
+            None => bake_glue(&mut shape, true, ids[edge.from], begin),
+        }
+        match to_static {
+            Some(ix) => bake_static_glue(&mut shape, false, ids[edge.to], ix, end),
+            None => bake_glue(&mut shape, false, ids[edge.to], end),
+        }
         if let Some(label) = edge.label {
             // A branch label needs an explicit text block: the
             // derived default is the connector's frame, and a
@@ -739,20 +835,34 @@ fn build_starter(
             let (dx, dy) = (end.0 - begin.0, end.1 - begin.1);
             // A loop-back's label rides its vertical run, right of
             // the turn column (the midpoint nudge would drop it on
-            // the shapes' column, under the forward edge).
-            let (pin_x, pin_y) = if edge.side_loop {
-                (loop_x - begin.0 + 0.3, dy / 2.0)
+            // the shapes' column, under the forward edge); its Y
+            // uses a live formula (`Height*0.5`) so vertical moves
+            // keep it centered on the loop.
+            let (pin_x, pin_y_cell) = if edge.side_loop {
+                (
+                    loop_x - begin.0 + 0.3,
+                    Cell {
+                        v: None,
+                        f: Some("Height*0.5".into()),
+                        ..Cell::default()
+                    },
+                )
             } else {
                 let (off_x, off_y) = if dx.abs() >= dy.abs() {
                     (0.0, 0.18)
                 } else {
                     (0.18, 0.0)
                 };
-                (dx / 2.0 + off_x, dy / 2.0 + off_y)
+                (
+                    dx / 2.0 + off_x,
+                    Cell::value(format!("{:.6}", dy / 2.0 + off_y)),
+                )
             };
+            shape
+                .sheet
+                .set_cell("TxtPinX", Cell::value(format!("{pin_x:.6}")));
+            shape.sheet.set_cell("TxtPinY", pin_y_cell);
             for (n, v) in [
-                ("TxtPinX", pin_x),
-                ("TxtPinY", pin_y),
                 ("TxtWidth", 0.6),
                 ("TxtHeight", 0.25),
                 ("TxtLocPinX", 0.3),
@@ -761,6 +871,14 @@ fn build_starter(
                 shape.sheet.set_cell(n, Cell::value(format!("{v:.6}")));
             }
         }
+        let from_conn = match from_static {
+            Some(ix) => static_glue_connect(conn, true, ids[edge.from], ix),
+            None => glue_connect(conn, true, ids[edge.from]),
+        };
+        let to_conn = match to_static {
+            Some(ix) => static_glue_connect(conn, false, ids[edge.to], ix),
+            None => glue_connect(conn, false, ids[edge.to]),
+        };
         ed.apply(Macro::new(
             format!("connect {} → {}", ids[edge.from], ids[edge.to]),
             vec![
@@ -771,16 +889,21 @@ fn build_starter(
                 }),
                 Box::new(AddConnect {
                     owner: dc_core::ConnectsOwner::Page(page),
-                    connect: glue_connect(conn, true, ids[edge.from]),
+                    connect: from_conn,
                 }),
                 Box::new(AddConnect {
                     owner: dc_core::ConnectsOwner::Page(page),
-                    connect: glue_connect(conn, false, ids[edge.to]),
+                    connect: to_conn,
                 }),
             ],
         ))?;
     }
 
+    // The package kind: a `.vstx` is a TEMPLATE — the main part's
+    // content type must say so, like every shipped Visio template
+    // (CodeRabbit round; the writer preserves a parsed kind, and this
+    // model is blank-derived — drawing — so the kind is authored).
+    ed.doc.main_content_type = Some(vsdx::opc::CT_TEMPLATE_MAIN.into());
     ed.save_as(out)
         .with_context(|| format!("saving starter template to {}", out.display()))
 }
@@ -1045,4 +1168,84 @@ fn glue_connect(conn: i64, begin: bool, target: i64) -> dc_core::Connect {
         ("EndX", PART_END_X)
     };
     dc_core::Connect::new(conn, from_cell, from_part, target, "PinX", PART_WALKGLUE)
+}
+
+/// Locate the connection-point row on `shape_id` (own sheet first,
+/// else its master root — matching `RerouteConnectors`) closest to
+/// the right-edge midpoint `(w, h / 2)`.
+fn right_connection_row(
+    doc: &Document,
+    page: i64,
+    shape_id: i64,
+    rect: (f64, f64, f64, f64),
+) -> Option<(i64, (f64, f64))> {
+    let p = doc.pages.iter().find(|p| p.id == page)?;
+    let sh = vsdx::model::find_shape_by_id(&p.shapes, shape_id)?;
+    let want = (rect.2, rect.3 / 2.0);
+    let pick = |sheet: &vsdx::model::Sheet| -> Option<(i64, (f64, f64))> {
+        let mut best: Option<(f64, i64, (f64, f64))> = None;
+        for sec in sheet.sections_named("Connection") {
+            for row in &sec.rows {
+                let (Some(x), Some(y)) = (
+                    row.cell("X").and_then(|c| c.numeric()),
+                    row.cell("Y").and_then(|c| c.numeric()),
+                ) else {
+                    continue;
+                };
+                let d = (x - want.0).hypot(y - want.1);
+                if d < 0.05 && best.is_none_or(|(bd, _, _)| d < bd) {
+                    best = Some((d, row.ix, (rect.0 + x, rect.1 + y)));
+                }
+            }
+        }
+        best.map(|(_, ix, pt)| (ix, pt))
+    };
+    pick(&sh.sheet).or_else(|| {
+        sh.master
+            .and_then(|mid| doc.master(mid))
+            .and_then(|m| m.shapes.first())
+            .and_then(|root| pick(&root.sheet))
+    })
+}
+
+/// Bake static connection-point glue (`PAR(PNT(Sheet.N!Connections.X…))`)
+/// onto one end of a connector (corpus static glue — no walkglue
+/// trigger).
+fn bake_static_glue(shape: &mut Shape, begin: bool, target: i64, row_ix: i64, attach: (f64, f64)) {
+    let cells = if begin {
+        ["BeginX", "BeginY"]
+    } else {
+        ["EndX", "EndY"]
+    };
+    let f = format!(
+        "PAR(PNT(Sheet.{target}!Connections.X{row_ix},Sheet.{target}!Connections.Y{row_ix}))"
+    );
+    for (cell, v) in cells.into_iter().zip([attach.0, attach.1]) {
+        shape.sheet.set_cell(
+            cell,
+            Cell {
+                v: Some(format!("{v:.6}")),
+                f: Some(f.clone()),
+                ..Cell::default()
+            },
+        );
+    }
+}
+
+/// The `<Connect>` record for static connection-point glue
+/// (`ToCell="Connections.X{ix}"`, `ToPart = 100 + ix`).
+fn static_glue_connect(conn: i64, begin: bool, target: i64, row_ix: i64) -> dc_core::Connect {
+    let (from_cell, from_part) = if begin {
+        ("BeginX", PART_BEGIN_X)
+    } else {
+        ("EndX", PART_END_X)
+    };
+    dc_core::Connect::new(
+        conn,
+        from_cell,
+        from_part,
+        target,
+        format!("Connections.X{row_ix}"),
+        100 + row_ix,
+    )
 }

@@ -121,6 +121,14 @@ impl App {
     /// a dirty document prompts first, and the confirmed prompt runs
     /// the template instead of the blank drawing (`new_target`).
     pub(super) fn use_template(&mut self, target: TplTarget) {
+        // A live draft commits BEFORE the gate: the commit is what
+        // makes in-progress typing visible to the dirty check —
+        // gating first would run the start over a "clean" document
+        // and the landing's own commit would drop the text with the
+        // outgoing editor (greptile round).
+        if self.text_edit.is_some() {
+            self.end_text_edit(true);
+        }
         if self.dirty && self.ed.is_some() {
             self.confirm_new = true;
             self.new_target = Some(target);
@@ -545,6 +553,12 @@ impl App {
                             q.is_empty()
                                 || s.name.to_lowercase().contains(&q)
                                 || heading.to_lowercase().contains(&q)
+                                // The category matches too, exactly like
+                                // the catalog sections' cards — searching
+                                // "business" keeps the Business starter
+                                // (on web the translated chip is the only
+                                // localized handle for it).
+                                || s.category.label().to_lowercase().contains(&q)
                         })
                         .collect();
                     if !shown.is_empty() {

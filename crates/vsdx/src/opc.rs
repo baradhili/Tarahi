@@ -250,6 +250,29 @@ fn effective_content_type<'a>(
         })
 }
 
+/// OPC main-document content types for the three macro-free Visio
+/// package kinds: drawing (`.vsdx`), template (`.vstx`), stencil
+/// (`.vssx`).
+pub const CT_DRAWING_MAIN: &str = "application/vnd.ms-visio.drawing.main+xml";
+pub const CT_TEMPLATE_MAIN: &str = "application/vnd.ms-visio.template.main+xml";
+pub const CT_STENCIL_MAIN: &str = "application/vnd.ms-visio.stencil.main+xml";
+
+/// Main-document content type implied by a standard Visio file
+/// extension (`.vsdx` / `.vstx` / `.vssx`), or `None` for anything
+/// else (macro-enabled packages, custom extensions).
+pub fn main_content_type_for_ext(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?;
+    if ext.eq_ignore_ascii_case("vsdx") {
+        Some(CT_DRAWING_MAIN)
+    } else if ext.eq_ignore_ascii_case("vstx") {
+        Some(CT_TEMPLATE_MAIN)
+    } else if ext.eq_ignore_ascii_case("vssx") {
+        Some(CT_STENCIL_MAIN)
+    } else {
+        None
+    }
+}
+
 /// The Visio main-document content types (`…visio.drawing.main+xml`
 /// and its siblings).
 pub(crate) fn is_main_document_type(ct: &str) -> bool {

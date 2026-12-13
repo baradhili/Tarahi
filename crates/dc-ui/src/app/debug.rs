@@ -922,6 +922,34 @@ impl App {
     pub fn debug_tpl_loading_for_test(&self) -> bool {
         self.loading.is_some() || self.rendering.is_some()
     }
+    /// kittest (#111 review): install a synthetic in-flight
+    /// New-from-template load (the async window is untestable under
+    /// the sync seam) and hand back its sender — holding it keeps the
+    /// "worker" alive; the test never sends.
+    #[doc(hidden)]
+    pub fn debug_set_tpl_newflight_for_test(
+        &mut self,
+        name: &str,
+    ) -> std::sync::mpsc::Sender<(
+        Result<vsdx::Document, String>,
+        Vec<vsdx::validate::AppliedRepair>,
+    )> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.loading = Some(super::InflightLoad {
+            path: std::path::PathBuf::from(name),
+            started: web_time::Instant::now(),
+            rx,
+            result: None,
+            repairs: Vec::new(),
+            new_name: Some(name.to_string()),
+        });
+        tx
+    }
+    /// kittest (#111 review): toggle a shape's ShapeSheet window open.
+    #[doc(hidden)]
+    pub fn debug_toggle_shapesheet_for_test(&mut self, shape: i64) {
+        self.toggle_shapesheet(crate::shapesheet::SheetTarget::Shape(shape));
+    }
     /// kittest (#111 S4): whether the gallery has a landed preview
     /// for the built-in starter `name` (the embedded bytes parse
     /// inline under the sync seam).

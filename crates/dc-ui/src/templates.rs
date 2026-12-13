@@ -434,6 +434,17 @@ mod tests {
             assert!(has_eocd(s.bytes), "{} lacks its EOCD record", s.name);
             let doc = vsdx::parse::parse_bytes(s.bytes)
                 .unwrap_or_else(|e| panic!("{} does not parse: {e:#}", s.name));
+            // A `.vstx` is a TEMPLATE package: the main part's content
+            // type must say so, like every shipped Visio template — a
+            // drawing-typed `.vstx` is a mislabeled drawing (the
+            // writer preserves the parsed kind, so this also pins the
+            // round-trip).
+            assert_eq!(
+                doc.main_content_type.as_deref(),
+                Some(vsdx::opc::CT_TEMPLATE_MAIN),
+                "{} does not declare itself a template",
+                s.name
+            );
             let page = doc
                 .pages
                 .first()
@@ -628,6 +639,196 @@ mod tests {
         assert_eq!(
             cache_path(&dir, "tf11712902", "vstx"),
             dir.join("tf11712902.vstx")
+        );
+    }
+
+    /// Authored starter text blocks use live size formulas (no stale
+    /// cached V), so resizing a shape or swimlane keeps labels centered
+    /// and lane headings hugging the top edge — and network drop-column
+    /// labels stay clear of the vertical connector at every width
+    /// (PR #558 review).
+    #[test]
+    fn starter_text_blocks_track_resizes_and_clear_network_drops() {
+        let find_by_text = |doc: &vsdx::Document, want: &str| -> (i64, i64) {
+            let p = &doc.pages[0];
+            let sh = p
+                .shapes
+                .iter()
+                .find(|s| s.sheet.text.as_deref().map(str::trim) == Some(want))
+                .unwrap_or_else(|| panic!("missing shape {want:?}"));
+            (p.id, sh.id)
+        };
+        let resize = |doc: &mut vsdx::Document, page_id: i64, shape_id: i64, w: f64, h: f64| {
+            let p = doc.pages.iter_mut().find(|p| p.id == page_id).unwrap();
+            let sh = vsdx::model::find_shape_by_id_mut(&mut p.shapes, shape_id).unwrap();
+            sh.sheet
+                .set_cell("Width", vsdx::Cell::value(format!("{w:.6}")));
+            sh.sheet
+                .set_cell("Height", vsdx::Cell::value(format!("{h:.6}")));
+            sh.sheet
+                .set_cell("LocPinX", vsdx::Cell::value(format!("{:.6}", w / 2.0)));
+            sh.sheet
+                .set_cell("LocPinY", vsdx::Cell::value(format!("{:.6}", h / 2.0)));
+        };
+
+        // 1. Master shape (Simple flowchart -> "Process step").
+        let mut fc =
+            vsdx::parse::parse_bytes(starter_by_name("Simple flowchart").unwrap().bytes).unwrap();
+        let (p, id) = find_by_text(&fc, "Process step");
+        resize(&mut fc, p, id, 3.0, 1.5);
+        let tb = dc::svg::text_block(&fc, &fc.pages[0], id).unwrap();
+        assert!((tb.pin.0 - 1.5).abs() < 1e-4, "pin.x={}", tb.pin.0);
+        assert!((tb.pin.1 - 0.75).abs() < 1e-4, "pin.y={}", tb.pin.1);
+        assert!((tb.size.0 - 3.25).abs() < 1e-4, "size.w={}", tb.size.0);
+        assert!((tb.size.1 - 1.5).abs() < 1e-4, "size.h={}", tb.size.1);
+
+        // 2. Swimlane rectangle (Cross-functional flowchart -> "Customer").
+        let mut xf =
+            vsdx::parse::parse_bytes(starter_by_name("Cross-functional flowchart").unwrap().bytes)
+                .unwrap();
+        let (p, id) = find_by_text(&xf, "Customer");
+        resize(&mut xf, p, id, 6.5, 4.0);
+        let tb = dc::svg::text_block(&xf, &xf.pages[0], id).unwrap();
+        assert!((tb.pin.0 - 3.25).abs() < 1e-4, "lane pin.x={}", tb.pin.0);
+        assert!(
+            (tb.pin.1 - (4.0 - 0.19)).abs() < 1e-4,
+            "lane heading must hug top edge: pin.y={}",
+            tb.pin.1
+        );
+        assert!((tb.size.0 - 6.5).abs() < 1e-4, "lane width={}", tb.size.0);
+        assert!((tb.size.1 - 0.25).abs() < 1e-4, "lane strip={}", tb.size.1);
+
+        // 3. Network drop-column labels ("Internet" and "Router") sit
+        // right of the center-column drop at authoring size AND after
+        // resize.
+        let mut net =
+            vsdx::parse::parse_bytes(starter_by_name("Simple network").unwrap().bytes).unwrap();
+        for label in ["Internet", "Router"] {
+            let (p, id) = find_by_text(&net, label);
+            let sh = vsdx::model::find_shape_by_id(&net.pages[0].shapes, id).unwrap();
+            let chain = dc_core::scope::shape_chain(&net, p, id).unwrap();
+            let w = net
+                .resolve_cell(sh, &chain, "Width")
+                .and_then(|c| c.numeric())
+                .unwrap();
+            let tb = dc::svg::text_block(&net, &net.pages[0], id).unwrap();
+            let left = tb.pin.0 - tb.loc_pin.0;
+            assert!(
+                left > w * 0.5 + 0.05,
+                "{label} block left ({left:.4}) must clear center drop ({:.4})",
+                w * 0.5
+            );
+        }
+        let (p, id) = find_by_text(&net, "Internet");
+        resize(&mut net, p, id, 2.0, 1.2);
+        let tb = dc::svg::text_block(&net, &net.pages[0], id).unwrap();
+        let left = tb.pin.0 - tb.loc_pin.0;
+        assert!(
+            (left - (1.0 + 0.08)).abs() < 1e-4,
+            "resized Internet block left ({left:.4}) stays 0.08\" right of center"
+        );
+    }
+
+    /// The cross-functional flowchart's "No" loop-back is statically
+    /// glued to the right-edge connection points of "Done?" and
+    /// "Handle request": moving "Handle request" upward keeps both ends
+    /// on the right faces and routes a right-side detour clear of the
+    /// forward center-column edge (PR #558 review).
+    #[test]
+    fn cross_functional_no_branch_keeps_right_detour_on_move() {
+        let doc =
+            vsdx::parse::parse_bytes(starter_by_name("Cross-functional flowchart").unwrap().bytes)
+                .unwrap();
+        let mut ed = dc_core::Editor::new(doc);
+        let page_id = ed.doc.pages[0].id;
+        let by_text = |doc: &vsdx::Document, want: &str| -> i64 {
+            doc.pages[0]
+                .shapes
+                .iter()
+                .find(|s| s.sheet.text.as_deref().map(str::trim) == Some(want))
+                .unwrap_or_else(|| panic!("missing shape {want:?}"))
+                .id
+        };
+        let handle = by_text(&ed.doc, "Handle request");
+        let done = by_text(&ed.doc, "Done?");
+        let no_conn = by_text(&ed.doc, "No");
+
+        let shape_rect = |doc: &vsdx::Document, id: i64| -> (f64, f64, f64, f64) {
+            let sh = vsdx::model::find_shape_by_id(&doc.pages[0].shapes, id).unwrap();
+            let chain = dc_core::scope::shape_chain(doc, page_id, id).unwrap();
+            let g = |n: &str| {
+                doc.resolve_cell(sh, &chain, n)
+                    .and_then(|c| c.numeric())
+                    .unwrap()
+            };
+            let (px, py, w, h, lx, ly) = (
+                g("PinX"),
+                g("PinY"),
+                g("Width"),
+                g("Height"),
+                g("LocPinX"),
+                g("LocPinY"),
+            );
+            (px - lx, py - ly, w, h)
+        };
+        let done_r = shape_rect(&ed.doc, done);
+        let handle_r0 = shape_rect(&ed.doc, handle);
+
+        // Move "Handle request" up by 0.3" and run the app's reroute.
+        let reroute = crate::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![handle]);
+        let new_py = handle_r0.1 + handle_r0.3 / 2.0 + 0.3;
+        ed.apply(dc_core::commands::SetCell::new(
+            dc_core::Scope::Shape {
+                page: page_id,
+                shape: handle,
+            },
+            "PinY",
+            vsdx::Cell::value(format!("{new_py:.6}")),
+        ))
+        .unwrap();
+        ed.apply(reroute).unwrap();
+
+        let handle_r1 = shape_rect(&ed.doc, handle);
+        let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, no_conn).unwrap();
+        let num = |n: &str| conn.sheet.cell(n).and_then(|c| c.numeric()).unwrap();
+        let (bx, by, ex, ey) = (num("BeginX"), num("BeginY"), num("EndX"), num("EndY"));
+        assert!(
+            (bx - (done_r.0 + done_r.2)).abs() < 1e-3
+                && (by - (done_r.1 + done_r.3 / 2.0)).abs() < 1e-3,
+            "No Begin stayed on Done?'s right midpoint: ({bx:.4},{by:.4})"
+        );
+        assert!(
+            (ex - (handle_r1.0 + handle_r1.2)).abs() < 1e-3
+                && (ey - (handle_r1.1 + handle_r1.3 / 2.0)).abs() < 1e-3,
+            "No End tracked Handle request's new right midpoint: ({ex:.4},{ey:.4})"
+        );
+        let geo = conn.sheet.sections_named("Geometry")[0];
+        let pts: Vec<(f64, f64)> = geo
+            .rows
+            .iter()
+            .filter(|r| !r.is_deleted())
+            .map(|r| {
+                (
+                    r.cell("X").and_then(|c| c.numeric()).unwrap(),
+                    r.cell("Y").and_then(|c| c.numeric()).unwrap(),
+                )
+            })
+            .collect();
+        assert!(
+            pts.len() >= 4,
+            "No branch kept its multi-segment detour: {pts:?}"
+        );
+        assert!(
+            pts[1].0 > 0.1 && pts[pts.len() - 2].0 > 0.1,
+            "No detour must run strictly right of the right edges: {pts:?}"
+        );
+        // The "No" label's vertical pin tracks the updated span.
+        let tb = dc::svg::text_block(&ed.doc, &ed.doc.pages[0], no_conn).unwrap();
+        assert!(
+            (tb.pin.1 - (ey - by) / 2.0).abs() < 1e-3,
+            "No label stayed vertically centered: pin.y={} vs half-span {}",
+            tb.pin.1,
+            (ey - by) / 2.0
         );
     }
 }

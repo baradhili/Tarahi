@@ -365,14 +365,18 @@ impl App {
                     // the click/`begin_tpl_load` saw it clean. The
                     // open path preserves such a document by stashing
                     // it; the New landing must not discard it either.
+                    // The live draft commits BEFORE that check: the
+                    // commit is what makes flight-time typing visible
+                    // to it — inside the branch, a draft over a clean
+                    // document committed at the landing and the text
+                    // went out with the abandoned editor (greptile P1).
+                    if self.text_edit.is_some() {
+                        self.end_text_edit(true);
+                    }
                     if self.dirty && self.ed.is_some() {
-                        // The draft commits BEFORE the stash so the
-                        // stashed copy carries its text; the document-
-                        // scoped session clears ride the landing below
-                        // (clean or dirty alike).
-                        if self.text_edit.is_some() {
-                            self.end_text_edit(true);
-                        }
+                        // The stash carries the just-committed text;
+                        // the document-scoped session clears ride the
+                        // landing below (clean or dirty alike).
                         self.stash_active_doc();
                     }
                     self.land_new_document(

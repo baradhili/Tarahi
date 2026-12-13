@@ -1012,6 +1012,10 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
             let bytes = pkg.part(name).map(<[u8]>::to_vec).unwrap_or_default();
             parts.insert(name.to_string(), bytes);
         }
+        // The kind rides the retained manifest too (see
+        // reconcile_main_kind) — the copy above carries the SOURCE
+        // package's declaration, which a kind change must override.
+        reconcile_main_kind(&mut parts, &doc.doc_part, doc.main_content_type.as_deref());
         parts.insert(doc.doc_part.clone(), document_xml(doc).into_bytes());
         parts.insert(
             doc.pages_part.clone(),
@@ -1293,14 +1297,19 @@ fn content_types_xml(
             part, ct
         ));
     }
-    // A document with masters but no pages is a stencil (the
-    // synthetic built-in catalog, #87): its main part carries the
-    // stencil content type, like the shipped `Visio Content` files.
-    let doc_ct = if !doc.masters.is_empty() && doc.pages.is_empty() {
-        "application/vnd.ms-visio.stencil.main+xml"
-    } else {
-        "application/vnd.ms-visio.drawing.main+xml"
-    };
+    // The package KIND: a parsed document preserves the main part's
+    // source content type (template/drawing/stencil — #111 review: a
+    // round-tripped `.vstx` must stay a template); a document built
+    // in code carries none and the heuristic decides — masters but no
+    // pages is a stencil (the synthetic built-in catalog, #87), else
+    // a drawing.
+    let doc_ct = doc.main_content_type.as_deref().unwrap_or(
+        if !doc.masters.is_empty() && doc.pages.is_empty() {
+            crate::opc::CT_STENCIL_MAIN
+        } else {
+            crate::opc::CT_DRAWING_MAIN
+        },
+    );
     override_part(doc_part, doc_ct, &mut out);
     for part in &page_set {
         // The pages INDEX is `pages+xml`; each page part is `page+xml`
@@ -1999,6 +2008,44 @@ const CT_WINDOWS: &str = "application/vnd.ms-visio.windows+xml";
 
 /// An empty windows part — what Visio's own shipped stencils persist.
 const EMPTY_WINDOWS: &str = "<Windows xmlns=\"http://schemas.microsoft.com/office/visio/2012/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"/>";
+
+/// The package KIND (#111 review): the main part's content type in a
+/// RETAINED package's manifest follows the model — a template saved
+/// from a drawing-derived blank (the starter generator) redeclares its
+/// main part; a pure round-trip's equal kind leaves the stored bytes
+/// untouched.
+fn reconcile_main_kind(parts: &mut BTreeMap<String, Vec<u8>>, doc_part: &str, kind: Option<&str>) {
+    let Some(kind) = kind else { return };
+    let Some(ct_bytes) = get_folded(parts, "[Content_Types].xml").cloned() else {
+        return;
+    };
+    let Some((defaults, mut overrides)) = parse_content_types(&ct_bytes) else {
+        return;
+    };
+    let part = format!("/{doc_part}");
+    let mut found = false;
+    let mut changed = false;
+    for (p, ct) in overrides.iter_mut() {
+        if p.eq_ignore_ascii_case(&part) {
+            found = true;
+            if *ct != kind {
+                *ct = kind.to_string();
+                changed = true;
+            }
+        }
+    }
+    if !found {
+        overrides.push((part, kind.to_string()));
+        changed = true;
+    }
+    if changed {
+        insert_claiming(
+            parts,
+            "[Content_Types].xml",
+            build_content_types(&defaults, &overrides),
+        );
+    }
+}
 
 /// Make a written package one Visio 2021 opens (#345):
 /// - every page part is typed `page+xml`. A page declared with the

@@ -914,3 +914,63 @@ fn text_set_on_parsed_group_reaches_the_saved_file() {
     // The sub-shape and the group's other children stay put.
     assert!(!sh2.sub_shapes.is_empty(), "the group keeps its sub-shapes");
 }
+
+/// Package KIND preservation and rewrite (#111 review): a template's
+/// `template.main+xml` content type survives both a fresh write and a
+/// retained-package round-trip, and mutating `main_content_type` on a
+/// retained package rewrites `/visio/document.xml`'s override in
+/// `[Content_Types].xml`.
+#[test]
+fn main_content_type_persists_and_reconciles_on_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    // 1. Fresh write with template kind.
+    let mut fresh = vsdx::model::Document {
+        doc_part: "visio/document.xml".into(),
+        pages_part: "visio/pages/pages.xml".into(),
+        main_content_type: Some(vsdx::opc::CT_TEMPLATE_MAIN.into()),
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "Page-1".into(),
+            part: "visio/pages/page1.xml".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let tpl = tmp.path().join("t.vstx");
+    vsdx::write::save(&fresh, &tpl).unwrap();
+    let mut parsed = vsdx::parse::parse(&tpl).unwrap();
+    assert_eq!(
+        parsed.main_content_type.as_deref(),
+        Some(vsdx::opc::CT_TEMPLATE_MAIN),
+        "fresh write declared template.main+xml and parse recovered it"
+    );
+    // 2. Retained-package round-trip preserves template.main+xml.
+    let tpl2 = tmp.path().join("t2.vstx");
+    vsdx::write::save(&parsed, &tpl2).unwrap();
+    let parsed2 = vsdx::parse::parse(&tpl2).unwrap();
+    assert_eq!(
+        parsed2.main_content_type.as_deref(),
+        Some(vsdx::opc::CT_TEMPLATE_MAIN),
+        "retained round-trip kept template.main+xml"
+    );
+    // 3. Retained-package kind switch (template -> drawing) rewrites CT.
+    parsed.main_content_type = Some(vsdx::opc::CT_DRAWING_MAIN.into());
+    let drw = tmp.path().join("d.vsdx");
+    vsdx::write::save(&parsed, &drw).unwrap();
+    let parsed3 = vsdx::parse::parse(&drw).unwrap();
+    assert_eq!(
+        parsed3.main_content_type.as_deref(),
+        Some(vsdx::opc::CT_DRAWING_MAIN),
+        "reconcile_main_kind updated the retained manifest to drawing.main+xml"
+    );
+    // 4. Fresh default (None) with pages emits drawing.main+xml.
+    fresh.main_content_type = None;
+    let drw2 = tmp.path().join("d2.vsdx");
+    vsdx::write::save(&fresh, &drw2).unwrap();
+    let parsed4 = vsdx::parse::parse(&drw2).unwrap();
+    assert_eq!(
+        parsed4.main_content_type.as_deref(),
+        Some(vsdx::opc::CT_DRAWING_MAIN),
+        "fresh document with pages defaults to drawing.main+xml"
+    );
+}
