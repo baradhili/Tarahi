@@ -317,6 +317,9 @@ impl App {
     }
 
     pub(super) fn start_new(&mut self) {
+        // The blank start outranks any download still in flight (its
+        // landing defers instead of replacing the blank).
+        self.supersede_pending_tpl_download();
         self.land_new_document(
             Editor::new_blank(),
             crate::i18n::strs().msg_new_blank_drawing_unsaved(),

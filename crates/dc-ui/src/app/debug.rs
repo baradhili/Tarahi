@@ -882,6 +882,24 @@ impl App {
     pub fn debug_tpl_downloading(&self) -> bool {
         self.tpl.download.is_some()
     }
+    /// kittest (#111): install a synthetic in-flight download (the
+    /// networked flight itself is untestable) and hand back its
+    /// sender — the test completes the flight when it chooses.
+    #[doc(hidden)]
+    pub fn debug_set_tpl_download_for_test(
+        &mut self,
+        name: &str,
+        path: std::path::PathBuf,
+    ) -> std::sync::mpsc::Sender<Result<(), String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.tpl.download = Some(super::tpl::TplDownload {
+            name: name.to_string(),
+            path,
+            rx,
+            superseded: false,
+        });
+        tx
+    }
     /// kittest (#111): whether the gallery has a landed preview for
     /// the file at `path` (the sync seam makes the parse land inline).
     #[doc(hidden)]

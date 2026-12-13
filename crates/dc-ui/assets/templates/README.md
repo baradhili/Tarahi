@@ -2,7 +2,9 @@
 
 Synthetic `.vstx` starter templates embedded as the app's offline
 starter set (`crates/dc-ui/src/templates.rs`'s `STARTERS` table is
-the registry; its integrity test fails if an asset drifts).
+the registry; its integrity test catches invalid, unparseable, or
+unrenderable assets and duplicate display names — generator drift is
+caught by regenerating, not by that test).
 
 **Provenance:** every file is Tarahi-authored output of the generator
 (`cargo run -p dc --example gen-starter`, from this workspace) — the

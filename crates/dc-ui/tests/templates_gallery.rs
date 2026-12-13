@@ -264,15 +264,18 @@ fn starter_click_opens_untitled_with_preview() {
         count_labels(&h, "Built-in templates") > 0,
         "the starters section is headed"
     );
+    // Exact captions: contains-matching would also hit the catalog's
+    // "Simple cross-functional flowchart" card even with the starter
+    // missing.
     for card in [
         "Simple flowchart",
         "Basic diagram",
-        "Simple cross-functional flowchart",
+        "Cross-functional flowchart",
         "Simple org chart",
         "Simple block diagram",
         "Simple network",
     ] {
-        assert!(count_labels(&h, card) > 0, "{card} is listed");
+        assert!(count_exact_labels(&h, card) > 0, "{card} is listed");
     }
     // The sync seam built the embedded package's preview inline.
     assert!(
@@ -303,6 +306,57 @@ fn starter_click_opens_untitled_with_preview() {
     assert!(
         h.state().debug_recent().is_empty(),
         "a starter start records no MRU entry"
+    );
+}
+
+/// A catalog download still in flight when a STARTER starts must not
+/// replace the starter when it completes: the newer start revokes the
+/// older flight's auto-open, the file still caches, and the landing
+/// defers with the back-at-the-gallery note (CodeRabbit round).
+#[test]
+fn a_started_starter_supersedes_an_in_flight_download() {
+    let tmp = tempfile::tempdir().unwrap();
+    let landed = plant_template(tmp.path(), "tf56636647.vstx");
+
+    let mut app = backstage_new();
+    app.set_templates_dir_for_test(Some(tmp.path().to_path_buf()));
+    // A synthetic download in flight for a DIFFERENT catalog entry;
+    // the test holds its completion.
+    let tx = app.debug_set_tpl_download_for_test("Basic flowchart", landed.clone());
+    let mut h = new_page_harness(app);
+    assert!(h.state().debug_tpl_downloading(), "the flight is pending");
+
+    // The newer decision: a starter starts (and lands).
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "the starter open");
+    assert!(
+        h.state().debug_status().contains("Simple flowchart"),
+        "the starter landed: {}",
+        h.state().debug_status()
+    );
+
+    // The older download completes: it defers instead of replacing.
+    tx.send(Ok(())).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.state().debug_tpl_downloading() {
+        assert!(Instant::now() < deadline, "the download never landed");
+        h.run();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        h.state().debug_status().contains("Basic flowchart"),
+        "the deferred note names the cached entry: {}",
+        h.state().debug_status()
+    );
+    assert!(
+        h.state().debug_status().contains("choose it again"),
+        "the note defers instead of opening: {}",
+        h.state().debug_status()
+    );
+    assert!(
+        !h.state().debug_tpl_loading_for_test(),
+        "no second load flight started"
     );
 }
 

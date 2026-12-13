@@ -173,6 +173,9 @@ impl App {
         if self.loading.is_some() {
             return; // one in-flight open at a time (modal for v1)
         }
+        // This start outranks any download still in flight (its
+        // landing defers instead of replacing this drawing).
+        self.supersede_pending_tpl_download();
         let parse = std::panic::AssertUnwindSafe(move || vsdx::parse::parse_bytes(&bytes));
         if crate::platform::is_web() {
             let result = std::panic::catch_unwind(parse)

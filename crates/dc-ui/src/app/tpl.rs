@@ -32,9 +32,15 @@ pub(super) struct Gallery {
 /// entry's display name and where the cached file was to land) plus
 /// the worker's result channel.
 pub(super) struct TplDownload {
-    name: String,
-    path: PathBuf,
-    rx: Receiver<Result<(), String>>,
+    pub(super) name: String,
+    pub(super) path: PathBuf,
+    pub(super) rx: Receiver<Result<(), String>>,
+    /// A newer New-decision already STARTED while this flight was
+    /// running (another template's load, a starter, or a blank): the
+    /// worker still finishes caching the file, but its landing defers
+    /// (the note points back at the gallery) instead of replacing the
+    /// newer document.
+    pub(super) superseded: bool,
 }
 
 /// A preview worker's result: the first page's SVG plus its size in
@@ -183,8 +189,23 @@ impl App {
                     name: e.name.to_string(),
                     path,
                     rx,
+                    superseded: false,
                 });
             }
+        }
+    }
+
+    /// A newer New-decision is STARTING (this template's load flight,
+    /// a starter's, or a blank's — see the call sites): revoke the
+    /// pending download's auto-open. The worker still finishes caching
+    /// the file; the landing defers with the back-at-the-gallery note
+    /// (CodeRabbit round: a starter that started while a catalog
+    /// download was in flight used to be silently replaced by the
+    /// older completion — the poll only deferred for a pending prompt
+    /// or target, not for a start that had already landed).
+    pub(super) fn supersede_pending_tpl_download(&mut self) {
+        if let Some(d) = self.tpl.download.as_mut() {
+            d.superseded = true;
         }
     }
 
@@ -195,6 +216,7 @@ impl App {
         if self.loading.is_some() {
             return; // one in-flight open at a time (the modal rule)
         }
+        self.supersede_pending_tpl_download();
         self.begin_async_load_as_new(path, name);
     }
 
@@ -243,9 +265,12 @@ impl App {
                     // target waits behind it) outranks this completion
                     // — dispatching would overwrite `new_target` and
                     // Discard would open THIS template instead of the
-                    // one the user picked last. The file stays cached;
-                    // a note says where to find it.
-                    let superseded = self.confirm_new || self.new_target.is_some();
+                    // one the user picked last. And a decision that
+                    // already STARTED (another template, a starter, a
+                    // blank — the flag `supersede_pending_tpl_download`
+                    // set on the flight) outranks it the same way. The
+                    // file stays cached; a note says where to find it.
+                    let superseded = d.superseded || self.confirm_new || self.new_target.is_some();
                     if superseded {
                         self.status = crate::i18n::strs().msg_template_download_deferred(&d.name);
                     } else {
