@@ -576,6 +576,13 @@ jobs:
         with:
           name: web-pages-site
           path: site
+      # #551: the Pages site is an ops prerequisite this workflow can
+      # only configure, never create — configure-pages' enablement
+      # input requires a PAT/App token, and GITHUB_TOKEN has no
+      # administration grant to create the site any other way. The
+      # site was created once via the API with build_type: workflow
+      # (equivalent: Settings → Pages → Source: GitHub Actions); a
+      # fresh fork must do the same before its first tagged run.
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
