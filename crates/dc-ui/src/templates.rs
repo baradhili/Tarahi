@@ -130,6 +130,58 @@ pub static CATALOG: &[TemplateEntry] = &[
     TemplateEntry { name: "SDL game process", category: Category::Engineering, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403432.vsdx" },
 ];
 
+/// One authored offline starter (#111 S3): a Tarahi-authored `.vstx`
+/// template embedded beside the stencils — pages, text, and
+/// arrangement are ours; embedded masters are the already-vendored
+/// built-in stencil bytes (the 2026-10-25 stencil-master exception,
+/// cleared for authored starters 2026-12-13). The set is
+/// reproducible from `cargo run -p dc --example gen-starter` — the
+/// generator is the source of truth and the assets regenerate like
+/// goldens (see `assets/templates/README.md`).
+pub struct StarterEntry {
+    pub name: &'static str,
+    pub category: Category,
+    pub bytes: &'static [u8],
+}
+
+/// The offline starter set (#111): always available — no network, no
+/// cache, works on the web build where the CDN catalog is
+/// native-only. A4/metric; US twins can follow the #156 twin pattern.
+/// Names stay English proper nouns like the catalog's (they identify
+/// the artifact), categories translate as chrome.
+pub static STARTERS: &[StarterEntry] = &[
+    StarterEntry {
+        name: "Basic flowchart",
+        category: Category::Flowcharts,
+        bytes: include_bytes!("../assets/templates/basic-flowchart.vstx"),
+    },
+    StarterEntry {
+        name: "Basic diagram",
+        category: Category::General,
+        bytes: include_bytes!("../assets/templates/basic-diagram.vstx"),
+    },
+    StarterEntry {
+        name: "Cross-functional flowchart",
+        category: Category::Flowcharts,
+        bytes: include_bytes!("../assets/templates/cross-functional-flowchart.vstx"),
+    },
+    StarterEntry {
+        name: "Org chart",
+        category: Category::Business,
+        bytes: include_bytes!("../assets/templates/org-chart.vstx"),
+    },
+    StarterEntry {
+        name: "Block diagram",
+        category: Category::General,
+        bytes: include_bytes!("../assets/templates/block-diagram.vstx"),
+    },
+    StarterEntry {
+        name: "Basic network",
+        category: Category::Networks,
+        bytes: include_bytes!("../assets/templates/basic-network.vstx"),
+    },
+];
+
 /// The CDN host every catalog URL must live on — the exact-path
 /// server the 2026-11-10 enumeration verified (also the guard the
 /// URL-shape test pins, so a future edit cannot quietly point the
@@ -330,6 +382,38 @@ pub fn scan_user_templates(dir: Option<&Path>) -> Vec<(String, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #111 S3: the committed starter set is intact — unique names,
+    /// every asset a complete ZIP package (local-header magic AND
+    /// the EOCD record — the same completeness rule the download
+    /// cache enforces) that parses with at least one page and
+    /// renders through the shared renderer. The assets are generator
+    /// output (`cargo run -p dc --example gen-starter`); this gate
+    /// fails when a hand edit or a stale regeneration breaks one.
+    /// Native-only like its helpers (parse/render are not wired on
+    /// wasm test builds).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[test]
+    fn starters_are_unique_complete_and_renderable() {
+        let mut names: Vec<&str> = STARTERS.iter().map(|s| s.name).collect();
+        names.sort_unstable();
+        let before = names.len();
+        names.dedup();
+        assert_eq!(names.len(), before, "starter display names must be unique");
+        for s in STARTERS {
+            assert!(is_zip(s.bytes), "{} is not a ZIP package", s.name);
+            assert!(has_eocd(s.bytes), "{} lacks its EOCD record", s.name);
+            let doc = vsdx::parse::parse_bytes(s.bytes)
+                .unwrap_or_else(|e| panic!("{} does not parse: {e:#}", s.name));
+            let page = doc
+                .pages
+                .first()
+                .unwrap_or_else(|| panic!("{} carries no page", s.name));
+            let svg = dc::svg::render_page(&doc, page)
+                .unwrap_or_else(|e| panic!("{} does not render: {e:#}", s.name));
+            assert!(svg.contains("<svg"), "{} renders no SVG", s.name);
+        }
+    }
 
     /// The catalog is the exact 2026-11-10 enumeration: 42 entries,
     /// unique names and unique URLs (the support page's own keys),
