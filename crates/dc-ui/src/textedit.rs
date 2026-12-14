@@ -656,6 +656,16 @@ fn overlay_font(
             priority: egui::FontPriority::Highest,
         }],
     ));
+    // #559: when earlier widgets already laid out text this pass, egui
+    // defers the insert to the next pass. Laying out glyphs against the
+    // still-empty `Name` family panics (epaint 0.38), so bootstrap this
+    // one frame on the always-installed proportional family and repaint
+    // to pick the canvas face up on the next pass.
+    let active = ctx.fonts(|f| f.definitions().font_data.contains_key(&*name));
+    if !active {
+        ctx.request_repaint();
+        return (egui::FontFamily::Proportional, ascent);
+    }
     (family, ascent)
 }
 

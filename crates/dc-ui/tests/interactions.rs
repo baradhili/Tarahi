@@ -1833,6 +1833,32 @@ fn ribbon_zoom_buttons_zoom_and_refit() {
     );
 }
 
+/// #559: the in-place editor opened on a shape that already carries
+/// NON-EMPTY text must lay out on its first frame in a fresh context.
+/// The overlay face is registered mid-pass; egui defers that insert to
+/// the next pass, so laying out glyphs against the still-empty family
+/// used to panic ("No glyph for ... Installed fonts: []"). An empty
+/// draft escaped it because it lays out zero glyphs.
+#[test]
+fn inplace_editor_on_nonempty_text_opens_on_first_frame() {
+    let mut h = dblclick_harness_with_blank();
+    h.run();
+    let from = h.state().debug_master_cells()[0].1.center();
+    let to = h.state().debug_canvas_rect().center();
+    click_at(&mut h, from, egui::PointerButton::Primary);
+    click_at(&mut h, to, egui::PointerButton::Primary);
+    h.run();
+    let sel = h.state().debug_sel().expect("placed shape selected");
+    h.state_mut()
+        .debug_begin_text_edit_for_test(sel.1, "Existing text");
+    h.run();
+    assert_eq!(
+        h.state().debug_text_edit(),
+        Some(sel),
+        "the editor is open over the non-empty text"
+    );
+}
+
 /// GitHub #20/#22: double-clicking a shape opens its linked text for
 /// IN-PLACE editing (honoring EventDblClick — a placed shape has no
 /// formula, so Visio's default: open the editor). The overlay — not a
