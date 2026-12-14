@@ -235,6 +235,20 @@ pub struct ExtentInches {
     pub size: (f64, f64),
 }
 
+impl ExtentInches {
+    /// The extent's corner in screen px at `ppi` (#286): the offset
+    /// from the page's top-left (where `pan`/`origin` live) to the
+    /// EXTENT's top-left. Added to every page-relative pan to get the
+    /// extent-relative coordinate the bounded range lives in — left/
+    /// up off-page ink shifts the range's zero, it does not merely
+    /// widen it (CodeRabbit F1: without this, a negative-corner
+    /// extent grows the wrong side's limit and the ink stays
+    /// unreachable).
+    pub fn corner_px(&self, ppi: f32) -> Vec2 {
+        Vec2::new(self.corner.0 as f32 * ppi, self.corner.1 as f32 * ppi)
+    }
+}
+
 /// Union the paper with every passed bound (#286's extent source: the
 /// layer store's ink bounds, [`crate::layers::ShapeLayers::content_bounds`]
 /// — texture-readiness independent and rotation/group/ink-overflow
@@ -259,12 +273,12 @@ pub fn content_extent(page: &PageGeom, bounds: Option<(f64, f64, f64, f64)>) -> 
     }
 }
 
-/// The manual-pan range for one axis, RELATIVE to the content-area
-/// origin: `pan_rel = view.pan - origin` along the axis, with the
-/// EXTENT's corner added back so the range lives in extent-relative
-/// coordinates (#286). `extent_px` is the full drawing extent on the
-/// axis, `view_px` the content-area size. The bound keeps at least
-/// [`EXTENT_KEEP_IN`] inches of the extent visible at each end
+/// The manual-pan range for one axis, in EXTENT-RELATIVE
+/// coordinates: `pan_rel = view.pan - origin + extent.corner·ppi`
+/// along the axis — the content-area origin's offset from the
+/// extent's start (#286). `extent_px` is the full drawing extent on
+/// the axis, `view_px` the content-area size. The bound keeps at
+/// least [`EXTENT_KEEP_IN`] inches of the extent visible at each end
 /// (Visio's growing drawing area: the range widens as ink moves
 /// off-page, so such content is always reachable by scrolling — the
 /// #283-review P1 that killed the old clamp).
@@ -284,17 +298,19 @@ pub fn pan_range_axis(view_px: f32, extent_px: f32, keep_px: f32) -> (f32, f32) 
     (keep - extent_px, view_px - keep)
 }
 
-/// Clamp one axis's RELATIVE pan into [`pan_range_axis`] (#286).
+/// Clamp one axis's EXTENT-RELATIVE pan (see [`pan_range_axis`])
+/// into the bounded range (#286).
 pub fn clamp_pan_axis(pan_rel: f32, view_px: f32, extent_px: f32, keep_px: f32) -> f32 {
     let (min, max) = pan_range_axis(view_px, extent_px, keep_px);
     pan_rel.clamp(min, max)
 }
 
-/// The #286 pan clamp: `origin`/`content` describe the content area,
-/// `extent` the paper∪ink drawing extent. Applied once per frame
-/// AFTER the frame's wheel/zoom/pan/thumb writes and BEFORE gesture
-/// arming, hit tests and painting, so the painted frame and the
-/// stored `View` agree (the #284 round-2 placement) — and by the
+/// The #286 pan clamp: `origin`/`content` describe the content area
+/// (page-relative pan coordinates), `extent` the paper∪ink drawing
+/// extent whose corner shifts the range's zero. Applied once per
+/// frame AFTER the frame's wheel/zoom/pan/thumb writes and BEFORE
+/// gesture arming, hit tests and painting, so the painted frame and
+/// the stored `View` agree (the #284 round-2 placement) — and by the
 /// Pan & Zoom window's own pan write, so its viewport rectangle and
 /// the canvas never disagree.
 pub fn clamp_pan(pan: Vec2, origin: Pos2, content: Vec2, extent: &ExtentInches, ppi: f32) -> Vec2 {
@@ -303,17 +319,19 @@ pub fn clamp_pan(pan: Vec2, origin: Pos2, content: Vec2, extent: &ExtentInches, 
         (extent.size.1 as f32 * ppi).max(1.0),
     );
     let keep = Vec2::splat(EXTENT_KEEP_IN * ppi);
+    let c = extent.corner_px(ppi);
     Vec2::new(
-        origin.x + clamp_pan_axis(pan.x - origin.x, content.x, extent_px.x, keep.x),
-        origin.y + clamp_pan_axis(pan.y - origin.y, content.y, extent_px.y, keep.y),
+        origin.x - c.x + clamp_pan_axis(pan.x - origin.x + c.x, content.x, extent_px.x, keep.x),
+        origin.y - c.y + clamp_pan_axis(pan.y - origin.y + c.y, content.y, extent_px.y, keep.y),
     )
 }
 
 /// Thumb geometry for one axis (#283, re-based on #286's bounded
 /// range): the thumb's length is the viewport's share of the full
 /// scrollable span (travel + viewport, the #284 round-4 rule) and its
-/// position follows `pan_rel` across the travel — thumb at the track
-/// start = the drawing's start (top/left) at the viewport's start.
+/// position follows the EXTENT-RELATIVE `pan_rel` (see
+/// [`pan_range_axis`]) across the travel — thumb at the track start =
+/// the extent's start (top/left) at the viewport's start.
 pub fn thumb_geom(
     track_len: f32,
     view_px: f32,
@@ -2333,6 +2351,13 @@ fn draw_scrollbars(
     // and addressable by AccessKit across frames.
     let h_id = egui::Id::unique("dc-scrollbar-h");
     let v_id = egui::Id::unique("dc-scrollbar-v");
+    // All thumb/pan math below is EXTENT-relative (CodeRabbit F1):
+    // `pan − origin + corner·ppi`. Left/up off-page ink shifts the
+    // range's zero via the corner — reading `pan − origin` alone
+    // would pin the thumb wrong and grow only the far side's limit,
+    // leaving that ink unreachable by scroll.
+    let ppi = view.px_per_in();
+    let corner = extent.corner_px(ppi);
     // The painter is cloned (Arc-backed, cheap) — the responses below
     // claim their rects BEFORE the thumbs paint over them, so the
     // thumbs can read hover/drag state. The colors are SHELL tokens:
@@ -2360,19 +2385,17 @@ fn draw_scrollbars(
     );
     let hr = ui.interact(hbar_r, h_id, Sense::click_and_drag());
     p.rect_filled(hbar_r, 2.0, track_fill);
-    // `thumb_geom` speaks viewport SIZE and pan RELATIVE to the
-    // content origin (Greptile PR #284 round 6): passing the origin
-    // and the absolute pan — the #286 clamp-removal casualty — pinned
-    // fitted pages' thumbs at the track start and jumped the page on
-    // the first drag. Read `pan - origin`, write `origin + result`.
-    let keep = EXTENT_KEEP_IN * view.px_per_in();
-    let extent_x = (extent.size.0 as f32 * view.px_per_in()).max(1.0);
+    // `thumb_geom` speaks viewport SIZE and EXTENT-relative pan (the
+    // #286 corner shift on top of the Greptile PR #284 round-6 rule):
+    // read `pan - origin + corner`, write `origin - corner + result`.
+    let keep = EXTENT_KEEP_IN * ppi;
+    let extent_x = (extent.size.0 as f32 * ppi).max(1.0);
     let hg = thumb_geom(
         track.width(),
         content.x,
         extent_x,
         keep,
-        view.pan.x - content_origin.x,
+        view.pan.x - content_origin.x + corner.x,
     );
     let hthumb = Rect::from_min_size(
         Pos2::new(track.left() + hg.pos, track.top()),
@@ -2401,29 +2424,36 @@ fn draw_scrollbars(
             // review: egui reports drag_started only after the 6 px
             // threshold). The release frame applies its final
             // position with the latched state before cleanup, so
-            // movement+release in one frame still lands — and the
-            // RELATIVE mapping keeps the drag continuous (#286's
-            // bound makes out-of-range unreachable, but the same map
-            // stays exact at both ends).
+            // movement+release in one frame still lands.
             let (off, pan0, in0) = grab_state(
                 ui,
                 &hr,
                 ui.input(|i| i.pointer.press_origin()).unwrap_or(pos).x - track.left(),
                 hg.pos,
-                view.pan.x - content_origin.x,
+                view.pan.x - content_origin.x + corner.x,
             );
             let input = pos.x - track.left() - off;
-            view.pan.x = content_origin.x
-                + pan_from_drag(
-                    input,
-                    in0,
-                    pan0,
-                    track.width(),
-                    hg.len,
-                    content.x,
-                    extent_x,
-                    keep,
-                );
+            let new_rel = pan_from_drag(
+                input,
+                in0,
+                pan0,
+                track.width(),
+                hg.len,
+                content.x,
+                extent_x,
+                keep,
+            );
+            // Rebase the latched pan/input each drag frame
+            // (CodeRabbit F3): the map is applied to per-frame
+            // deltas, so a mid-drag geometry change (extent growth,
+            // resize) only affects later deltas instead of
+            // re-projecting the whole press-time displacement through
+            // a slope that no longer matches it. The result is
+            // clamped into the #286 range (CodeRabbit F4): a drag
+            // past the end must stop AT the bound, not overshoot it.
+            grab_step(ui, &hr, input, new_rel);
+            view.pan.x =
+                content_origin.x - corner.x + clamp_pan_axis(new_rel, content.x, extent_x, keep);
             view.fit_mode = false;
         }
     } else {
@@ -2435,7 +2465,7 @@ fn draw_scrollbars(
                 if !hthumb.contains(pos) {
                     let target = (pos.x - track.left() - hg.len / 2.0)
                         .clamp(0.0, (track.width() - hg.len).max(0.0));
-                    view.pan.x = content_origin.x
+                    view.pan.x = content_origin.x - corner.x
                         + pan_from_thumb(target, track.width(), content.x, extent_x, keep);
                     view.fit_mode = false;
                 }
@@ -2447,7 +2477,7 @@ fn draw_scrollbars(
         &hr,
         Axis::Horizontal,
         pan_range_axis(content.x, extent_x, keep),
-        view.pan.x - content_origin.x,
+        view.pan.x - content_origin.x + corner.x,
         t,
     );
 
@@ -2458,13 +2488,13 @@ fn draw_scrollbars(
     );
     let vr = ui.interact(vbar_r, v_id, Sense::click_and_drag());
     p.rect_filled(vbar_r, 2.0, track_fill);
-    let extent_y = (extent.size.1 as f32 * view.px_per_in()).max(1.0);
+    let extent_y = (extent.size.1 as f32 * ppi).max(1.0);
     let vg = thumb_geom(
         track.height(),
         content.y,
         extent_y,
         keep,
-        view.pan.y - content_origin.y,
+        view.pan.y - content_origin.y + corner.y,
     );
     let vthumb = Rect::from_min_size(
         Pos2::new(track.left(), track.top() + vg.pos),
@@ -2491,20 +2521,24 @@ fn draw_scrollbars(
                 &vr,
                 ui.input(|i| i.pointer.press_origin()).unwrap_or(pos).y - track.top(),
                 vg.pos,
-                view.pan.y - content_origin.y,
+                view.pan.y - content_origin.y + corner.y,
             );
             let input = pos.y - track.top() - off;
-            view.pan.y = content_origin.y
-                + pan_from_drag(
-                    input,
-                    in0,
-                    pan0,
-                    track.height(),
-                    vg.len,
-                    content.y,
-                    extent_y,
-                    keep,
-                );
+            let new_rel = pan_from_drag(
+                input,
+                in0,
+                pan0,
+                track.height(),
+                vg.len,
+                content.y,
+                extent_y,
+                keep,
+            );
+            // Same per-frame rebase + bound clamp as the horizontal
+            // bar above (CodeRabbit F3/F4).
+            grab_step(ui, &vr, input, new_rel);
+            view.pan.y =
+                content_origin.y - corner.y + clamp_pan_axis(new_rel, content.y, extent_y, keep);
             view.fit_mode = false;
         }
     } else {
@@ -2514,7 +2548,7 @@ fn draw_scrollbars(
                 if !vthumb.contains(pos) {
                     let target = (pos.y - track.top() - vg.len / 2.0)
                         .clamp(0.0, (track.height() - vg.len).max(0.0));
-                    view.pan.y = content_origin.y
+                    view.pan.y = content_origin.y - corner.y
                         + pan_from_thumb(target, track.height(), content.y, extent_y, keep);
                     view.fit_mode = false;
                 }
@@ -2526,7 +2560,7 @@ fn draw_scrollbars(
         &vr,
         Axis::Vertical,
         pan_range_axis(content.y, extent_y, keep),
-        view.pan.y - content_origin.y,
+        view.pan.y - content_origin.y + corner.y,
         t,
     );
 
@@ -2563,13 +2597,18 @@ impl Axis {
     }
 }
 
-/// The focused bar's keyboard scrolling (#287): arrows step by one
-/// ruler subdivision, PageUp/PageDown by a viewport, Home/End jump to
-/// the drawing's ends. The keys are consumed HERE (the focus-lock
-/// filter) so they never reach the app's selection nudging — the
-/// issue's "outside the document-edit shortcut space" requirement —
-/// and every write is clamped by the same #286 bound the wheel path
-/// uses. Returns whether the view moved (a repaint is owed).
+/// The bar's keyboard and assistive-tech scrolling (#287): the
+/// FOCUSED bar takes arrows (one ruler subdivision), PageUp/PageDown
+/// (a viewport) and Home/End (the drawing's ends), consumed HERE (the
+/// focus-lock filter) so they never reach the app's selection nudging
+/// — the issue's "outside the document-edit shortcut space"
+/// requirement. Screen-reader actions (Increment/Decrement/SetValue)
+/// are processed REGARDLESS of focus (CodeRabbit F2): the AccessKit
+/// node advertises them while the ends are reachable, so an AT may
+/// invoke them with focus elsewhere — gating them on widget focus
+/// would strand AT users who never clicked the bar. Every write is
+/// clamped by the same #286 bound the wheel path uses. Returns
+/// whether the view moved (a repaint is owed).
 fn scrollbar_keys(
     ui: &mut Ui,
     r: &egui::Response,
@@ -2579,74 +2618,82 @@ fn scrollbar_keys(
     extent: &ExtentInches,
     axis: Axis,
 ) -> bool {
-    if !r.has_focus() {
-        return false;
+    let focused = r.has_focus();
+    if focused {
+        // Lock the bar's own keys inside its focus scope: the arrows
+        // along the bar's axis (plus PageUp/PageDown/Home/End) must
+        // not wander focus to neighbors nor fall through to the
+        // canvas shortcuts below. Tab still leaves (the filter's
+        // default).
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                r.id,
+                egui::EventFilter {
+                    horizontal_arrows: axis == Axis::Horizontal,
+                    vertical_arrows: axis == Axis::Vertical,
+                    tab: false,
+                    escape: false,
+                },
+            );
+        });
     }
-    // Lock the bar's own keys inside its focus scope: the arrows
-    // along the bar's axis (plus PageUp/PageDown/Home/End) must not
-    // wander focus to neighbors nor fall through to the canvas
-    // shortcuts below. Tab still leaves (the filter's default).
-    ui.memory_mut(|m| {
-        m.set_focus_lock_filter(
-            r.id,
-            egui::EventFilter {
-                horizontal_arrows: axis == Axis::Horizontal,
-                vertical_arrows: axis == Axis::Vertical,
-                tab: false,
-                escape: false,
-            },
-        );
-    });
-    let keep = EXTENT_KEEP_IN * view.px_per_in();
-    // All pan math here is RELATIVE to the content origin, like the
-    // thumb geometry's contract.
+    let ppi = view.px_per_in();
+    let corner = extent.corner_px(ppi);
+    // All pan math here is EXTENT-relative, like the thumb geometry's
+    // contract (CodeRabbit F1).
     let (extent_px, view_px, pan_rel) = match axis {
         Axis::Horizontal => (
-            (extent.size.0 as f32 * view.px_per_in()).max(1.0),
+            (extent.size.0 as f32 * ppi).max(1.0),
             content.x,
-            view.pan.x - content_origin.x,
+            view.pan.x - content_origin.x + corner.x,
         ),
         Axis::Vertical => (
-            (extent.size.1 as f32 * view.px_per_in()).max(1.0),
+            (extent.size.1 as f32 * ppi).max(1.0),
             content.y,
-            view.pan.y - content_origin.y,
+            view.pan.y - content_origin.y + corner.y,
         ),
     };
+    let keep = EXTENT_KEEP_IN * ppi;
     let (min, max) = pan_range_axis(view_px, extent_px, keep);
     let step = axis.step_px(view);
     let page = view_px;
     let mut delta = 0.0f32;
     let mut target: Option<f32> = None;
     ui.input(|i| {
-        let (back_key, fwd_key) = match axis {
-            // Standard scrollbar direction: the arrow toward the
-            // track's start scrolls toward the drawing's start.
-            Axis::Horizontal => (egui::Key::ArrowLeft, egui::Key::ArrowRight),
-            Axis::Vertical => (egui::Key::ArrowUp, egui::Key::ArrowDown),
-        };
-        if i.key_pressed(back_key) {
-            delta += step;
-        }
-        if i.key_pressed(fwd_key) {
-            delta -= step;
-        }
-        if i.key_pressed(egui::Key::PageUp) {
-            delta += page;
-        }
-        if i.key_pressed(egui::Key::PageDown) {
-            delta -= page;
-        }
-        if i.key_pressed(egui::Key::Home) {
-            target = Some(max);
-        }
-        if i.key_pressed(egui::Key::End) {
-            target = Some(min);
+        if focused {
+            let (back_key, fwd_key) = match axis {
+                // Standard scrollbar direction: the arrow toward the
+                // track's start scrolls toward the drawing's start.
+                Axis::Horizontal => (egui::Key::ArrowLeft, egui::Key::ArrowRight),
+                Axis::Vertical => (egui::Key::ArrowUp, egui::Key::ArrowDown),
+            };
+            if i.key_pressed(back_key) {
+                delta += step;
+            }
+            if i.key_pressed(fwd_key) {
+                delta -= step;
+            }
+            if i.key_pressed(egui::Key::PageUp) {
+                delta += page;
+            }
+            if i.key_pressed(egui::Key::PageDown) {
+                delta -= page;
+            }
+            if i.key_pressed(egui::Key::Home) {
+                target = Some(max);
+            }
+            if i.key_pressed(egui::Key::End) {
+                target = Some(min);
+            }
         }
         // Screen-reader Increment/Decrement buttons (#287): one step
-        // each, the same arrows' unit.
+        // each, the same unit as the arrows. The published value runs
+        // 0→100 as pan_rel runs max→min, so Increment RAISES the
+        // value by DECREASING the pan (CodeRabbit F7 — the old signs
+        // moved the bar the wrong way).
         use egui::accesskit::Action;
-        delta += step * i.num_accesskit_action_requests(r.id, Action::Increment) as f32;
-        delta -= step * i.num_accesskit_action_requests(r.id, Action::Decrement) as f32;
+        delta -= step * i.num_accesskit_action_requests(r.id, Action::Increment) as f32;
+        delta += step * i.num_accesskit_action_requests(r.id, Action::Decrement) as f32;
         // A screen reader setting the scroll value directly (0–100).
         for request in i.accesskit_action_requests(r.id, Action::SetValue) {
             if let Some(egui::accesskit::ActionData::NumericValue(v)) = request.data {
@@ -2656,37 +2703,39 @@ fn scrollbar_keys(
     });
     // Consume the keys this scope owns (the lock filter keeps focus,
     // but the events would still reach the app shortcut handler).
-    ui.input_mut(|i| {
-        let owned = match axis {
-            Axis::Horizontal => [
-                egui::Key::ArrowLeft,
-                egui::Key::ArrowRight,
-                egui::Key::PageUp,
-                egui::Key::PageDown,
-                egui::Key::Home,
-                egui::Key::End,
-            ],
-            Axis::Vertical => [
-                egui::Key::ArrowUp,
-                egui::Key::ArrowDown,
-                egui::Key::PageUp,
-                egui::Key::PageDown,
-                egui::Key::Home,
-                egui::Key::End,
-            ],
-        };
-        for k in owned {
-            i.consume_key(egui::Modifiers::NONE, k);
-        }
-    });
+    if focused {
+        ui.input_mut(|i| {
+            let owned = match axis {
+                Axis::Horizontal => [
+                    egui::Key::ArrowLeft,
+                    egui::Key::ArrowRight,
+                    egui::Key::PageUp,
+                    egui::Key::PageDown,
+                    egui::Key::Home,
+                    egui::Key::End,
+                ],
+                Axis::Vertical => [
+                    egui::Key::ArrowUp,
+                    egui::Key::ArrowDown,
+                    egui::Key::PageUp,
+                    egui::Key::PageDown,
+                    egui::Key::Home,
+                    egui::Key::End,
+                ],
+            };
+            for k in owned {
+                i.consume_key(egui::Modifiers::NONE, k);
+            }
+        });
+    }
     let new_rel = target.unwrap_or(pan_rel + delta);
     let clamped = clamp_pan_axis(new_rel, view_px, extent_px, keep);
     if (clamped - pan_rel).abs() < 1e-6 {
         return false;
     }
     match axis {
-        Axis::Horizontal => view.pan.x = content_origin.x + clamped,
-        Axis::Vertical => view.pan.y = content_origin.y + clamped,
+        Axis::Horizontal => view.pan.x = content_origin.x - corner.x + clamped,
+        Axis::Vertical => view.pan.y = content_origin.y - corner.y + clamped,
     }
     view.fit_mode = false;
     true
@@ -2695,8 +2744,9 @@ fn scrollbar_keys(
 /// The bar's AccessKit node (#287): a ScrollBar role with a localized
 /// name, the axis orientation, a 0–100 scroll value (0 = the
 /// drawing's start at the viewport's start), and Increment/Decrement
-/// actions when the ends are reachable. The value is set through
-/// `WidgetInfo` so egui's own node fill carries it.
+/// actions when the value's ends are reachable. The value is set
+/// through `WidgetInfo` so egui's own node fill carries it. `pan_rel`
+/// is the axis's EXTENT-relative pan (CodeRabbit F1 basis).
 fn scrollbar_accessibility(
     ui: &Ui,
     r: &egui::Response,
@@ -2726,10 +2776,14 @@ fn scrollbar_accessibility(
         builder.set_max_numeric_value(100.0);
         builder.set_numeric_value_step(1.0);
         builder.add_action(Action::SetValue);
-        if pan_rel < max - 1e-3 {
+        // The value runs 0→100 as pan_rel runs max→min, so
+        // Increment (raise the value toward 100) is available while
+        // pan_rel is above the range's min, Decrement while it is
+        // below max (CodeRabbit F7: the value's ends, not the pan's).
+        if pan_rel > min + 1e-3 {
             builder.add_action(Action::Increment);
         }
-        if pan_rel > min + 1e-3 {
+        if pan_rel < max - 1e-3 {
             builder.add_action(Action::Decrement);
         }
     });
@@ -2747,10 +2801,11 @@ fn scrollbar_accessibility(
 
 /// The latched thumb-drag state for one bar: the grab offset
 /// (pointer − thumb leading edge, track-local px), the press-time
-/// RELATIVE pan, and the press-time thumb input — all latched from
-/// the PRESS position (CodeRabbit local review: egui reports
+/// EXTENT-relative pan, and the press-time thumb input — all latched
+/// from the PRESS position (CodeRabbit local review: egui reports
 /// drag_started only after the 6 px threshold, so measuring from the
-/// current frame would swallow the movement before it).
+/// current frame would swallow the movement before it). The pan/input
+/// pair is advanced every drag frame by [`grab_step`].
 fn grab_state(
     ui: &Ui,
     r: &egui::Response,
@@ -2776,6 +2831,22 @@ fn grab_state(
     })
 }
 
+/// Advance the latched drag state by one frame (CodeRabbit F3): the
+/// latched pan/input pair takes the CURRENT frame's values so the
+/// drag map is applied to per-frame deltas — a mid-drag geometry
+/// change (extent growth, viewport resize) only affects later
+/// deltas instead of re-projecting the whole press-time displacement
+/// through a slope that no longer matches it. The grab offset stays
+/// at its press value.
+fn grab_step(ui: &Ui, r: &egui::Response, input: f32, pan_rel: f32) {
+    let id = egui::Id::unique(("dc-scroll-grab", r.id));
+    ui.ctx().memory_mut(|m| {
+        if let Some((off, _, _)) = m.data.get_temp::<(f32, f32, f32)>(id) {
+            m.data.insert_temp(id, (off, pan_rel, input));
+        }
+    });
+}
+
 /// Clear the latched drag state once the drag is over.
 fn grab_offset_clear(ui: &Ui, r: &egui::Response) {
     let id = egui::Id::unique(("dc-scroll-grab", r.id));
@@ -2785,12 +2856,13 @@ fn grab_offset_clear(ui: &Ui, r: &egui::Response) {
     }
 }
 
-/// The RELATIVE pan for a thumb input position: the press-time pan
-/// moved by the pointer's displacement scaled through the track↔span
-/// map (`thumb_geom`'s own slope, negated — dragging the thumb toward
-/// the track's end scrolls toward the content's end). Equal to
-/// `pan_from_thumb` inside the mapped range (#286's bound keeps the
-/// pan there); continuous at both ends.
+/// The EXTENT-relative pan for a thumb input position: the
+/// press-time pan moved by the pointer's displacement scaled through
+/// the track↔span map (`thumb_geom`'s own slope, negated — dragging
+/// the thumb toward the track's end scrolls toward the content's
+/// end). Callers advance the press-time pair per frame
+/// ([`grab_step`], CodeRabbit F3) and clamp the result into the
+/// #286 range (CodeRabbit F4); continuous at both ends.
 #[allow(clippy::too_many_arguments)] // the latched-drag map carries its full geometry
 fn pan_from_drag(
     input: f32,
@@ -3449,7 +3521,8 @@ mod tests {
             "the overshoot lands on the bound"
         );
         // Off-page ink WIDENS the extent: a shape hanging off the
-        // page's left edge grows the range and keeps that pan legal.
+        // page's left edge (corner −4 in) grows the range and keeps a
+        // pan toward that ink legal.
         let wide = content_extent(
             &PageGeom {
                 w_in: 8.5,
@@ -3457,19 +3530,60 @@ mod tests {
             },
             Some((-4.0, 1.0, 3.0, 3.0)),
         );
-        let (wmin, _) = pan_range_axis(content.x, (wide.size.0 * ppi as f64) as f32, keep);
+        let (wmin, wmax) = pan_range_axis(content.x, (wide.size.0 * ppi as f64) as f32, keep);
         assert!(wmin < -96.0, "the range itself widened past the paper");
-        // A pan 10 in left of the page: clamped onto the paper-only
-        // bound, interior (untouched) on the widened extent.
-        let left_hang = Vec2::new(origin.x - 960.0, origin.y + 100.0);
-        let paper_clamped = clamp_pan(left_hang, origin, content, &extent, ppi);
+        // A pan toward the left ink, past the paper-only max: clamped
+        // by the paper extent, interior (untouched) on the widened one
+        // — the ink side is the side that grew.
+        let ink_hang = Vec2::new(origin.x + 900.0, origin.y + 100.0);
+        let paper_clamped = clamp_pan(ink_hang, origin, content, &extent, ppi);
         assert_ne!(
-            paper_clamped, left_hang,
-            "the paper-only extent clamps the left hang"
+            paper_clamped, ink_hang,
+            "the paper-only extent clamps the toward-ink hang"
         );
         assert!(
-            (clamp_pan(left_hang, origin, content, &wide, ppi).x - left_hang.x).abs() < 1e-3,
-            "the widened extent keeps the left hang reachable"
+            (clamp_pan(ink_hang, origin, content, &wide, ppi).x - ink_hang.x).abs() < 1e-3,
+            "the widened extent keeps the toward-ink pan reachable"
+        );
+        // CodeRabbit F1: the extent's CORNER shifts the range's zero —
+        // left ink extends ONLY the toward-ink (positive, page-relative)
+        // limit; the paper-side limit stays the paper-only one. The
+        // corner-less clamp extended the wrong side and over-scrolled
+        // into empty desk instead.
+        let (pmin, pmax) = pan_range_axis(content.x, 8.5 * ppi, keep);
+        let cx = wide.corner.0 as f32 * ppi; // −4 in
+        let far_left = clamp_pan(
+            Vec2::new(origin.x + 100_000.0, origin.y + 100.0),
+            origin,
+            content,
+            &wide,
+            ppi,
+        );
+        let far_right = clamp_pan(
+            Vec2::new(origin.x - 100_000.0, origin.y + 100.0),
+            origin,
+            content,
+            &wide,
+            ppi,
+        );
+        assert!(
+            (far_left.x - (origin.x - cx + wmax)).abs() < 1e-3,
+            "the toward-ink overshoot lands on the widened bound"
+        );
+        assert!(
+            (far_right.x - (origin.x - cx + wmin)).abs() < 1e-3
+                && ((origin.x - cx + wmin) - (origin.x + pmin)).abs() < 1e-3,
+            "the paper-side bound is exactly the paper-only one ({:?})",
+            far_right.x - origin.x
+        );
+        // Page-relative, the left ink extends ONLY the toward-ink
+        // limit: the toward-ink bound moves past the paper-only max,
+        // the paper-side bound is bit-identical to it.
+        assert!(
+            (origin.x - cx + wmax) > origin.x + pmax,
+            "left ink extends the toward-ink limit ({} vs {})",
+            origin.x - cx + wmax - origin.x,
+            pmax
         );
     }
 

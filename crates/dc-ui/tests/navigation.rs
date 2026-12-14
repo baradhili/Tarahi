@@ -90,12 +90,24 @@ fn wheel_scrolls_to_the_extent_bound() {
         (py4 - py3).abs() < 0.5,
         "scrolling stops at the extent bound: {py3} → {py4}"
     );
+    // CodeRabbit F8: the stop is EXACT — py3 IS the range's endpoint,
+    // so the keep-band stays visible by construction, not by luck of
+    // an early stop. (Blank fixture: the extent is the Letter paper
+    // itself, corner at the page's top-left.)
+    let canvas = h.state().debug_canvas_rect();
+    let (origin, content) = dc_ui::canvas::content_area(canvas, true);
+    let (z, _, _) = h.state().debug_view_for_test();
+    let ppi = 96.0 * z;
+    let (ymin, _) =
+        dc_ui::canvas::pan_range_axis(content.y, 11.0 * ppi, dc_ui::canvas::EXTENT_KEEP_IN * ppi);
+    let bound = origin.y + ymin;
+    assert!(
+        (py3 - bound).abs() < 0.5,
+        "the scroll stops exactly ON the extent bound: {py3} vs {bound}"
+    );
     // The bound itself keeps part of the page visible: the page's
     // bottom edge still crosses the content area's top.
-    let canvas = h.state().debug_canvas_rect();
-    let (origin, _content) = dc_ui::canvas::content_area(canvas, true);
-    let (z, _, _) = h.state().debug_view_for_test();
-    let page_h_px = 11.0 * 96.0 * z; // the blank fixture's Letter page
+    let page_h_px = 11.0 * ppi; // the blank fixture's Letter page
     assert!(
         py3 + page_h_px > origin.y,
         "the bound keeps part of the page visible: bottom {} vs content top {}",
@@ -538,11 +550,23 @@ fn thumb_drag_from_the_bound_moves_smoothly() {
         (py0 - py0b).abs() < 0.5,
         "fixture: the view settled at the bound before the drag ({py0} vs {py0b})"
     );
-    // A SHORT thumb drag UP the track from the bound: the pan moves
-    // smoothly by the pointer displacement × the track↔travel scale.
+    // A SHORT thumb drag UP the track from the bound. CodeRabbit F9:
+    // press ON the rendered thumb — at the bound the thumb sits at the
+    // track's END — so the drag engages the thumb map, and the pan
+    // follows the pointer displacement × the track↔travel scale
+    // exactly (computed from the same public geometry math).
     let canvas = h.state().debug_canvas_rect();
+    let (origin, content) = dc_ui::canvas::content_area(canvas, true);
+    let (z, _, _) = h.state().debug_view_for_test();
+    let ppi = 96.0 * z;
+    let extent_y = 11.0 * ppi; // the blank fixture's Letter page
+    let keep = dc_ui::canvas::EXTENT_KEEP_IN * ppi;
+    let (ymin, ymax) = dc_ui::canvas::pan_range_axis(content.y, extent_y, keep);
+    let track_top = canvas.top() + 2.0;
+    let track_len = (canvas.bottom() - dc_ui::canvas::SCROLLBAR - 2.0) - track_top;
+    let tg = dc_ui::canvas::thumb_geom(track_len, content.y, extent_y, keep, py0 - origin.y);
     let bar_x = canvas.right() - 7.0;
-    let press_y = canvas.center().y;
+    let press_y = track_top + tg.pos + tg.len / 2.0; // the thumb's center
     h.hover_at(egui::pos2(bar_x, press_y));
     h.event(egui::Event::PointerButton {
         pos: egui::pos2(bar_x, press_y),
@@ -562,16 +586,20 @@ fn thumb_drag_from_the_bound_moves_smoothly() {
     });
     h.run();
     let (_, _, py1) = h.state().debug_view_for_test();
-    // Dragging the thumb up scrolls up: pan.y rises, by the scaled
-    // displacement (≈18× on this fixture — a 30 px drag moves the
-    // view ≈540 px; a snap regression jumps by far more).
+    // Dragging the thumb up scrolls up off the bound, by exactly the
+    // scaled displacement: 30 px of pointer × travel/span of pan. (A
+    // snap regression — the pre-#286 absolute inverse — jumps by the
+    // whole overshoot, far off this ratio.)
+    let travel = ymax - ymin;
+    let span = (track_len - tg.len).max(1.0);
+    let expected = 30.0 * travel / span;
     assert!(
         py1 > py0,
         "the drag scrolls up from the bound: {py0} → {py1}"
     );
     assert!(
-        py1 - py0 < 1500.0,
-        "the drag moves smoothly off the bound: Δ = {}",
+        ((py1 - py0) - expected).abs() < 0.15 * expected,
+        "the drag moves by the track↔travel scale: Δ = {}, expected ≈ {expected}",
         py1 - py0
     );
 }

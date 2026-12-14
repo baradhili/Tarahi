@@ -466,6 +466,26 @@ impl App {
         // positions through the normal group transforms, the same
         // content the scoped monolith drew. `render_page_with` stays
         // the export/print path (and the Info thumbnail's).
+        // #286 (CodeRabbit F5): clamp the view BEFORE the composite so
+        // this frame's culling viewport (`vp` below) is the bounded one
+        // the canvas will paint — when an edit changes the extent, the
+        // pan is re-bounded in the SAME frame, never culled against an
+        // out-of-bounds viewport. The extent here is the previous
+        // composite's bounds (the fold runs during composite); the
+        // post-composite clamp in `canvas::show` refines with fresh
+        // bounds, so the lag is one frame at most.
+        if self.canvas_rect.is_positive() {
+            let extent_pre = canvas::content_extent(&geom, self.layers.content_bounds());
+            let (origin_pre, content_pre) =
+                canvas::content_area(self.canvas_rect, self.view.show_rulers);
+            self.view.pan = canvas::clamp_pan(
+                self.view.pan,
+                origin_pre,
+                content_pre,
+                &extent_pre,
+                self.view.px_per_in(),
+            );
+        }
         let (mut quads, layer_status) = {
             let ed = self.ed.as_ref().unwrap();
             let page = &ed.doc.pages[self.page_idx];
