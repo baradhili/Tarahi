@@ -675,6 +675,11 @@ impl App {
                     .zoom_to_selection(rect, content, origin.to_vec2(), &geom);
             }
         }
+        // #286: the bounded-pan extent — the paper unioned with the
+        // visible ink bounds the layer store already maintains
+        // (texture-readiness independent, rotation/group/ink-overflow
+        // exact — the ink bounds ARE each layer's viewBox).
+        let extent = canvas::content_extent(&geom, self.layers.content_bounds());
         let App {
             view, ed, page_idx, ..
         } = self;
@@ -735,6 +740,7 @@ impl App {
             view,
             &geom,
             &quads,
+            &extent,
             sel_rect,
             &extra_rects,
             &member_hl,

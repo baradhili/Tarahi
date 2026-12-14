@@ -53,10 +53,11 @@ fn zoom_into_page(h: &mut Harness<'static, App>) {
     h.run();
 }
 
-/// Plain wheel scrolls (unbounded — #286 removed the pan limits);
-/// horizontal wheel input scrolls horizontally too.
+/// Plain wheel scrolls (#286: bounded — at least part of the drawing
+/// extent stays visible); horizontal wheel input scrolls horizontally
+/// too.
 #[test]
-fn wheel_scrolls_unbounded() {
+fn wheel_scrolls_to_the_extent_bound() {
     let mut h = harness_with_blank();
     h.run();
     h.run();
@@ -72,20 +73,34 @@ fn wheel_scrolls_unbounded() {
     let (_, _, py2) = h.state().debug_view_for_test();
     assert!(py2 < py1, "plain wheel scrolls: {py1} → {py2}");
 
-    // #286: scrolling is UNRESTRICTED — huge scrolls keep moving the
-    // view (the #283 extent clamp is gone; users can park the drawing
-    // anywhere and use View ▸ Whole Page to come back).
-    for _ in 0..3 {
+    // #286: scrolling is BOUNDED — huge scrolls land ON the bound
+    // (at least EXTENT_KEEP_IN of the drawing extent stays visible,
+    // Visio's growing drawing area) and further scrolls move
+    // nothing. The clamp runs before paint, so there is no
+    // overshoot-then-snap on the way.
+    for _ in 0..6 {
         wheel_at(&mut h, c, 0.0, -500.0, false);
     }
     let (_, _, py3) = h.state().debug_view_for_test();
-    for _ in 0..3 {
+    for _ in 0..6 {
         wheel_at(&mut h, c, 0.0, -500.0, false);
     }
     let (_, _, py4) = h.state().debug_view_for_test();
     assert!(
-        py4 < py3,
-        "scrolling past the paper keeps moving the view: {py3} → {py4}"
+        (py4 - py3).abs() < 0.5,
+        "scrolling stops at the extent bound: {py3} → {py4}"
+    );
+    // The bound itself keeps part of the page visible: the page's
+    // bottom edge still crosses the content area's top.
+    let canvas = h.state().debug_canvas_rect();
+    let (origin, _content) = dc_ui::canvas::content_area(canvas, true);
+    let (z, _, _) = h.state().debug_view_for_test();
+    let page_h_px = 11.0 * 96.0 * z; // the blank fixture's Letter page
+    assert!(
+        py3 + page_h_px > origin.y,
+        "the bound keeps part of the page visible: bottom {} vs content top {}",
+        py3 + page_h_px,
+        origin.y
     );
 
     // Horizontal wheel input scrolls horizontally (egui routes
@@ -494,26 +509,24 @@ fn scrollbar_drag_over_a_shape_moves_only_the_view() {
     );
 }
 
-/// Final local CodeRabbit pass: grabbing a SATURATED thumb — the view
-/// parked far past the mapped range by #286's unrestricted panning —
-/// must not snap back into range on the first pixel. The drag moves
-/// the pan by the scaled pointer displacement (~4 px of pan per track
-/// px on this fixture); the old absolute inverse jumped the view by
-/// the whole out-of-range overshoot (tens of thousands of px here).
+/// #286's bound replaces the old saturation handling: at the bound, a
+/// thumb drag AWAY from it (up the track) moves the view smoothly —
+/// the press-latched relative map (CodeRabbit) stays exact at the
+/// range's edge, where the pre-#286 absolute inverse used to snap by
+/// the whole out-of-range overshoot.
 #[test]
-fn saturated_thumb_drag_moves_the_view_smoothly() {
+fn thumb_drag_from_the_bound_moves_smoothly() {
     let mut h = harness_with_blank();
     h.run();
     h.run();
     zoom_into_page(&mut h);
-    // Scroll far past the paper: pan leaves thumb_geom's mapped
-    // range and the thumb pins at a track edge.
+    // Scroll hard against the bottom bound and let egui's
+    // wheel-smoothing tail drain (it decays for a few frames after
+    // the events — the measurement must be stable).
     let c = h.state().debug_canvas_rect().center();
     for _ in 0..6 {
         wheel_at(&mut h, c, 0.0, -500.0, false);
     }
-    // Let egui's wheel-smoothing tail drain (it decays for a few
-    // frames after the events — the measurement must be stable).
     for _ in 0..12 {
         h.run();
     }
@@ -523,9 +536,10 @@ fn saturated_thumb_drag_moves_the_view_smoothly() {
     let (_, _, py0b) = h.state().debug_view_for_test();
     assert!(
         (py0 - py0b).abs() < 0.5,
-        "fixture: the view settled before the drag ({py0} vs {py0b})"
+        "fixture: the view settled at the bound before the drag ({py0} vs {py0b})"
     );
-    // A SHORT thumb drag from mid-track: the pan moves smoothly.
+    // A SHORT thumb drag UP the track from the bound: the pan moves
+    // smoothly by the pointer displacement × the track↔travel scale.
     let canvas = h.state().debug_canvas_rect();
     let bar_x = canvas.right() - 7.0;
     let press_y = canvas.center().y;
@@ -537,28 +551,116 @@ fn saturated_thumb_drag_moves_the_view_smoothly() {
         modifiers: egui::Modifiers::NONE,
     });
     for k in 1..=3 {
-        h.hover_at(egui::pos2(bar_x, press_y + 10.0 * k as f32));
+        h.hover_at(egui::pos2(bar_x, press_y - 10.0 * k as f32));
         h.run();
     }
     h.event(egui::Event::PointerButton {
-        pos: egui::pos2(bar_x, press_y + 30.0),
+        pos: egui::pos2(bar_x, press_y - 30.0),
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: egui::Modifiers::NONE,
     });
     h.run();
     let (_, _, py1) = h.state().debug_view_for_test();
-    assert!(py1 < py0, "the drag still scrolls: {py0} → {py1}");
-    // The drag pans by the pointer displacement × the track↔span
-    // scale — ≈18× on this fixture (the synthetic wheel events push
-    // zoom to its 8.0 clamp, page ≈ 8400 px, so a 30 px drag moves
-    // the view ≈530 px). The old absolute inverse snapped by the
-    // whole out-of-range overshoot (tens of thousands of px here) —
-    // a bound of 1500 separates the two decisively.
+    // Dragging the thumb up scrolls up: pan.y rises, by the scaled
+    // displacement (≈18× on this fixture — a 30 px drag moves the
+    // view ≈540 px; a snap regression jumps by far more).
     assert!(
-        py0 - py1 < 1500.0,
-        "no snap from the saturated range: Δ = {}",
-        py0 - py1
+        py1 > py0,
+        "the drag scrolls up from the bound: {py0} → {py1}"
+    );
+    assert!(
+        py1 - py0 < 1500.0,
+        "the drag moves smoothly off the bound: Δ = {}",
+        py1 - py0
+    );
+}
+
+/// #287: the scrollbars are keyboard-operable and accessible —
+/// focusing the vertical bar (through its localized accessibility
+/// name) and pressing ArrowDown scrolls the view, PageDown scrolls a
+/// viewport, and the keys never nudge a SELECTED shape (the bars'
+/// focus scope consumes them ahead of the document-edit shortcuts).
+#[test]
+fn scrollbar_keyboard_scrolls_and_isolates_the_shortcuts() {
+    let mut h = harness_with_blank();
+    h.run();
+    h.run();
+    // A shape on the page guards the isolation: arrows would nudge it
+    // (0.25 in per press) if the press escaped the bar's scope.
+    let cell = h.state().debug_master_cells()[0].1.center();
+    h.hover_at(cell);
+    h.event(egui::Event::PointerButton {
+        pos: cell,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: cell,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    let canvas = h.state().debug_canvas_rect();
+    let center = canvas.center();
+    h.hover_at(center);
+    h.event(egui::Event::PointerButton {
+        pos: center,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: center,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    let (_, shape) = h.state().debug_sel().expect("the placed shape is selected");
+    let pinx = h.state().debug_cell_for_test(shape, "PinX");
+    let piny = h.state().debug_cell_for_test(shape, "PinY");
+    zoom_into_page(&mut h);
+
+    // Focus the vertical bar through its ACCESSIBILITY NAME (the
+    // a11y label kittest sees) — a click on the track also page-jumps
+    // toward the click, which the before/after assertions below
+    // tolerate (they are relative to the post-focus position).
+    h.get_by_label("Vertical scrollbar").click();
+    h.run();
+    let (_, _, py0) = h.state().debug_view_for_test();
+
+    // ArrowDown scrolls down by one ruler subdivision (pan.y falls).
+    h.key_press(egui::Key::ArrowDown);
+    h.run();
+    let (_, _, py1) = h.state().debug_view_for_test();
+    assert!(
+        py1 < py0,
+        "arrow-down scrolls the focused bar: {py0} → {py1}"
+    );
+
+    // PageDown scrolls a full viewport (a much larger step).
+    h.key_press(egui::Key::PageDown);
+    h.run();
+    let (_, _, py2) = h.state().debug_view_for_test();
+    assert!(
+        py2 < py1 - 100.0,
+        "page-down scrolls a viewport: {py1} → {py2}"
+    );
+
+    // #287's isolation: the arrow/page presses the bar consumed never
+    // nudged the SELECTED shape.
+    assert_eq!(
+        h.state().debug_cell_for_test(shape, "PinX"),
+        pinx,
+        "the shape did not move (x) while the bar scrolled"
+    );
+    assert_eq!(
+        h.state().debug_cell_for_test(shape, "PinY"),
+        piny,
+        "the shape did not move (y) while the bar scrolled"
     );
 }
 

@@ -46,12 +46,17 @@ impl App {
     /// Park the view so the page point `c` (y-down inches) sits at the
     /// canvas content area's center — the Pan & Zoom pan write. The
     /// zoom is untouched, so the viewport center follows the pointer
-    /// exactly 1:1 in page inches. View-only, never undoable.
+    /// exactly 1:1 in page inches. View-only, never undoable. Clamped
+    /// to the #286 bound (the same clamp the canvas applies per
+    /// frame) so the pane's recenter and the canvas view agree the
+    /// frame they happen.
     fn panzoom_center_view(&mut self, c: (f64, f64)) {
         let (origin, content) = canvas::content_area(self.canvas_rect, self.view.show_rulers);
         let ppi = self.view.px_per_in() as f64;
         let center = origin + content / 2.0;
-        self.view.pan = Vec2::new(center.x - (c.0 * ppi) as f32, center.y - (c.1 * ppi) as f32);
+        let pan = Vec2::new(center.x - (c.0 * ppi) as f32, center.y - (c.1 * ppi) as f32);
+        let extent = canvas::content_extent(&self.page_geom(), self.layers.content_bounds());
+        self.view.pan = canvas::clamp_pan(pan, origin, content, &extent, self.view.px_per_in());
         self.view.fit_mode = false;
     }
 
@@ -76,6 +81,11 @@ impl App {
             self.view.pan = anchor.to_vec2() - (anchor.to_vec2() - self.view.pan) * k;
         }
         self.view.zoom = z;
+        // #286: the zoom rescales the extent; a view written at the
+        // old scale can sit outside the new bound — clamp like every
+        // other view write.
+        let extent = canvas::content_extent(&self.page_geom(), self.layers.content_bounds());
+        self.view.pan = canvas::clamp_pan(self.view.pan, origin, content, &extent, z * 96.0);
         self.view.fit_mode = false;
     }
 

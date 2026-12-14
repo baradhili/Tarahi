@@ -2284,6 +2284,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "horizontal-scrollbar",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "horizontal-size",
         attribute: None,
         vars: &[],
@@ -7688,6 +7695,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "vertical-scrollbar",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "vertical-size",
         attribute: None,
         vars: &[],
@@ -8022,14 +8036,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..56647,
-            Self::En => 56647..111532,
-            Self::Es => 111532..171346,
-            Self::Fa => 171346..242722,
-            Self::Ja => 242722..303811,
-            Self::Ko => 303811..359823,
-            Self::Ru => 359823..440776,
-            Self::ZhHans => 440776..489578,
+            Self::De => 0..56743,
+            Self::En => 56743..111712,
+            Self::Es => 111712..171638,
+            Self::Fa => 171638..243122,
+            Self::Ja => 243122..304313,
+            Self::Ko => 304313..360417,
+            Self::Ru => 360417..441532,
+            Self::ZhHans => 441532..490410,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9306,6 +9320,9 @@ impl L10nLanguage {
     }
     pub fn msg_group_dropdown_planned(&self) -> String {
         self.0.msg("group-dropdown-planned", None).unwrap()
+    }
+    pub fn msg_horizontal_scrollbar(&self) -> String {
+        self.0.msg("horizontal-scrollbar", None).unwrap()
     }
     pub fn msg_horizontal_size(&self) -> String {
         self.0.msg("horizontal-size", None).unwrap()
@@ -12255,6 +12272,9 @@ impl L10nLanguage {
         let mut _args = FluentArgs::new();
         _args.set("cell", cell.as_ref());
         self.0.msg("vertex-drag-refused", Some(_args)).unwrap()
+    }
+    pub fn msg_vertical_scrollbar(&self) -> String {
+        self.0.msg("vertical-scrollbar", None).unwrap()
     }
     pub fn msg_vertical_size(&self) -> String {
         self.0.msg("vertical-size", None).unwrap()

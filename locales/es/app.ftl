@@ -378,6 +378,7 @@ fill-patterns = Tramas de relleno
 foreground-pages = Páginas en primer plano
 get-help-on = Obtener ayuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planeado (desplegable)
+horizontal-scrollbar = Barra de desplazamiento horizontal
 horizontal-size = Tamaño horizontal:
 
 insert-a-text-field = Insertar un campo de texto
@@ -1376,6 +1377,7 @@ vba-arrives-with-m7-vsdm = VBA llega con M7 (.vsdm)
 vector-svg = Vectorial (SVG)
 # $cell - la descripción de la celda controlada por fórmula
 vertex-drag-refused = arrastre de vértice rechazado: { $cell } está controlado por una fórmula — edite la fórmula para cambiarlo
+vertical-scrollbar = Barra de desplazamiento vertical
 vertical-size = Tamaño vertical:
 
 view = Ver

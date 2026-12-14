@@ -340,6 +340,7 @@ fill-patterns = Узоры заливки
 foreground-pages = Страницы переднего плана
 get-help-on = Получить справку по запросу «{ $query }»
 group-dropdown-planned = Группирование — запланировано (раскрывающийся список)
+horizontal-scrollbar = Горизонтальная полоса прокрутки
 horizontal-size = Горизонтальный размер:
 
 insert-a-text-field = Вставить текстовое поле
@@ -1247,6 +1248,7 @@ variants = Варианты
 vba-arrives-with-m7-vsdm = VBA появится в M7 (.vsdm)
 vector-svg = Векторный (SVG)
 vertex-drag-refused = перетаскивание вершины отклонено: { $cell } управляется формулой — измените формулу
+vertical-scrollbar = Вертикальная полоса прокрутки
 vertical-size = Вертикальный размер:
 
 view = Вид

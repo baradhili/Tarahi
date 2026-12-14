@@ -336,6 +336,7 @@ fill-patterns = 填充图案
 foreground-pages = 前景页
 get-help-on = 获取关于"{ $query }"的帮助
 group-dropdown-planned = 组合——计划中（下拉）
+horizontal-scrollbar = 水平滚动条
 horizontal-size = 水平大小：
 
 insert-a-text-field = 插入文本域
@@ -1205,6 +1206,7 @@ variants = 变体
 vba-arrives-with-m7-vsdm = VBA 将随 M7 提供（.vsdm）
 vector-svg = 矢量 (SVG)
 vertex-drag-refused = 顶点拖动被拒绝：{ $cell }由公式驱动——请编辑公式以更改它
+vertical-scrollbar = 垂直滚动条
 vertical-size = 垂直大小：
 
 view = 视图

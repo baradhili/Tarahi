@@ -355,6 +355,7 @@ fill-patterns = الگوهای پرکردن
 foreground-pages = صفحات پیش‌زمینه
 get-help-on = دریافت راهنما دربارهٔ "{ $query }"
 group-dropdown-planned = گروه‌کردن — برنامه‌ریزی شده (فهرست کشویی)
+horizontal-scrollbar = نوار اسکرول افقی
 horizontal-size = اندازه افقی:
 
 insert-a-text-field = درج یک فیلد متنی
@@ -1300,6 +1301,7 @@ vba-arrives-with-m7-vsdm = VBA با M7 می‌آید (.vsdm)
 vector-svg = برداری (SVG)
 # $cell - توصیف سلول فرمول‌محور
 vertex-drag-refused = کشیدن رأس رد شد: { $cell } فرمول‌محور است — برای تغییر، فرمول را ویرایش کنید
+vertical-scrollbar = نوار اسکرول عمودی
 vertical-size = اندازه عمودی:
 
 view = نما

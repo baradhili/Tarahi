@@ -247,6 +247,11 @@ pub struct ShapeLayers {
     /// as drained), and the frame deferred posts on the budget cap.
     composited: bool,
     deferred: bool,
+    /// #286: union of ink bounds (page inches, y-down) across every
+    /// visible top-level shape on the active page, computed in
+    /// `composite` pass 1 BEFORE viewport culling so the bounded-pan
+    /// scroll extent covers off-screen and evicted shapes identically.
+    content_bounds: Option<Rect>,
 }
 
 impl Default for ShapeLayers {
@@ -276,6 +281,7 @@ impl Default for ShapeLayers {
             patch_landings: 0,
             composited: false,
             deferred: false,
+            content_bounds: None,
         }
     }
 }
@@ -567,6 +573,7 @@ impl ShapeLayers {
         self.sub_bounds.clear();
         self.composited = false;
         self.deferred = false;
+        self.content_bounds = None;
         // The bucket re-settles for the new content: a fresh store's
         // first fills post immediately anyway, but the counter starts
         // from zero so the fit-settle debounce still guards the
@@ -613,6 +620,15 @@ impl ShapeLayers {
             self.page = Some(page);
             self.clear();
         }
+    }
+
+    /// Union of ink bounds (page inches, y-down) across every visible
+    /// top-level shape on the active page from the last `composite`
+    /// pass, BEFORE viewport culling (#286). Texture-readiness and
+    /// eviction independent; O(dirty) per frame via the cached
+    /// `bboxes` map.
+    pub fn content_bounds(&self) -> Option<Rect> {
+        self.content_bounds
     }
 
     /// Land a worker completion for a shape layer (#92 drain).
@@ -938,6 +954,7 @@ impl ShapeLayers {
         // (All eviction work now precedes all posting; the accounting
         // sums are order-independent.)
         let mut vis: Vec<(i64, Rect)> = Vec::new();
+        let mut content_bounds: Option<Rect> = None;
         for shape in &page.shapes {
             if hidden_member(shape) {
                 continue;
@@ -997,10 +1014,24 @@ impl ShapeLayers {
                         self.stale_bbox.remove(&shape.id);
                     }
                     // Unresolvable geometry: nothing to draw or raster.
-                    None => continue,
+                    None => {
+                        self.bboxes.remove(&shape.id);
+                        self.stale_bbox.remove(&shape.id);
+                        continue;
+                    }
                 }
             }
             let bbox = self.bboxes[&shape.id];
+            // #286: fold every visible shape's ink bounds BEFORE
+            // viewport culling so the bounded-pan scroll extent stays
+            // independent of culling, texture readiness, and eviction.
+            if bbox.0.is_finite() && bbox.1.is_finite() && bbox.2.is_finite() && bbox.3.is_finite()
+            {
+                content_bounds = Some(match content_bounds {
+                    Some(acc) => union_rect(acc, bbox),
+                    None => bbox,
+                });
+            }
             // Culling: rasterize (and draw) only what the viewport can
             // show, plus a margin for smooth scrolling.
             let (vx, vy, vw, vh) = viewport;
@@ -1051,6 +1082,7 @@ impl ShapeLayers {
             // #414: the visible set — input to the density decision.
             vis.push((shape.id, bbox));
         }
+        self.content_bounds = content_bounds;
         // ---- #414: the effective raster density ----
         // The byte budget is the real memory guardrail now that the
         // device-derived texture ceiling (svgimg's `MAX_TEX`) admits
