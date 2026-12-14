@@ -170,6 +170,12 @@ impl App {
     /// embedded packages are a few tens of KB, so the parse runs
     /// inline and lands on the same frame.
     pub(super) fn begin_async_load_bytes_as_new(&mut self, bytes: Vec<u8>, name: String) {
+        // A newer starter/template start replaces an older in-flight New
+        // load (#111 review), while keeping an ordinary Open flight's
+        // modal guard intact.
+        if self.loading.as_ref().is_some_and(|l| l.new_name.is_some()) {
+            self.loading = None;
+        }
         if self.loading.is_some() {
             return; // one in-flight open at a time (modal for v1)
         }
@@ -513,6 +519,23 @@ impl App {
     /// [`App::finish_load`].
     pub(super) fn poll_loading(&mut self) -> Option<(PathBuf, web_time::Instant)> {
         let mut load = self.loading.take()?;
+        // Defer landing while an active-document decision or Save As
+        // picker is pending (#111 review):
+        // - a pending blank-New confirmation (`confirm_new`) or its
+        //   Save & New continuation (`new_after_save`) must stay up
+        //   until the user chooses — Cancel resumes this flight, while
+        //   Discard / Save & New invalidates it on landing;
+        // - an open Save As picker (or close confirmation / save-then-
+        //   close chain) belongs to the CURRENT editor — landing here
+        //   would swap `self.ed` underneath the picker so Save As writes
+        //   the incoming document over the chosen file.
+        // Still drain a finished worker result into `load.result` so the
+        // channel never drops it, suppress the scrim (`None`) so modals
+        // remain interactive, and leave `self.status` undisturbed.
+        let deferred = (load.new_name.is_some() && (self.confirm_new || self.new_after_save))
+            || matches!(self.dialog, Some(PendingDialog::SaveAs(_)))
+            || self.confirm_close.is_some()
+            || self.close_after_save.is_some();
         // Drain the worker's result into the flight's own slot (#242):
         // a value pulled early stays on the flight until the minimum
         // display elapses, instead of being dropped (a bare try_recv
@@ -527,13 +550,18 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => {}
                 // The sender is gone: the value (if any) is already in
                 // the slot; an empty slot with a dead sender is a dead
-                // worker.
-                Err(mpsc::TryRecvError::Disconnected) if load.result.is_none() => {
+                // worker. While deferred, wait until the modal/dialog
+                // clears before surfacing the error.
+                Err(mpsc::TryRecvError::Disconnected) if load.result.is_none() && !deferred => {
                     self.status = crate::i18n::strs().msg_open_failed_the_load_worker_died();
                     return None;
                 }
                 Err(_) => {}
             }
+        }
+        if deferred {
+            self.loading = Some(load);
+            return None;
         }
         // Land only when the result is here AND the scrim showed its
         // minimum window (#242).

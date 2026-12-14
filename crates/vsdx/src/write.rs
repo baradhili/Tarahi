@@ -1002,7 +1002,7 @@ fn settled_parts(
 /// With a retained source package, unmodeled parts are copied verbatim and
 /// modeled parts re-serialized. Without one, a complete package (content
 /// types + rels + parts) is generated from the model.
-pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
+pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
     let settled = with_distinct_part_names(doc);
     let doc: &Document = &settled;
     let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -1012,10 +1012,6 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
             let bytes = pkg.part(name).map(<[u8]>::to_vec).unwrap_or_default();
             parts.insert(name.to_string(), bytes);
         }
-        // The kind rides the retained manifest too (see
-        // reconcile_main_kind) — the copy above carries the SOURCE
-        // package's declaration, which a kind change must override.
-        reconcile_main_kind(&mut parts, &doc.doc_part, doc.main_content_type.as_deref());
         parts.insert(doc.doc_part.clone(), document_xml(doc).into_bytes());
         parts.insert(
             doc.pages_part.clone(),
@@ -1135,7 +1131,13 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
                 }
             }
         }
-        return parts;
+        // The kind rides the retained manifest too (see
+        // reconcile_main_kind): the copy above carries the SOURCE
+        // package's declaration, which a kind change must override —
+        // LAST, past the twin-claim loop, so the manifest it edits is
+        // under the archive's own spelling (CodeRabbit round).
+        reconcile_main_kind(&mut parts, &doc.doc_part, doc.main_content_type.as_deref())?;
+        return Ok(parts);
     }
 
     // Fresh document: standard part layout.
@@ -1208,7 +1210,7 @@ pub fn build_parts(doc: &Document) -> BTreeMap<String, Vec<u8>> {
         content_types_xml(&parts, &doc_part, &pages_part, doc).into_bytes(),
     );
     ensure_visio_parts(&mut parts, &doc_part, &pages_part, !doc.pages.is_empty());
-    parts
+    Ok(parts)
 }
 
 fn rel_type(kind: &str) -> String {
@@ -1387,7 +1389,7 @@ fn relative_target(base_dir: &str, target: &str) -> String {
 
 /// Write the document to `path` as an OPC zip package.
 pub fn save(doc: &Document, path: &Path) -> Result<()> {
-    let parts = build_parts(doc);
+    let parts = build_parts(doc)?;
     let file =
         std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
     write_parts(&parts, file)
@@ -1396,7 +1398,7 @@ pub fn save(doc: &Document, path: &Path) -> Result<()> {
 /// Serialize into any seekable writer (used by the atomic save path:
 /// the writer is craft-atomic's staged file).
 pub fn save_with<W: std::io::Write + std::io::Seek>(doc: &Document, w: W) -> Result<()> {
-    let parts = build_parts(doc);
+    let parts = build_parts(doc)?;
     write_parts(&parts, w)
 }
 
@@ -2009,42 +2011,269 @@ const CT_WINDOWS: &str = "application/vnd.ms-visio.windows+xml";
 /// An empty windows part — what Visio's own shipped stencils persist.
 const EMPTY_WINDOWS: &str = "<Windows xmlns=\"http://schemas.microsoft.com/office/visio/2012/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"/>";
 
-/// The package KIND (#111 review): the main part's content type in a
-/// RETAINED package's manifest follows the model — a template saved
-/// from a drawing-derived blank (the starter generator) redeclares its
-/// main part; a pure round-trip's equal kind leaves the stored bytes
-/// untouched.
-fn reconcile_main_kind(parts: &mut BTreeMap<String, Vec<u8>>, doc_part: &str, kind: Option<&str>) {
-    let Some(kind) = kind else { return };
+/// The package KIND (#111 review): keep the main part's effective content
+/// type in a RETAINED package's `[Content_Types].xml` aligned with
+/// `doc.main_content_type`.
+///
+/// - Same-kind saves — including when the main part gets its type from an
+///   extension `<Default>` rather than an `<Override>` — leave the stored
+///   manifest bytes untouched.
+/// - Format conversions (e.g. Save As `.vstx` or `.vsdx`) edit ONLY the
+///   main part's binding surgically — retyping existing matching Override
+///   tag(s) in place, or splicing one new `<Override>` before the `Types`
+///   closing tag when only a `<Default>` covered it — so unrelated
+///   declarations (foreign-namespace `<Default>`s, comments, incomplete
+///   entries, other `.xml` parts' `<Default>`) survive untouched.
+/// - If a conversion cannot be applied cleanly or fails post-edit
+///   verification against the opener's own parser, return an error before
+///   the file is created or published.
+fn reconcile_main_kind(
+    parts: &mut BTreeMap<String, Vec<u8>>,
+    doc_part: &str,
+    kind: Option<&str>,
+) -> Result<()> {
+    let Some(kind) = kind else {
+        return Ok(());
+    };
+    let doc_part_norm = doc_part.trim_start_matches('/');
     let Some(ct_bytes) = get_folded(parts, "[Content_Types].xml").cloned() else {
-        return;
+        anyhow::bail!(
+            "cannot update package content type to {kind}: [Content_Types].xml is missing"
+        );
     };
-    let Some((defaults, mut overrides)) = parse_content_types(&ct_bytes) else {
-        return;
-    };
-    let part = format!("/{doc_part}");
-    let mut found = false;
-    let mut changed = false;
-    for (p, ct) in overrides.iter_mut() {
-        if p.eq_ignore_ascii_case(&part) {
-            found = true;
-            if *ct != kind {
-                *ct = kind.to_string();
-                changed = true;
-            }
-        }
+    let lossy = String::from_utf8_lossy(&ct_bytes);
+    let (old_defs, old_ovs) = crate::opc::parse_content_types(&lossy)
+        .map_err(|e| anyhow::anyhow!("cannot read [Content_Types].xml: {e}"))?;
+    if crate::opc::effective_content_type(&old_defs, &old_ovs, doc_part_norm) == Some(kind) {
+        return Ok(());
     }
-    if !found {
-        overrides.push((part, kind.to_string()));
-        changed = true;
-    }
-    if changed {
-        insert_claiming(
-            parts,
-            "[Content_Types].xml",
-            build_content_types(&defaults, &overrides),
+    let text = std::str::from_utf8(&ct_bytes).map_err(|_| {
+        anyhow::anyhow!(
+            "cannot convert package content type to {kind}: [Content_Types].xml is not valid UTF-8"
+        )
+    })?;
+    let updated = rewrite_main_content_type_surgically(text, doc_part_norm, kind)?;
+    let (new_defs, new_ovs) = crate::opc::parse_content_types(&updated).map_err(|e| {
+        anyhow::anyhow!(
+            "cannot convert package content type to {kind}: updated [Content_Types].xml failed to parse: {e}"
+        )
+    })?;
+    if crate::opc::effective_content_type(&new_defs, &new_ovs, doc_part_norm) != Some(kind) {
+        anyhow::bail!(
+            "cannot convert package content type to {kind}: manifest did not resolve /{doc_part_norm} to {kind}"
         );
     }
+    if new_defs != old_defs
+        || old_ovs
+            .iter()
+            .filter(|(k, _)| !k.eq_ignore_ascii_case(doc_part_norm))
+            .any(|(k, v)| new_ovs.get(k) != Some(v))
+        || new_ovs
+            .keys()
+            .filter(|k| !k.eq_ignore_ascii_case(doc_part_norm))
+            .any(|k| !old_ovs.contains_key(k))
+    {
+        anyhow::bail!(
+            "cannot convert package content type to {kind}: unrelated declarations in [Content_Types].xml could not be preserved"
+        );
+    }
+    insert_claiming(parts, "[Content_Types].xml", updated.into_bytes());
+    Ok(())
+}
+
+/// Surgically update `[Content_Types].xml` so `doc_part_norm` resolves to
+/// `kind` without reserializing any unrelated declarations.
+fn rewrite_main_content_type_surgically(
+    text: &str,
+    doc_part_norm: &str,
+    kind: &str,
+) -> Result<String> {
+    use quick_xml::events::Event;
+
+    // `quick_xml::Reader::from_str` strips a leading UTF-8 BOM before
+    // counting `buffer_position()` offsets; strip it here so every byte
+    // span and `types_root` offset aligns with `body`, then re-attach it.
+    let (bom, body) = text
+        .strip_prefix('\u{feff}')
+        .map_or(("", text), |rest| ("\u{feff}", rest));
+
+    let mut r = quick_xml::Reader::from_str(body);
+    let mut scopes = crate::opc::NsScopes::new();
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut depth = 0usize;
+    loop {
+        let ev = r.read_event().map_err(|e| {
+            anyhow::anyhow!("cannot parse [Content_Types].xml for kind update: {e}")
+        })?;
+        let is_start = matches!(&ev, Event::Start(_));
+        match ev {
+            Event::Start(e) | Event::Empty(e) => {
+                scopes.push(&e);
+                let name = e.name();
+                let qname: &str = name.as_ref();
+                let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
+                let candidate = local == "Default" || local == "Override";
+                let in_ct_ns = prefix.is_empty() || scopes.resolve(qname).as_deref() == Some(CT_NS);
+                if candidate && in_ct_ns {
+                    let mut ext = None;
+                    let mut ct = None;
+                    let mut pn = None;
+                    let mut attrs: Vec<(String, String)> = Vec::new();
+                    let mut bad_attr = false;
+                    for a in e.attributes() {
+                        let Ok(a) = a else {
+                            bad_attr = true;
+                            break;
+                        };
+                        let key = a.key.as_ref().to_string();
+                        let Ok(val) = a.normalized_value(quick_xml::XmlVersion::Implicit1_0) else {
+                            bad_attr = true;
+                            break;
+                        };
+                        let val = val.into_owned();
+                        match key.as_str() {
+                            "Extension" => ext = Some(val.clone()),
+                            "ContentType" => ct = Some(val.clone()),
+                            "PartName" => pn = Some(val.clone()),
+                            _ => {}
+                        }
+                        attrs.push((key, val));
+                    }
+                    if let Some(crate::opc::CtDeclaration::Override(ref part, _)) = (!bad_attr)
+                        .then(|| crate::opc::ct_declaration(ext, ct, pn))
+                        .flatten()
+                    {
+                        if part.eq_ignore_ascii_case(doc_part_norm) {
+                            let tag_end = usize::try_from(r.buffer_position())
+                                .map_err(|_| anyhow::anyhow!("manifest offset out of range"))?;
+                            let inner: &str = e.as_ref();
+                            let inner_len = inner.len();
+                            let framing = if is_start { 2 } else { 3 };
+                            let tag_start = tag_end
+                                .checked_sub(inner_len + framing)
+                                .ok_or_else(|| anyhow::anyhow!("manifest tag span underflow"))?;
+                            let bytes = body.as_bytes();
+                            let valid_span = tag_start < tag_end
+                                && bytes.get(tag_start) == Some(&b'<')
+                                && bytes.get(tag_end - 1) == Some(&b'>')
+                                && (is_start || bytes.get(tag_end - 2) == Some(&b'/'))
+                                && bytes.get(tag_start + 1..tag_start + 1 + inner_len)
+                                    == Some(inner.as_bytes());
+                            if !valid_span {
+                                anyhow::bail!(
+                                    "cannot locate exact Override tag span in [Content_Types].xml"
+                                );
+                            }
+                            let mut rebuilt = String::from("<");
+                            rebuilt.push_str(qname);
+                            for (k, v) in attrs {
+                                let out_v = if k == "ContentType" { kind } else { v.as_str() };
+                                rebuilt.push(' ');
+                                rebuilt.push_str(&k);
+                                rebuilt.push_str("=\"");
+                                rebuilt.push_str(&esc_attr(out_v));
+                                rebuilt.push('"');
+                            }
+                            rebuilt.push_str(if is_start { ">" } else { "/>" });
+                            edits.push((tag_start, tag_end, rebuilt));
+                        }
+                    } else if bad_attr {
+                        // A candidate element whose attributes failed to decode might
+                        // still bind `doc_part_norm` under the opener's lenient reader,
+                        // so refuse to guess.
+                        let mut l_ext = None;
+                        let mut l_ct = None;
+                        let mut l_pn = None;
+                        for a in e.attributes().flatten() {
+                            match a.key.as_ref() {
+                                "Extension" => {
+                                    l_ext = Some(
+                                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                            .unwrap_or_default()
+                                            .into_owned(),
+                                    );
+                                }
+                                "ContentType" => {
+                                    l_ct = Some(
+                                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                            .unwrap_or_default()
+                                            .into_owned(),
+                                    );
+                                }
+                                "PartName" => {
+                                    l_pn = Some(
+                                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                            .unwrap_or_default()
+                                            .into_owned(),
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
+                        if let Some(crate::opc::CtDeclaration::Override(part, _)) =
+                            crate::opc::ct_declaration(l_ext, l_ct, l_pn)
+                        {
+                            if part.eq_ignore_ascii_case(doc_part_norm) {
+                                anyhow::bail!(
+                                    "cannot rewrite malformed Override for /{doc_part_norm} in [Content_Types].xml"
+                                );
+                            }
+                        }
+                    }
+                }
+                if is_start {
+                    depth += 1;
+                } else {
+                    scopes.pop();
+                }
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                scopes.pop();
+            }
+            Event::Eof => {
+                if depth != 0 {
+                    anyhow::bail!("truncated [Content_Types].xml cannot be updated");
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    if !edits.is_empty() {
+        let mut out = body.to_string();
+        for (start, end, replacement) in edits.into_iter().rev() {
+            out.replace_range(start..end, &replacement);
+        }
+        return Ok(format!("{bom}{out}"));
+    }
+
+    // No existing Override for `doc_part_norm` (e.g. covered only by an
+    // extension `<Default>`): splice one new direct Override right before
+    // the `<Types>` root's closing tag, leaving every existing Default and
+    // unrelated declaration untouched.
+    let (prefix, root_end) = types_root(body).ok_or_else(|| {
+        anyhow::anyhow!(
+            "cannot add Override for /{doc_part_norm} to [Content_Types].xml: unrecognized Types root"
+        )
+    })?;
+    let qname = if prefix.is_empty() {
+        "Override".to_string()
+    } else {
+        format!("{prefix}:Override")
+    };
+    let added = format!(
+        r#"<{qname} PartName="/{}" ContentType="{}"/>"#,
+        esc_attr(doc_part_norm),
+        esc_attr(kind),
+    );
+    let mut out = String::with_capacity(text.len() + added.len());
+    out.push_str(bom);
+    out.push_str(&body[..root_end]);
+    out.push_str(&added);
+    out.push_str(&body[root_end..]);
+    Ok(out)
 }
 
 /// Make a written package one Visio 2021 opens (#345):

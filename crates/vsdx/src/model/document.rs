@@ -222,6 +222,7 @@ impl Document {
             && self.doc_part == other.doc_part
             && self.pages_part == other.pages_part
             && self.masters_part == other.masters_part
+            && self.main_content_type == other.main_content_type
             && self.validation == other.validation
     }
 

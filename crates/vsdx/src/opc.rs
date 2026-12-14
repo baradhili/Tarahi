@@ -223,7 +223,7 @@ pub(crate) fn resolve_relative(base_dir: &str, target: &str) -> String {
 /// whole name when there is none. ONE lookup for both readers: the
 /// validator's main-part mirror goes through it too, instead of a
 /// copy of these rules that could type a part differently.
-fn effective_content_type<'a>(
+pub(crate) fn effective_content_type<'a>(
     defaults: &'a HashMap<String, String>,
     overrides: &'a HashMap<String, String>,
     part: &str,

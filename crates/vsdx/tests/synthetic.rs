@@ -973,4 +973,260 @@ fn main_content_type_persists_and_reconciles_on_save() {
         Some(vsdx::opc::CT_DRAWING_MAIN),
         "fresh document with pages defaults to drawing.main+xml"
     );
+    // 5. same_model distinguishes modeled package kind (PR #558 review).
+    assert!(
+        !parsed2.same_model(&parsed3),
+        "template and drawing copies differ in modeled package kind"
+    );
+}
+
+/// Repackage a saved `.vsdx` replacing `[Content_Types].xml` (and
+/// optionally adding extra entries) so manifest edge-case tests ride
+/// real OPC packages.
+fn rewrite_manifest(
+    src: &std::path::Path,
+    dst: &std::path::Path,
+    ct_bytes: &[u8],
+    extra: &[(&str, &[u8])],
+) {
+    let f = std::fs::File::open(src).unwrap();
+    let mut r = zip::ZipArchive::new(f).unwrap();
+    let out = std::fs::File::create(dst).unwrap();
+    let mut w = zip::ZipWriter::new(out);
+    let opts = zip::write::SimpleFileOptions::default();
+    for i in 0..r.len() {
+        let mut entry = r.by_index(i).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
+        w.start_file(&name, opts).unwrap();
+        if name == "[Content_Types].xml" {
+            std::io::Write::write_all(&mut w, ct_bytes).unwrap();
+        } else {
+            std::io::Write::write_all(&mut w, &data).unwrap();
+        }
+    }
+    for (name, data) in extra {
+        w.start_file(*name, opts).unwrap();
+        std::io::Write::write_all(&mut w, data).unwrap();
+    }
+    w.finish().unwrap();
+}
+
+/// Default-typed main part (PR #558 review): when `/visio/document.xml`
+/// gets its type from `<Default Extension="xml" .../>` with no Override,
+/// a same-kind save leaves `[Content_Types].xml` byte-identical, while
+/// converting to `.vstx` adds an Override without altering the Default
+/// for other `.xml` parts.
+#[test]
+fn default_typed_main_part_roundtrips_unchanged_and_converts_via_override() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("base.vsdx");
+    let fresh = vsdx::model::Document {
+        doc_part: "visio/document.xml".into(),
+        pages_part: "visio/pages/pages.xml".into(),
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "Page-1".into(),
+            part: "visio/pages/page1.xml".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    vsdx::write::save(&fresh, &base).unwrap();
+
+    // Manifest that types visio/document.xml strictly via Default Extension="xml".
+    let default_ct = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+            r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+            r#"<Default Extension="xml" ContentType="{}"/>"#,
+            r#"<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+            r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#,
+            r#"<Override PartName="/visio/windows.xml" ContentType="application/vnd.ms-visio.windows+xml"/>"#,
+            r#"</Types>"#
+        ),
+        vsdx::opc::CT_DRAWING_MAIN,
+    );
+    let src = tmp.path().join("default_typed.vsdx");
+    rewrite_manifest(&base, &src, default_ct.as_bytes(), &[]);
+
+    let mut doc = vsdx::parse::parse(&src).unwrap();
+    assert_eq!(
+        doc.main_content_type.as_deref(),
+        Some(vsdx::opc::CT_DRAWING_MAIN)
+    );
+
+    // Same-kind round-trip must NOT add a spurious Override.
+    let same = tmp.path().join("same.vsdx");
+    vsdx::write::save(&doc, &same).unwrap();
+    let same_pkg = vsdx::Package::open(&same).unwrap();
+    assert_eq!(
+        same_pkg.part("[Content_Types].xml").unwrap(),
+        default_ct.as_bytes(),
+        "same-kind save left the Default-typed manifest byte-identical"
+    );
+
+    // Converting to template adds an Override for document.xml and keeps the xml Default intact.
+    doc.main_content_type = Some(vsdx::opc::CT_TEMPLATE_MAIN.into());
+    let tpl = tmp.path().join("converted.vstx");
+    vsdx::write::save(&doc, &tpl).unwrap();
+    let tpl_pkg = vsdx::Package::open(&tpl).unwrap();
+    assert_eq!(
+        tpl_pkg.content_type_of("visio/document.xml").as_deref(),
+        Some(vsdx::opc::CT_TEMPLATE_MAIN)
+    );
+    assert_eq!(
+        tpl_pkg.content_type_of("visio/other.xml").as_deref(),
+        Some(vsdx::opc::CT_DRAWING_MAIN),
+        "existing xml Default remained untouched for other .xml parts"
+    );
+}
+
+/// Surgical main-kind conversion (PR #558 review):
+/// - preserves incomplete entries and foreign-namespace Defaults instead of
+///   rebuilding and dropping them;
+/// - fails cleanly BEFORE creating the file when a conversion cannot be
+///   applied (e.g. non-UTF-8 manifest or unrecognized Types root needing an
+///   Override), while keeping same-kind saves working.
+#[test]
+fn main_kind_conversion_preserves_unrelated_declarations_and_fails_when_unwritable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("base.vsdx");
+    let fresh = vsdx::model::Document {
+        doc_part: "visio/document.xml".into(),
+        pages_part: "visio/pages/pages.xml".into(),
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "Page-1".into(),
+            part: "visio/pages/page1.xml".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    vsdx::write::save(&fresh, &base).unwrap();
+
+    // 1. Valid main Override + incomplete <Override PartName="/unused.xml"/> +
+    //    unprefixed foreign-namespace <Default xmlns="urn:other" Extension="png" .../>.
+    let tricky_ct = format!(
+        concat!(
+            "\u{feff}",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+            r#"<ct:Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+            r#"<ct:Default Extension="xml" ContentType="application/xml"/>"#,
+            r#"<Default xmlns="urn:other" Extension="png" ContentType="image/png"/>"#,
+            r#"<ct:Override PartName="/unused.xml"/>"#,
+            r#"<ct:Override PartName='/visio/document.xml' ContentType='{}' />"#,
+            r#"<ct:Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+            r#"<ct:Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#,
+            r#"<ct:Override PartName="/visio/windows.xml" ContentType="application/vnd.ms-visio.windows+xml"/>"#,
+            r#"</ct:Types>"#
+        ),
+        vsdx::opc::CT_DRAWING_MAIN,
+    );
+    let tricky = tmp.path().join("tricky.vsdx");
+    rewrite_manifest(
+        &base,
+        &tricky,
+        tricky_ct.as_bytes(),
+        &[("visio/media/image1.png", b"\x89PNG\r\n\x1a\n")],
+    );
+    let mut doc = vsdx::parse::parse(&tricky).unwrap();
+    doc.main_content_type = Some(vsdx::opc::CT_TEMPLATE_MAIN.into());
+    let tricky_tpl = tmp.path().join("tricky.vstx");
+    vsdx::write::save(&doc, &tricky_tpl).unwrap();
+    let pkg = vsdx::Package::open(&tricky_tpl).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/document.xml").as_deref(),
+        Some(vsdx::opc::CT_TEMPLATE_MAIN),
+        "surgical rewrite updated the prefixed single-quoted main Override"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "foreign-namespace Default survived conversion"
+    );
+    let ct_out = std::str::from_utf8(pkg.part("[Content_Types].xml").unwrap()).unwrap();
+    assert!(
+        ct_out.contains(r#"<ct:Override PartName="/unused.xml"/>"#),
+        "unrelated incomplete Override survived untouched"
+    );
+
+    // 2. Non-UTF-8 manifest: same-kind save succeeds untouched; cross-kind
+    //    conversion fails BEFORE creating the output file.
+    let mut latin1_ct = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><!-- "#,
+    )
+    .as_bytes()
+    .to_vec();
+    latin1_ct.push(0xFF);
+    latin1_ct.extend_from_slice(
+        format!(
+            concat!(
+                r#" -->"#,
+                r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+                r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+                r#"<Override PartName="/visio/document.xml" ContentType="{}"/>"#,
+                r#"<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+                r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#,
+                r#"<Override PartName="/visio/windows.xml" ContentType="application/vnd.ms-visio.windows+xml"/>"#,
+                r#"</Types>"#
+            ),
+            vsdx::opc::CT_DRAWING_MAIN,
+        )
+        .as_bytes(),
+    );
+    let non_utf8 = tmp.path().join("non_utf8.vsdx");
+    rewrite_manifest(&base, &non_utf8, &latin1_ct, &[]);
+    let mut doc2 = vsdx::parse::parse(&non_utf8).unwrap();
+    let same2 = tmp.path().join("non_utf8_same.vsdx");
+    vsdx::write::save(&doc2, &same2).unwrap();
+    assert_eq!(
+        vsdx::Package::open(&same2)
+            .unwrap()
+            .part("[Content_Types].xml")
+            .unwrap(),
+        latin1_ct.as_slice(),
+        "same-kind save succeeded and left non-UTF-8 manifest intact"
+    );
+    doc2.main_content_type = Some(vsdx::opc::CT_TEMPLATE_MAIN.into());
+    let fail_out = tmp.path().join("non_utf8_fail.vstx");
+    assert!(
+        vsdx::write::save(&doc2, &fail_out).is_err(),
+        "cross-kind conversion must fail when manifest cannot be safely updated"
+    );
+    assert!(
+        !fail_out.exists(),
+        "failed conversion must not publish/create the target file"
+    );
+
+    // 3. Unrecognized Types root (no OPC xmlns) with Default-typed main part:
+    //    same-kind succeeds, conversion requiring a new Override fails cleanly.
+    let no_ns_ct = format!(
+        concat!(
+            r#"<Types>"#,
+            r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+            r#"<Default Extension="xml" ContentType="{}"/>"#,
+            r#"<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+            r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#,
+            r#"<Override PartName="/visio/windows.xml" ContentType="application/vnd.ms-visio.windows+xml"/>"#,
+            r#"</Types>"#
+        ),
+        vsdx::opc::CT_DRAWING_MAIN,
+    );
+    let no_ns = tmp.path().join("no_ns.vsdx");
+    rewrite_manifest(&base, &no_ns, no_ns_ct.as_bytes(), &[]);
+    let mut doc3 = vsdx::parse::parse(&no_ns).unwrap();
+    let same3 = tmp.path().join("no_ns_same.vsdx");
+    vsdx::write::save(&doc3, &same3).unwrap();
+    doc3.main_content_type = Some(vsdx::opc::CT_TEMPLATE_MAIN.into());
+    let fail_out3 = tmp.path().join("no_ns_fail.vstx");
+    assert!(
+        vsdx::write::save(&doc3, &fail_out3).is_err(),
+        "conversion must fail when a new Override cannot be spliced into an unrecognized root"
+    );
+    assert!(!fail_out3.exists());
 }

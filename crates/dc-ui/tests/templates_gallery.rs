@@ -774,3 +774,215 @@ fn saving_a_starter_writes_drawing_for_vsdx_and_template_for_vstx() {
         );
     }
 }
+
+/// PR #558 review: an older in-flight starter must not dismiss a pending
+/// blank-New confirmation (`confirm_new`) or its Save As continuation.
+/// Cancel resumes the older starter; Discard & New or a completed Save &
+/// New invalidates it so the newer blank drawing lands.
+#[test]
+fn blank_new_confirmation_defers_older_starter_until_resolved() {
+    let basic_doc = || {
+        vsdx::parse::parse_bytes(
+            dc_ui::templates::starter_by_name("Basic diagram")
+                .unwrap()
+                .bytes,
+        )
+        .unwrap()
+    };
+
+    // Leg A: Cancel resumes the deferred starter (and stashes the dirty doc).
+    let mut h = new_page_harness(backstage_new());
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "initial starter");
+    h.state_mut().mark_dirty_for_test();
+    h.state_mut()
+        .debug_set_tpl_newflight_ready_for_test("Basic diagram", basic_doc());
+    h.state_mut().debug_do_new_for_test();
+    h.run();
+    assert!(
+        count_labels(&h, "Discard & New") > 0,
+        "confirm_new stayed up instead of being cleared by the ready starter"
+    );
+    assert_eq!(
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Start"),
+        "older starter did not land while confirm_new was pending"
+    );
+    click_label(&mut h, "Cancel");
+    h.run();
+    pump_until_landed(&mut h, "resumed starter after Cancel");
+    assert_eq!(
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Main idea"),
+        "Cancel resumed the deferred starter"
+    );
+    assert_eq!(
+        h.state().debug_open_doc_count(),
+        2,
+        "dirty outgoing drawing was stashed when the resumed starter landed"
+    );
+
+    // Leg B: Discard & New invalidates the older starter and lands blank.
+    let mut h2 = new_page_harness(backstage_new());
+    click_label(&mut h2, "Simple flowchart");
+    h2.run();
+    pump_until_landed(&mut h2, "initial starter");
+    h2.state_mut().mark_dirty_for_test();
+    h2.state_mut()
+        .debug_set_tpl_newflight_ready_for_test("Basic diagram", basic_doc());
+    h2.state_mut().debug_do_new_for_test();
+    h2.run();
+    assert!(count_labels(&h2, "Discard & New") > 0);
+    click_label(&mut h2, "Discard & New");
+    h2.run();
+    assert!(
+        !h2.state().debug_tpl_loading_for_test(),
+        "Discard & New invalidated the older starter flight"
+    );
+    assert_eq!(
+        h2.state().debug_shape_count(),
+        0,
+        "the newer blank drawing opened"
+    );
+
+    // Leg C: Save & New (untitled -> Save As continuation) keeps the older
+    // starter deferred through the picker, saves the ORIGINAL drawing, and
+    // lands the blank drawing with the older starter invalidated.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("saved_before_blank.vsdx");
+    let mut h3 = new_page_harness(backstage_new());
+    click_label(&mut h3, "Simple flowchart");
+    h3.run();
+    pump_until_landed(&mut h3, "initial starter");
+    h3.state_mut().mark_dirty_for_test();
+    h3.state_mut()
+        .debug_set_tpl_newflight_ready_for_test("Basic diagram", basic_doc());
+    h3.state_mut().debug_do_new_for_test();
+    h3.run();
+    h3.state_mut().preset_save_as_for_test(Some(out.clone()));
+    click_label(&mut h3, "Save & New");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !out.is_file() || h3.state().debug_shape_count() != 0 {
+        assert!(Instant::now() < deadline, "Save & New never finished");
+        std::thread::sleep(Duration::from_millis(10));
+        h3.run();
+    }
+    assert!(
+        !h3.state().debug_tpl_loading_for_test(),
+        "Save & New invalidated the older starter flight"
+    );
+    let saved = vsdx::parse::parse(&out).unwrap();
+    let saved_text = saved.pages[0]
+        .shapes
+        .iter()
+        .find(|s| s.id == 1)
+        .and_then(|s| s.sheet.text.as_deref())
+        .unwrap_or_default();
+    assert_eq!(
+        saved_text, "Start",
+        "Save & New wrote the original drawing, not the deferred starter"
+    );
+}
+
+/// PR #558 review: a pending Save As picker must write the editor that
+/// was active when Save As opened — a ready starter flight stays deferred
+/// until the picker resolves, then lands cleanly as an untitled drawing.
+#[test]
+fn save_as_during_starter_flight_writes_original_not_starter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("original.vsdx");
+    let basic_doc = vsdx::parse::parse_bytes(
+        dc_ui::templates::starter_by_name("Basic diagram")
+            .unwrap()
+            .bytes,
+    )
+    .unwrap();
+
+    let mut h = new_page_harness(backstage_new());
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "initial starter");
+    assert_eq!(h.state().debug_shape_text(1).as_deref(), Some("Start"));
+
+    // Ready starter flight + open Save As picker held across frames.
+    h.state_mut()
+        .debug_set_tpl_newflight_ready_for_test("Basic diagram", basic_doc);
+    let resolve_picker = h.state_mut().debug_set_save_as_dialog_for_test();
+    h.run();
+    h.run();
+    assert_eq!(
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Start"),
+        "starter stayed deferred while the Save As picker was open"
+    );
+
+    // Picker returns a path: poll_dialog writes the original drawing, then
+    // the deferred starter lands as a new untitled drawing.
+    resolve_picker(Some(out.clone()));
+    h.run();
+    pump_until_landed(&mut h, "starter landing after Save As");
+
+    let saved = vsdx::parse::parse(&out).unwrap();
+    let saved_text = saved.pages[0]
+        .shapes
+        .iter()
+        .find(|s| s.id == 1)
+        .and_then(|s| s.sheet.text.as_deref())
+        .unwrap_or_default();
+    assert_eq!(
+        saved_text, "Start",
+        "chosen file received the original drawing, not the incoming starter"
+    );
+    assert_eq!(
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Main idea"),
+        "deferred starter landed after Save As completed"
+    );
+    assert_eq!(
+        h.state().debug_doc_path(),
+        "",
+        "landed starter stays untitled, not renamed to the Save As target"
+    );
+}
+
+/// PR #558 review: reopening Backstage while a starter is loading and
+/// picking a second starter replaces the older New-flight so the newly
+/// chosen starter opens; when an ordinary File → Open flight owns the
+/// loading slot, the gallery stays open and the Open guard stays intact.
+#[test]
+fn backstage_starter_replaces_older_new_flight_and_keeps_open_guard() {
+    // Leg A: newer starter replaces an older in-flight New load.
+    let mut h = new_page_harness(backstage_new());
+    let _old_new = h
+        .state_mut()
+        .debug_set_tpl_newflight_for_test("Simple flowchart");
+    assert!(h.state().debug_backstage());
+    click_label(&mut h, "Basic diagram");
+    h.run();
+    pump_until_landed(&mut h, "replacement starter");
+    assert!(!h.state().debug_backstage(), "gallery closed on start");
+    assert_eq!(
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Main idea"),
+        "the newer starter opened instead of the older in-flight one"
+    );
+
+    // Leg B: an ordinary File → Open flight blocks the starter and leaves
+    // the gallery open.
+    let mut h2 = new_page_harness(backstage_new());
+    let _open_tx = h2
+        .state_mut()
+        .debug_set_open_flight_for_test(std::path::PathBuf::from("existing.vsdx"));
+    assert!(h2.state().debug_backstage());
+    click_label(&mut h2, "Basic diagram");
+    h2.run();
+    assert!(
+        h2.state().debug_backstage(),
+        "gallery stayed open when an ordinary Open flight blocked the starter"
+    );
+    assert!(
+        h2.state().debug_tpl_loading_for_test(),
+        "the ordinary Open flight remained intact"
+    );
+}

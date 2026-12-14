@@ -121,6 +121,9 @@ impl App {
     /// a dirty document prompts first, and the confirmed prompt runs
     /// the template instead of the blank drawing (`new_target`).
     pub(super) fn use_template(&mut self, target: TplTarget) {
+        if self.tpl_blocked_by_open(&target) {
+            return;
+        }
         // A live draft commits BEFORE the gate: the commit is what
         // makes in-progress typing visible to the dirty check —
         // gating first would run the start over a "clean" document
@@ -137,6 +140,28 @@ impl App {
         self.run_tpl(target);
     }
 
+    /// Whether an ordinary File → Open flight currently owns
+    /// `self.loading`. Ordinary Open flights keep their modal guard;
+    /// an older New-from-template/starter flight (`new_name.is_some()`)
+    /// may be replaced by a newer New choice (#111 review).
+    fn open_flight_blocking_new(&self) -> bool {
+        self.loading.as_ref().is_some_and(|l| l.new_name.is_none())
+    }
+
+    /// Whether `target` requires `self.loading` and is currently blocked
+    /// by an ordinary File → Open flight.
+    fn tpl_blocked_by_open(&self, target: &TplTarget) -> bool {
+        if !self.open_flight_blocking_new() {
+            return false;
+        }
+        match target {
+            TplTarget::File { .. } | TplTarget::Starter { .. } => true,
+            TplTarget::Catalog { slug } => crate::templates::by_slug(slug)
+                .and_then(|e| self.tpl_cache_path(slug, crate::templates::format(e)))
+                .is_some_and(|p| p.is_file()),
+        }
+    }
+
     /// Run a confirmed template start: a file opens straight through
     /// the new-document load; a catalog entry opens its cached file,
     /// or fetches it first (user-initiated, into the cache dir — the
@@ -146,14 +171,25 @@ impl App {
         // Visio semantics: the New screen closes the moment a start
         // runs (blank or template) — the document (or the download
         // status) takes over. The dirty-gate prompt already ran by
-        // here, so nothing is left open behind it.
-        self.backstage = false;
+        // here, so nothing is left open behind it. If an ordinary Open
+        // flight owns `self.loading`, keep the gallery open rather than
+        // dismissing it into a silent no-op (#111 review).
         match target {
-            TplTarget::File { path, name } => self.begin_tpl_load(path, name),
+            TplTarget::File { path, name } => {
+                if self.open_flight_blocking_new() {
+                    return;
+                }
+                self.backstage = false;
+                self.begin_tpl_load(path, name);
+            }
             TplTarget::Starter { name } => {
+                if self.open_flight_blocking_new() {
+                    return;
+                }
                 let Some(e) = crate::templates::starter_by_name(&name) else {
                     return;
                 };
+                self.backstage = false;
                 self.begin_async_load_bytes_as_new(e.bytes.to_vec(), e.name.to_string());
             }
             TplTarget::Catalog { slug } => {
@@ -161,16 +197,26 @@ impl App {
                     return;
                 };
                 let Some(path) = self.tpl_cache_path(&slug, crate::templates::format(e)) else {
+                    self.backstage = false;
                     self.status = crate::i18n::strs().msg_template_storage_missing();
                     return;
                 };
                 if path.is_file() {
+                    if self.open_flight_blocking_new() {
+                        return;
+                    }
+                    self.backstage = false;
                     self.begin_tpl_load(path, e.name.to_string());
                     return;
                 }
                 if self.tpl.download.is_some() {
+                    self.backstage = false;
                     self.status = crate::i18n::strs().msg_template_download_in_progress();
                     return;
+                }
+                self.backstage = false;
+                if self.loading.as_ref().is_some_and(|l| l.new_name.is_some()) {
+                    self.loading = None;
                 }
                 let (tx, rx) = mpsc::channel();
                 let url = e.url.to_string();
@@ -221,6 +267,11 @@ impl App {
     /// New-from-template): the async parse pipeline with a different
     /// landing — no MRU entry, no file path (Save asks for a name).
     fn begin_tpl_load(&mut self, path: PathBuf, name: String) {
+        // A newer template start replaces an older in-flight New load
+        // (#111 review), while keeping an ordinary Open flight intact.
+        if self.loading.as_ref().is_some_and(|l| l.new_name.is_some()) {
+            self.loading = None;
+        }
         if self.loading.is_some() {
             return; // one in-flight open at a time (the modal rule)
         }

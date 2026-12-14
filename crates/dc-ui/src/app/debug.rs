@@ -945,6 +945,64 @@ impl App {
         });
         tx
     }
+    /// kittest (#111 review): install a ready New-from-template flight
+    /// whose minimum scrim duration has already elapsed, so it lands on
+    /// the very next frame unless deferred by a prompt or Save As picker.
+    #[doc(hidden)]
+    pub fn debug_set_tpl_newflight_ready_for_test(&mut self, name: &str, doc: vsdx::Document) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send((Ok(doc), Vec::new()));
+        self.loading = Some(super::InflightLoad {
+            path: std::path::PathBuf::from(name),
+            started: web_time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(5))
+                .unwrap_or_else(web_time::Instant::now),
+            rx,
+            result: None,
+            repairs: Vec::new(),
+            new_name: Some(name.to_string()),
+        });
+    }
+    /// kittest (#111 review): install a synthetic ordinary File → Open
+    /// flight (`new_name: None`) to verify the Open modal guard stays
+    /// intact against Backstage starter clicks.
+    #[doc(hidden)]
+    pub fn debug_set_open_flight_for_test(
+        &mut self,
+        path: std::path::PathBuf,
+    ) -> std::sync::mpsc::Sender<(
+        Result<vsdx::Document, String>,
+        Vec<vsdx::validate::AppliedRepair>,
+    )> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.loading = Some(super::InflightLoad {
+            path,
+            started: web_time::Instant::now(),
+            rx,
+            result: None,
+            repairs: Vec::new(),
+            new_name: None,
+        });
+        tx
+    }
+    /// kittest (#111 review): install an in-flight native Save As picker
+    /// and return a synchronous resolver so a test can hold the picker
+    /// open across frames while another load is ready, then deliver a
+    /// chosen path (or `None` to cancel).
+    #[doc(hidden)]
+    pub fn debug_set_save_as_dialog_for_test(&mut self) -> impl FnOnce(Option<std::path::PathBuf>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.dialog = Some(super::PendingDialog::SaveAs(rx));
+        move |picked| {
+            let _ = tx.send(picked.map(crate::platform::Picked::Path));
+        }
+    }
+    /// kittest (#111 review): trigger File → New (`do_new`), identical
+    /// to pressing Ctrl+N.
+    #[doc(hidden)]
+    pub fn debug_do_new_for_test(&mut self) {
+        self.do_new();
+    }
     /// kittest (#111 review): toggle a shape's ShapeSheet window open.
     #[doc(hidden)]
     pub fn debug_toggle_shapesheet_for_test(&mut self, shape: i64) {
