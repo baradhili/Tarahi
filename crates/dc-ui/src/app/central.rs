@@ -466,16 +466,29 @@ impl App {
         // positions through the normal group transforms, the same
         // content the scoped monolith drew. `render_page_with` stays
         // the export/print path (and the Info thumbnail's).
-        // #286 (CodeRabbit F5): clamp the view BEFORE the composite so
-        // this frame's culling viewport (`vp` below) is the bounded one
-        // the canvas will paint — when an edit changes the extent, the
-        // pan is re-bounded in the SAME frame, never culled against an
-        // out-of-bounds viewport. The extent here is the previous
-        // composite's bounds (the fold runs during composite); the
-        // post-composite clamp in `canvas::show` refines with fresh
-        // bounds, so the lag is one frame at most.
+        // #286 (PR #562 greptile round 2 + CodeRabbit): clamp the view
+        // BEFORE the composite so this frame's culling viewport (`vp`
+        // below) is the bounded one the canvas will paint — against
+        // SAME-FRAME bounds. The bounds refresh runs here first
+        // (`refresh_content_bounds`): reading the previous composite's
+        // bounds crushed the incoming page's restored view on a
+        // page-switch frame and clipped a pan the frame's own edit had
+        // just made legal. The extent includes the background chain
+        // (backgrounds paint beyond the paper at their own size); the
+        // post-composite clamp in `canvas::show` then no-ops or
+        // refines.
+        {
+            let ed0 = self.ed.as_ref().unwrap();
+            let page0 = &ed0.doc.pages[self.page_idx];
+            self.layers.refresh_content_bounds(
+                &ed0.doc,
+                page0,
+                self.group_edit.first().copied(),
+                &hidden,
+            );
+        }
         if self.canvas_rect.is_positive() {
-            let extent_pre = canvas::content_extent(&geom, self.layers.content_bounds());
+            let extent_pre = self.extent_with_backgrounds(&geom);
             let (origin_pre, content_pre) =
                 canvas::content_area(self.canvas_rect, self.view.show_rulers);
             self.view.pan = canvas::clamp_pan(
@@ -698,8 +711,10 @@ impl App {
         // #286: the bounded-pan extent — the paper unioned with the
         // visible ink bounds the layer store already maintains
         // (texture-readiness independent, rotation/group/ink-overflow
-        // exact — the ink bounds ARE each layer's viewBox).
-        let extent = canvas::content_extent(&geom, self.layers.content_bounds());
+        // exact — the ink bounds ARE each layer's viewBox) and with
+        // the background chain's page rects (backgrounds paint beyond
+        // the paper at their own size).
+        let extent = self.extent_with_backgrounds(&geom);
         let App {
             view, ed, page_idx, ..
         } = self;

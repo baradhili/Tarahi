@@ -106,6 +106,11 @@ impl App {
         let mut save_as = false;
         let mut new_doc = false;
         let kb_owned = ctx.egui_wants_keyboard_input();
+        // Hoisted ABOVE the `ctx.input` closure (its write lock is
+        // held while the closure runs — a nested ctx.memory read
+        // deadlocks): whether a canvas scrollbar holds focus, for the
+        // Ctrl/Cmd+Home/End paper jumps below.
+        let bar_focus = crate::canvas::scrollbar_has_focus(ctx);
         // An Esc that CLOSES something (dialog / presentation chrome)
         // is consumed after this closure (see `esc_dialog`) so the one
         // keypress cannot also reach the shape-text editor, whose own
@@ -192,11 +197,15 @@ impl App {
             }
             // #283 keyboard view navigation (Visio's Ctrl+Home/End →
             // the page's top / bottom edge). Deliberately tier-2 small:
-            // PageUp/PageDown stay page switches, untouched.
-            if ctrl && !kb_owned && i.key_pressed(egui::Key::Home) {
+            // PageUp/PageDown stay page switches, untouched. The jumps
+            // survive a FOCUSED canvas scrollbar (PR #562 CodeRabbit):
+            // the bars own only the plain keys and skip the modified
+            // ones, so these still deliver instead of leaving the
+            // press swallowed by the bar's keyboard ownership.
+            if ctrl && (!kb_owned || bar_focus) && i.key_pressed(egui::Key::Home) {
                 self.jump_view_vertical(true);
             }
-            if ctrl && !kb_owned && i.key_pressed(egui::Key::End) {
+            if ctrl && (!kb_owned || bar_focus) && i.key_pressed(egui::Key::End) {
                 self.jump_view_vertical(false);
             }
             // Ctrl+A selects the page (#110, URS-1160).

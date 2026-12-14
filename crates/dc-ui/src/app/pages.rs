@@ -175,6 +175,53 @@ impl App {
         }
     }
 
+    /// The background chain from `page_id` (#113): immediate
+    /// background first, deepest last; cycle-guarded, depth-capped
+    /// at 8. Shared by the underlay builder and the #286 extent.
+    fn back_page_chain(&self, page_id: i64) -> Vec<i64> {
+        let mut chain: Vec<i64> = Vec::new();
+        let mut cur = self.back_page_of(page_id);
+        while let Some(id) = cur {
+            if chain.contains(&id) || chain.len() >= 8 {
+                break;
+            }
+            chain.push(id);
+            cur = self.back_page_of(id);
+        }
+        chain
+    }
+
+    /// The #286 drawing extent INCLUDING the background chain (PR
+    /// #562 review, Greptile P1 + CodeRabbit): a background page
+    /// paints from the page's origin at its OWN size, clipped only
+    /// by the canvas — ink beyond the foreground paper is reachable
+    /// content, and the scroll bound must reach it. Pure page
+    /// geometry (the PageWidth/PageHeight cells the underlay builder
+    /// shares), never texture-dependent; a background contained
+    /// within the foreground never expands the union.
+    pub(super) fn extent_with_backgrounds(&self, geom: &PageGeom) -> canvas::ExtentInches {
+        let mut extent = canvas::content_extent(geom, self.layers.content_bounds());
+        if let (Some(ed), Some(page_id)) = (self.ed.as_ref(), self.page_id()) {
+            for id in self.back_page_chain(page_id) {
+                let Some(bg) = ed.doc.pages.iter().find(|p| p.id == id) else {
+                    continue;
+                };
+                let w = bg
+                    .sheet()
+                    .and_then(|s| s.cell("PageWidth"))
+                    .and_then(|c| c.numeric())
+                    .unwrap_or(8.5);
+                let h = bg
+                    .sheet()
+                    .and_then(|s| s.cell("PageHeight"))
+                    .and_then(|c| c.numeric())
+                    .unwrap_or(11.0);
+                extent = extent.union_rect((0.0, 0.0, w, h));
+            }
+        }
+        extent
+    }
+
     /// #113 (URS-1158): the background chain's underlay quads —
     /// deepest background first, each rasterized on demand at the
     /// current zoom (cache keyed page/version/ppi-bucket). #414: the
@@ -190,21 +237,7 @@ impl App {
             return Vec::new();
         };
         // Walk the chain (cycle-guarded, depth cap).
-        let mut chain: Vec<i64> = Vec::new();
-        let mut cur = self.back_page_of(page_id);
-        while let Some(id) = cur {
-            if chain.contains(&id) || chain.len() >= 8 {
-                break;
-            }
-            chain.push(id);
-            cur = self.ed.as_ref().and_then(|ed| {
-                let p = ed.doc.pages.iter().find(|p| p.id == id)?;
-                p.attrs
-                    .iter()
-                    .find(|(k, _)| k == "BackPage")
-                    .and_then(|(_, v)| v.parse::<i64>().ok())
-            });
-        }
+        let chain = self.back_page_chain(page_id);
         // #414: underlays are canvas layers — the raster density (and
         // its bucket key) folds the device scale factor like the layer
         // store's, so background-page ink stays as sharp as the ink

@@ -247,6 +247,27 @@ impl ExtentInches {
     pub fn corner_px(&self, ppi: f32) -> Vec2 {
         Vec2::new(self.corner.0 as f32 * ppi, self.corner.1 as f32 * ppi)
     }
+
+    /// Union another page-inch rect (y-down) into the extent (PR
+    /// #562 review, Greptile P1 + CodeRabbit): background pages
+    /// paint from the page's origin at their OWN size, clipped only
+    /// by the canvas — a background wider than the paper puts
+    /// reachable ink beyond the paper, and the scroll bound must
+    /// reach it. A rect contained by the extent never expands it;
+    /// non-finite rects are ignored, like [`content_extent`].
+    pub fn union_rect(mut self, r: (f64, f64, f64, f64)) -> Self {
+        let (x, y, w, h) = r;
+        if x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() {
+            // The far edge reads OLD corner + size — mutating the
+            // corner first would shrink the rect by the same shift
+            // it grows by (caught by the offset test below).
+            let corner = (self.corner.0.min(x), self.corner.1.min(y));
+            self.size.0 = (self.corner.0 + self.size.0).max(x + w) - corner.0;
+            self.size.1 = (self.corner.1 + self.size.1).max(y + h) - corner.1;
+            self.corner = corner;
+        }
+        self
+    }
 }
 
 /// Union the paper with every passed bound (#286's extent source: the
@@ -2571,6 +2592,17 @@ fn draw_scrollbars(
     }
 }
 
+/// Whether one of the canvas scrollbars holds keyboard focus (#287,
+/// PR #562 CodeRabbit): the bars own the PLAIN arrow/page/home keys,
+/// while Ctrl/Cmd+Home/End stay the app's paper-edge jumps — the
+/// shortcut handler routes those through even while a bar owns the
+/// keyboard (the bars' own key reads skip them).
+pub fn scrollbar_has_focus(ctx: &egui::Context) -> bool {
+    let h = egui::Id::unique("dc-scrollbar-h");
+    let v = egui::Id::unique("dc-scrollbar-v");
+    ctx.memory(|m| m.has_focus(h) || m.has_focus(v))
+}
+
 /// One scrollbar axis (#287).
 #[derive(Clone, Copy, PartialEq)]
 enum Axis {
@@ -2679,10 +2711,17 @@ fn scrollbar_keys(
             if i.key_pressed(egui::Key::PageDown) {
                 delta -= page;
             }
-            if i.key_pressed(egui::Key::Home) {
+            // The bar owns only the PLAIN Home/End (PR #562
+            // CodeRabbit): Ctrl/Cmd+Home/End are the app's paper-edge
+            // jumps (#283) and must fall through to them while the
+            // bar is focused — reading them here would scroll the bar
+            // AND leave the jump undelivered (the app's handler is
+            // kb_owned-gated).
+            let paper_jump = i.modifiers.ctrl || i.modifiers.command;
+            if !paper_jump && i.key_pressed(egui::Key::Home) {
                 target = Some(max);
             }
-            if i.key_pressed(egui::Key::End) {
+            if !paper_jump && i.key_pressed(egui::Key::End) {
                 target = Some(min);
             }
         }
@@ -3585,6 +3624,54 @@ mod tests {
             origin.x - cx + wmax - origin.x,
             pmax
         );
+        // PR #562 CodeRabbit: BOTH clamped endpoints keep the extent
+        // intersecting the viewport — the visible window
+        // [−pan_rel, −pan_rel + view) meets [0, extent_px] at each
+        // bound — while the raw overshoot would show nothing at all.
+        let extent_px_wide = (wide.size.0 * ppi as f64) as f32;
+        let visible = |pan: f32| {
+            let pan_rel = pan - origin.x + cx; // extent-relative
+            let lo = (-pan_rel).max(0.0);
+            let hi = (-pan_rel + content.x).min(extent_px_wide);
+            (hi - lo).max(0.0)
+        };
+        assert!(
+            visible(far_left.x) > 0.0 && visible(far_right.x) > 0.0,
+            "both bounds keep part of the extent visible ({}, {})",
+            visible(far_left.x),
+            visible(far_right.x)
+        );
+        assert_eq!(
+            visible(origin.x + 100_000.0),
+            0.0,
+            "the raw toward-ink overshoot shows nothing — the clamp is what saves it"
+        );
+    }
+
+    /// PR #562 (Greptile P1 + CodeRabbit): a background page wider
+    /// than the paper expands the extent; one contained within it
+    /// never does.
+    #[test]
+    fn union_rect_grows_only_beyond_the_extent() {
+        let paper = content_extent(
+            &PageGeom {
+                w_in: 8.5,
+                h_in: 11.0,
+            },
+            None,
+        );
+        // A wider background grows the extent to its own size.
+        let wide = paper.union_rect((0.0, 0.0, 30.0, 11.0));
+        assert_eq!(wide.corner, (0.0, 0.0));
+        assert_eq!(wide.size, (30.0, 11.0));
+        // A contained background leaves it untouched.
+        assert_eq!(paper.union_rect((1.0, 1.0, 5.0, 5.0)), paper);
+        // A background offset above/left shifts the corner.
+        let shifted = paper.union_rect((-3.0, -1.0, 8.5, 11.0));
+        assert_eq!(shifted.corner, (-3.0, -1.0));
+        assert_eq!(shifted.size, (11.5, 12.0));
+        // Non-finite rects are ignored.
+        assert_eq!(paper.union_rect((f64::NAN, 0.0, 5.0, 5.0)), paper);
     }
 
     /// #286: the clamp never fights the keyboard jumps — the paper

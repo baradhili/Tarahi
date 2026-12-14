@@ -678,6 +678,46 @@ fn scrollbar_keyboard_scrolls_and_isolates_the_shortcuts() {
         "page-down scrolls a viewport: {py1} → {py2}"
     );
 
+    // PR #562 CodeRabbit: Ctrl+Home stays the app's PAPER-EDGE jump
+    // even while the bar is focused — the bar owns only the PLAIN
+    // Home/End. The jump aligns the paper's top edge with the content
+    // area's top (pan.y == origin.y), a different position than the
+    // bar's own Home (the range's start bound). Ctrl is delivered as
+    // the platform integrations deliver it (ModifiersChanged persists
+    // the live state; `command` mirrors `ctrl` on Linux/Windows).
+    let origin_j = {
+        let (o, _) = dc_ui::canvas::content_area(h.state().debug_canvas_rect(), true);
+        o
+    };
+    let ctrl = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+    h.event(egui::Event::ModifiersChanged(ctrl));
+    h.event(egui::Event::Key {
+        key: egui::Key::Home,
+        physical_key: Some(egui::Key::Home),
+        pressed: true,
+        repeat: false,
+        modifiers: ctrl,
+    });
+    h.run();
+    h.run();
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::default()));
+    let (_, _, py3) = h.state().debug_view_for_test();
+    assert!(
+        (py3 - origin_j.y).abs() < 0.5,
+        "ctrl+home jumps the paper top edge even while the bar is focused: {py3} vs {}",
+        origin_j.y
+    );
+    // The shape still did not move.
+    assert_eq!(
+        h.state().debug_cell_for_test(shape, "PinY"),
+        piny,
+        "the shape did not move (y) on the paper jump"
+    );
+
     // #287's isolation: the arrow/page presses the bar consumed never
     // nudged the SELECTED shape.
     assert_eq!(
