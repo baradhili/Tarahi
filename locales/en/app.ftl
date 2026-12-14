@@ -90,6 +90,8 @@ background-pages = Background Pages
 backgrounds = Backgrounds
 behavior = Behavior
 blank-drawing = Blank drawing
+builtin-template-tip = Start a new untitled drawing from this built-in template — no download needed.
+builtin-templates = Built-in templates
 bold = Bold
 bold-planned = Bold — planned
 boolean-shape-operations-planned = Boolean shape operations — planned
@@ -737,7 +739,7 @@ new-choice = new choice
 # $name (String) - template display name
 new-drawing-from-name = new drawing from { $name }
 new-page = New Page
-new-page-note = Click a template to start a new drawing. First use downloads it from Microsoft’s public template gallery into My Shapes.
+new-page-note = Click a template to start a new drawing. Built-in templates are always available; online ones download into My Shapes on first use.
 new-window = New Window
 new-window-planned-single-window = New window — planned (single-window today)
 next-comment = Next Comment

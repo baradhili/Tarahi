@@ -186,6 +186,13 @@ impl App {
     pub fn debug_text_edit(&self) -> Option<(i64, i64)> {
         self.text_edit.as_ref().map(|s| (s.page, s.shape))
     }
+    /// kittest (#111 S4 review): open the in-place editor on a shape
+    /// with a planted UNCOMMITTED draft — the session state the
+    /// draft-leak regression drives, without the pointer choreography.
+    #[doc(hidden)]
+    pub fn debug_begin_text_edit_for_test(&mut self, shape: i64, draft: &str) {
+        self.begin_text_edit(shape, draft.to_string());
+    }
     /// kittest: the screen rect the editor overlay covers — the
     /// shape's text block mapped through the live view (#22).
     #[doc(hidden)]
@@ -882,6 +889,24 @@ impl App {
     pub fn debug_tpl_downloading(&self) -> bool {
         self.tpl.download.is_some()
     }
+    /// kittest (#111): install a synthetic in-flight download (the
+    /// networked flight itself is untestable) and hand back its
+    /// sender — the test completes the flight when it chooses.
+    #[doc(hidden)]
+    pub fn debug_set_tpl_download_for_test(
+        &mut self,
+        name: &str,
+        path: std::path::PathBuf,
+    ) -> std::sync::mpsc::Sender<Result<(), String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.tpl.download = Some(super::tpl::TplDownload {
+            name: name.to_string(),
+            path,
+            rx,
+            superseded: false,
+        });
+        tx
+    }
     /// kittest (#111): whether the gallery has a landed preview for
     /// the file at `path` (the sync seam makes the parse land inline).
     #[doc(hidden)]
@@ -896,6 +921,115 @@ impl App {
     #[doc(hidden)]
     pub fn debug_tpl_loading_for_test(&self) -> bool {
         self.loading.is_some() || self.rendering.is_some()
+    }
+    /// kittest (#111 review): install a synthetic in-flight
+    /// New-from-template load (the async window is untestable under
+    /// the sync seam) and hand back its sender — holding it keeps the
+    /// "worker" alive; the test never sends.
+    #[doc(hidden)]
+    pub fn debug_set_tpl_newflight_for_test(
+        &mut self,
+        name: &str,
+    ) -> std::sync::mpsc::Sender<(
+        Result<vsdx::Document, String>,
+        Vec<vsdx::validate::AppliedRepair>,
+    )> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.loading = Some(super::InflightLoad {
+            path: std::path::PathBuf::from(name),
+            started: web_time::Instant::now(),
+            rx,
+            result: None,
+            repairs: Vec::new(),
+            new_name: Some(name.to_string()),
+        });
+        tx
+    }
+    /// kittest (#111 review): install a ready New-from-template flight
+    /// whose minimum scrim duration has already elapsed, so it lands on
+    /// the very next frame unless deferred by a prompt or Save As picker.
+    #[doc(hidden)]
+    pub fn debug_set_tpl_newflight_ready_for_test(&mut self, name: &str, doc: vsdx::Document) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send((Ok(doc), Vec::new()));
+        self.loading = Some(super::InflightLoad {
+            path: std::path::PathBuf::from(name),
+            started: web_time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(5))
+                .unwrap_or_else(web_time::Instant::now),
+            rx,
+            result: None,
+            repairs: Vec::new(),
+            new_name: Some(name.to_string()),
+        });
+    }
+    /// kittest (#111 review): install a synthetic ordinary File → Open
+    /// flight (`new_name: None`) to verify the Open modal guard stays
+    /// intact against Backstage starter clicks.
+    #[doc(hidden)]
+    pub fn debug_set_open_flight_for_test(
+        &mut self,
+        path: std::path::PathBuf,
+    ) -> std::sync::mpsc::Sender<(
+        Result<vsdx::Document, String>,
+        Vec<vsdx::validate::AppliedRepair>,
+    )> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.loading = Some(super::InflightLoad {
+            path,
+            started: web_time::Instant::now(),
+            rx,
+            result: None,
+            repairs: Vec::new(),
+            new_name: None,
+        });
+        tx
+    }
+    /// kittest (#111 review): install an in-flight native Save As picker
+    /// and return a synchronous resolver so a test can hold the picker
+    /// open across frames while another load is ready, then deliver a
+    /// chosen path (or `None` to cancel).
+    #[doc(hidden)]
+    pub fn debug_set_save_as_dialog_for_test(&mut self) -> impl FnOnce(Option<std::path::PathBuf>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.dialog = Some(super::PendingDialog::SaveAs(rx));
+        move |picked| {
+            let _ = tx.send(picked.map(crate::platform::Picked::Path));
+        }
+    }
+    /// kittest (#111 review): trigger File → New (`do_new`), identical
+    /// to pressing Ctrl+N.
+    #[doc(hidden)]
+    pub fn debug_do_new_for_test(&mut self) {
+        self.do_new();
+    }
+    /// kittest (#558 review): arm a Window-menu activation of inactive
+    /// document `ix` (exactly what the menu's click does) and run one
+    /// frame so the post-strip `pending_activate` dispatch consumes it.
+    #[doc(hidden)]
+    pub fn debug_activate_doc_for_test(&mut self, ix: usize) {
+        self.pending_activate = Some(ix);
+    }
+    /// kittest (#558 review): how many INACTIVE documents are stashed
+    /// (the Window menu's other rows).
+    #[doc(hidden)]
+    pub fn debug_inactive_doc_count(&self) -> usize {
+        self.docs.len()
+    }
+    /// kittest (#111 review): toggle a shape's ShapeSheet window open.
+    #[doc(hidden)]
+    pub fn debug_toggle_shapesheet_for_test(&mut self, shape: i64) {
+        self.toggle_shapesheet(crate::shapesheet::SheetTarget::Shape(shape));
+    }
+    /// kittest (#111 S4): whether the gallery has a landed preview
+    /// for the built-in starter `name` (the embedded bytes parse
+    /// inline under the sync seam).
+    #[doc(hidden)]
+    pub fn debug_tpl_starter_preview_ready(&self, name: &str) -> bool {
+        self.tpl
+            .previews
+            .get(&format!("starter:{name}"))
+            .is_some_and(|p| p.svg.is_some())
     }
     /// kittest (#111): set the backstage New page's search query (the
     /// TextEdit has no queryable label to type into).

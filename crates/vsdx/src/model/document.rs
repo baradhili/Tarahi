@@ -80,6 +80,14 @@ pub struct Document {
     /// use: style resolution asks for them on every THEMEVAL cell, and
     /// re-reading the theme XML each time made big pages crawl.
     pub theme_variants: std::sync::OnceLock<Vec<String>>,
+    /// The main part's content type, read from the source package —
+    /// the package KIND (drawing, template, stencil). A save preserves
+    /// it so a round-trip keeps the kind byte-stable in
+    /// `[Content_Types].xml`; documents built in code carry `None` and
+    /// the writer's stencil/no-pages heuristic decides (#111 review:
+    /// the generated `.vstx` starters must declare the TEMPLATE type,
+    /// like every shipped Visio template).
+    pub main_content_type: Option<String>,
 }
 
 /// Text Block Format cells without a `Txt`/`Text` prefix. They belong
@@ -214,6 +222,7 @@ impl Document {
             && self.doc_part == other.doc_part
             && self.pages_part == other.pages_part
             && self.masters_part == other.masters_part
+            && self.main_content_type == other.main_content_type
             && self.validation == other.validation
     }
 

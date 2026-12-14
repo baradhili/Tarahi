@@ -161,6 +161,78 @@ impl App {
         self.begin_async_load_inner(path, Some(name), false);
     }
 
+    /// #111 S4: the built-in-starter variant — the package's bytes
+    /// are already in memory (an embedded asset, nothing to read from
+    /// disk), so the flight parses them and lands the same NEW
+    /// untitled drawing. The pseudo-path carries only the display
+    /// name (failure notes); the untitled landing records no path and
+    /// no MRU entry. Web (#511): no worker threads there — the
+    /// embedded packages are a few tens of KB, so the parse runs
+    /// inline and lands on the same frame.
+    pub(super) fn begin_async_load_bytes_as_new(&mut self, bytes: Vec<u8>, name: String) {
+        // A newer starter/template start replaces an older in-flight New
+        // load (#111 review), while keeping an ordinary Open flight's
+        // modal guard intact.
+        if self.loading.as_ref().is_some_and(|l| l.new_name.is_some()) {
+            self.loading = None;
+        }
+        if self.loading.is_some() {
+            return; // one in-flight open at a time (modal for v1)
+        }
+        // This start outranks any download still in flight (its
+        // landing defers instead of replacing this drawing).
+        self.supersede_pending_tpl_download();
+        let parse = std::panic::AssertUnwindSafe(move || vsdx::parse::parse_bytes(&bytes));
+        // The inline seam is the same one the starter PREVIEW rides:
+        // web (no worker threads) and the kittest sync pin (a landed
+        // copy must never leave a shell-visible gap mid-flight — the
+        // tests' per-pass `theme::install` font reset makes any
+        // first-draw-during-the-gap surface panic on its lazily
+        // registered overlay family).
+        if crate::svgimg::sync_forced() || crate::platform::is_web() {
+            let result = std::panic::catch_unwind(parse)
+                .unwrap_or_else(|p| {
+                    Err(anyhow::anyhow!(
+                        "the parse panicked: {}",
+                        p.downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_else(|| "unknown panic".into())
+                    ))
+                })
+                .map_err(|e| format!("{e:#}"));
+            let pseudo = PathBuf::from(&name);
+            self.finish_load(pseudo, result, Some(name));
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            // A panicking parse must surface as a failed open, not a
+            // dead channel (#242) — same contract as the file flight.
+            let result = std::panic::catch_unwind(parse)
+                .unwrap_or_else(|p| {
+                    Err(anyhow::anyhow!(
+                        "the parse panicked: {}",
+                        p.downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_else(|| "unknown panic".into())
+                    ))
+                })
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send((result, Vec::new()));
+        });
+        self.status = crate::i18n::strs().msg_opening_file(&name);
+        self.loading = Some(InflightLoad {
+            path: PathBuf::from(&name),
+            started: web_time::Instant::now(),
+            rx,
+            result: None,
+            repairs: Vec::new(),
+            new_name: Some(name),
+        });
+    }
+
     fn begin_async_load_inner(&mut self, path: PathBuf, new_name: Option<String>, repair: bool) {
         if self.loading.is_some() {
             return; // one in-flight open at a time (modal for v1)
@@ -299,29 +371,18 @@ impl App {
                     // the click/`begin_tpl_load` saw it clean. The
                     // open path preserves such a document by stashing
                     // it; the New landing must not discard it either.
+                    // The live draft commits BEFORE that check: the
+                    // commit is what makes flight-time typing visible
+                    // to it — inside the branch, a draft over a clean
+                    // document committed at the landing and the text
+                    // went out with the abandoned editor (greptile P1).
+                    if self.text_edit.is_some() {
+                        self.end_text_edit(true);
+                    }
                     if self.dirty && self.ed.is_some() {
-                        if self.text_edit.is_some() {
-                            self.end_text_edit(true);
-                        }
-                        // The same document-scoped session clears the
-                        // open path runs before its swap — IDs collide
-                        // across documents (#267/#121/#115).
-                        self.fields_open = None;
-                        self.fields_caret = None;
-                        self.fields_draft = None;
-                        self.last_edit_caret = None;
-                        self.spell.session = None;
-                        self.find.session.matches.clear();
-                        self.find.session.key = None;
-                        self.find.session.nav_sel = None;
-                        self.find.session.cursor = 0;
-                        self.find.session.current = None;
-                        self.repl.session.matches.clear();
-                        self.repl.session.key = None;
-                        self.repl.session.nav_sel = None;
-                        self.repl.session.cursor = 0;
-                        self.repl.session.current = None;
-                        self.find.status = crate::find_dlg::FindStatus::Idle;
+                        // The stash carries the just-committed text;
+                        // the document-scoped session clears ride the
+                        // landing below (clean or dirty alike).
                         self.stash_active_doc();
                     }
                     self.land_new_document(
@@ -458,6 +519,23 @@ impl App {
     /// [`App::finish_load`].
     pub(super) fn poll_loading(&mut self) -> Option<(PathBuf, web_time::Instant)> {
         let mut load = self.loading.take()?;
+        // Defer landing while an active-document decision or Save As
+        // picker is pending (#111 review):
+        // - a pending blank-New confirmation (`confirm_new`) or its
+        //   Save & New continuation (`new_after_save`) must stay up
+        //   until the user chooses — Cancel resumes this flight, while
+        //   Discard / Save & New invalidates it on landing;
+        // - an open Save As picker (or close confirmation / save-then-
+        //   close chain) belongs to the CURRENT editor — landing here
+        //   would swap `self.ed` underneath the picker so Save As writes
+        //   the incoming document over the chosen file.
+        // Still drain a finished worker result into `load.result` so the
+        // channel never drops it, suppress the scrim (`None`) so modals
+        // remain interactive, and leave `self.status` undisturbed.
+        let deferred = (load.new_name.is_some() && (self.confirm_new || self.new_after_save))
+            || matches!(self.dialog, Some(PendingDialog::SaveAs(_)))
+            || self.confirm_close.is_some()
+            || self.close_after_save.is_some();
         // Drain the worker's result into the flight's own slot (#242):
         // a value pulled early stays on the flight until the minimum
         // display elapses, instead of being dropped (a bare try_recv
@@ -472,13 +550,18 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => {}
                 // The sender is gone: the value (if any) is already in
                 // the slot; an empty slot with a dead sender is a dead
-                // worker.
-                Err(mpsc::TryRecvError::Disconnected) if load.result.is_none() => {
+                // worker. While deferred, wait until the modal/dialog
+                // clears before surfacing the error.
+                Err(mpsc::TryRecvError::Disconnected) if load.result.is_none() && !deferred => {
                     self.status = crate::i18n::strs().msg_open_failed_the_load_worker_died();
                     return None;
                 }
                 Err(_) => {}
             }
+        }
+        if deferred {
+            self.loading = Some(load);
+            return None;
         }
         // Land only when the result is here AND the scrim showed its
         // minimum window (#242).

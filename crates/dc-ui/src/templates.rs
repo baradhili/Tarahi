@@ -81,7 +81,7 @@ pub static CATALOG: &[TemplateEntry] = &[
     TemplateEntry { name: "Property buying flow", category: Category::General, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403429.vsdx" },
     // Flowcharts
     TemplateEntry { name: "Basic flowchart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf11712902.vstx" },
-    TemplateEntry { name: "Cross-functional flowchart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56636647.vstx" },
+    TemplateEntry { name: "Simple cross-functional flowchart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf56636647.vstx" },
     TemplateEntry { name: "BPMN cross-functional chart", category: Category::Flowcharts, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16393606.vstx" },
     // Networks
     TemplateEntry { name: "Basic home network", category: Category::Networks, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf78855695.vstx" },
@@ -129,6 +129,77 @@ pub static CATALOG: &[TemplateEntry] = &[
     TemplateEntry { name: "Basic electrical", category: Category::Engineering, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf89278354.vstx" },
     TemplateEntry { name: "SDL game process", category: Category::Engineering, url: "https://createcatalog.public.onecdn.static.microsoft/support/templates/en-us/tf16403432.vsdx" },
 ];
+
+/// One authored offline starter (#111 S3): a Tarahi-authored `.vstx`
+/// template embedded beside the stencils — pages, text, and
+/// arrangement are ours; embedded masters are the already-vendored
+/// built-in stencil bytes (the 2026-10-25 stencil-master exception,
+/// cleared for authored starters 2026-12-13). The set is
+/// reproducible from `cargo run -p dc --example gen-starter` — the
+/// generator is the source of truth and the assets regenerate like
+/// goldens (see `assets/templates/README.md`).
+pub struct StarterEntry {
+    pub name: &'static str,
+    pub category: Category,
+    pub bytes: &'static [u8],
+}
+
+/// The offline starter set (#111): always available — no network, no
+/// cache, works on the web build where the CDN catalog is
+/// native-only. A4/metric; US twins can follow the #156 twin pattern.
+/// Names stay English proper nouns like the catalog's (they identify
+/// the artifact), categories translate as chrome — and each is unique
+/// against the catalog, so no two cards on the page share a caption.
+pub static STARTERS: &[StarterEntry] = &[
+    StarterEntry {
+        name: "Simple flowchart",
+        category: Category::Flowcharts,
+        bytes: include_bytes!("../assets/templates/basic-flowchart.vstx"),
+    },
+    StarterEntry {
+        name: "Basic diagram",
+        category: Category::General,
+        bytes: include_bytes!("../assets/templates/basic-diagram.vstx"),
+    },
+    StarterEntry {
+        name: "Cross-functional flowchart",
+        category: Category::Flowcharts,
+        bytes: include_bytes!("../assets/templates/cross-functional-flowchart.vstx"),
+    },
+    StarterEntry {
+        name: "Simple org chart",
+        category: Category::Business,
+        bytes: include_bytes!("../assets/templates/org-chart.vstx"),
+    },
+    StarterEntry {
+        name: "Simple block diagram",
+        category: Category::General,
+        bytes: include_bytes!("../assets/templates/block-diagram.vstx"),
+    },
+    StarterEntry {
+        name: "Simple network",
+        category: Category::Networks,
+        bytes: include_bytes!("../assets/templates/basic-network.vstx"),
+    },
+];
+
+/// The starter with this display name.
+pub fn starter_by_name(name: &str) -> Option<&'static StarterEntry> {
+    STARTERS.iter().find(|s| s.name == name)
+}
+
+/// The categories the starter set populates, first-seen order — the
+/// chip row's source on the web build, where the downloadable catalog
+/// is absent and the starters are the only categorised content.
+pub fn starter_categories() -> Vec<Category> {
+    let mut out = Vec::new();
+    for s in STARTERS {
+        if !out.contains(&s.category) {
+            out.push(s.category);
+        }
+    }
+    out
+}
 
 /// The CDN host every catalog URL must live on — the exact-path
 /// server the 2026-11-10 enumeration verified (also the guard the
@@ -331,6 +402,59 @@ pub fn scan_user_templates(dir: Option<&Path>) -> Vec<(String, PathBuf)> {
 mod tests {
     use super::*;
 
+    /// #111 S3: the committed starter set is intact — unique names,
+    /// every asset a complete ZIP package (local-header magic AND
+    /// the EOCD record — the same completeness rule the download
+    /// cache enforces) that parses with at least one page and
+    /// renders through the shared renderer. The assets are generator
+    /// output (`cargo run -p dc --example gen-starter`); this gate
+    /// fails when a hand edit or a stale regeneration breaks one.
+    /// Native-only like its helpers (parse/render are not wired on
+    /// wasm test builds).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[test]
+    fn starters_are_unique_complete_and_renderable() {
+        let mut names: Vec<&str> = STARTERS.iter().map(|s| s.name).collect();
+        names.sort_unstable();
+        let before = names.len();
+        names.dedup();
+        assert_eq!(names.len(), before, "starter display names must be unique");
+        // Unique against the CATALOG too: both sets paint caption
+        // cards on the same New page, and an identically-captioned
+        // pair reads as one duplicated template.
+        for s in STARTERS {
+            assert!(
+                !CATALOG.iter().any(|e| e.name == s.name),
+                "{:?} is already a catalog entry's name",
+                s.name
+            );
+        }
+        for s in STARTERS {
+            assert!(is_zip(s.bytes), "{} is not a ZIP package", s.name);
+            assert!(has_eocd(s.bytes), "{} lacks its EOCD record", s.name);
+            let doc = vsdx::parse::parse_bytes(s.bytes)
+                .unwrap_or_else(|e| panic!("{} does not parse: {e:#}", s.name));
+            // A `.vstx` is a TEMPLATE package: the main part's content
+            // type must say so, like every shipped Visio template — a
+            // drawing-typed `.vstx` is a mislabeled drawing (the
+            // writer preserves the parsed kind, so this also pins the
+            // round-trip).
+            assert_eq!(
+                doc.main_content_type.as_deref(),
+                Some(vsdx::opc::CT_TEMPLATE_MAIN),
+                "{} does not declare itself a template",
+                s.name
+            );
+            let page = doc
+                .pages
+                .first()
+                .unwrap_or_else(|| panic!("{} carries no page", s.name));
+            let svg = dc::svg::render_page(&doc, page)
+                .unwrap_or_else(|e| panic!("{} does not render: {e:#}", s.name));
+            assert!(svg.contains("<svg"), "{} renders no SVG", s.name);
+        }
+    }
+
     /// The catalog is the exact 2026-11-10 enumeration: 42 entries,
     /// unique names and unique URLs (the support page's own keys),
     /// every URL on the verified CDN host over https with the
@@ -515,6 +639,196 @@ mod tests {
         assert_eq!(
             cache_path(&dir, "tf11712902", "vstx"),
             dir.join("tf11712902.vstx")
+        );
+    }
+
+    /// Authored starter text blocks use live size formulas (no stale
+    /// cached V), so resizing a shape or swimlane keeps labels centered
+    /// and lane headings hugging the top edge — and network drop-column
+    /// labels stay clear of the vertical connector at every width
+    /// (PR #558 review).
+    #[test]
+    fn starter_text_blocks_track_resizes_and_clear_network_drops() {
+        let find_by_text = |doc: &vsdx::Document, want: &str| -> (i64, i64) {
+            let p = &doc.pages[0];
+            let sh = p
+                .shapes
+                .iter()
+                .find(|s| s.sheet.text.as_deref().map(str::trim) == Some(want))
+                .unwrap_or_else(|| panic!("missing shape {want:?}"));
+            (p.id, sh.id)
+        };
+        let resize = |doc: &mut vsdx::Document, page_id: i64, shape_id: i64, w: f64, h: f64| {
+            let p = doc.pages.iter_mut().find(|p| p.id == page_id).unwrap();
+            let sh = vsdx::model::find_shape_by_id_mut(&mut p.shapes, shape_id).unwrap();
+            sh.sheet
+                .set_cell("Width", vsdx::Cell::value(format!("{w:.6}")));
+            sh.sheet
+                .set_cell("Height", vsdx::Cell::value(format!("{h:.6}")));
+            sh.sheet
+                .set_cell("LocPinX", vsdx::Cell::value(format!("{:.6}", w / 2.0)));
+            sh.sheet
+                .set_cell("LocPinY", vsdx::Cell::value(format!("{:.6}", h / 2.0)));
+        };
+
+        // 1. Master shape (Simple flowchart -> "Process step").
+        let mut fc =
+            vsdx::parse::parse_bytes(starter_by_name("Simple flowchart").unwrap().bytes).unwrap();
+        let (p, id) = find_by_text(&fc, "Process step");
+        resize(&mut fc, p, id, 3.0, 1.5);
+        let tb = dc::svg::text_block(&fc, &fc.pages[0], id).unwrap();
+        assert!((tb.pin.0 - 1.5).abs() < 1e-4, "pin.x={}", tb.pin.0);
+        assert!((tb.pin.1 - 0.75).abs() < 1e-4, "pin.y={}", tb.pin.1);
+        assert!((tb.size.0 - 3.25).abs() < 1e-4, "size.w={}", tb.size.0);
+        assert!((tb.size.1 - 1.5).abs() < 1e-4, "size.h={}", tb.size.1);
+
+        // 2. Swimlane rectangle (Cross-functional flowchart -> "Customer").
+        let mut xf =
+            vsdx::parse::parse_bytes(starter_by_name("Cross-functional flowchart").unwrap().bytes)
+                .unwrap();
+        let (p, id) = find_by_text(&xf, "Customer");
+        resize(&mut xf, p, id, 6.5, 4.0);
+        let tb = dc::svg::text_block(&xf, &xf.pages[0], id).unwrap();
+        assert!((tb.pin.0 - 3.25).abs() < 1e-4, "lane pin.x={}", tb.pin.0);
+        assert!(
+            (tb.pin.1 - (4.0 - 0.19)).abs() < 1e-4,
+            "lane heading must hug top edge: pin.y={}",
+            tb.pin.1
+        );
+        assert!((tb.size.0 - 6.5).abs() < 1e-4, "lane width={}", tb.size.0);
+        assert!((tb.size.1 - 0.25).abs() < 1e-4, "lane strip={}", tb.size.1);
+
+        // 3. Network drop-column labels ("Internet" and "Router") sit
+        // right of the center-column drop at authoring size AND after
+        // resize.
+        let mut net =
+            vsdx::parse::parse_bytes(starter_by_name("Simple network").unwrap().bytes).unwrap();
+        for label in ["Internet", "Router"] {
+            let (p, id) = find_by_text(&net, label);
+            let sh = vsdx::model::find_shape_by_id(&net.pages[0].shapes, id).unwrap();
+            let chain = dc_core::scope::shape_chain(&net, p, id).unwrap();
+            let w = net
+                .resolve_cell(sh, &chain, "Width")
+                .and_then(|c| c.numeric())
+                .unwrap();
+            let tb = dc::svg::text_block(&net, &net.pages[0], id).unwrap();
+            let left = tb.pin.0 - tb.loc_pin.0;
+            assert!(
+                left > w * 0.5 + 0.05,
+                "{label} block left ({left:.4}) must clear center drop ({:.4})",
+                w * 0.5
+            );
+        }
+        let (p, id) = find_by_text(&net, "Internet");
+        resize(&mut net, p, id, 2.0, 1.2);
+        let tb = dc::svg::text_block(&net, &net.pages[0], id).unwrap();
+        let left = tb.pin.0 - tb.loc_pin.0;
+        assert!(
+            (left - (1.0 + 0.08)).abs() < 1e-4,
+            "resized Internet block left ({left:.4}) stays 0.08\" right of center"
+        );
+    }
+
+    /// The cross-functional flowchart's "No" loop-back is statically
+    /// glued to the right-edge connection points of "Done?" and
+    /// "Handle request": moving "Handle request" upward keeps both ends
+    /// on the right faces and routes a right-side detour clear of the
+    /// forward center-column edge (PR #558 review).
+    #[test]
+    fn cross_functional_no_branch_keeps_right_detour_on_move() {
+        let doc =
+            vsdx::parse::parse_bytes(starter_by_name("Cross-functional flowchart").unwrap().bytes)
+                .unwrap();
+        let mut ed = dc_core::Editor::new(doc);
+        let page_id = ed.doc.pages[0].id;
+        let by_text = |doc: &vsdx::Document, want: &str| -> i64 {
+            doc.pages[0]
+                .shapes
+                .iter()
+                .find(|s| s.sheet.text.as_deref().map(str::trim) == Some(want))
+                .unwrap_or_else(|| panic!("missing shape {want:?}"))
+                .id
+        };
+        let handle = by_text(&ed.doc, "Handle request");
+        let done = by_text(&ed.doc, "Done?");
+        let no_conn = by_text(&ed.doc, "No");
+
+        let shape_rect = |doc: &vsdx::Document, id: i64| -> (f64, f64, f64, f64) {
+            let sh = vsdx::model::find_shape_by_id(&doc.pages[0].shapes, id).unwrap();
+            let chain = dc_core::scope::shape_chain(doc, page_id, id).unwrap();
+            let g = |n: &str| {
+                doc.resolve_cell(sh, &chain, n)
+                    .and_then(|c| c.numeric())
+                    .unwrap()
+            };
+            let (px, py, w, h, lx, ly) = (
+                g("PinX"),
+                g("PinY"),
+                g("Width"),
+                g("Height"),
+                g("LocPinX"),
+                g("LocPinY"),
+            );
+            (px - lx, py - ly, w, h)
+        };
+        let done_r = shape_rect(&ed.doc, done);
+        let handle_r0 = shape_rect(&ed.doc, handle);
+
+        // Move "Handle request" up by 0.3" and run the app's reroute.
+        let reroute = crate::cmd::RerouteConnectors::new(&ed.doc, page_id, vec![handle]);
+        let new_py = handle_r0.1 + handle_r0.3 / 2.0 + 0.3;
+        ed.apply(dc_core::commands::SetCell::new(
+            dc_core::Scope::Shape {
+                page: page_id,
+                shape: handle,
+            },
+            "PinY",
+            vsdx::Cell::value(format!("{new_py:.6}")),
+        ))
+        .unwrap();
+        ed.apply(reroute).unwrap();
+
+        let handle_r1 = shape_rect(&ed.doc, handle);
+        let conn = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, no_conn).unwrap();
+        let num = |n: &str| conn.sheet.cell(n).and_then(|c| c.numeric()).unwrap();
+        let (bx, by, ex, ey) = (num("BeginX"), num("BeginY"), num("EndX"), num("EndY"));
+        assert!(
+            (bx - (done_r.0 + done_r.2)).abs() < 1e-3
+                && (by - (done_r.1 + done_r.3 / 2.0)).abs() < 1e-3,
+            "No Begin stayed on Done?'s right midpoint: ({bx:.4},{by:.4})"
+        );
+        assert!(
+            (ex - (handle_r1.0 + handle_r1.2)).abs() < 1e-3
+                && (ey - (handle_r1.1 + handle_r1.3 / 2.0)).abs() < 1e-3,
+            "No End tracked Handle request's new right midpoint: ({ex:.4},{ey:.4})"
+        );
+        let geo = conn.sheet.sections_named("Geometry")[0];
+        let pts: Vec<(f64, f64)> = geo
+            .rows
+            .iter()
+            .filter(|r| !r.is_deleted())
+            .map(|r| {
+                (
+                    r.cell("X").and_then(|c| c.numeric()).unwrap(),
+                    r.cell("Y").and_then(|c| c.numeric()).unwrap(),
+                )
+            })
+            .collect();
+        assert!(
+            pts.len() >= 4,
+            "No branch kept its multi-segment detour: {pts:?}"
+        );
+        assert!(
+            pts[1].0 > 0.1 && pts[pts.len() - 2].0 > 0.1,
+            "No detour must run strictly right of the right edges: {pts:?}"
+        );
+        // The "No" label's vertical pin tracks the updated span.
+        let tb = dc::svg::text_block(&ed.doc, &ed.doc.pages[0], no_conn).unwrap();
+        assert!(
+            (tb.pin.1 - (ey - by) / 2.0).abs() < 1e-3,
+            "No label stayed vertically centered: pin.y={} vs half-span {}",
+            tb.pin.1,
+            (ey - by) / 2.0
         );
     }
 }

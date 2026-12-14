@@ -674,20 +674,20 @@ enum ColorTarget {
 /// of an open, carrying the template's display name for the status
 /// note. `repairs` (#361) carries an Open-and-Repair flight's applied
 /// repairs for the report dialog when the landing succeeds.
-struct InflightLoad {
-    path: PathBuf,
-    started: web_time::Instant,
-    rx: mpsc::Receiver<(
+pub(super) struct InflightLoad {
+    pub(super) path: PathBuf,
+    pub(super) started: web_time::Instant,
+    pub(super) rx: mpsc::Receiver<(
         Result<vsdx::Document, String>,
         Vec<vsdx::validate::AppliedRepair>,
     )>,
-    result: Option<Result<vsdx::Document, String>>,
+    pub(super) result: Option<Result<vsdx::Document, String>>,
     /// #361: the repairs the worker applied on this flight (empty for
     /// a plain open, or one that never got that far).
-    repairs: Vec<vsdx::validate::AppliedRepair>,
+    pub(super) repairs: Vec<vsdx::validate::AppliedRepair>,
     /// #111: the template display name when this flight is a
     /// New-from-template (None = a plain open).
-    new_name: Option<String>,
+    pub(super) new_name: Option<String>,
 }
 
 enum PendingDialog {

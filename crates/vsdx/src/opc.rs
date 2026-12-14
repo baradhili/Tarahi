@@ -223,7 +223,7 @@ pub(crate) fn resolve_relative(base_dir: &str, target: &str) -> String {
 /// whole name when there is none. ONE lookup for both readers: the
 /// validator's main-part mirror goes through it too, instead of a
 /// copy of these rules that could type a part differently.
-fn effective_content_type<'a>(
+pub(crate) fn effective_content_type<'a>(
     defaults: &'a HashMap<String, String>,
     overrides: &'a HashMap<String, String>,
     part: &str,
@@ -248,6 +248,29 @@ fn effective_content_type<'a>(
                 .and_then(|ext| defaults.get(&ext.to_ascii_lowercase()))
                 .map(String::as_str)
         })
+}
+
+/// OPC main-document content types for the three macro-free Visio
+/// package kinds: drawing (`.vsdx`), template (`.vstx`), stencil
+/// (`.vssx`).
+pub const CT_DRAWING_MAIN: &str = "application/vnd.ms-visio.drawing.main+xml";
+pub const CT_TEMPLATE_MAIN: &str = "application/vnd.ms-visio.template.main+xml";
+pub const CT_STENCIL_MAIN: &str = "application/vnd.ms-visio.stencil.main+xml";
+
+/// Main-document content type implied by a standard Visio file
+/// extension (`.vsdx` / `.vstx` / `.vssx`), or `None` for anything
+/// else (macro-enabled packages, custom extensions).
+pub fn main_content_type_for_ext(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?;
+    if ext.eq_ignore_ascii_case("vsdx") {
+        Some(CT_DRAWING_MAIN)
+    } else if ext.eq_ignore_ascii_case("vstx") {
+        Some(CT_TEMPLATE_MAIN)
+    } else if ext.eq_ignore_ascii_case("vssx") {
+        Some(CT_STENCIL_MAIN)
+    } else {
+        None
+    }
 }
 
 /// The Visio main-document content types (`…visio.drawing.main+xml`

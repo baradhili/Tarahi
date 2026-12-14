@@ -308,7 +308,19 @@ impl App {
     /// File → New: replace the current document with a blank drawing,
     /// prompting first if it has unsaved changes.
     pub(super) fn do_new(&mut self) {
+        // Do not swap the active document while a Save As picker is
+        // pending for it (PR #558 review).
+        if matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
+            return;
+        }
         self.new_target = None; // a fresh blank-New supersedes any pending template target
+                                // A live draft commits BEFORE the gate — same rule as the
+                                // template click and the flight landing: in-progress typing
+                                // must reach the dirty check, or the blank start would drop
+                                // it with the outgoing editor (greptile round).
+        if self.text_edit.is_some() {
+            self.end_text_edit(true);
+        }
         if self.dirty && self.ed.is_some() {
             self.confirm_new = true;
         } else {
@@ -317,10 +329,36 @@ impl App {
     }
 
     pub(super) fn start_new(&mut self) {
+        // The blank start outranks any download still in flight (its
+        // landing defers instead of replacing the blank).
+        self.supersede_pending_tpl_download();
         self.land_new_document(
             Editor::new_blank(),
             crate::i18n::strs().msg_new_blank_drawing_unsaved(),
         );
+    }
+
+    /// Drop every document-scoped session state before an editor
+    /// swap: page and shape IDs collide across documents
+    /// (#267/#121/#115), so a session that outlives its document
+    /// would act on the incoming one's shapes.
+    pub(super) fn clear_document_scoped_sessions(&mut self) {
+        self.fields_open = None;
+        self.fields_caret = None;
+        self.fields_draft = None;
+        self.last_edit_caret = None;
+        self.spell.session = None;
+        self.find.session.matches.clear();
+        self.find.session.key = None;
+        self.find.session.nav_sel = None;
+        self.find.session.cursor = 0;
+        self.find.session.current = None;
+        self.repl.session.matches.clear();
+        self.repl.session.key = None;
+        self.repl.session.nav_sel = None;
+        self.repl.session.cursor = 0;
+        self.repl.session.current = None;
+        self.find.status = crate::find_dlg::FindStatus::Idle;
     }
 
     /// The New-document landing (#111, split out of `start_new` so the
@@ -328,7 +366,42 @@ impl App {
     /// document is abandoned (clean, or explicitly discarded by the
     /// prompt), and `ed` becomes the new document — blank, or a
     /// template's parsed content — as an UNTITLED drawing.
-    pub(super) fn land_new_document(&mut self, ed: Editor, status: String) {
+    pub(super) fn land_new_document(&mut self, mut ed: Editor, status: String) {
+        // New-from-template starts an untitled DRAWING, not an edit of
+        // the template package: clear any parsed template kind so a
+        // subsequent Save as `.vsdx` declares `drawing.main+xml`
+        // (#111 review).
+        ed.doc.main_content_type = Some(vsdx::opc::CT_DRAWING_MAIN.into());
+        // The live text edit commits against the OUTGOING document
+        // while it is still active — a surviving session would resolve
+        // its page/shape IDs against the new one and write the old
+        // draft's text there (IDs collide across documents; the same
+        // ownership rule as activate_doc, close_doc, and the open
+        // path — CodeRabbit round: the commit used to ride only the
+        // dirty branch, but a draft over a CLEAN document leaves
+        // `dirty` false until commit, so a starter/blank/template
+        // start let the draft cross the swap).
+        if self.text_edit.is_some() {
+            self.end_text_edit(true);
+        }
+        self.clear_document_scoped_sessions();
+        // A newer New-decision just landed (this blank, template, or
+        // starter): an older New-flight still in the air must not
+        // replace it when its worker arrives — Ctrl+N during a
+        // starter's load window lands the blank here while the
+        // flight waits out its scrim (the shortcuts run before the
+        // loading poll). Dropping the InflightLoad ignores the
+        // worker's send; the flight's OWN landing never sees this
+        // (its poll takes the slot before dispatching). Plain OPEN
+        // flights are not New decisions and stay (greptile P1).
+        if self.loading.as_ref().is_some_and(|l| l.new_name.is_some()) {
+            self.loading = None;
+        }
+        // Open ShapeSheet windows are shape-ID-scoped like every other
+        // session: the dirty path's stash already took them into the
+        // outgoing session, and the clean path must not leave them
+        // resolving against the new document's shapes (CodeRabbit).
+        self.shapesheets.clear();
         self.confirm_new = false;
         self.new_after_save = false;
         self.close_after_save = None;
@@ -655,7 +728,16 @@ impl App {
     }
 
     pub(super) fn save_to(&mut self, path: &Path) {
-        let Some(ed) = self.ed() else { return };
+        let Some(ed) = self.ed.as_mut() else { return };
+        // Keep the package KIND aligned with the target extension
+        // (`.vsdx` drawing, `.vstx` template, `.vssx` stencil — #111
+        // review: Save As `.vstx` writes a real template, saving a
+        // starter-derived drawing as `.vsdx` writes a real drawing).
+        // Restore on write failure so an aborted save mutates nothing.
+        let prev_kind = ed.doc.main_content_type.clone();
+        if let Some(ct) = vsdx::opc::main_content_type_for_ext(path) {
+            ed.doc.main_content_type = Some(ct.to_string());
+        }
         // #511: one write call, two destinations — the native
         // crash-safe file write, or (web) a browser download under
         // the path's file name.
@@ -674,7 +756,12 @@ impl App {
                 self.clear_recovery_copy_for(path);
                 self.recent.record(path);
             }
-            Err(e) => self.status = crate::i18n::strs().msg_save_failed_e(e),
+            Err(e) => {
+                if let Some(ed) = self.ed.as_mut() {
+                    ed.doc.main_content_type = prev_kind;
+                }
+                self.status = crate::i18n::strs().msg_save_failed_e(e);
+            }
         }
     }
 

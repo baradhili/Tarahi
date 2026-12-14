@@ -32,9 +32,15 @@ pub(super) struct Gallery {
 /// entry's display name and where the cached file was to land) plus
 /// the worker's result channel.
 pub(super) struct TplDownload {
-    name: String,
-    path: PathBuf,
-    rx: Receiver<Result<(), String>>,
+    pub(super) name: String,
+    pub(super) path: PathBuf,
+    pub(super) rx: Receiver<Result<(), String>>,
+    /// A newer New-decision already STARTED while this flight was
+    /// running (another template's load, a starter, or a blank): the
+    /// worker still finishes caching the file, but its landing defers
+    /// (the note points back at the gallery) instead of replacing the
+    /// newer document.
+    pub(super) superseded: bool,
 }
 
 /// A preview worker's result: the first page's SVG plus its size in
@@ -58,20 +64,23 @@ pub(super) struct TplPreview {
 }
 
 /// What a gallery click starts: a catalog entry (by its stable slug —
-/// the file downloads on first use) or a file already on disk (the
-/// user's own template, or an already-cached entry).
+/// the file downloads on first use), a file already on disk (the
+/// user's own template, or an already-cached entry), or a built-in
+/// starter (embedded bytes — no disk, no network, works on the web
+/// build).
 #[derive(Clone)]
 pub(super) enum TplTarget {
     Catalog { slug: String },
     File { path: PathBuf, name: String },
+    Starter { name: String },
 }
 
-/// A template file's first page as SVG plus its page size in inches —
-/// the pre-built half of a card preview (`render_page` on the worker,
-/// so the UI thread never parses a package for a thumbnail).
-fn build_preview(path: &Path) -> PreviewResult {
-    let bytes = std::fs::read(path).map_err(|e| format!("{e}"))?;
-    let doc = vsdx::parse::parse_bytes(&bytes).map_err(|e| format!("{e:#}"))?;
+/// A template package's first page as SVG plus its page size in
+/// inches — the pre-built half of a card preview (`render_page` on
+/// the worker, so the UI thread never parses a package for a
+/// thumbnail).
+fn build_preview_bytes(bytes: &[u8]) -> PreviewResult {
+    let doc = vsdx::parse::parse_bytes(bytes).map_err(|e| format!("{e:#}"))?;
     let page = doc.pages.first().ok_or("the template has no pages")?;
     let svg = dc::svg::render_page(&doc, page).map_err(|e| format!("{e:#}"))?;
     let n = |name: &str| {
@@ -81,6 +90,12 @@ fn build_preview(path: &Path) -> PreviewResult {
             .unwrap_or(0.0)
     };
     Ok((svg, n("PageWidth").max(0.1), n("PageHeight").max(0.1)))
+}
+
+/// The file-backed form of [`build_preview_bytes`].
+fn build_preview(path: &Path) -> PreviewResult {
+    let bytes = std::fs::read(path).map_err(|e| format!("{e}"))?;
+    build_preview_bytes(&bytes)
 }
 
 impl App {
@@ -106,12 +121,47 @@ impl App {
     /// a dirty document prompts first, and the confirmed prompt runs
     /// the template instead of the blank drawing (`new_target`).
     pub(super) fn use_template(&mut self, target: TplTarget) {
+        if matches!(self.dialog, Some(PendingDialog::SaveAs(_)))
+            || self.tpl_blocked_by_open(&target)
+        {
+            return;
+        }
+        // A live draft commits BEFORE the gate: the commit is what
+        // makes in-progress typing visible to the dirty check —
+        // gating first would run the start over a "clean" document
+        // and the landing's own commit would drop the text with the
+        // outgoing editor (greptile round).
+        if self.text_edit.is_some() {
+            self.end_text_edit(true);
+        }
         if self.dirty && self.ed.is_some() {
             self.confirm_new = true;
             self.new_target = Some(target);
             return;
         }
         self.run_tpl(target);
+    }
+
+    /// Whether an ordinary File → Open flight currently owns
+    /// `self.loading`. Ordinary Open flights keep their modal guard;
+    /// an older New-from-template/starter flight (`new_name.is_some()`)
+    /// may be replaced by a newer New choice (#111 review).
+    fn open_flight_blocking_new(&self) -> bool {
+        self.loading.as_ref().is_some_and(|l| l.new_name.is_none())
+    }
+
+    /// Whether `target` requires `self.loading` and is currently blocked
+    /// by an ordinary File → Open flight.
+    fn tpl_blocked_by_open(&self, target: &TplTarget) -> bool {
+        if !self.open_flight_blocking_new() {
+            return false;
+        }
+        match target {
+            TplTarget::File { .. } | TplTarget::Starter { .. } => true,
+            TplTarget::Catalog { slug } => crate::templates::by_slug(slug)
+                .and_then(|e| self.tpl_cache_path(slug, crate::templates::format(e)))
+                .is_some_and(|p| p.is_file()),
+        }
     }
 
     /// Run a confirmed template start: a file opens straight through
@@ -123,25 +173,52 @@ impl App {
         // Visio semantics: the New screen closes the moment a start
         // runs (blank or template) — the document (or the download
         // status) takes over. The dirty-gate prompt already ran by
-        // here, so nothing is left open behind it.
-        self.backstage = false;
+        // here, so nothing is left open behind it. If an ordinary Open
+        // flight owns `self.loading`, keep the gallery open rather than
+        // dismissing it into a silent no-op (#111 review).
         match target {
-            TplTarget::File { path, name } => self.begin_tpl_load(path, name),
+            TplTarget::File { path, name } => {
+                if self.open_flight_blocking_new() {
+                    return;
+                }
+                self.backstage = false;
+                self.begin_tpl_load(path, name);
+            }
+            TplTarget::Starter { name } => {
+                if self.open_flight_blocking_new() {
+                    return;
+                }
+                let Some(e) = crate::templates::starter_by_name(&name) else {
+                    return;
+                };
+                self.backstage = false;
+                self.begin_async_load_bytes_as_new(e.bytes.to_vec(), e.name.to_string());
+            }
             TplTarget::Catalog { slug } => {
                 let Some(e) = crate::templates::by_slug(&slug) else {
                     return;
                 };
                 let Some(path) = self.tpl_cache_path(&slug, crate::templates::format(e)) else {
+                    self.backstage = false;
                     self.status = crate::i18n::strs().msg_template_storage_missing();
                     return;
                 };
                 if path.is_file() {
+                    if self.open_flight_blocking_new() {
+                        return;
+                    }
+                    self.backstage = false;
                     self.begin_tpl_load(path, e.name.to_string());
                     return;
                 }
                 if self.tpl.download.is_some() {
+                    self.backstage = false;
                     self.status = crate::i18n::strs().msg_template_download_in_progress();
                     return;
+                }
+                self.backstage = false;
+                if self.loading.as_ref().is_some_and(|l| l.new_name.is_some()) {
+                    self.loading = None;
                 }
                 let (tx, rx) = mpsc::channel();
                 let url = e.url.to_string();
@@ -168,8 +245,23 @@ impl App {
                     name: e.name.to_string(),
                     path,
                     rx,
+                    superseded: false,
                 });
             }
+        }
+    }
+
+    /// A newer New-decision is STARTING (this template's load flight,
+    /// a starter's, or a blank's — see the call sites): revoke the
+    /// pending download's auto-open. The worker still finishes caching
+    /// the file; the landing defers with the back-at-the-gallery note
+    /// (CodeRabbit round: a starter that started while a catalog
+    /// download was in flight used to be silently replaced by the
+    /// older completion — the poll only deferred for a pending prompt
+    /// or target, not for a start that had already landed).
+    pub(super) fn supersede_pending_tpl_download(&mut self) {
+        if let Some(d) = self.tpl.download.as_mut() {
+            d.superseded = true;
         }
     }
 
@@ -177,9 +269,15 @@ impl App {
     /// New-from-template): the async parse pipeline with a different
     /// landing — no MRU entry, no file path (Save asks for a name).
     fn begin_tpl_load(&mut self, path: PathBuf, name: String) {
+        // A newer template start replaces an older in-flight New load
+        // (#111 review), while keeping an ordinary Open flight intact.
+        if self.loading.as_ref().is_some_and(|l| l.new_name.is_some()) {
+            self.loading = None;
+        }
         if self.loading.is_some() {
             return; // one in-flight open at a time (the modal rule)
         }
+        self.supersede_pending_tpl_download();
         self.begin_async_load_as_new(path, name);
     }
 
@@ -228,9 +326,12 @@ impl App {
                     // target waits behind it) outranks this completion
                     // — dispatching would overwrite `new_target` and
                     // Discard would open THIS template instead of the
-                    // one the user picked last. The file stays cached;
-                    // a note says where to find it.
-                    let superseded = self.confirm_new || self.new_target.is_some();
+                    // one the user picked last. And a decision that
+                    // already STARTED (another template, a starter, a
+                    // blank — the flag `supersede_pending_tpl_download`
+                    // set on the flight) outranks it the same way. The
+                    // file stays cached; a note says where to find it.
+                    let superseded = d.superseded || self.confirm_new || self.new_target.is_some();
                     if superseded {
                         self.status = crate::i18n::strs().msg_template_download_deferred(&d.name);
                     } else {
@@ -338,16 +439,72 @@ impl App {
         None
     }
 
+    /// The card preview for a built-in starter: the embedded bytes
+    /// through the same worker/seam split as [`Self::tpl_preview`],
+    /// keyed by the starter's name (nothing ever lands in the
+    /// templates dir — the cache stays user-only). Web (#511): no
+    /// worker threads — the tiny embedded package parses inline.
+    fn tpl_preview_starter(&mut self, ctx: &Context, name: &str) -> Option<(String, f64, f64)> {
+        let inflight = self
+            .tpl
+            .previews
+            .values()
+            .filter(|p| p.rx.is_some())
+            .count();
+        let key = format!("starter:{name}");
+        let entry = self.tpl.previews.entry(key).or_default();
+        if entry.failed {
+            return None;
+        }
+        if let Some((svg, w, h)) = &entry.svg {
+            return Some((svg.clone(), *w, *h));
+        }
+        if entry.rx.is_none() {
+            if inflight >= PREVIEW_INFLIGHT_CAP {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return None;
+            }
+            let e = crate::templates::starter_by_name(name)?;
+            let bytes = e.bytes.to_vec();
+            if crate::svgimg::sync_forced() || crate::platform::is_web() {
+                return match build_preview_bytes(&bytes) {
+                    Ok(svg) => {
+                        entry.svg = Some(svg.clone());
+                        Some(svg)
+                    }
+                    Err(_) => {
+                        entry.failed = true;
+                        None
+                    }
+                };
+            }
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(build_preview_bytes(&bytes));
+            });
+            entry.rx = Some(rx);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        None
+    }
+
     /// The backstage New page (#111): search-first header, the
     /// category filter row, the Blank drawing card, and the gallery —
-    /// per-category sections of template cards (live previews for
-    /// cached files, a cloud-download glyph for the rest) plus the
+    /// the built-in starters (always available, offline and web), the
+    /// per-category sections of catalog cards (live previews for
+    /// cached files, a cloud-download glyph for the rest), and the
     /// user's own templates from the templates dir. Returns whether
     /// the blank card was clicked (the caller owns that flow).
     pub(super) fn backstage_new_page(&mut self, ui: &mut Ui, search_text: &mut str) -> bool {
         // Category filter row: All + every populated category.
-        // Web (#511): no catalog sections below — no chips either.
-        if !crate::platform::is_web() {
+        // Web (#511): no catalog sections below — the chips cover the
+        // starter categories instead (the only categorised content).
+        {
+            let cats = if crate::platform::is_web() {
+                crate::templates::starter_categories()
+            } else {
+                crate::templates::categories()
+            };
             ui.horizontal_wrapped(|ui| {
                 let mut all = egui::Button::new(
                     egui::RichText::new(crate::i18n::strs().msg_all_categories()).size(12.0),
@@ -358,7 +515,7 @@ impl App {
                 if ui.add(all).clicked() {
                     self.tpl.filter = None;
                 }
-                for c in crate::templates::categories() {
+                for c in cats {
                     let mut b = egui::Button::new(egui::RichText::new(c.label()).size(12.0));
                     if self.tpl.filter == Some(c) {
                         b = b.fill(theme::shell_tokens(ui.visuals()).rail_selected);
@@ -390,8 +547,8 @@ impl App {
             .show(ui, |ui| {
                 ui.add_space(12.0);
                 // The blank drawing card: always first, always
-                // available — the offline fallback (the synthetic
-                // starter set's slot).
+                // available — the pure-offline floor under the
+                // starters.
                 ui.horizontal_wrapped(|ui| {
                     if backstage_card(
                         ui,
@@ -424,10 +581,51 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             for (name, path) in shown {
                                 shown_cards += 1;
-                                if self.tpl_card(ui, name, Some(path.as_path()), true) {
+                                if self.tpl_card(ui, name, CardSrc::File(path.as_path()), true) {
                                     let t = TplTarget::File {
                                         path: path.clone(),
                                         name: name.clone(),
+                                    };
+                                    self.use_template(t);
+                                }
+                            }
+                        });
+                    }
+                }
+                // The built-in starters (#111): always available —
+                // embedded packages, no download, no cache, and the
+                // web build's only template content. Cards join the
+                // category filter and the search (which also matches
+                // the section heading, like the catalog sections).
+                {
+                    let heading = crate::i18n::strs().msg_builtin_templates();
+                    let shown: Vec<&crate::templates::StarterEntry> = crate::templates::STARTERS
+                        .iter()
+                        .filter(|s| self.tpl.filter.is_none_or(|f| f == s.category))
+                        .filter(|s| {
+                            q.is_empty()
+                                || s.name.to_lowercase().contains(&q)
+                                || heading.to_lowercase().contains(&q)
+                                // The category matches too, exactly like
+                                // the catalog sections' cards — searching
+                                // "business" keeps the Business starter
+                                // (on web the translated chip is the only
+                                // localized handle for it).
+                                || s.category.label().to_lowercase().contains(&q)
+                        })
+                        .collect();
+                    if !shown.is_empty() {
+                        if q.is_empty() {
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new(&heading).strong());
+                            ui.add_space(4.0);
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            for e in shown {
+                                shown_cards += 1;
+                                if self.tpl_card(ui, e.name, CardSrc::Starter, true) {
+                                    let t = TplTarget::Starter {
+                                        name: e.name.to_string(),
                                     };
                                     self.use_template(t);
                                 }
@@ -441,7 +639,7 @@ impl App {
                 // "network" keeps the Networks section).
                 // Web (#511): the downloadable catalog is native-only
                 // in v1 (no cache dir to land in, no fetch) — the
-                // Blank card and the user's own templates remain.
+                // Blank card and the built-in starters remain.
                 for c in crate::templates::categories()
                     .into_iter()
                     .filter(|_| !crate::platform::is_web())
@@ -478,7 +676,12 @@ impl App {
                                     crate::templates::format(e),
                                 )
                                 .filter(|p| p.is_file());
-                            if self.tpl_card(ui, e.name, cached.as_deref(), true) {
+                            if self.tpl_card(
+                                ui,
+                                e.name,
+                                cached.as_deref().map_or(CardSrc::Download, CardSrc::File),
+                                true,
+                            ) {
                                 let t = TplTarget::Catalog {
                                     slug: crate::templates::slug(e),
                                 };
@@ -500,11 +703,12 @@ impl App {
     }
 
     /// One template card: the 2010 tile metrics with a live preview
-    /// when the file is cached (rendered by OUR renderer from the
-    /// downloaded file — never a hotlinked PNG) and the cloud-download
-    /// glyph when it is not. The caption is a real Label (kittest
-    /// queries it); `path` decides preview-vs-download affordance.
-    fn tpl_card(&mut self, ui: &mut Ui, name: &str, path: Option<&Path>, enabled: bool) -> bool {
+    /// when the art is at hand (rendered by OUR renderer from the
+    /// package bytes — never a hotlinked PNG), the cloud-download
+    /// glyph for an uncached catalog entry, and the built-in tip for
+    /// a starter. The caption is a real Label (kittest queries it);
+    /// `src` decides the preview source and affordance.
+    fn tpl_card(&mut self, ui: &mut Ui, name: &str, src: CardSrc<'_>, enabled: bool) -> bool {
         let t = theme::shell_tokens(ui.visuals());
         // Sized allocation so the card wraps inside
         // `horizontal_wrapped` (a bare layout child reserves the row's
@@ -521,42 +725,65 @@ impl App {
                     Stroke::new(1.0, t.ribbon_group),
                     egui::StrokeKind::Middle,
                 );
-                let tip = if path.is_some() {
-                    crate::i18n::strs().msg_template_open_tip()
-                } else {
-                    crate::i18n::strs().msg_template_download_tip()
+                let tip = match src {
+                    CardSrc::Starter => crate::i18n::strs().msg_builtin_template_tip(),
+                    CardSrc::File(_) => crate::i18n::strs().msg_template_open_tip(),
+                    CardSrc::Download => crate::i18n::strs().msg_template_download_tip(),
+                };
+                // The widget id keys by the card's SOURCE, not its
+                // caption: sibling card sections share one egui scope,
+                // so a starter named like a catalog entry (or a user
+                // file named like either) would collide and trip egui's
+                // id-clash marker. The prefixes are disjoint across
+                // sections and names/paths/slugs are unique within one.
+                let id = match src {
+                    CardSrc::File(path) => format!("tpl-file-{}", path.display()),
+                    CardSrc::Download => format!("tpl-catalog-{name}"),
+                    CardSrc::Starter => format!("tpl-starter-{name}"),
+                };
+                // (svg, w, h, texture gen, texture key) — the starter
+                // key carries its name (nothing lands on disk), files
+                // key by path; a starter's bytes never change so its
+                // gen stays 0.
+                let art: Option<(String, f64, f64, u64, String)> = match src {
+                    CardSrc::File(path) => {
+                        self.tpl_preview(ui.ctx(), path).map(|(svg, w, h, gen)| {
+                            (svg, w, h, gen, format!("tpl-{}", path.display()))
+                        })
+                    }
+                    CardSrc::Starter => self
+                        .tpl_preview_starter(ui.ctx(), name)
+                        .map(|(svg, w, h)| (svg, w, h, 0, format!("tpl-starter-{name}"))),
+                    CardSrc::Download => None,
                 };
                 let mut painted = false;
-                if let Some(path) = path {
-                    if let Some((svg, w_in, h_in, gen)) = self.tpl_preview(ui.ctx(), path) {
-                        // Aspect-true page fitted into the tile.
-                        let ppi = (104.0 / w_in).min(88.0 / h_in) as f32;
-                        let fit = Vec2::new((w_in * ppi as f64) as f32, (h_in * ppi as f64) as f32);
-                        let r = Rect::from_center_size(tile.center(), fit);
-                        let key = format!("tpl-{}", path.display());
-                        let svg2 = svg.clone();
-                        if let Ok(Some(tex)) =
-                            self.tex
-                                .get(ui.ctx(), &mut self.pool, w_in, &key, gen, ppi, || {
-                                    Ok(svg2.clone())
-                                })
-                        {
-                            ui.painter().rect_filled(r, 1.0, Color32::WHITE);
-                            ui.painter().image(
-                                tex.id(),
-                                r,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                            painted = true;
-                        }
+                if let Some((svg, w_in, h_in, gen, key)) = art {
+                    // Aspect-true page fitted into the tile.
+                    let ppi = (104.0 / w_in).min(88.0 / h_in) as f32;
+                    let fit = Vec2::new((w_in * ppi as f64) as f32, (h_in * ppi as f64) as f32);
+                    let r = Rect::from_center_size(tile.center(), fit);
+                    let svg2 = svg.clone();
+                    if let Ok(Some(tex)) =
+                        self.tex
+                            .get(ui.ctx(), &mut self.pool, w_in, &key, gen, ppi, || {
+                                Ok(svg2.clone())
+                            })
+                    {
+                        ui.painter().rect_filled(r, 1.0, Color32::WHITE);
+                        ui.painter().image(
+                            tex.id(),
+                            r,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                        painted = true;
                     }
                 }
                 if !painted {
-                    let icon = if path.is_some() {
-                        Icon::New
-                    } else {
+                    let icon = if src == CardSrc::Download {
                         Icon::CloudDownload
+                    } else {
+                        Icon::New
                     };
                     icon.paint(
                         ui,
@@ -571,8 +798,7 @@ impl App {
                     )
                     .on_hover_text(tip);
                 let card = tile.union(caption.rect);
-                let resp =
-                    ui.interact(card, ui.scope_id().with(("tpl_card", name)), Sense::click());
+                let resp = ui.interact(card, ui.scope_id().with(("tpl_card", id)), Sense::click());
                 if resp.hovered() && enabled {
                     ui.painter().rect_stroke(
                         card.shrink(1.0),
@@ -586,4 +812,15 @@ impl App {
         )
         .inner
     }
+}
+
+/// What a template card's tile shows: a live preview from a file on
+/// disk (a cached catalog entry or the user's own template), the
+/// cloud-download affordance for an uncached catalog entry, or the
+/// embedded-package preview of a built-in starter.
+#[derive(Clone, Copy, PartialEq)]
+enum CardSrc<'a> {
+    File(&'a Path),
+    Download,
+    Starter,
 }

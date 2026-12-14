@@ -365,9 +365,11 @@ impl App {
     }
 
     /// #192 4a: activate an inactive document — the active one swaps
-    /// into its slot (nothing is lost).
+    /// into its slot (nothing is lost). Blocked while a Save As picker
+    /// is pending so the picker's result stays bound to the document
+    /// that opened it (PR #558 review).
     pub(super) fn activate_doc(&mut self, ix: usize) {
-        if ix >= self.docs.len() {
+        if ix >= self.docs.len() || matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
             return;
         }
         let mut incoming = self.docs.swap_remove(ix);
@@ -444,6 +446,12 @@ impl App {
     }
 
     pub(super) fn close_doc(&mut self) {
+        // Keep the active document in place while a Save As picker is
+        // pending so the picker's result cannot write a promoted doc
+        // (PR #558 review).
+        if matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
+            return;
+        }
         // Commit the live text edit against the document being closed
         // (or the one promoting to active below) — same ownership
         // rule as activate_doc (CodeRabbit PR review).

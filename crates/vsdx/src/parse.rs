@@ -85,6 +85,10 @@ fn parse_package(pkg: Package) -> Result<Document> {
         .to_vec();
     parse_document_xml(&String::from_utf8_lossy(&doc_xml), &mut doc)?;
     doc.doc_part = doc_part.clone();
+    // The package kind rides the model (#111 review): the main part's
+    // content type decides template vs drawing vs stencil, and a save
+    // must write the same type back.
+    doc.main_content_type = pkg.content_type_of(&doc_part);
 
     // Masters index → master parts (optional; a drawing may have none).
     if let Some(mp) = pkg.rel_target(&doc_part, "masters") {
