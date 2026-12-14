@@ -381,6 +381,7 @@ foreground-pages = Foreground Pages
 # $query (String) - the live Tell Me query
 get-help-on = Get help on "{ $query }"
 group-dropdown-planned = Group — planned (dropdown)
+horizontal-scrollbar = Horizontal scrollbar
 horizontal-size = Horizontal size:
 
 insert-a-text-field = Insert a text field
@@ -1393,6 +1394,7 @@ vba-arrives-with-m7-vsdm = VBA arrives with M7 (.vsdm)
 vector-svg = Vector (SVG)
 # $cell (String) - the formula-driven cell description
 vertex-drag-refused = vertex drag refused: { $cell } is formula-driven — edit the formula to change it
+vertical-scrollbar = Vertical scrollbar
 vertical-size = Vertical size:
 
 view = View

@@ -339,6 +339,7 @@ fill-patterns = 채우기 패턴
 foreground-pages = 포그라운드 페이지
 get-help-on = "{ $query }"에 대한 도움말 보기
 group-dropdown-planned = 그룹 — 예정(드롭다운)
+horizontal-scrollbar = 가로 스크롤 막대
 horizontal-size = 가로 크기:
 
 insert-a-text-field = 텍스트 필드를 삽입합니다
@@ -1202,6 +1203,7 @@ variants = 변형
 vba-arrives-with-m7-vsdm = VBA는 M7(.vsdm)에서 제공됩니다
 vector-svg = 벡터(SVG)
 vertex-drag-refused = 꼭짓점 끌기가 거부되었습니다: { $cell }은(는) 수식으로 관리됩니다 — 바꾸려면 수식을 편집하세요
+vertical-scrollbar = 세로 스크롤 막대
 vertical-size = 세로 크기:
 
 view = 보기

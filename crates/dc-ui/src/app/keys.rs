@@ -106,6 +106,11 @@ impl App {
         let mut save_as = false;
         let mut new_doc = false;
         let kb_owned = ctx.egui_wants_keyboard_input();
+        // Hoisted ABOVE the `ctx.input` closure (its write lock is
+        // held while the closure runs — a nested ctx.memory read
+        // deadlocks): whether a canvas scrollbar holds focus, for the
+        // Ctrl/Cmd+Home/End paper jumps below.
+        let bar_focus = crate::canvas::scrollbar_has_focus(ctx);
         // An Esc that CLOSES something (dialog / presentation chrome)
         // is consumed after this closure (see `esc_dialog`) so the one
         // keypress cannot also reach the shape-text editor, whose own
@@ -192,11 +197,25 @@ impl App {
             }
             // #283 keyboard view navigation (Visio's Ctrl+Home/End →
             // the page's top / bottom edge). Deliberately tier-2 small:
-            // PageUp/PageDown stay page switches, untouched.
-            if ctrl && !kb_owned && i.key_pressed(egui::Key::Home) {
+            // PageUp/PageDown stay page switches, untouched. The jumps
+            // survive a FOCUSED canvas scrollbar (PR #562 CodeRabbit):
+            // the bars own only the plain EVENT (see canvas's
+            // `plain_key`), so these still deliver instead of leaving
+            // the press swallowed by the bar's keyboard ownership.
+            // The modifier check is EVENT-LEVEL ONLY (PR #562
+            // CodeRabbit): the frame state can disagree with the
+            // event in BOTH directions — Ctrl released after the
+            // press leaves the frame plain while the event carries
+            // Ctrl (the jump must still fire), and Ctrl pressed after
+            // a plain Home in the same pass leaves the frame modified
+            // while the event is plain (the bar owns that press; an
+            // OR with the frame state made ONE press move both axes).
+            let ctrl_home = key_event_ctrl(i, egui::Key::Home);
+            let ctrl_end = key_event_ctrl(i, egui::Key::End);
+            if ctrl_home && (!kb_owned || bar_focus) && i.key_pressed(egui::Key::Home) {
                 self.jump_view_vertical(true);
             }
-            if ctrl && !kb_owned && i.key_pressed(egui::Key::End) {
+            if ctrl_end && (!kb_owned || bar_focus) && i.key_pressed(egui::Key::End) {
                 self.jump_view_vertical(false);
             }
             // Ctrl+A selects the page (#110, URS-1160).
@@ -574,7 +593,7 @@ impl App {
     /// Paint the armed veil + badges after the ribbon panels close
     /// (#184). Letters are (re)assigned every frame so an Alt+letter
     /// combo always resolves against fresh assignments; the veil and
-    /// chips draw only while armed.
+    /// chips paint only while armed.
     pub(super) fn paint_keytips(&mut self, ctx: &Context) {
         crate::keytips::assign_badge_letters(&mut self.keytips.badges);
         if let Some(c) = self.keytips.pending.take() {
@@ -582,4 +601,23 @@ impl App {
         }
         crate::keytips::paint(ctx, &self.keytips);
     }
+}
+
+/// Whether `key` was pressed this pass with Ctrl/Cmd ON THE EVENT
+/// (PR #562 CodeRabbit): the frame-level `i.modifiers` state can lag
+/// a press whose Ctrl released the same frame — only the event's own
+/// modifiers catch that race (canvas's scrollbars read plain events
+/// only, so the two sides agree on who owns the press).
+fn key_event_ctrl(i: &egui::InputState, key: egui::Key) -> bool {
+    i.events.iter().any(|e| {
+        matches!(
+            e,
+            egui::Event::Key {
+                key: k,
+                pressed: true,
+                modifiers: m,
+                ..
+            } if *k == key && (m.ctrl || m.command)
+        )
+    })
 }

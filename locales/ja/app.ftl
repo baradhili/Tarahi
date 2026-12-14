@@ -338,6 +338,7 @@ fill-patterns = 塗りつぶしのパターン
 foreground-pages = フォアグラウンド ページ
 get-help-on = 「{ $query }」のヘルプを表示
 group-dropdown-planned = グループ化 — 予定（ドロップダウン）
+horizontal-scrollbar = 水平スクロール バー
 horizontal-size = 横のサイズ：
 
 insert-a-text-field = 文字フィールドを挿入します
@@ -1201,6 +1202,7 @@ variants = バリエーション
 vba-arrives-with-m7-vsdm = VBA は M7（.vsdm）で提供されます
 vector-svg = ベクター（SVG）
 vertex-drag-refused = 頂点のドラッグを拒否しました: { $cell } は数式で管理されています — 変更するには数式を編集してください
+vertical-scrollbar = 垂直スクロール バー
 vertical-size = 縦のサイズ：
 
 view = 表示

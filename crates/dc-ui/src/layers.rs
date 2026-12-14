@@ -193,6 +193,12 @@ pub struct ShapeLayers {
     /// stale (first sight, Ink, Move).
     bboxes: HashMap<i64, (f64, f64, f64, f64)>,
     stale_bbox: std::collections::HashSet<i64>,
+    /// Shapes RESOLVED to have no paintable ink (entirely beyond the
+    /// ±2in viewBox window) — a negative cache so unchanged outside
+    /// shapes don't re-resolve their geometry on every refresh (PR
+    /// #562 CodeRabbit L5). Invalidated by the same `stale_bbox`
+    /// path as bboxes.
+    no_ink: std::collections::HashSet<i64>,
     gone: std::collections::HashSet<i64>,
     /// The shape whose TEXT is currently suppressed in layer renders
     /// (the in-place editor, #22). When it changes, only the two
@@ -247,6 +253,11 @@ pub struct ShapeLayers {
     /// as drained), and the frame deferred posts on the budget cap.
     composited: bool,
     deferred: bool,
+    /// #286: union of ink bounds (page inches, y-down) across every
+    /// visible top-level shape on the active page, computed in
+    /// `composite` pass 1 BEFORE viewport culling so the bounded-pan
+    /// scroll extent covers off-screen and evicted shapes identically.
+    content_bounds: Option<Rect>,
 }
 
 impl Default for ShapeLayers {
@@ -259,6 +270,7 @@ impl Default for ShapeLayers {
             base_version: 0,
             bboxes: HashMap::new(),
             stale_bbox: Default::default(),
+            no_ink: Default::default(),
             gone: Default::default(),
             text_skip: None,
             last_bucket: None,
@@ -276,6 +288,7 @@ impl Default for ShapeLayers {
             patch_landings: 0,
             composited: false,
             deferred: false,
+            content_bounds: None,
         }
     }
 }
@@ -542,6 +555,12 @@ impl ShapeLayers {
                     }
                     self.bboxes.remove(&t.shape);
                     self.stale_bbox.remove(&t.shape);
+                    // The no-ink cache goes too (PR #562 CodeRabbit):
+                    // a later paste can REUSE this id (the allocator
+                    // hands out the highest deleted id), and a stale
+                    // negative entry would keep the new shape hidden
+                    // until some edit marks it stale.
+                    self.no_ink.remove(&t.shape);
                     self.versions.remove(&t.shape);
                     self.gone.insert(t.shape);
                     self.pending_damage.remove(&t.shape);
@@ -559,6 +578,7 @@ impl ShapeLayers {
         self.versions.clear();
         self.bboxes.clear();
         self.stale_bbox.clear();
+        self.no_ink.clear();
         self.gone.clear();
         self.tex_bytes = 0;
         self.drawn.clear();
@@ -567,6 +587,7 @@ impl ShapeLayers {
         self.sub_bounds.clear();
         self.composited = false;
         self.deferred = false;
+        self.content_bounds = None;
         // The bucket re-settles for the new content: a fresh store's
         // first fills post immediately anyway, but the counter starts
         // from zero so the fit-settle debounce still guards the
@@ -613,6 +634,165 @@ impl ShapeLayers {
             self.page = Some(page);
             self.clear();
         }
+    }
+
+    /// Union of ink bounds (page inches, y-down) across every visible
+    /// top-level shape on the active page from the last `composite`
+    /// pass, BEFORE viewport culling (#286). Texture-readiness and
+    /// eviction independent; O(dirty) per frame via the cached
+    /// `bboxes` map.
+    pub fn content_bounds(&self) -> Option<Rect> {
+        self.content_bounds
+    }
+
+    /// Pass 1a (#286, PR #562 greptile round 2 + CodeRabbit): the
+    /// bounds refresh and content-extent fold for `page`'s
+    /// compositable shapes — the same filter/refresh walk
+    /// `composite`'s cull loop runs, factored out so the frame can
+    /// clamp the view against SAME-FRAME bounds before culling. The
+    /// pre-composite clamp used to read the previous composite's
+    /// bounds: on a page-switch frame it crushed the incoming page's
+    /// restored view into the outgoing page's range, and an edit
+    /// that grows the extent clipped a pan the fresh bounds would
+    /// have allowed. Idempotent within a frame (dirty-only refresh);
+    /// `composite` runs it again as its pass-1 head.
+    pub fn refresh_content_bounds(
+        &mut self,
+        doc: &vsdx::Document,
+        page: &vsdx::Page,
+        group_edit: Option<i64>,
+        hidden: &[i64],
+    ) {
+        self.set_page(page.id);
+        let hidden_member = |s: &vsdx::Shape| -> bool {
+            s.sheet
+                .cell("LayerMember")
+                .and_then(|c| c.numeric())
+                .is_some_and(|m| hidden.contains(&(m as i64)))
+        };
+        let mut content_bounds: Option<Rect> = None;
+        for shape in &page.shapes {
+            if hidden_member(shape) {
+                continue;
+            }
+            // Guides are canvas-overlay furniture (#113), never ink:
+            // no raster layer for them.
+            if shape.type_.as_deref() == Some("Guide") {
+                continue;
+            }
+            if let Some(g) = group_edit {
+                if shape.id != g {
+                    continue;
+                }
+            }
+            if self.gone.contains(&shape.id) {
+                self.gone.remove(&shape.id);
+            }
+            // Bounds: computed on first sight and after Ink/Move —
+            // O(subtree) cell resolution, paid only for dirty shapes.
+            // `no_ink` is the resolved-negative cache (PR #562
+            // CodeRabbit L5): a shape wholly outside the ±2in window
+            // stays skipped — no bbox, no entry, nothing to fold —
+            // until its own edits mark it stale again.
+            if !self.stale_bbox.contains(&shape.id)
+                && !self.bboxes.contains_key(&shape.id)
+                && self.no_ink.contains(&shape.id)
+            {
+                continue;
+            }
+            if self.stale_bbox.contains(&shape.id) || !self.bboxes.contains_key(&shape.id) {
+                match dc::svg::shape_ink_bounds(doc, page, shape.id) {
+                    Some(b) => {
+                        self.no_ink.remove(&shape.id);
+                        // A pure translation (the Move touch's same-size
+                        // box) carries the texture's model grid with it —
+                        // the cached texture is content-identical, only
+                        // its placement moved; leaving the old grid drew
+                        // the ink at the PRE-move position (#218 review).
+                        // A size change drops the grid: the full render
+                        // the version bump schedules re-anchors it.
+                        if let Some(e) = self.entries.get_mut(&shape.id) {
+                            if let (Some(tb), Some(old)) =
+                                (e.tex_bounds, self.bboxes.get(&shape.id))
+                            {
+                                const EPS: f64 = 1e-9;
+                                // Compare the NEW model bounds to the
+                                // OLD ones (#218 review): after a full
+                                // landing or a patch the texture grid
+                                // EQUALS the old bounds, so comparing
+                                // against `tb` never saw a resize —
+                                // the stale-size texture kept drawing
+                                // at a translated rect.
+                                let same_size =
+                                    (b.2 - old.2).abs() < EPS && (b.3 - old.3).abs() < EPS;
+                                if same_size {
+                                    e.tex_bounds = Some((
+                                        tb.0 + (b.0 - old.0),
+                                        tb.1 + (b.1 - old.1),
+                                        tb.2,
+                                        tb.3,
+                                    ));
+                                } else {
+                                    e.tex_bounds = None;
+                                }
+                            }
+                        }
+                        self.bboxes.insert(shape.id, b);
+                        self.stale_bbox.remove(&shape.id);
+                    }
+                    // Unresolvable geometry — or ink entirely beyond the
+                    // ±2in viewBox clamp window, which cannot paint
+                    // anywhere: nothing to draw or raster. The whole
+                    // ENTRY goes, not just the texture's placement (PR
+                    // #562 greptile round 2 + CodeRabbit L3/L11): the
+                    // retained SVG/tree describe the OLD (possibly
+                    // clipped) viewBox and a returning shape would
+                    // re-raster from them — showing clipped pixels at
+                    // the new bounds; a never-posted (budget-deferred)
+                    // entry would hold `render_drained` false forever.
+                    // Removing the entry releases its bytes, its raster
+                    // sources and any queued-job identity; the return
+                    // re-rasters fresh exactly like an evicted layer
+                    // scrolling back.
+                    None => {
+                        self.bboxes.remove(&shape.id);
+                        self.stale_bbox.remove(&shape.id);
+                        self.no_ink.insert(shape.id);
+                        if let Some(e) = self.entries.remove(&shape.id) {
+                            if e.tex.is_some() {
+                                self.tex_bytes = self.tex_bytes.saturating_sub(e.bytes);
+                            }
+                            // Advance the content version (PR #562
+                            // CodeRabbit): a raster job queued before
+                            // the exit may still be in flight, and if
+                            // the ink re-enters before it lands, the
+                            // old job would match the re-created
+                            // entry's unchanged version and install
+                            // its clipped pixels at the current
+                            // bounds — the fresh job's own landing
+                            // would then read as superseded. The bump
+                            // makes any pre-exit job permanently
+                            // stale, exactly like the Ink path.
+                            self.next_version = self.next_version.max(self.base_version) + 1;
+                            self.versions.insert(shape.id, self.next_version);
+                        }
+                        continue;
+                    }
+                }
+            }
+            let bbox = self.bboxes[&shape.id];
+            // #286: fold every visible shape's ink bounds BEFORE
+            // viewport culling so the bounded-pan scroll extent stays
+            // independent of culling, texture readiness, and eviction.
+            if bbox.0.is_finite() && bbox.1.is_finite() && bbox.2.is_finite() && bbox.3.is_finite()
+            {
+                content_bounds = Some(match content_bounds {
+                    Some(acc) => union_rect(acc, bbox),
+                    None => bbox,
+                });
+            }
+        }
+        self.content_bounds = content_bounds;
     }
 
     /// Land a worker completion for a shape layer (#92 drain).
@@ -925,18 +1105,22 @@ impl ShapeLayers {
             self.text_skip = skip_text;
         }
         self.set_page(page.id);
+        // ---- pass 1 (#414/#286): filter, refresh bounds, cull/evict ----
+        // The bounds refresh and the #286 content-extent fold live in
+        // `refresh_content_bounds` (the frame also calls it BEFORE the
+        // pre-composite pan clamp, so the clamp sees same-frame
+        // bounds); this walk now only filters and culls against the
+        // refreshed bboxes. The visible set is still COLLECTED before
+        // any texture request posts, so the density decision below
+        // sees the whole frame at once. (All eviction work precedes
+        // all posting; the accounting sums are order-independent.)
+        self.refresh_content_bounds(doc, page, group_edit, hidden);
         let hidden_member = |s: &vsdx::Shape| -> bool {
             s.sheet
                 .cell("LayerMember")
                 .and_then(|c| c.numeric())
                 .is_some_and(|m| hidden.contains(&(m as i64)))
         };
-        // ---- pass 1 (#414): filter, refresh bounds, cull/evict ----
-        // The single loop's head, unchanged in semantics — but the
-        // visible set is COLLECTED before any texture request posts,
-        // so the density decision below sees the whole frame at once.
-        // (All eviction work now precedes all posting; the accounting
-        // sums are order-independent.)
         let mut vis: Vec<(i64, Rect)> = Vec::new();
         for shape in &page.shapes {
             if hidden_member(shape) {
@@ -952,55 +1136,12 @@ impl ShapeLayers {
                     continue;
                 }
             }
-            if self.gone.contains(&shape.id) {
-                self.gone.remove(&shape.id);
-            }
-            // Bounds: computed on first sight and after Ink/Move —
-            // O(subtree) cell resolution, paid only for dirty shapes.
-            if self.stale_bbox.contains(&shape.id) || !self.bboxes.contains_key(&shape.id) {
-                match dc::svg::shape_ink_bounds(doc, page, shape.id) {
-                    Some(b) => {
-                        // A pure translation (the Move touch's same-size
-                        // box) carries the texture's model grid with it —
-                        // the cached texture is content-identical, only
-                        // its placement moved; leaving the old grid drew
-                        // the ink at the PRE-move position (#218 review).
-                        // A size change drops the grid: the full render
-                        // the version bump schedules re-anchors it.
-                        if let Some(e) = self.entries.get_mut(&shape.id) {
-                            if let (Some(tb), Some(old)) =
-                                (e.tex_bounds, self.bboxes.get(&shape.id))
-                            {
-                                const EPS: f64 = 1e-9;
-                                // Compare the NEW model bounds to the
-                                // OLD ones (#218 review): after a full
-                                // landing or a patch the texture grid
-                                // EQUALS the old bounds, so comparing
-                                // against `tb` never saw a resize —
-                                // the stale-size texture kept drawing
-                                // at a translated rect.
-                                let same_size =
-                                    (b.2 - old.2).abs() < EPS && (b.3 - old.3).abs() < EPS;
-                                if same_size {
-                                    e.tex_bounds = Some((
-                                        tb.0 + (b.0 - old.0),
-                                        tb.1 + (b.1 - old.1),
-                                        tb.2,
-                                        tb.3,
-                                    ));
-                                } else {
-                                    e.tex_bounds = None;
-                                }
-                            }
-                        }
-                        self.bboxes.insert(shape.id, b);
-                        self.stale_bbox.remove(&shape.id);
-                    }
-                    // Unresolvable geometry: nothing to draw or raster.
-                    None => continue,
-                }
-            }
-            let bbox = self.bboxes[&shape.id];
+            // Unresolvable geometry or ink entirely beyond the ±2in
+            // viewBox window: `refresh_content_bounds` dropped its
+            // bbox (and its retained placement) — nothing to cull.
+            let Some(&bbox) = self.bboxes.get(&shape.id) else {
+                continue;
+            };
             // Culling: rasterize (and draw) only what the viewport can
             // show, plus a margin for smooth scrolling.
             let (vx, vy, vw, vh) = viewport;
@@ -2067,6 +2208,105 @@ mod tests {
         let pre = layers.harvest_pre_damage(&ed.doc, &pre_touched);
         let (_, touched) = ed.apply(cmd).unwrap();
         layers.touch_damage(&ed.doc, &touched, &pre, page);
+    }
+
+    /// Point a top-level shape at a new pin directly in the model (the
+    /// no-Editor twin of `apply_setcell`'s PinX/PinY edit).
+    fn set_pin(doc: &mut vsdx::Document, id: i64, x: &str, y: &str) {
+        let s = doc
+            .pages
+            .get_mut(0)
+            .unwrap()
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == id)
+            .unwrap();
+        s.sheet.set_cell("PinX", vsdx::model::Cell::value(x));
+        s.sheet.set_cell("PinY", vsdx::model::Cell::value(y));
+    }
+
+    /// PR #562 greptile round 2: ink that leaves the ±2in viewBox
+    /// window drops its retained texture PLACEMENT with its bounds —
+    /// when the shape returns at a different position there is no old
+    /// bbox for the #218 move translation to work from, so a kept
+    /// placement would draw the shape at its pre-exit spot until a
+    /// version bump re-rendered it. The return re-rasters like an
+    /// evicted layer scrolling back.
+    #[test]
+    fn outside_window_ink_returns_at_its_new_position() {
+        let mut doc = plain_group_doc(); // top-level rect id 4 at PinX 6
+        let mut layers = ShapeLayers::default();
+        layers.set_page(0);
+        let ctx = egui::Context::default();
+        fill(&doc, &mut layers, &ctx);
+        let old = layers.entries[&4].tex_bounds;
+        assert!(
+            old.is_some(),
+            "fixture: the landed layer carries a placement"
+        );
+
+        // Ink entirely beyond the −2in window edge: bounds and the
+        // WHOLE ENTRY drop (texture, placement, retained SVG/tree —
+        // the raster sources describe the old viewBox and would show
+        // clipped pixels on the return); the content extent no longer
+        // reaches toward it.
+        set_pin(&mut doc, 4, "-5.0", "5.0");
+        layers.stale_bbox.insert(4);
+        fill(&doc, &mut layers, &ctx);
+        assert!(!layers.bboxes.contains_key(&4), "outside ink has no bounds");
+        assert!(
+            !layers.entries.contains_key(&4),
+            "the whole entry — texture, placement, raster sources — is dropped"
+        );
+        assert!(
+            !layers.content_bounds.is_some_and(|b| b.0 < -1.0),
+            "the extent does not reach toward the outside ink"
+        );
+        // The resolved-negative result is CACHED (CodeRabbit L5): a
+        // second refresh (the frame runs two) must not re-resolve the
+        // shape's geometry — `no_ink` holds it until the shape's own
+        // edit marks it stale again.
+        assert!(
+            layers.no_ink.contains(&4),
+            "the no-ink result is cached for the outside shape"
+        );
+        layers.refresh_content_bounds(&doc, &doc.pages[0], None, &[]);
+        assert!(
+            layers.no_ink.contains(&4),
+            "an unchanged outside shape is not re-resolved"
+        );
+
+        // Back inside at a DIFFERENT position: the layer re-rasters and
+        // its placement is the NEW ink bounds, never the pre-exit one.
+        set_pin(&mut doc, 4, "2.0", "5.0");
+        layers.stale_bbox.insert(4);
+        let mut pool = RasterPool::new(0);
+        let page = &doc.pages[0];
+        let (quads, status) = layers.composite(
+            &ctx,
+            &mut pool,
+            &doc,
+            page,
+            96.0,
+            (0.0, 0.0, 8.5, 11.0),
+            None,
+            &[],
+            None,
+        );
+        assert!(status.is_none());
+        assert_ne!(
+            layers.entries[&4].tex_bounds, old,
+            "the placement is not the pre-exit one"
+        );
+        let q = quads
+            .iter()
+            .find(|q| q.id == 4)
+            .expect("the returned shape draws again");
+        assert!(
+            q.bbox.0 > 0.0 && q.bbox.0 < 4.0,
+            "the quad sits at the new position: {:?}",
+            q.bbox
+        );
     }
 
     #[test]

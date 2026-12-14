@@ -100,6 +100,15 @@ pub fn shape_ink_bounds_focused(
     let pw = num(page.sheet().and_then(|s| s.cell("PageWidth"))).unwrap_or(8.5);
     let (min_x, min_y) = (-2.0, -2.0);
     let (max_x, max_y) = (pw + 2.0, page_h + 2.0);
+    // Ink entirely beyond the clamp window cannot paint anywhere —
+    // the clamped viewBox below would empty it while keeping a
+    // positive width, handing navigation and raster callers a rect
+    // with no ink in it (#286 CodeRabbit: such rects grew the scroll
+    // range toward empty desk). Report no bounds instead; partially
+    // clipped ink keeps its clamped rect.
+    if x + w <= min_x || x >= max_x || y + h <= min_y || y >= max_y {
+        return None;
+    }
     let x = x.max(min_x);
     let y = y.max(min_y);
     let w = w.min(max_x - x);

@@ -466,6 +466,55 @@ impl App {
         // positions through the normal group transforms, the same
         // content the scoped monolith drew. `render_page_with` stays
         // the export/print path (and the Info thumbnail's).
+        // #237: a pending zoom-to-selection centers + fills the
+        // selection's union bounds on this frame — the same view ledger
+        // the Fit Page and #22 text-edit zoom paths live on. Runs
+        // BEFORE the composite (PR #562 CodeRabbit L13): the cull
+        // viewport below must be the post-zoom one, or the first frame
+        // at the new zoom paints without the newly-selected ink; and
+        // before the clamp so the bounded range sees the final view.
+        if self.zoom_selection_pending {
+            self.zoom_selection_pending = false;
+            if let Some(rect) = self.sel_union_page_rect() {
+                let (origin, content) =
+                    canvas::content_area(self.canvas_rect, self.view.show_rulers);
+                self.view
+                    .zoom_to_selection(rect, content, origin.to_vec2(), &geom);
+            }
+        }
+        // #286 (PR #562 greptile round 2 + CodeRabbit): clamp the view
+        // BEFORE the composite so this frame's culling viewport (`vp`
+        // below) is the bounded one the canvas will paint — against
+        // SAME-FRAME bounds. The bounds refresh runs here first
+        // (`refresh_content_bounds`): reading the previous composite's
+        // bounds crushed the incoming page's restored view on a
+        // page-switch frame and clipped a pan the frame's own edit had
+        // just made legal. The extent includes the background chain
+        // (backgrounds paint beyond the paper at their own size); the
+        // post-composite clamp in `canvas::show` then no-ops or
+        // refines.
+        {
+            let ed0 = self.ed.as_ref().unwrap();
+            let page0 = &ed0.doc.pages[self.page_idx];
+            self.layers.refresh_content_bounds(
+                &ed0.doc,
+                page0,
+                self.group_edit.first().copied(),
+                &hidden,
+            );
+        }
+        if self.canvas_rect.is_positive() {
+            let extent_pre = self.extent_with_backgrounds(&geom);
+            let (origin_pre, content_pre) =
+                canvas::content_area(self.canvas_rect, self.view.show_rulers);
+            self.view.pan = canvas::clamp_pan(
+                self.view.pan,
+                origin_pre,
+                content_pre,
+                &extent_pre,
+                self.view.px_per_in(),
+            );
+        }
         let (mut quads, layer_status) = {
             let ed = self.ed.as_ref().unwrap();
             let page = &ed.doc.pages[self.page_idx];
@@ -661,20 +710,13 @@ impl App {
         // #202: computed before the destructuring self-borrow the
         // canvas call holds.
         let sel_line_curved = self.sel_1d_curved();
-        // #237: a pending zoom-to-selection centers + fills the
-        // selection's union bounds on this frame — the same view ledger
-        // the Fit Page and #22 text-edit zoom paths live on. Runs
-        // before the destructuring self-borrow and the canvas frame so
-        // the wheel anchor and the paint agree.
-        if self.zoom_selection_pending {
-            self.zoom_selection_pending = false;
-            if let Some(rect) = self.sel_union_page_rect() {
-                let (origin, content) =
-                    canvas::content_area(self.canvas_rect, self.view.show_rulers);
-                self.view
-                    .zoom_to_selection(rect, content, origin.to_vec2(), &geom);
-            }
-        }
+        // #286: the bounded-pan extent — the paper unioned with the
+        // visible ink bounds the layer store already maintains
+        // (texture-readiness independent, rotation/group/ink-overflow
+        // exact — the ink bounds ARE each layer's viewBox) and with
+        // the background chain's page rects (backgrounds paint beyond
+        // the paper at their own size).
+        let extent = self.extent_with_backgrounds(&geom);
         let App {
             view, ed, page_idx, ..
         } = self;
@@ -735,6 +777,7 @@ impl App {
             view,
             &geom,
             &quads,
+            &extent,
             sel_rect,
             &extra_rects,
             &member_hl,

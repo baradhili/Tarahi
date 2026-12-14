@@ -358,6 +358,7 @@ fill-patterns = Füllmuster
 foreground-pages = Vordergrundseiten
 get-help-on = Hilfe zu "{ $query }" abrufen
 group-dropdown-planned = Gruppieren — geplant (Dropdown)
+horizontal-scrollbar = Horizontale Bildlaufleiste
 horizontal-size = Horizontale Größe:
 
 insert-a-text-field = Ein Textfeld einfügen
@@ -1306,6 +1307,7 @@ vba-arrives-with-m7-vsdm = VBA kommt mit M7 (.vsdm)
 vector-svg = Vektor (SVG)
 # $cell - Beschreibung der formelgetriebenen Zelle
 vertex-drag-refused = Eckpunktzug abgelehnt: { $cell } ist formelgetrieben — die Formel bearbeiten, um ihn zu ändern
+vertical-scrollbar = Vertikale Bildlaufleiste
 vertical-size = Vertikale Größe:
 
 view = Ansicht
@@ -1731,6 +1733,7 @@ foreground-pages = Foreground Pages
 # $query (String) - the live Tell Me query
 get-help-on = Get help on "{ $query }"
 group-dropdown-planned = Group — planned (dropdown)
+horizontal-scrollbar = Horizontal scrollbar
 horizontal-size = Horizontal size:
 
 insert-a-text-field = Insert a text field
@@ -2743,6 +2746,7 @@ vba-arrives-with-m7-vsdm = VBA arrives with M7 (.vsdm)
 vector-svg = Vector (SVG)
 # $cell (String) - the formula-driven cell description
 vertex-drag-refused = vertex drag refused: { $cell } is formula-driven — edit the formula to change it
+vertical-scrollbar = Vertical scrollbar
 vertical-size = Vertical size:
 
 view = View
@@ -3165,6 +3169,7 @@ fill-patterns = Tramas de relleno
 foreground-pages = Páginas en primer plano
 get-help-on = Obtener ayuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planeado (desplegable)
+horizontal-scrollbar = Barra de desplazamiento horizontal
 horizontal-size = Tamaño horizontal:
 
 insert-a-text-field = Insertar un campo de texto
@@ -4163,6 +4168,7 @@ vba-arrives-with-m7-vsdm = VBA llega con M7 (.vsdm)
 vector-svg = Vectorial (SVG)
 # $cell - la descripción de la celda controlada por fórmula
 vertex-drag-refused = arrastre de vértice rechazado: { $cell } está controlado por una fórmula — edite la fórmula para cambiarlo
+vertical-scrollbar = Barra de desplazamiento vertical
 vertical-size = Tamaño vertical:
 
 view = Ver
@@ -4562,6 +4568,7 @@ fill-patterns = الگوهای پرکردن
 foreground-pages = صفحات پیش‌زمینه
 get-help-on = دریافت راهنما دربارهٔ "{ $query }"
 group-dropdown-planned = گروه‌کردن — برنامه‌ریزی شده (فهرست کشویی)
+horizontal-scrollbar = نوار اسکرول افقی
 horizontal-size = اندازه افقی:
 
 insert-a-text-field = درج یک فیلد متنی
@@ -5507,6 +5514,7 @@ vba-arrives-with-m7-vsdm = VBA با M7 می‌آید (.vsdm)
 vector-svg = برداری (SVG)
 # $cell - توصیف سلول فرمول‌محور
 vertex-drag-refused = کشیدن رأس رد شد: { $cell } فرمول‌محور است — برای تغییر، فرمول را ویرایش کنید
+vertical-scrollbar = نوار اسکرول عمودی
 vertical-size = اندازه عمودی:
 
 view = نما
@@ -5889,6 +5897,7 @@ fill-patterns = 塗りつぶしのパターン
 foreground-pages = フォアグラウンド ページ
 get-help-on = 「{ $query }」のヘルプを表示
 group-dropdown-planned = グループ化 — 予定（ドロップダウン）
+horizontal-scrollbar = 水平スクロール バー
 horizontal-size = 横のサイズ：
 
 insert-a-text-field = 文字フィールドを挿入します
@@ -6752,6 +6761,7 @@ variants = バリエーション
 vba-arrives-with-m7-vsdm = VBA は M7（.vsdm）で提供されます
 vector-svg = ベクター（SVG）
 vertex-drag-refused = 頂点のドラッグを拒否しました: { $cell } は数式で管理されています — 変更するには数式を編集してください
+vertical-scrollbar = 垂直スクロール バー
 vertical-size = 縦のサイズ：
 
 view = 表示
@@ -7132,6 +7142,7 @@ fill-patterns = 채우기 패턴
 foreground-pages = 포그라운드 페이지
 get-help-on = "{ $query }"에 대한 도움말 보기
 group-dropdown-planned = 그룹 — 예정(드롭다운)
+horizontal-scrollbar = 가로 스크롤 막대
 horizontal-size = 가로 크기:
 
 insert-a-text-field = 텍스트 필드를 삽입합니다
@@ -7995,6 +8006,7 @@ variants = 변형
 vba-arrives-with-m7-vsdm = VBA는 M7(.vsdm)에서 제공됩니다
 vector-svg = 벡터(SVG)
 vertex-drag-refused = 꼭짓점 끌기가 거부되었습니다: { $cell }은(는) 수식으로 관리됩니다 — 바꾸려면 수식을 편집하세요
+vertical-scrollbar = 세로 스크롤 막대
 vertical-size = 세로 크기:
 
 view = 보기
@@ -8376,6 +8388,7 @@ fill-patterns = Узоры заливки
 foreground-pages = Страницы переднего плана
 get-help-on = Получить справку по запросу «{ $query }»
 group-dropdown-planned = Группирование — запланировано (раскрывающийся список)
+horizontal-scrollbar = Горизонтальная полоса прокрутки
 horizontal-size = Горизонтальный размер:
 
 insert-a-text-field = Вставить текстовое поле
@@ -9283,6 +9296,7 @@ variants = Варианты
 vba-arrives-with-m7-vsdm = VBA появится в M7 (.vsdm)
 vector-svg = Векторный (SVG)
 vertex-drag-refused = перетаскивание вершины отклонено: { $cell } управляется формулой — измените формулу
+vertical-scrollbar = Вертикальная полоса прокрутки
 vertical-size = Вертикальный размер:
 
 view = Вид
@@ -9659,6 +9673,7 @@ fill-patterns = 填充图案
 foreground-pages = 前景页
 get-help-on = 获取关于"{ $query }"的帮助
 group-dropdown-planned = 组合——计划中（下拉）
+horizontal-scrollbar = 水平滚动条
 horizontal-size = 水平大小：
 
 insert-a-text-field = 插入文本域
@@ -10528,6 +10543,7 @@ variants = 变体
 vba-arrives-with-m7-vsdm = VBA 将随 M7 提供（.vsdm）
 vector-svg = 矢量 (SVG)
 vertex-drag-refused = 顶点拖动被拒绝：{ $cell }由公式驱动——请编辑公式以更改它
+vertical-scrollbar = 垂直滚动条
 vertical-size = 垂直大小：
 
 view = 视图

@@ -46,7 +46,11 @@ impl App {
     /// Park the view so the page point `c` (y-down inches) sits at the
     /// canvas content area's center — the Pan & Zoom pan write. The
     /// zoom is untouched, so the viewport center follows the pointer
-    /// exactly 1:1 in page inches. View-only, never undoable.
+    /// exactly 1:1 in page inches. View-only, never undoable. NOT
+    /// clamped here (CodeRabbit F10): the canvas frame clamp owns the
+    /// #286 bound with a same-frame-fresh extent — the pane's copy of
+    /// the bounds is one composite stale — and `panzoom_view_lags`
+    /// repaints the rectangle from the clamped view.
     fn panzoom_center_view(&mut self, c: (f64, f64)) {
         let (origin, content) = canvas::content_area(self.canvas_rect, self.view.show_rulers);
         let ppi = self.view.px_per_in() as f64;
@@ -76,6 +80,11 @@ impl App {
             self.view.pan = anchor.to_vec2() - (anchor.to_vec2() - self.view.pan) * k;
         }
         self.view.zoom = z;
+        // #286: the zoom rescales the extent, so a view written at the
+        // old scale can sit outside the new bound — but the bound is
+        // the canvas frame clamp's to apply (same reasoning as
+        // `panzoom_center_view`, CodeRabbit F10: fresh extent, one
+        // lags-repaint away).
         self.view.fit_mode = false;
     }
 

@@ -355,6 +355,7 @@ fill-patterns = Füllmuster
 foreground-pages = Vordergrundseiten
 get-help-on = Hilfe zu "{ $query }" abrufen
 group-dropdown-planned = Gruppieren — geplant (Dropdown)
+horizontal-scrollbar = Horizontale Bildlaufleiste
 horizontal-size = Horizontale Größe:
 
 insert-a-text-field = Ein Textfeld einfügen
@@ -1303,6 +1304,7 @@ vba-arrives-with-m7-vsdm = VBA kommt mit M7 (.vsdm)
 vector-svg = Vektor (SVG)
 # $cell - Beschreibung der formelgetriebenen Zelle
 vertex-drag-refused = Eckpunktzug abgelehnt: { $cell } ist formelgetrieben — die Formel bearbeiten, um ihn zu ändern
+vertical-scrollbar = Vertikale Bildlaufleiste
 vertical-size = Vertikale Größe:
 
 view = Ansicht
