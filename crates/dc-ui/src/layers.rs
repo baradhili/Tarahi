@@ -193,6 +193,12 @@ pub struct ShapeLayers {
     /// stale (first sight, Ink, Move).
     bboxes: HashMap<i64, (f64, f64, f64, f64)>,
     stale_bbox: std::collections::HashSet<i64>,
+    /// Shapes RESOLVED to have no paintable ink (entirely beyond the
+    /// ±2in viewBox window) — a negative cache so unchanged outside
+    /// shapes don't re-resolve their geometry on every refresh (PR
+    /// #562 CodeRabbit L5). Invalidated by the same `stale_bbox`
+    /// path as bboxes.
+    no_ink: std::collections::HashSet<i64>,
     gone: std::collections::HashSet<i64>,
     /// The shape whose TEXT is currently suppressed in layer renders
     /// (the in-place editor, #22). When it changes, only the two
@@ -264,6 +270,7 @@ impl Default for ShapeLayers {
             base_version: 0,
             bboxes: HashMap::new(),
             stale_bbox: Default::default(),
+            no_ink: Default::default(),
             gone: Default::default(),
             text_skip: None,
             last_bucket: None,
@@ -565,6 +572,7 @@ impl ShapeLayers {
         self.versions.clear();
         self.bboxes.clear();
         self.stale_bbox.clear();
+        self.no_ink.clear();
         self.gone.clear();
         self.tex_bytes = 0;
         self.drawn.clear();
@@ -676,9 +684,20 @@ impl ShapeLayers {
             }
             // Bounds: computed on first sight and after Ink/Move —
             // O(subtree) cell resolution, paid only for dirty shapes.
+            // `no_ink` is the resolved-negative cache (PR #562
+            // CodeRabbit L5): a shape wholly outside the ±2in window
+            // stays skipped — no bbox, no entry, nothing to fold —
+            // until its own edits mark it stale again.
+            if !self.stale_bbox.contains(&shape.id)
+                && !self.bboxes.contains_key(&shape.id)
+                && self.no_ink.contains(&shape.id)
+            {
+                continue;
+            }
             if self.stale_bbox.contains(&shape.id) || !self.bboxes.contains_key(&shape.id) {
                 match dc::svg::shape_ink_bounds(doc, page, shape.id) {
                     Some(b) => {
+                        self.no_ink.remove(&shape.id);
                         // A pure translation (the Move touch's same-size
                         // box) carries the texture's model grid with it —
                         // the cached texture is content-identical, only
@@ -717,24 +736,26 @@ impl ShapeLayers {
                     }
                     // Unresolvable geometry — or ink entirely beyond the
                     // ±2in viewBox clamp window, which cannot paint
-                    // anywhere: nothing to draw or raster. The retained
-                    // texture's PLACEMENT goes too (PR #562 greptile
-                    // round 2): when the ink returns at a different
-                    // position there is no old bbox to translate
-                    // `tex_bounds` from (#218's move path), and a kept
-                    // placement would draw the shape at its pre-exit
-                    // spot until a version bump re-rendered it. Drop
-                    // texture and placement — the return path re-rasters
-                    // exactly like an evicted layer scrolling back.
+                    // anywhere: nothing to draw or raster. The whole
+                    // ENTRY goes, not just the texture's placement (PR
+                    // #562 greptile round 2 + CodeRabbit L3/L11): the
+                    // retained SVG/tree describe the OLD (possibly
+                    // clipped) viewBox and a returning shape would
+                    // re-raster from them — showing clipped pixels at
+                    // the new bounds; a never-posted (budget-deferred)
+                    // entry would hold `render_drained` false forever.
+                    // Removing the entry releases its bytes, its raster
+                    // sources and any queued-job identity; the return
+                    // re-rasters fresh exactly like an evicted layer
+                    // scrolling back.
                     None => {
                         self.bboxes.remove(&shape.id);
                         self.stale_bbox.remove(&shape.id);
-                        if let Some(e) = self.entries.get_mut(&shape.id) {
-                            if e.tex.take().is_some() {
+                        self.no_ink.insert(shape.id);
+                        if let Some(e) = self.entries.remove(&shape.id) {
+                            if e.tex.is_some() {
                                 self.tex_bytes = self.tex_bytes.saturating_sub(e.bytes);
-                                e.bytes = 0;
                             }
-                            e.tex_bounds = None;
                         }
                         continue;
                     }
@@ -2205,21 +2226,35 @@ mod tests {
             "fixture: the landed layer carries a placement"
         );
 
-        // Ink entirely beyond the −2in window edge: bounds, retained
-        // texture AND placement all drop; the content extent no longer
+        // Ink entirely beyond the −2in window edge: bounds and the
+        // WHOLE ENTRY drop (texture, placement, retained SVG/tree —
+        // the raster sources describe the old viewBox and would show
+        // clipped pixels on the return); the content extent no longer
         // reaches toward it.
         set_pin(&mut doc, 4, "-5.0", "5.0");
         layers.stale_bbox.insert(4);
         fill(&doc, &mut layers, &ctx);
         assert!(!layers.bboxes.contains_key(&4), "outside ink has no bounds");
-        let e = &layers.entries[&4];
         assert!(
-            e.tex.is_none() && e.tex_bounds.is_none(),
-            "the retained texture and placement are dropped with the bounds"
+            !layers.entries.contains_key(&4),
+            "the whole entry — texture, placement, raster sources — is dropped"
         );
         assert!(
             !layers.content_bounds.is_some_and(|b| b.0 < -1.0),
             "the extent does not reach toward the outside ink"
+        );
+        // The resolved-negative result is CACHED (CodeRabbit L5): a
+        // second refresh (the frame runs two) must not re-resolve the
+        // shape's geometry — `no_ink` holds it until the shape's own
+        // edit marks it stale again.
+        assert!(
+            layers.no_ink.contains(&4),
+            "the no-ink result is cached for the outside shape"
+        );
+        layers.refresh_content_bounds(&doc, &doc.pages[0], None, &[]);
+        assert!(
+            layers.no_ink.contains(&4),
+            "an unchanged outside shape is not re-resolved"
         );
 
         // Back inside at a DIFFERENT position: the layer re-rasters and

@@ -1116,14 +1116,43 @@ pub fn show(
     } else if pan_tool && resp.hovered() {
         ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Grab);
     }
+    // #287 (PR #562 CodeRabbit L10): the bars' KEYBOARD/AT input runs
+    // HERE — before the clamp below and every page-space computation
+    // after it — so the painted frame, the thumb geometry and the
+    // published a11y value all describe the same pan (the repaint this
+    // owes delivers the very next frame). The bars' POINTER input
+    // (focus-on-click, thumb drags, track jumps) stays with their
+    // painting in `draw_scrollbars`.
+    let h_id = egui::Id::unique("dc-scrollbar-h");
+    let v_id = egui::Id::unique("dc-scrollbar-v");
+    let repaint_keys = scrollbar_keys(
+        ui,
+        h_id,
+        view,
+        content_origin,
+        content,
+        extent,
+        Axis::Horizontal,
+    ) || scrollbar_keys(
+        ui,
+        v_id,
+        view,
+        content_origin,
+        content,
+        extent,
+        Axis::Vertical,
+    );
     // The #286 pan clamp runs HERE (the #284 round-2 placement): after
-    // the frame's wheel/zoom/pan/fit writes and BEFORE gesture arming,
-    // hit tests and painting — the painted frame, every page-space
-    // conversion, and the View the app stores must all agree. The
-    // bound keeps at least EXTENT_KEEP_IN inches of the drawing
-    // extent visible (Visio's growing drawing area); the scrollbars
-    // below write within it by construction.
+    // the frame's wheel/zoom/pan/fit/scrollbar-key writes and BEFORE
+    // gesture arming, hit tests and painting — the painted frame,
+    // every page-space conversion, and the View the app stores must
+    // all agree. The bound keeps at least EXTENT_KEEP_IN inches of the
+    // drawing extent visible (Visio's growing drawing area); the
+    // scrollbars below write within it by construction.
     view.pan = clamp_pan(view.pan, content_origin, content, extent, view.px_per_in());
+    if repaint_keys {
+        ui.ctx().request_repaint();
+    }
     // ---- gesture arming, on the PRESS frame (see module note) ----
     // Handles in screen coords; a press inside HANDLE_GRAB of one wins
     // over everything (resize takes precedence over move, #59).
@@ -2336,7 +2365,17 @@ pub fn show(
     // area; the extent widens the range as ink moves off-page).
     // #287: the bars are focusable, keyboard-operable widgets with
     // localized accessibility names and scroll values.
-    draw_scrollbars(ui, canvas_r, view, content_origin, content, extent, &t);
+    draw_scrollbars(
+        ui,
+        canvas_r,
+        h_id,
+        v_id,
+        view,
+        content_origin,
+        content,
+        extent,
+        &t,
+    );
 
     out
 }
@@ -2354,13 +2393,19 @@ pub fn show(
 /// to the drawing's ends — all inside the #286 bound — and an
 /// AccessKit `ScrollBar` node with a localized name, orientation and
 /// a 0–100 scroll value (screen readers can increment/decrement/set
-/// it directly). The bars' focus scope consumes its keys BEFORE the
-/// app's selection nudging (the #287 requirement: keyboard scrolling
-/// stays out of the document-edit shortcut space) via
-/// `focus_lock_filter` + the `kb_owned` gate in `handle_shortcuts`.
+/// it directly). The KEYBOARD/AT half runs EARLY in `show`
+/// (`scrollbar_keys`, before the page-space work); this pass paints
+/// the bars and takes their POINTER input. The bars' focus scope
+/// consumes its keys BEFORE the app's selection nudging (the #287
+/// requirement: keyboard scrolling stays out of the document-edit
+/// shortcut space) via `focus_lock_filter` + the `kb_owned` gate in
+/// `handle_shortcuts`.
+#[allow(clippy::too_many_arguments)] // the bars' painting carries its full geometry + ids
 fn draw_scrollbars(
     ui: &mut Ui,
     canvas_r: Rect,
+    h_id: egui::Id,
+    v_id: egui::Id,
     view: &mut View,
     content_origin: Pos2,
     content: Vec2,
@@ -2368,10 +2413,6 @@ fn draw_scrollbars(
     t: &ShellTokens,
 ) {
     let (hbar_r, vbar_r) = scrollbar_rects(canvas_r);
-    // Stable ids (#287): the bars must be reachable by keyboard focus
-    // and addressable by AccessKit across frames.
-    let h_id = egui::Id::unique("dc-scrollbar-h");
-    let v_id = egui::Id::unique("dc-scrollbar-v");
     // All thumb/pan math below is EXTENT-relative (CodeRabbit F1):
     // `pan − origin + corner·ppi`. Left/up off-page ink shifts the
     // range's zero via the corner — reading `pan − origin` alone
@@ -2429,15 +2470,6 @@ fn draw_scrollbars(
     if hr.clicked() || hr.drag_started() {
         ui.memory_mut(|m| m.request_focus(h_id));
     }
-    let repaint_h = scrollbar_keys(
-        ui,
-        &hr,
-        view,
-        content_origin,
-        content,
-        extent,
-        Axis::Horizontal,
-    );
     if hr.dragged() || hr.drag_stopped() {
         if let Some(pos) = hr.interact_pointer_pos() {
             // The drag state (grab offset + press-time pan/input) is
@@ -2446,35 +2478,46 @@ fn draw_scrollbars(
             // threshold). The release frame applies its final
             // position with the latched state before cleanup, so
             // movement+release in one frame still lands.
-            let (off, pan0, in0) = grab_state(
+            let (off, mut pan0, in0) = grab_state(
                 ui,
                 &hr,
                 ui.input(|i| i.pointer.press_origin()).unwrap_or(pos).x - track.left(),
                 hg.pos,
                 view.pan.x - content_origin.x + corner.x,
             );
+            // If another writer (a keyboard/AT scroll on the same bar)
+            // moved the view between drag frames, resume from the
+            // CURRENT pan (CodeRabbit L7): the latched baseline would
+            // otherwise resurrect the pre-input position on the next
+            // pointer twitch, even a stationary one.
+            let cur = view.pan.x - content_origin.x + corner.x;
+            if (cur - pan0).abs() > 1e-3 {
+                pan0 = cur;
+            }
             let input = pos.x - track.left() - off;
-            let new_rel = pan_from_drag(
-                input,
-                in0,
-                pan0,
-                track.width(),
-                hg.len,
+            // Clamp ONCE (CodeRabbit L1): the clamped result is both
+            // this frame's pan AND the next frame's drag baseline —
+            // storing the overshoot instead would make reversing
+            // direction feel dead until the pointer travels back
+            // through it. (The per-frame rebase stays: F3's geometry
+            // changes only affect later deltas; F4's bound holds.)
+            let new_rel = clamp_pan_axis(
+                pan_from_drag(
+                    input,
+                    in0,
+                    pan0,
+                    track.width(),
+                    hg.len,
+                    content.x,
+                    extent_x,
+                    keep,
+                ),
                 content.x,
                 extent_x,
                 keep,
             );
-            // Rebase the latched pan/input each drag frame
-            // (CodeRabbit F3): the map is applied to per-frame
-            // deltas, so a mid-drag geometry change (extent growth,
-            // resize) only affects later deltas instead of
-            // re-projecting the whole press-time displacement through
-            // a slope that no longer matches it. The result is
-            // clamped into the #286 range (CodeRabbit F4): a drag
-            // past the end must stop AT the bound, not overshoot it.
             grab_step(ui, &hr, input, new_rel);
-            view.pan.x =
-                content_origin.x - corner.x + clamp_pan_axis(new_rel, content.x, extent_x, keep);
+            view.pan.x = content_origin.x - corner.x + new_rel;
             view.fit_mode = false;
         }
     } else {
@@ -2525,41 +2568,39 @@ fn draw_scrollbars(
     if vr.clicked() || vr.drag_started() {
         ui.memory_mut(|m| m.request_focus(v_id));
     }
-    let repaint = scrollbar_keys(
-        ui,
-        &vr,
-        view,
-        content_origin,
-        content,
-        extent,
-        Axis::Vertical,
-    )
-    .max(repaint_h);
     if vr.dragged() || vr.drag_stopped() {
         if let Some(pos) = vr.interact_pointer_pos() {
-            let (off, pan0, in0) = grab_state(
+            let (off, mut pan0, in0) = grab_state(
                 ui,
                 &vr,
                 ui.input(|i| i.pointer.press_origin()).unwrap_or(pos).y - track.top(),
                 vg.pos,
                 view.pan.y - content_origin.y + corner.y,
             );
+            // Same current-pan rebase + clamp-once as the horizontal
+            // bar above (CodeRabbit L1/L7).
+            let cur = view.pan.y - content_origin.y + corner.y;
+            if (cur - pan0).abs() > 1e-3 {
+                pan0 = cur;
+            }
             let input = pos.y - track.top() - off;
-            let new_rel = pan_from_drag(
-                input,
-                in0,
-                pan0,
-                track.height(),
-                vg.len,
+            let new_rel = clamp_pan_axis(
+                pan_from_drag(
+                    input,
+                    in0,
+                    pan0,
+                    track.height(),
+                    vg.len,
+                    content.y,
+                    extent_y,
+                    keep,
+                ),
                 content.y,
                 extent_y,
                 keep,
             );
-            // Same per-frame rebase + bound clamp as the horizontal
-            // bar above (CodeRabbit F3/F4).
             grab_step(ui, &vr, input, new_rel);
-            view.pan.y =
-                content_origin.y - corner.y + clamp_pan_axis(new_rel, content.y, extent_y, keep);
+            view.pan.y = content_origin.y - corner.y + new_rel;
             view.fit_mode = false;
         }
     } else {
@@ -2584,12 +2625,6 @@ fn draw_scrollbars(
         view.pan.y - content_origin.y + corner.y,
         t,
     );
-
-    // #287: a keyboard/AT-driven scroll changed the view after the
-    // canvas painted it — the next frame must show the new position.
-    if repaint {
-        ui.ctx().request_repaint();
-    }
 }
 
 /// Whether one of the canvas scrollbars holds keyboard focus (#287,
@@ -2629,28 +2664,54 @@ impl Axis {
     }
 }
 
+/// Whether `key` was PRESSED this pass as a PLAIN event — no
+/// modifiers on the event itself (PR #562 CodeRabbit L2/L4):
+/// `key_pressed` matches the key regardless of modifiers, so a
+/// Shift/Alt-modified press would scroll the bar before the
+/// `consume_key(M_NONE)` gate could refuse it, and a Ctrl+Home whose
+/// Ctrl released the same frame would read as plain from the
+/// frame-level modifier state. Event-level truth, matching what
+/// consumption sees.
+fn plain_key(i: &egui::InputState, key: egui::Key) -> bool {
+    i.events.iter().any(|e| {
+        matches!(
+            e,
+            egui::Event::Key {
+                key: k,
+                pressed: true,
+                modifiers: m,
+                ..
+            } if *k == key && *m == egui::Modifiers::NONE
+        )
+    })
+}
+
 /// The bar's keyboard and assistive-tech scrolling (#287): the
-/// FOCUSED bar takes arrows (one ruler subdivision), PageUp/PageDown
-/// (a viewport) and Home/End (the drawing's ends), consumed HERE (the
-/// focus-lock filter) so they never reach the app's selection nudging
-/// — the issue's "outside the document-edit shortcut space"
-/// requirement. Screen-reader actions (Increment/Decrement/SetValue)
-/// are processed REGARDLESS of focus (CodeRabbit F2): the AccessKit
-/// node advertises them while the ends are reachable, so an AT may
-/// invoke them with focus elsewhere — gating them on widget focus
-/// would strand AT users who never clicked the bar. Every write is
-/// clamped by the same #286 bound the wheel path uses. Returns
-/// whether the view moved (a repaint is owed).
+/// FOCUSED bar takes plain arrows (one ruler subdivision),
+/// PageUp/PageDown (a viewport) and Home/End (the drawing's ends),
+/// consumed HERE (the focus-lock filter) so they never reach the
+/// app's selection nudging — the issue's "outside the
+/// document-edit shortcut space" requirement. Screen-reader actions
+/// (Increment/Decrement/SetValue) are processed REGARDLESS of focus
+/// (CodeRabbit F2): the AccessKit node advertises them while the ends
+/// are reachable, so an AT may invoke them with focus elsewhere —
+/// gating them on widget focus would strand AT users who never
+/// clicked the bar. Every write is clamped by the same #286 bound the
+/// wheel path uses. Returns whether the view moved (a repaint is
+/// owed).
 fn scrollbar_keys(
     ui: &mut Ui,
-    r: &egui::Response,
+    id: egui::Id,
     view: &mut View,
     content_origin: Pos2,
     content: Vec2,
     extent: &ExtentInches,
     axis: Axis,
 ) -> bool {
-    let focused = r.has_focus();
+    // Runs from `show`'s input phase, before the bars' rects are
+    // interacted (PR #562 CodeRabbit L10) — focus and AccessKit
+    // requests are id-addressed, no Response needed.
+    let focused = ui.ctx().memory(|m| m.has_focus(id));
     if focused {
         // Lock the bar's own keys inside its focus scope: the arrows
         // along the bar's axis (plus PageUp/PageDown/Home/End) must
@@ -2659,7 +2720,7 @@ fn scrollbar_keys(
         // default).
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
-                r.id,
+                id,
                 egui::EventFilter {
                     horizontal_arrows: axis == Axis::Horizontal,
                     vertical_arrows: axis == Axis::Vertical,
@@ -2691,6 +2752,14 @@ fn scrollbar_keys(
     let page = view_px;
     let mut delta = 0.0f32;
     let mut target: Option<f32> = None;
+    // Whether a plain AXIS arrow was consumed (CodeRabbit L9): egui
+    // queues a cardinal focus move from the same event in
+    // `Focus::begin_pass` — before this widget's lock filter can be
+    // stored on the focus-gaining pass (`set_focus_lock_filter` is a
+    // no-op until the widget held focus last frame) — and consuming
+    // the key does not cancel it. The first arrow would scroll once
+    // and hand focus to a neighbor.
+    let mut axis_arrow = false;
     ui.input(|i| {
         if focused {
             let (back_key, fwd_key) = match axis {
@@ -2699,29 +2768,30 @@ fn scrollbar_keys(
                 Axis::Horizontal => (egui::Key::ArrowLeft, egui::Key::ArrowRight),
                 Axis::Vertical => (egui::Key::ArrowUp, egui::Key::ArrowDown),
             };
-            if i.key_pressed(back_key) {
+            if plain_key(i, back_key) {
                 delta += step;
+                axis_arrow = true;
             }
-            if i.key_pressed(fwd_key) {
+            if plain_key(i, fwd_key) {
                 delta -= step;
+                axis_arrow = true;
             }
-            if i.key_pressed(egui::Key::PageUp) {
+            if plain_key(i, egui::Key::PageUp) {
                 delta += page;
             }
-            if i.key_pressed(egui::Key::PageDown) {
+            if plain_key(i, egui::Key::PageDown) {
                 delta -= page;
             }
-            // The bar owns only the PLAIN Home/End (PR #562
-            // CodeRabbit): Ctrl/Cmd+Home/End are the app's paper-edge
-            // jumps (#283) and must fall through to them while the
-            // bar is focused — reading them here would scroll the bar
-            // AND leave the jump undelivered (the app's handler is
-            // kb_owned-gated).
-            let paper_jump = i.modifiers.ctrl || i.modifiers.command;
-            if !paper_jump && i.key_pressed(egui::Key::Home) {
+            // Home/End come through `plain_key` too (PR #562
+            // CodeRabbit): the bar owns only the PLAIN events, so
+            // Ctrl/Cmd+Home/End — the app's paper-edge jumps (#283) —
+            // fall through even while the bar is focused, including
+            // the same-frame Ctrl-release race (the event keeps its
+            // own modifiers).
+            if plain_key(i, egui::Key::Home) {
                 target = Some(max);
             }
-            if !paper_jump && i.key_pressed(egui::Key::End) {
+            if plain_key(i, egui::Key::End) {
                 target = Some(min);
             }
         }
@@ -2731,15 +2801,27 @@ fn scrollbar_keys(
         // value by DECREASING the pan (CodeRabbit F7 — the old signs
         // moved the bar the wrong way).
         use egui::accesskit::Action;
-        delta -= step * i.num_accesskit_action_requests(r.id, Action::Increment) as f32;
-        delta += step * i.num_accesskit_action_requests(r.id, Action::Decrement) as f32;
+        delta -= step * i.num_accesskit_action_requests(id, Action::Increment) as f32;
+        delta += step * i.num_accesskit_action_requests(id, Action::Decrement) as f32;
         // A screen reader setting the scroll value directly (0–100).
-        for request in i.accesskit_action_requests(r.id, Action::SetValue) {
+        // A non-finite payload is ignored (CodeRabbit L8) — clamping
+        // does not repair NaN, and it would poison View.pan.
+        for request in i.accesskit_action_requests(id, Action::SetValue) {
             if let Some(egui::accesskit::ActionData::NumericValue(v)) = request.data {
-                target = Some(max - ((v.clamp(0.0, 100.0) / 100.0) as f32) * (max - min));
+                if v.is_finite() {
+                    target = Some(max - ((v.clamp(0.0, 100.0) / 100.0) as f32) * (max - min));
+                }
             }
         }
     });
+    // Cancel the pending cardinal focus move the consumed axis arrow
+    // queued (CodeRabbit L9 — see `axis_arrow` above). Direction
+    // None is not cardinal, so `Focus::end_pass` moves nothing; Tab
+    // (Next/Previous) is untouched.
+    if axis_arrow {
+        ui.ctx()
+            .memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
     // Consume the keys this scope owns (the lock filter keeps focus,
     // but the events would still reach the app shortcut handler).
     if focused {
