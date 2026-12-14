@@ -308,6 +308,11 @@ impl App {
     /// File → New: replace the current document with a blank drawing,
     /// prompting first if it has unsaved changes.
     pub(super) fn do_new(&mut self) {
+        // Do not swap the active document while a Save As picker is
+        // pending for it (PR #558 review).
+        if matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
+            return;
+        }
         self.new_target = None; // a fresh blank-New supersedes any pending template target
                                 // A live draft commits BEFORE the gate — same rule as the
                                 // template click and the flight landing: in-progress typing

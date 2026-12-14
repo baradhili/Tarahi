@@ -1003,6 +1003,19 @@ impl App {
     pub fn debug_do_new_for_test(&mut self) {
         self.do_new();
     }
+    /// kittest (#558 review): arm a Window-menu activation of inactive
+    /// document `ix` (exactly what the menu's click does) and run one
+    /// frame so the post-strip `pending_activate` dispatch consumes it.
+    #[doc(hidden)]
+    pub fn debug_activate_doc_for_test(&mut self, ix: usize) {
+        self.pending_activate = Some(ix);
+    }
+    /// kittest (#558 review): how many INACTIVE documents are stashed
+    /// (the Window menu's other rows).
+    #[doc(hidden)]
+    pub fn debug_inactive_doc_count(&self) -> usize {
+        self.docs.len()
+    }
     /// kittest (#111 review): toggle a shape's ShapeSheet window open.
     #[doc(hidden)]
     pub fn debug_toggle_shapesheet_for_test(&mut self, shape: i64) {

@@ -1136,7 +1136,12 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
         // package's declaration, which a kind change must override —
         // LAST, past the twin-claim loop, so the manifest it edits is
         // under the archive's own spelling (CodeRabbit round).
-        reconcile_main_kind(&mut parts, &doc.doc_part, doc.main_content_type.as_deref())?;
+        reconcile_main_kind(
+            &mut parts,
+            &doc.doc_part,
+            doc.main_content_type.as_deref(),
+            pkg.part("[Content_Types].xml"),
+        )?;
         return Ok(parts);
     }
 
@@ -1818,7 +1823,7 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                 scopes.push(&e);
                 let name = e.name();
                 let qname: &str = name.as_ref();
-                let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+                let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
                 match local {
                     "Types" => {
                         // Only the document's own root recognizes the
@@ -1913,6 +1918,14 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                             None => return None,
                         }
                     }
+                    // An UNPREFIXED `Default`/`Override` in a FOREIGN default
+                    // namespace (`<Default xmlns="urn:other" Extension="png" …/>`)
+                    // is bound by the opener (`opc.rs` bare-name lenience). A
+                    // canonical rebuild cannot represent it without either
+                    // dropping the binding (leaving retained assets untyped) or
+                    // silently moving it into `CT_NS`. Decline the rebuild whole
+                    // so callers leave the manifest intact (PR #558 review).
+                    "Default" | "Override" if prefix.is_empty() => return None,
                     _ => {}
                 }
                 if is_start {
@@ -2031,6 +2044,7 @@ fn reconcile_main_kind(
     parts: &mut BTreeMap<String, Vec<u8>>,
     doc_part: &str,
     kind: Option<&str>,
+    source_ct: Option<&[u8]>,
 ) -> Result<()> {
     let Some(kind) = kind else {
         return Ok(());
@@ -2044,7 +2058,18 @@ fn reconcile_main_kind(
     let lossy = String::from_utf8_lossy(&ct_bytes);
     let (old_defs, old_ovs) = crate::opc::parse_content_types(&lossy)
         .map_err(|e| anyhow::anyhow!("cannot read [Content_Types].xml: {e}"))?;
-    if crate::opc::effective_content_type(&old_defs, &old_ovs, doc_part_norm) == Some(kind) {
+    // Only take the byte-preserving no-edit path when the main part's
+    // effective type unambiguously matches `kind`: if folded Overrides
+    // (`/Visio/document.xml` vs `/visio/Document.xml`) disagree, a HashMap
+    // lookup could return `kind` on one open and the conflicting type on
+    // the next — fall through so every matching Override is unified to
+    // `kind` (PR #558 review).
+    let folded_conflict = old_ovs
+        .iter()
+        .any(|(k, ct)| k.eq_ignore_ascii_case(doc_part_norm) && ct != kind);
+    if !folded_conflict
+        && crate::opc::effective_content_type(&old_defs, &old_ovs, doc_part_norm) == Some(kind)
+    {
         return Ok(());
     }
     let text = std::str::from_utf8(&ct_bytes).map_err(|_| {
@@ -2058,9 +2083,13 @@ fn reconcile_main_kind(
             "cannot convert package content type to {kind}: updated [Content_Types].xml failed to parse: {e}"
         )
     })?;
-    if crate::opc::effective_content_type(&new_defs, &new_ovs, doc_part_norm) != Some(kind) {
+    if crate::opc::effective_content_type(&new_defs, &new_ovs, doc_part_norm) != Some(kind)
+        || new_ovs
+            .iter()
+            .any(|(k, ct)| k.eq_ignore_ascii_case(doc_part_norm) && ct != kind)
+    {
         anyhow::bail!(
-            "cannot convert package content type to {kind}: manifest did not resolve /{doc_part_norm} to {kind}"
+            "cannot convert package content type to {kind}: manifest did not unambiguously resolve /{doc_part_norm} to {kind}"
         );
     }
     if new_defs != old_defs
@@ -2076,6 +2105,26 @@ fn reconcile_main_kind(
         anyhow::bail!(
             "cannot convert package content type to {kind}: unrelated declarations in [Content_Types].xml could not be preserved"
         );
+    }
+    // Also check against the source package's original manifest so an
+    // earlier pass cannot silently drop an unrelated Default before
+    // conversion runs (PR #558 review).
+    if let Some(src_ct) = source_ct {
+        let src_lossy = String::from_utf8_lossy(src_ct);
+        if let Ok((src_defs, _)) = crate::opc::parse_content_types(&src_lossy) {
+            let dropped_default = src_defs.iter().any(|(ext, ct)| {
+                if ct.is_empty() {
+                    !new_defs.contains_key(ext)
+                } else {
+                    new_defs.get(ext) != Some(ct)
+                }
+            });
+            if dropped_default {
+                anyhow::bail!(
+                    "cannot convert package content type to {kind}: original Default declarations in [Content_Types].xml were not preserved"
+                );
+            }
+        }
     }
     insert_claiming(parts, "[Content_Types].xml", updated.into_bytes());
     Ok(())

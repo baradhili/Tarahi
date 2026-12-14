@@ -1210,9 +1210,15 @@ impl App {
                 self.keytips.strip_rect = Some(ui.min_rect());
             });
         // #192 4a: a Window-menu pick activates after the strip's
-        // mutable borrows end.
+        // mutable borrows end. A pending Save As picker belongs to the
+        // CURRENT editor (CodeRabbit #558 round): activating another
+        // document mid-picker would retarget the write, so the pick is
+        // dropped while the picker is open — the window menu still
+        // closes (the user re-picks after the save resolves).
         if let Some(ix) = self.pending_activate.take() {
-            self.activate_doc(ix);
+            if !matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
+                self.activate_doc(ix);
+            }
         }
     }
 

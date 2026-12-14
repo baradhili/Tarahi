@@ -840,6 +840,10 @@ fn blank_new_confirmation_defers_older_starter_until_resolved() {
         !h2.state().debug_tpl_loading_for_test(),
         "Discard & New invalidated the older starter flight"
     );
+    assert!(
+        h2.state().debug_doc_open(),
+        "a blank drawing is active (an absent editor must not satisfy the check)"
+    );
     assert_eq!(
         h2.state().debug_shape_count(),
         0,
@@ -863,11 +867,15 @@ fn blank_new_confirmation_defers_older_starter_until_resolved() {
     h3.state_mut().preset_save_as_for_test(Some(out.clone()));
     click_label(&mut h3, "Save & New");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !out.is_file() || h3.state().debug_shape_count() != 0 {
+    while !out.is_file() || !h3.state().debug_doc_open() || h3.state().debug_shape_count() != 0 {
         assert!(Instant::now() < deadline, "Save & New never finished");
         std::thread::sleep(Duration::from_millis(10));
         h3.run();
     }
+    assert!(
+        h3.state().debug_doc_open(),
+        "a blank drawing is active after Save & New (an absent editor must not satisfy the check)"
+    );
     assert!(
         !h3.state().debug_tpl_loading_for_test(),
         "Save & New invalidated the older starter flight"
@@ -943,6 +951,81 @@ fn save_as_during_starter_flight_writes_original_not_starter() {
         h.state().debug_doc_path(),
         "",
         "landed starter stays untitled, not renamed to the Save As target"
+    );
+}
+
+/// PR #558 review (CodeRabbit, ff9793d round): a Window-menu activation
+/// while a Save As picker is open is dropped — the picker's result must
+/// stay tied to the document that opened it, so the chosen file receives
+/// that drawing even if the user tries to switch documents mid-picker.
+#[test]
+fn window_activation_is_blocked_while_a_save_as_picker_is_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("original.vsdx");
+    let basic_doc = vsdx::parse::parse_bytes(
+        dc_ui::templates::starter_by_name("Basic diagram")
+            .unwrap()
+            .bytes,
+    )
+    .unwrap();
+
+    // Two open documents: active "Basic diagram" and stashed "Simple
+    // flowchart" as Window row 0 (marking the flowchart dirty makes the
+    // second starter landing stash it instead of discarding it).
+    let mut h = new_page_harness(backstage_new());
+    click_label(&mut h, "Simple flowchart");
+    h.run();
+    pump_until_landed(&mut h, "first starter");
+    h.state_mut().mark_dirty_for_test();
+    h.state_mut()
+        .debug_set_tpl_newflight_ready_for_test("Basic diagram", basic_doc);
+    h.run();
+    pump_until_landed(&mut h, "second starter stashing the dirty flowchart");
+    assert_eq!(h.state().debug_shape_text(1).as_deref(), Some("Main idea"));
+    assert_eq!(
+        h.state().debug_inactive_doc_count(),
+        1,
+        "the flowchart is stashed as the one inactive document"
+    );
+
+    // Open Save As on the active drawing, then arm a Window-menu pick of
+    // the inactive flowchart and run frames — the pick is dropped while
+    // the picker is up.
+    let resolve_picker = h.state_mut().debug_set_save_as_dialog_for_test();
+    h.state_mut().debug_activate_doc_for_test(0);
+    h.run();
+    h.run();
+    assert_eq!(
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Main idea"),
+        "the activation was blocked while the Save As picker was open"
+    );
+    assert_eq!(
+        h.state().debug_doc_path(),
+        "",
+        "the active untitled drawing kept its identity"
+    );
+
+    // The picker resolves: the file receives the ACTIVE drawing (the one
+    // that opened the picker), not the blocked switch target.
+    resolve_picker(Some(out.clone()));
+    h.run();
+    assert!(out.is_file(), "the Save As write completed");
+    let saved = vsdx::parse::parse(&out).unwrap();
+    let saved_text = saved.pages[0]
+        .shapes
+        .iter()
+        .find(|s| s.id == 1)
+        .and_then(|s| s.sheet.text.as_deref())
+        .unwrap_or_default();
+    assert_eq!(
+        saved_text, "Main idea",
+        "the chosen file received the drawing that opened the picker"
+    );
+    assert_eq!(
+        h.state().debug_shape_text(1).as_deref(),
+        Some("Main idea"),
+        "the same drawing is still active after the save"
     );
 }
 

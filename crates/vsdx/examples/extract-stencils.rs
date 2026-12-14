@@ -146,6 +146,9 @@ fn extract(src: &Path) -> anyhow::Result<Document> {
     });
     anyhow::ensure!(!doc.masters.is_empty(), "no visible masters in {src:?}");
     doc.package = None;
+    // Always declare the extracted package as a stencil even when the
+    // source file was a drawing carrying embedded masters (PR #558 review).
+    doc.main_content_type = Some(vsdx::opc::CT_STENCIL_MAIN.into());
     // The masters' own <Rel> rIds and part names survive verbatim, so
     // the fresh-path rels generation and index synthesis reproduce the
     // source's numbering exactly.

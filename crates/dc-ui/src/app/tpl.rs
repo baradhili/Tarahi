@@ -121,7 +121,9 @@ impl App {
     /// a dirty document prompts first, and the confirmed prompt runs
     /// the template instead of the blank drawing (`new_target`).
     pub(super) fn use_template(&mut self, target: TplTarget) {
-        if self.tpl_blocked_by_open(&target) {
+        if matches!(self.dialog, Some(PendingDialog::SaveAs(_)))
+            || self.tpl_blocked_by_open(&target)
+        {
             return;
         }
         // A live draft commits BEFORE the gate: the commit is what

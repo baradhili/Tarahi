@@ -1230,3 +1230,123 @@ fn main_kind_conversion_preserves_unrelated_declarations_and_fails_when_unwritab
     );
     assert!(!fail_out3.exists());
 }
+
+/// PR #558 review: a drawing WITHOUT a Windows Override whose retained PNG
+/// is typed by an unprefixed `<Default xmlns="urn:other" .../>` must not
+/// lose that PNG binding during `ensure_visio_parts` when Save As `.vstx`
+/// converts the package kind.
+#[test]
+fn foreign_namespace_default_survives_conversion_without_windows_override() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("base.vsdx");
+    let fresh = vsdx::model::Document {
+        doc_part: "visio/document.xml".into(),
+        pages_part: "visio/pages/pages.xml".into(),
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "Page-1".into(),
+            part: "visio/pages/page1.xml".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    vsdx::write::save(&fresh, &base).unwrap();
+
+    // No Windows Override: ensure_visio_parts wants to add windows.xml,
+    // and must decline rebuilding rather than dropping the foreign PNG Default.
+    let ct_no_win = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+            r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+            r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+            r#"<Default xmlns="urn:other" Extension="png" ContentType="image/png"/>"#,
+            r#"<Override PartName="/visio/document.xml" ContentType="{}"/>"#,
+            r#"<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+            r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#,
+            r#"</Types>"#
+        ),
+        vsdx::opc::CT_DRAWING_MAIN,
+    );
+    let src = tmp.path().join("no_win_foreign_png.vsdx");
+    rewrite_manifest(
+        &base,
+        &src,
+        ct_no_win.as_bytes(),
+        &[("visio/media/image1.png", b"\x89PNG\r\n\x1a\n")],
+    );
+
+    let mut doc = vsdx::parse::parse(&src).unwrap();
+    doc.main_content_type = Some(vsdx::opc::CT_TEMPLATE_MAIN.into());
+    let out = tmp.path().join("converted.vstx");
+    vsdx::write::save(&doc, &out).unwrap();
+    let pkg = vsdx::Package::open(&out).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/document.xml").as_deref(),
+        Some(vsdx::opc::CT_TEMPLATE_MAIN),
+        "main part was converted to template.main+xml"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "foreign-namespace PNG Default survived across ensure_visio_parts + conversion"
+    );
+}
+
+/// PR #558 review: when `visio/document.xml` has conflicting folded
+/// Overrides (`/Visio/document.xml` vs `/visio/Document.xml`), Save As
+/// `.vstx` must not take the no-edit path even if HashMap iteration
+/// happened to hit the template entry first — every folded match is
+/// unified so every later open reads `template.main+xml`.
+#[test]
+fn conflicting_folded_main_overrides_are_unified_on_conversion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("base.vsdx");
+    let fresh = vsdx::model::Document {
+        doc_part: "visio/document.xml".into(),
+        pages_part: "visio/pages/pages.xml".into(),
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "Page-1".into(),
+            part: "visio/pages/page1.xml".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    vsdx::write::save(&fresh, &base).unwrap();
+
+    let conflicting_ct = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+            r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+            r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+            r#"<Override PartName="/Visio/document.xml" ContentType="{}"/>"#,
+            r#"<Override PartName="/visio/Document.xml" ContentType="{}"/>"#,
+            r#"<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+            r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#,
+            r#"<Override PartName="/visio/windows.xml" ContentType="application/vnd.ms-visio.windows+xml"/>"#,
+            r#"</Types>"#
+        ),
+        vsdx::opc::CT_TEMPLATE_MAIN,
+        vsdx::opc::CT_DRAWING_MAIN,
+    );
+    let src = tmp.path().join("conflicting_folded.vsdx");
+    rewrite_manifest(&base, &src, conflicting_ct.as_bytes(), &[]);
+
+    let mut doc = vsdx::parse::parse(&src).unwrap();
+    doc.main_content_type = Some(vsdx::opc::CT_TEMPLATE_MAIN.into());
+    let out = tmp.path().join("unified.vstx");
+    vsdx::write::save(&doc, &out).unwrap();
+    let pkg = vsdx::Package::open(&out).unwrap();
+    let ct_xml = std::str::from_utf8(pkg.part("[Content_Types].xml").unwrap()).unwrap();
+    assert!(
+        !ct_xml.contains(vsdx::opc::CT_DRAWING_MAIN),
+        "conflicting drawing.main+xml Override was rewritten, not left behind: {ct_xml}"
+    );
+    assert_eq!(
+        pkg.content_type_of("visio/document.xml").as_deref(),
+        Some(vsdx::opc::CT_TEMPLATE_MAIN),
+        "reopened package unambiguously declares template.main+xml"
+    );
+}
