@@ -202,13 +202,16 @@ impl App {
             // the bars own only the plain EVENT (see canvas's
             // `plain_key`), so these still deliver instead of leaving
             // the press swallowed by the bar's keyboard ownership.
-            // The modifier check is event-level too: Ctrl released in
-            // the same frame as the press leaves the frame state plain
-            // while the event still carries Ctrl — only the event
-            // view catches that race (and the bar, reading plain
-            // events only, will not take it either).
-            let ctrl_home = ctrl || key_event_ctrl(i, egui::Key::Home);
-            let ctrl_end = ctrl || key_event_ctrl(i, egui::Key::End);
+            // The modifier check is EVENT-LEVEL ONLY (PR #562
+            // CodeRabbit): the frame state can disagree with the
+            // event in BOTH directions — Ctrl released after the
+            // press leaves the frame plain while the event carries
+            // Ctrl (the jump must still fire), and Ctrl pressed after
+            // a plain Home in the same pass leaves the frame modified
+            // while the event is plain (the bar owns that press; an
+            // OR with the frame state made ONE press move both axes).
+            let ctrl_home = key_event_ctrl(i, egui::Key::Home);
+            let ctrl_end = key_event_ctrl(i, egui::Key::End);
             if ctrl_home && (!kb_owned || bar_focus) && i.key_pressed(egui::Key::Home) {
                 self.jump_view_vertical(true);
             }

@@ -555,6 +555,12 @@ impl ShapeLayers {
                     }
                     self.bboxes.remove(&t.shape);
                     self.stale_bbox.remove(&t.shape);
+                    // The no-ink cache goes too (PR #562 CodeRabbit):
+                    // a later paste can REUSE this id (the allocator
+                    // hands out the highest deleted id), and a stale
+                    // negative entry would keep the new shape hidden
+                    // until some edit marks it stale.
+                    self.no_ink.remove(&t.shape);
                     self.versions.remove(&t.shape);
                     self.gone.insert(t.shape);
                     self.pending_damage.remove(&t.shape);
@@ -756,6 +762,19 @@ impl ShapeLayers {
                             if e.tex.is_some() {
                                 self.tex_bytes = self.tex_bytes.saturating_sub(e.bytes);
                             }
+                            // Advance the content version (PR #562
+                            // CodeRabbit): a raster job queued before
+                            // the exit may still be in flight, and if
+                            // the ink re-enters before it lands, the
+                            // old job would match the re-created
+                            // entry's unchanged version and install
+                            // its clipped pixels at the current
+                            // bounds — the fresh job's own landing
+                            // would then read as superseded. The bump
+                            // makes any pre-exit job permanently
+                            // stale, exactly like the Ink path.
+                            self.next_version = self.next_version.max(self.base_version) + 1;
+                            self.versions.insert(shape.id, self.next_version);
                         }
                         continue;
                     }

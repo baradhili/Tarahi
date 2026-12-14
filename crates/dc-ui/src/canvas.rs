@@ -229,10 +229,19 @@ pub struct ThumbGeom {
 /// ink bound (page inches, y-DOWN viewBox coords — off-page ink grows
 /// the extent on any side). With no off-page content this is exactly
 /// the paper.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExtentInches {
     pub corner: (f64, f64),
     pub size: (f64, f64),
+    /// The rects that actually carry drawing (page inches, y-down):
+    /// the paper, the ink bounds, every background page. The extent
+    /// itself is their BOUNDING rect — off-diagonal ink makes the
+    /// content non-convex, and [`clamp_pan`]'s 2D visibility
+    /// correction needs the real rects to keep part of the DRAWING
+    /// (not just the bounding box) visible at every pan (PR #562
+    /// CodeRabbit: per-axis keep bands can both land in an empty
+    /// quadrant).
+    pub content: Vec<(f64, f64, f64, f64)>,
 }
 
 impl ExtentInches {
@@ -254,7 +263,9 @@ impl ExtentInches {
     /// by the canvas — a background wider than the paper puts
     /// reachable ink beyond the paper, and the scroll bound must
     /// reach it. A rect contained by the extent never expands it;
-    /// non-finite rects are ignored, like [`content_extent`].
+    /// non-finite rects are ignored, like [`content_extent`]. The
+    /// rect also joins `content` (it carries drawing — see
+    /// [`clamp_pan`]'s 2D visibility correction).
     pub fn union_rect(mut self, r: (f64, f64, f64, f64)) -> Self {
         let (x, y, w, h) = r;
         if x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() {
@@ -265,6 +276,7 @@ impl ExtentInches {
             self.size.0 = (self.corner.0 + self.size.0).max(x + w) - corner.0;
             self.size.1 = (self.corner.1 + self.size.1).max(y + h) - corner.1;
             self.corner = corner;
+            self.content.push((x, y, w, h));
         }
         self
     }
@@ -280,17 +292,20 @@ pub fn content_extent(page: &PageGeom, bounds: Option<(f64, f64, f64, f64)>) -> 
     let mut min_y = 0.0f64;
     let mut max_x = page.w_in;
     let mut max_y = page.h_in;
+    let mut content = vec![(0.0, 0.0, page.w_in, page.h_in)];
     if let Some((x, y, w, h)) = bounds {
         if x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() {
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             max_x = max_x.max(x + w);
             max_y = max_y.max(y + h);
+            content.push((x, y, w, h));
         }
     }
     ExtentInches {
         corner: (min_x, min_y),
         size: (max_x - min_x, max_y - min_y),
+        content,
     }
 }
 
@@ -341,10 +356,78 @@ pub fn clamp_pan(pan: Vec2, origin: Pos2, content: Vec2, extent: &ExtentInches, 
     );
     let keep = Vec2::splat(EXTENT_KEEP_IN * ppi);
     let c = extent.corner_px(ppi);
-    Vec2::new(
-        origin.x - c.x + clamp_pan_axis(pan.x - origin.x + c.x, content.x, extent_px.x, keep.x),
-        origin.y - c.y + clamp_pan_axis(pan.y - origin.y + c.y, content.y, extent_px.y, keep.y),
-    )
+    let mut rel = Vec2::new(
+        clamp_pan_axis(pan.x - origin.x + c.x, content.x, extent_px.x, keep.x),
+        clamp_pan_axis(pan.y - origin.y + c.y, content.y, extent_px.y, keep.y),
+    );
+    // #286's 2D visibility rule (PR #562 CodeRabbit): the extent is
+    // the BOUNDING rect of the content rects, and off-diagonal ink
+    // makes the content non-convex — a per-axis-clamped CORNER can
+    // park the viewport where each axis's keep band touches a
+    // DIFFERENT rect's strip and neither rect is actually visible.
+    // While the viewport touches no content rect, nudge toward the
+    // L1-nearest one (both axes, re-clamped into the per-axis range —
+    // the correction never leaves the range, so the 1D thumb mapping
+    // and the next frame's clamp stay consistent). Centering on any
+    // content rect is always inside the range, so the loop
+    // terminates; ≤4 passes bound it regardless.
+    let rects: Vec<[f32; 4]> = extent
+        .content
+        .iter()
+        .map(|&(x, y, w, h)| {
+            let x0 = x as f32 * ppi - c.x;
+            let y0 = y as f32 * ppi - c.y;
+            [x0, y0, x0 + w as f32 * ppi, y0 + h as f32 * ppi]
+        })
+        .collect();
+    for _ in 0..4 {
+        let (vmin_x, vmin_y) = (-rel.x, -rel.y);
+        let (vmax_x, vmax_y) = (-rel.x + content.x, -rel.y + content.y);
+        let mut best: Option<(f32, f32, f32)> = None; // (L1 cost, dx, dy)
+        let mut touching = false;
+        for r in &rects {
+            if vmin_x < r[2] && vmax_x > r[0] && vmin_y < r[3] && vmax_y > r[1] {
+                touching = true;
+                break;
+            }
+            // Signed shifts (extent-relative px) that bring the
+            // viewport to overlap this rect on each axis — 1 px PAST
+            // the gap: an exact-gap move lands the viewport's edge on
+            // the rect's edge (zero-width contact, no strict overlap)
+            // and the loop would stall there.
+            let dx = if vmax_x <= r[0] {
+                -(r[0] - vmax_x + 1.0)
+            } else if vmin_x >= r[2] {
+                vmin_x - r[2] + 1.0
+            } else {
+                0.0
+            };
+            let dy = if vmax_y <= r[1] {
+                -(r[1] - vmax_y + 1.0)
+            } else if vmin_y >= r[3] {
+                vmin_y - r[3] + 1.0
+            } else {
+                0.0
+            };
+            let cost = dx.abs() + dy.abs();
+            if cost > 0.0 && best.is_none_or(|(b, _, _)| cost < b) {
+                best = Some((cost, dx, dy));
+            }
+        }
+        if touching {
+            break;
+        }
+        let Some((_, dx, dy)) = best else { break };
+        let next = Vec2::new(
+            clamp_pan_axis(rel.x + dx, content.x, extent_px.x, keep.x),
+            clamp_pan_axis(rel.y + dy, content.y, extent_px.y, keep.y),
+        );
+        if (next - rel).length() < 1e-3 {
+            break; // range-capped: no further progress this pass
+        }
+        rel = next;
+    }
+    Vec2::new(origin.x - c.x + rel.x, origin.y - c.y + rel.y)
 }
 
 /// Thumb geometry for one axis (#283, re-based on #286's bounded
@@ -1125,7 +1208,13 @@ pub fn show(
     // painting in `draw_scrollbars`.
     let h_id = egui::Id::unique("dc-scrollbar-h");
     let v_id = egui::Id::unique("dc-scrollbar-v");
-    let repaint_keys = scrollbar_keys(
+    // BOTH bars run — never `||` between the calls (PR #562 greptile
+    // P1 + CodeRabbit): short-circuiting would drop the vertical bar's
+    // keyboard/AT input for the whole frame whenever the horizontal
+    // one moved the view (a horizontal wheel clamping at its bound
+    // while the vertical bar is focused, or AccessKit SetValue aimed
+    // at both bars in one pass).
+    let repaint_h = scrollbar_keys(
         ui,
         h_id,
         view,
@@ -1133,7 +1222,8 @@ pub fn show(
         content,
         extent,
         Axis::Horizontal,
-    ) || scrollbar_keys(
+    );
+    let repaint_v = scrollbar_keys(
         ui,
         v_id,
         view,
@@ -1142,6 +1232,7 @@ pub fn show(
         extent,
         Axis::Vertical,
     );
+    let repaint_keys = repaint_h || repaint_v;
     // The #286 pan clamp runs HERE (the #284 round-2 placement): after
     // the frame's wheel/zoom/pan/fit/scrollbar-key writes and BEFORE
     // gesture arming, hit tests and painting — the painted frame,
@@ -3730,6 +3821,83 @@ mod tests {
         );
     }
 
+    /// PR #562 CodeRabbit: the extent is the BOUNDING rect of the
+    /// content — off-diagonal ink leaves an empty quadrant, and a
+    /// per-axis-clamped CORNER pan can park the viewport there (each
+    /// axis's keep band touching a different rect's strip, no rect
+    /// actually visible). The 2D visibility correction nudges such a
+    /// pan to the nearest content rect, INSIDE the per-axis range.
+    #[test]
+    fn clamp_pan_keeps_content_visible_at_diagonal_corners() {
+        let origin = Pos2::new(22.0, 22.0);
+        let content = Vec2::new(800.0, 600.0);
+        let ppi = 96.0;
+        // Letter paper with one small shape far up-right: the extent's
+        // top-left quadrant (between paper and shape) is empty desk.
+        let extent = content_extent(
+            &PageGeom {
+                w_in: 8.5,
+                h_in: 11.0,
+            },
+            Some((12.0, -4.0, 1.0, 1.0)),
+        );
+        let c = extent.corner_px(ppi);
+        // The empty-corner pan: the viewport's x-band sits in the
+        // paper's x strip, its y-band in the shape's y strip — neither
+        // rect visible. x-band at the extent's left (paper side), y at
+        // the extent's top (shape side): pan_rel = (0, max).
+        let keep = EXTENT_KEEP_IN * ppi;
+        let extent_y = (extent.size.1 as f32 * ppi).max(1.0);
+        let (ymin, ymax) = pan_range_axis(content.y, extent_y, keep);
+        let empty = Vec2::new(
+            origin.x - c.x,        // extent-relative pan_rel.x = 0
+            origin.y - c.y + ymax, // pan_rel.y at the top bound
+        );
+        // Sanity: the raw per-axis-clamped position really is empty.
+        let rects: Vec<[f32; 4]> = extent
+            .content
+            .iter()
+            .map(|&(x, y, w, h)| {
+                let x0 = x as f32 * ppi - c.x;
+                let y0 = y as f32 * ppi - c.y;
+                [x0, y0, x0 + w as f32 * ppi, y0 + h as f32 * ppi]
+            })
+            .collect();
+        let misses = |pan: Vec2| {
+            let rel = Vec2::new(pan.x - origin.x + c.x, pan.y - origin.y + c.y);
+            rects.iter().all(|r| {
+                !(-rel.x < r[2]
+                    && -rel.x + content.x > r[0]
+                    && -rel.y < r[3]
+                    && -rel.y + content.y > r[1])
+            })
+        };
+        assert!(misses(empty), "fixture: the corner pan shows no content");
+        // The clamp corrects it to a position that shows drawing,
+        // still inside the per-axis range on both axes.
+        let fixed = clamp_pan(empty, origin, content, &extent, ppi);
+        assert!(
+            !misses(fixed),
+            "the corrected pan keeps part of the drawing visible"
+        );
+        let (xmin_a, xmax_a) = pan_range_axis(content.x, (extent.size.0 * ppi as f64) as f32, keep);
+        let rel = Vec2::new(fixed.x - origin.x + c.x, fixed.y - origin.y + c.y);
+        assert!(
+            rel.x >= xmin_a - 1e-3 && rel.x <= xmax_a + 1e-3,
+            "the correction stays inside the x range"
+        );
+        assert!(
+            rel.y >= ymin - 1e-3 && rel.y <= (content.y - keep) + 1e-3,
+            "the correction stays inside the y range"
+        );
+        // Stability: the corrected position is a fixed point.
+        assert_eq!(
+            clamp_pan(fixed, origin, content, &extent, ppi),
+            fixed,
+            "the correction is stable across frames"
+        );
+    }
+
     /// PR #562 (Greptile P1 + CodeRabbit): a background page wider
     /// than the paper expands the extent; one contained within it
     /// never does.
@@ -3743,17 +3911,22 @@ mod tests {
             None,
         );
         // A wider background grows the extent to its own size.
-        let wide = paper.union_rect((0.0, 0.0, 30.0, 11.0));
+        let wide = paper.clone().union_rect((0.0, 0.0, 30.0, 11.0));
         assert_eq!(wide.corner, (0.0, 0.0));
         assert_eq!(wide.size, (30.0, 11.0));
-        // A contained background leaves it untouched.
-        assert_eq!(paper.union_rect((1.0, 1.0, 5.0, 5.0)), paper);
+        // A contained background leaves the GEOMETRY untouched (it
+        // still joins `content` — it carries drawing).
+        let contained = paper.clone().union_rect((1.0, 1.0, 5.0, 5.0));
+        assert_eq!(
+            (contained.corner, contained.size),
+            (paper.corner, paper.size)
+        );
         // A background offset above/left shifts the corner.
-        let shifted = paper.union_rect((-3.0, -1.0, 8.5, 11.0));
+        let shifted = paper.clone().union_rect((-3.0, -1.0, 8.5, 11.0));
         assert_eq!(shifted.corner, (-3.0, -1.0));
         assert_eq!(shifted.size, (11.5, 12.0));
         // Non-finite rects are ignored.
-        assert_eq!(paper.union_rect((f64::NAN, 0.0, 5.0, 5.0)), paper);
+        assert_eq!(paper.clone().union_rect((f64::NAN, 0.0, 5.0, 5.0)), paper);
     }
 
     /// #286: the clamp never fights the keyboard jumps — the paper
@@ -3794,9 +3967,10 @@ mod tests {
         let grown = content_extent(&page, Some((-2.0, -1.0, 5.0, 4.0)));
         assert_eq!(grown.corner, (-2.0, -1.0));
         assert_eq!(grown.size, (10.5, 12.0));
-        // On-page ink: exactly the paper.
+        // On-page ink: exactly the paper (geometry; the ink rect still
+        // joins `content` for the 2D visibility rule).
         let inside = content_extent(&page, Some((1.0, 1.0, 2.0, 2.0)));
-        assert_eq!(inside, plain);
+        assert_eq!((inside.corner, inside.size), (plain.corner, plain.size));
         // Non-finite ink never corrupts the extent.
         let nan = content_extent(&page, Some((f64::NAN, 1.0, 2.0, 2.0)));
         assert_eq!(nan, plain);
