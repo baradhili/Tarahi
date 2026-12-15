@@ -621,3 +621,36 @@ fn sqlite_vtab_guard_survives_schema_text_edits() {
     // The ordinary table beside it still imports.
     assert!(dc_data::from_sqlite(&db, "plain").is_ok());
 }
+
+/// The printf variant of the computed-value bomb (review round
+/// three): `printf('%100000000s','x')` as a generated column makes
+/// ~95 MB of text per row from an 8 KB file. Already refused by the
+/// same three layers as the zeroblob bomb above — the engine-side
+/// length limit rejects the value at compute time, the per-value
+/// check guards the copy, the running budget bounds the total. This
+/// test pins the vector: printf is a distinct code path inside
+/// SQLite, and it refuses in microseconds, costing the suite
+/// nothing.
+#[test]
+fn sqlite_printf_computed_values_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("printf-boom.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t(id INTEGER, s TEXT GENERATED ALWAYS AS \
+         (printf('%100000000s','x')) VIRTUAL);
+         INSERT INTO t(id) VALUES(1);
+         INSERT INTO t(id) VALUES(2);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let start = std::time::Instant::now();
+    let result = dc_data::from_sqlite(&db, "t");
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "the printf monster must not import");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused fast, not ground through: {elapsed:?}"
+    );
+}
