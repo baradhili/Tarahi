@@ -31,7 +31,7 @@ unicode-normalization = "0.1"
 resvg = "0.50.0"
 # PDF export (#35): vector writer (shapes as paths, text as real
 # embedded Type0 fonts with ToUnicode — selectable, copyable).
-pdf-writer = "0.15"
+pdf-writer = "0.16"
 # Media XObjects: corpus picture shapes decode to raw RGB(A) for the
 # PDF image stream (JPEG can also embed DCT-direct).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
