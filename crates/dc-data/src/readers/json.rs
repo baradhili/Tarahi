@@ -1,6 +1,7 @@
 //! JSON source reader — the deepseek tier-1 shape: a top-level
 //! array of row objects; one array, one recordset.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -37,11 +38,16 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
         rows_pairs.push(row_pairs(raw)?);
     }
 
-    // The column set, first-appearance order.
+    // The column set, first-appearance order, with a name→index map
+    // so discovery and placement stay O(1) per field — a wide export
+    // would otherwise pay O(R × C²) string comparisons across the
+    // two passes.
     let mut names: Vec<String> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
     for pairs in &rows_pairs {
         for (key, _) in pairs {
-            if !names.iter().any(|n| n == key) {
+            if !index.contains_key(key) {
+                index.insert(key.clone(), names.len());
                 names.push(key.clone());
             }
         }
@@ -52,10 +58,10 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     for pairs in rows_pairs {
         let mut row = vec![Value::Empty; width];
         for (key, value) in pairs {
-            let i = names
-                .iter()
-                .position(|n| *n == key)
-                .expect("registered above");
+            let i = index
+                .get(&key)
+                .copied()
+                .expect("registered in the discovery pass");
             row[i] = json_value(value);
         }
         rows.push(row);
