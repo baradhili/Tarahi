@@ -575,3 +575,49 @@ fn sqlite_computed_value_bomb_is_refused() {
         "refused fast, not ground through: {elapsed:?}"
     );
 }
+
+/// The vtab guard must survive schema-text edits: sqlite_master.sql
+/// is attacker-writable (PRAGMA writable_schema), and a comment
+/// prefix or doubled spacing hides a vtab from any text match while
+/// SQLite's parser still registers it. The NO_VTAB compile probe
+/// asks the compiler, not the stored text.
+#[test]
+fn sqlite_vtab_guard_survives_schema_text_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("hidden-vtab.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE plain(a);
+         CREATE VIRTUAL TABLE vt USING fts5(content);",
+    )
+    .unwrap();
+    // The disguise: doubled spacing and a newline between tokens —
+    // whitespace SQLite's parser tolerates (a leading comment, by
+    // contrast, makes the schema reparse fail outright, itself a
+    // refusal) and poison to any prefix match.
+    conn.execute_batch(
+        "PRAGMA writable_schema=ON;
+         UPDATE sqlite_master
+            SET sql = 'CREATE  VIRTUAL\nTABLE vt USING fts5(content)'
+          WHERE name = 'vt';
+         PRAGMA writable_schema=OFF;",
+    )
+    .unwrap();
+    drop(conn);
+
+    // The db still opens and the vtab still registers (any failure
+    // here would mean the disguise broke the schema, not the guard).
+    let check = rusqlite::Connection::open(&db).unwrap();
+    check
+        .query_row("SELECT count(*) FROM vt", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    drop(check);
+
+    // And the reader still refuses it, text match or no text match.
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "vt"),
+        Err(DataError::NotATable { ref name, kind }) if name == "vt" && kind == "virtual table"
+    ));
+    // The ordinary table beside it still imports.
+    assert!(dc_data::from_sqlite(&db, "plain").is_ok());
+}
