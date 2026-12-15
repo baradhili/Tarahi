@@ -379,53 +379,78 @@ impl Document {
     }
 
     /// `<a:clrScheme>` slots from `visio/theme/theme1.xml` (GitHub
-    /// #392). String-windowed like the variant parser: the theme part
-    /// needs no lossless round-trip, only its colors read out. A slot
-    /// element carries exactly one color child —
+    /// #392), read with the crate's quick-xml event reader so any
+    /// LEGAL spelling of an attribute parses — single or double
+    /// quotes, whitespace around `=`: the package keeps the part's
+    /// original bytes (`Package::part`), and not every producer
+    /// writes Visio-canonical XML; the exact-text matching this
+    /// replaced silently dropped such themes to the all-`None`
+    /// scheme and the theme-less walk (PR #576 review). The theme
+    /// part needs no lossless round-trip, only its colors read out.
+    /// A slot element carries exactly one color child —
     /// `<a:srgbClr val="RRGGBB"/>` or `<a:sysClr val="windowText"
     /// lastClr="RRGGBB"/>` (the RGB lives in `lastClr` for sysClr;
     /// DrawingML themes usually express dk1/lt1 that way even though
     /// the four #392 samples all ship srgbClr). Anything else leaves
     /// the slot `None` rather than guessing.
     fn parse_theme_scheme_colors(&self) -> ThemeSchemeColors {
-        let read = |xml: &str, slot: &str| -> Option<String> {
-            // The match must START a tag's local name (`<a:hlink>`),
-            // never sit inside a longer one (`folHlink` ends with
-            // `Hlink`, case apart) — skip matches with a name
-            // character before them. The first boundary-clean
-            // occurrence is the slot's own opening tag (its closing
-            // tag spells the same name but comes later).
-            let mut from = 0;
-            let pos = loop {
-                let pos = xml[from..].find(slot)? + from;
-                let boundary = xml[..pos]
-                    .chars()
-                    .next_back()
-                    .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-                if boundary {
-                    break pos;
+        fn local(name: &str) -> &str {
+            name.rsplit(':').next().unwrap_or_default()
+        }
+        fn is_slot(n: &str) -> bool {
+            matches!(
+                n,
+                "dk1"
+                    | "lt1"
+                    | "dk2"
+                    | "lt2"
+                    | "accent1"
+                    | "accent2"
+                    | "accent3"
+                    | "accent4"
+                    | "accent5"
+                    | "accent6"
+                    | "hlink"
+                    | "folHlink"
+                    | "bkgnd"
+            )
+        }
+        fn set_slot(c: &mut ThemeSchemeColors, slot: &str, v: String) {
+            match slot {
+                "dk1" => c.dk1 = Some(v),
+                "lt1" => c.lt1 = Some(v),
+                "dk2" => c.dk2 = Some(v),
+                "lt2" => c.lt2 = Some(v),
+                "accent1" => c.accent1 = Some(v),
+                "accent2" => c.accent2 = Some(v),
+                "accent3" => c.accent3 = Some(v),
+                "accent4" => c.accent4 = Some(v),
+                "accent5" => c.accent5 = Some(v),
+                "accent6" => c.accent6 = Some(v),
+                "hlink" => c.hlink = Some(v),
+                "folHlink" => c.fol_hlink = Some(v),
+                "bkgnd" => c.bkgnd = Some(v),
+                _ => {}
+            }
+        }
+        // The slot's color: `lastClr` when present (sysClr), else the
+        // 6-hex `val` (srgbClr); a non-6-char value is no color.
+        fn hex_attr(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
+            let (mut val, mut last) = (None, None);
+            for a in e.attributes().flatten() {
+                let v = a
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .unwrap_or_default()
+                    .into_owned();
+                match a.key.as_ref() {
+                    "val" => val = Some(v),
+                    "lastClr" => last = Some(v),
+                    _ => {}
                 }
-                from = pos + slot.len();
-            };
-            // The slot's own element, and nothing further: its color
-            // child is self-closing (`<a:srgbClr …/>`), so the first
-            // close tag after the slot name is the slot's own
-            // `</…slot>` — cutting there keeps dk1's window from
-            // reading the next slot's color when dk1 carries no
-            // srgbClr at all.
-            let close = xml[pos + slot.len()..]
-                .find("</")
-                .map(|c| pos + slot.len() + c)
-                .unwrap_or(xml.len());
-            let window = &xml[pos..close];
-            let hex = |marker: &str| -> Option<String> {
-                let at = window.find(marker)?;
-                let rest = &window[at + marker.len()..];
-                let end = rest.find('"')?;
-                (end == 6).then(|| format!("#{}", &rest[..end]))
-            };
-            hex("srgbClr val=\"").or_else(|| hex("lastClr=\""))
-        };
+            }
+            let hex = |s: Option<String>| s.filter(|v| v.len() == 6);
+            hex(last).or_else(|| hex(val)).map(|v| format!("#{v}"))
+        }
         let Some(pkg) = self.package.as_ref() else {
             return ThemeSchemeColors::default();
         };
@@ -433,35 +458,66 @@ impl Document {
             return ThemeSchemeColors::default();
         };
         let xml = String::from_utf8_lossy(raw).into_owned();
-        // The clrScheme window: from its opening tag to the next
-        // occurrence of the name (its closing tag — the variation
-        // extensions inside the scheme's extLst spell it
-        // `ClrScheme`, capital C, so a case-sensitive find cannot
-        // land inside them; `vt:bkgnd` in the same extLst stays in
-        // the window on purpose).
-        let Some(start) = xml.find("clrScheme") else {
-            return ThemeSchemeColors::default();
-        };
-        let end = xml[start + 9..]
-            .find("clrScheme")
-            .map(|e| start + 9 + e)
-            .unwrap_or(xml.len());
-        let scheme = &xml[start..end];
-        ThemeSchemeColors {
-            dk1: read(scheme, "dk1"),
-            lt1: read(scheme, "lt1"),
-            dk2: read(scheme, "dk2"),
-            lt2: read(scheme, "lt2"),
-            accent1: read(scheme, "accent1"),
-            accent2: read(scheme, "accent2"),
-            accent3: read(scheme, "accent3"),
-            accent4: read(scheme, "accent4"),
-            accent5: read(scheme, "accent5"),
-            accent6: read(scheme, "accent6"),
-            hlink: read(scheme, "hlink"),
-            fol_hlink: read(scheme, "folHlink"),
-            bkgnd: read(scheme, "bkgnd"),
+        let mut r = quick_xml::Reader::from_str(&xml);
+        let mut buf = Vec::new();
+        let mut colors = ThemeSchemeColors::default();
+        // Inside <a:clrScheme>…</a:clrScheme>: the twelve slots are
+        // direct children, and `vt:bkgnd` rides the extLst at the
+        // same level — the variation extensions there spell their
+        // element names differently and never collide with a slot's,
+        // so a depth-less inside-walk is enough. A self-closing slot
+        // (`<a:dk1/>`) has no color child and stays `None`.
+        let mut in_scheme = false;
+        let mut slot: Option<String> = None;
+        loop {
+            use quick_xml::events::Event;
+            match r.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) => {
+                    let full = e.name().as_ref().to_string();
+                    let name = local(&full);
+                    if !in_scheme {
+                        if name == "clrScheme" {
+                            in_scheme = true;
+                        }
+                    } else if is_slot(name) {
+                        slot = Some(name.to_string());
+                    } else if slot.is_some() && (name == "srgbClr" || name == "sysClr") {
+                        if let Some(v) = hex_attr(&e) {
+                            set_slot(&mut colors, slot.as_deref().unwrap_or_default(), v);
+                        }
+                        slot = None;
+                    }
+                }
+                Ok(Event::Empty(e)) => {
+                    let full = e.name().as_ref().to_string();
+                    let name = local(&full);
+                    // A self-closing slot carries no color child; a
+                    // self-closing color child reads like a Start.
+                    if in_scheme && slot.is_some() && (name == "srgbClr" || name == "sysClr") {
+                        if let Some(v) = hex_attr(&e) {
+                            set_slot(&mut colors, slot.as_deref().unwrap_or_default(), v);
+                        }
+                        slot = None;
+                    }
+                }
+                Ok(Event::End(e)) => {
+                    let full = e.name().as_ref().to_string();
+                    let name = local(&full);
+                    if in_scheme {
+                        if name == "clrScheme" {
+                            break;
+                        }
+                        if slot.as_deref() == Some(name) {
+                            slot = None;
+                        }
+                    }
+                }
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+            buf.clear();
         }
+        colors
     }
 
     /// Does `page` carry a theme this document can actually resolve

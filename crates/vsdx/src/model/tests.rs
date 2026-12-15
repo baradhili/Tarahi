@@ -449,6 +449,27 @@ fn a_theme_part_without_a_clrscheme_is_theme_less() {
     assert!(variants_only.theme_scheme_colors().is_empty());
 }
 
+/// Legal-but-non-canonical attribute spellings — single quotes,
+/// whitespace around `=` — parse like canonical XML (PR #576 review:
+/// the package keeps the part's original bytes, so a theme written
+/// this way must not silently fall to the theme-less walk).
+#[test]
+fn theme_scheme_colors_parse_any_legal_attribute_spelling() {
+    let doc = doc_with_theme_xml(
+        r#"<a:theme><a:clrScheme>
+<a:dk1><a:sysClr val = 'windowText' lastClr = '000000'/></a:dk1>
+<a:accent1><a:srgbClr val = "5B9BD5"/></a:accent1>
+<a:accent2><a:srgbClr val='ED7D31'/></a:accent2>
+</a:clrScheme></a:theme>"#,
+    );
+    let scheme = doc.theme_scheme_colors();
+    assert_eq!(scheme.dk1.as_deref(), Some("#000000"));
+    assert_eq!(scheme.accent1.as_deref(), Some("#5B9BD5"));
+    assert_eq!(scheme.accent2.as_deref(), Some("#ED7D31"));
+    // The end-to-end stake: such a theme still resolves its page.
+    assert!(doc.page_theme_resolves(&themed_page(Some("33"))));
+}
+
 /// A themed page: a `PageSheet` Theme Properties index plus a
 /// readable scheme. Index 0 is "no theme"; an index pointing at
 /// nothing keeps the theme-less walk.
