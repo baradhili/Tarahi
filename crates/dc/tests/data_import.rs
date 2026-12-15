@@ -149,27 +149,29 @@ fn import_without_a_keyable_column_reports_none() {
 }
 
 /// Control characters are legal in names — a quoted CSV header
-/// field may carry an embedded newline (RFC 4180), and so may a
-/// file stem — but the report is line-oriented and grepped by
-/// W2–W4's tests: every name stays on ONE line, escaped, and can
-/// never forge a `key:` (or any other) report line.
+/// field may carry an embedded newline (RFC 4180) — but the report
+/// is line-oriented and grepped by W2–W4's tests: every name stays
+/// on ONE line, escaped, and can never forge a `key:` (or any
+/// other) report line. (The recordset-name half of the coverage
+/// lives in the Unix-only test below — Win32 filenames cannot carry
+/// control characters at all.)
 #[test]
 fn control_characters_in_names_stay_on_one_report_line() {
     let tmp = tempfile::tempdir().unwrap();
-    // The stem carries a newline; the first header field carries a
-    // newline, and the second's name would FORGE a key line if
-    // printed raw (data values never print — names are the vector).
-    let csv = tmp.path().join("bad\nname.csv");
+    // The first header field carries a newline, and the second's
+    // name would FORGE a key line if printed raw (data values never
+    // print — names are the vector). Plain filename: the multiline
+    // names ride INSIDE the file, which every host filesystem takes.
+    let csv = tmp.path().join("multiline.csv");
     std::fs::write(&csv, "\"Order\nID\",\"plain\nkey: forged\"\n1,a\n").unwrap();
     let out = run(&["data", "import", &csv.display().to_string()]);
     let stdout = ok(&out);
 
-    // The recordset name and both multiline names render escaped...
-    assert!(stdout.contains("recordset: bad\\nname"), "stdout: {stdout}");
+    // Both multiline names render escaped, each on ONE line, and the
+    // report carries exactly one key line: the real one, naming the
+    // escaped column — never a line forged from the second name's
+    // embedded text.
     assert!(stdout.contains("Order\\nID"), "stdout: {stdout}");
-    // ...each on ONE line, and the report carries exactly one key
-    // line: the real one, naming the escaped column — never a line
-    // forged from the second name's embedded text.
     assert_eq!(
         stdout.lines().filter(|l| l.starts_with("key:")).count(),
         1,
@@ -178,6 +180,31 @@ fn control_characters_in_names_stay_on_one_report_line() {
     assert!(stdout.contains("key: Order\\nID"), "stdout: {stdout}");
     assert!(
         !stdout.lines().any(|l| l == "key: forged"),
+        "stdout: {stdout}"
+    );
+}
+
+/// The recordset name itself — the file stem — can carry a newline
+/// on the platforms whose filesystem allows it. Win32 rejects
+/// control characters in filenames outright (os error 123, the CI
+/// failure that split this out), so this half of the escape
+/// coverage is Unix-gated; the escaping is the one shared
+/// `escape_name` either way.
+#[cfg(unix)]
+#[test]
+fn a_newline_file_stem_reports_escaped_on_one_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = tmp.path().join("bad\nname.csv");
+    std::fs::write(&csv, "v\n1\n").unwrap();
+    let out = run(&["data", "import", &csv.display().to_string()]);
+    let stdout = ok(&out);
+    assert!(stdout.contains("recordset: bad\\nname"), "stdout: {stdout}");
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|l| l.starts_with("recordset:"))
+            .count(),
+        1,
         "stdout: {stdout}"
     );
 }
