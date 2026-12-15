@@ -1862,6 +1862,45 @@ fn line_transparency_fades_and_hides_arrowheads() {
     );
 }
 
+/// A stop whose position or transparency is only a formula evaluates
+/// it (Greptile on PR #351: both read as 0).
+#[test]
+fn gradient_stop_formulas_evaluate() {
+    let formula = |f: &str| Cell {
+        f: Some(f.into()),
+        ..Cell::default()
+    };
+    let row = |ix: i64, color: &str, pos: Cell, trans: Cell| Row {
+        ix,
+        cells: vec![
+            ("GradientStopColor".into(), Cell::value(color)),
+            ("GradientStopPosition".into(), pos),
+            ("GradientStopColorTrans".into(), trans),
+        ],
+        ..Row::default()
+    };
+    let mut s = rect_shape(1, (2.0, 2.0));
+    s.sheet.set_cell("Width", Cell::value("2"));
+    s.sheet.set_cell("FillGradientEnabled", Cell::value("1"));
+    s.sheet.children.push(SheetChild::Section(Section {
+        name: "FillGradient".into(),
+        rows: vec![
+            row(0, "#ff0000", Cell::value("0"), formula("Width*0.25")),
+            row(1, "#0000ff", formula("Width*0.5"), Cell::value("0")),
+        ],
+        ..Section::default()
+    }));
+    let (doc, _) = page_fixture(vec![s.clone()]);
+    let env = shape_env(&doc, &s, &[&s]);
+    assert_eq!(
+        gradient_stops(&doc, &s, &[&s], &env, "Fill"),
+        vec![
+            ("#ff0000".to_string(), 0.5, 0.0),
+            ("#0000ff".to_string(), 1.0, 1.0),
+        ]
+    );
+}
+
 /// Visio 2013+ gradients (Visio 2021 witnesses t08–t10): the
 /// FillGradient stop rows drive the paint; Dir 0 runs along the
 /// angle (0° left → right), Dir 1–7 are radial from a box anchor,

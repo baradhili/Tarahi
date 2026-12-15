@@ -55,17 +55,40 @@ pub struct SheetTextMeasure {
     /// `resolve_text_block` call; font/size/style, line height,
     /// insets).
     tb: crate::svg::TextBlock,
+    /// The character runs `text` is painted with (see
+    /// [`SheetTextMeasure::painted`]).
+    runs: Option<crate::svg::TextRuns>,
 }
 
 impl SheetTextMeasure {
     /// Resolve the measurement context for `shape` with `text` as the
-    /// text the formulas will see.
+    /// text the formulas will see. A text edit drops the run markers,
+    /// so it measures in the block's style.
     pub fn new(doc: &Document, shape: &Shape, chain: &[&Shape], text: impl Into<String>) -> Self {
         let (w, h) = crate::svg::shape_size(doc, shape, chain);
         SheetTextMeasure {
             text: text.into(),
             tb: crate::svg::resolve_text_block(doc, shape, chain, w, h),
+            runs: None,
         }
+    }
+
+    /// [`SheetTextMeasure::new`] for the text the shape carries now,
+    /// with its character runs: a line is as tall as its largest run
+    /// (Greptile on PR #350: a 30 pt run in a 10 pt block drew past the
+    /// ink box and the canvas clipped it).
+    pub(crate) fn painted(
+        doc: &Document,
+        shape: &Shape,
+        chain: &[&Shape],
+        text: impl Into<String>,
+    ) -> Self {
+        let mut m = Self::new(doc, shape, chain, text);
+        let sheet = crate::fields::text_sheet(doc, shape, chain);
+        if sheet.text.as_deref() == Some(m.text.as_str()) {
+            m.runs = crate::svg::text_runs(doc, shape, chain, &m.tb);
+        }
+        m
     }
 
     /// The per-direction PAINT metrics — the faces and sizes
@@ -195,7 +218,8 @@ impl SheetTextMeasure {
         } else {
             crate::svg::unbulleted_first_offset_in(&self.tb)
         };
-        crate::svg::wrap_block_text(
+        let runs = self.runs.as_ref().map(|r| r.wrap_runs(&self.tb, text));
+        crate::svg::wrap_block_text_scaled(
             &face,
             text,
             size_l,
@@ -205,6 +229,7 @@ impl SheetTextMeasure {
             &fb_chain,
             first_off,
             self.tb.ind_left,
+            runs.as_ref(),
         )
     }
 }
@@ -242,6 +267,7 @@ impl TextMeasure for SheetTextMeasure {
         if text.is_empty() {
             return Some(0.0);
         }
+        let text = crate::svg::layout_text(text);
         let (face, cs_face, size_l, size_r) = self.paint_metrics();
         // The same fallback chain `lines_at`/`emit_text` measure with
         // (see `lines_at` for the CJK_FACE_ORDER walk) — BOTH
@@ -305,11 +331,17 @@ impl TextMeasure for SheetTextMeasure {
             }
             return Some(self.q_line_height() + ins_tb);
         }
-        let lines_h = self
-            .lines_at(trimmed, width)
-            .iter()
-            .map(|l| self.q_slot(l.rtl))
-            .sum::<f64>();
+        // The text as `emit_text` lays it out.
+        let layout = crate::svg::layout_text(trimmed);
+        let lines = self.lines_at(&layout, width);
+        let lines_h = match &self.runs {
+            Some(r) => lines
+                .iter()
+                .zip(crate::svg::line_char_ranges(&layout, &lines))
+                .map(|(l, range)| self.q_slot(l.rtl) * r.line_scale(&self.tb, l.rtl, range))
+                .sum::<f64>(),
+            None => lines.iter().map(|l| self.q_slot(l.rtl)).sum::<f64>(),
+        };
         Some(lines_h + ins_tb + COMPOSED_SLACK)
     }
 }

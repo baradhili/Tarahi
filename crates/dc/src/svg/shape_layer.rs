@@ -3468,7 +3468,17 @@ pub(crate) type Stop = (String, f64, f64);
 /// The `<prefix>Gradient` stop rows (FillGradient / LineGradient)
 /// through the instance → master → style chain; per-row cells the
 /// instance row omits come from the master's row of the same IX.
-fn gradient_stops(doc: &Document, s: &Shape, chain: &[&Shape], prefix: &str) -> Vec<Stop> {
+///
+/// A position or transparency whose cell carries only a formula
+/// evaluates against `env` (the shape's cells), like every other
+/// gradient cell.
+pub(crate) fn gradient_stops(
+    doc: &Document,
+    s: &Shape,
+    chain: &[&Shape],
+    env: &vsdx::formula::Env,
+    prefix: &str,
+) -> Vec<Stop> {
     let name = format!("{prefix}Gradient");
     fn first<'a>(sheet: &'a Sheet, name: &str) -> Option<&'a vsdx::Section> {
         sheet.sections_named(name).into_iter().next()
@@ -3539,14 +3549,15 @@ fn gradient_stops(doc: &Document, s: &Shape, chain: &[&Shape], prefix: &str) -> 
             };
             let col = cell("GradientStopColor")?;
             let color = color_value(doc, col.v.as_deref().unwrap_or(""), col.f.as_deref());
-            let trans = cell("GradientStopColorTrans")
-                .and_then(|c| c.numeric())
-                .unwrap_or(0.0)
-                .clamp(0.0, 1.0);
-            let pos = cell("GradientStopPosition")
-                .and_then(|c| c.numeric())
-                .unwrap_or(0.0)
-                .clamp(0.0, 1.0);
+            let fraction = |n: &str| {
+                cell(n)
+                    .and_then(|c| cell_num(c, env))
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0)
+            };
+            let trans = fraction("GradientStopColorTrans");
+            let pos = fraction("GradientStopPosition");
             Some((color, 1.0 - trans, pos))
         })
         .collect();
@@ -3683,7 +3694,7 @@ fn gradient_paint(
     if num("GradientEnabled").is_none_or(|v| v == 0.0) {
         return None;
     }
-    let mut stops = gradient_stops(doc, s, chain, prefix);
+    let mut stops = gradient_stops(doc, s, chain, env, prefix);
     if stops.is_empty() {
         stops = vec![
             (fallback.0.to_string(), 1.0, 0.0),

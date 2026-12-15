@@ -600,7 +600,7 @@ pub(crate) fn node_ink_box(
             let text = crate::fields::substituted_text(doc, s, chain, None)
                 .or_else(|| tsheet.text.clone())
                 .unwrap_or_default();
-            let m = crate::textfunc::SheetTextMeasure::new(doc, s, chain, text.clone());
+            let m = crate::textfunc::SheetTextMeasure::painted(doc, s, chain, text.clone());
             let h = {
                 use vsdx::formula::TextMeasure as _;
                 m.text_height(&text, tw)

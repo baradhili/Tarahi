@@ -739,6 +739,7 @@ pub fn paragraph_base_rtl(para: &str) -> bool {
 /// trailing no-break space never wraps its word — the overflow checks
 /// measure the line without the terminal NBSP's advance while the
 /// NBSP stays in the line's character-exact content.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)] // the pair faces/sizes + the chain + the two indent offsets
 pub(crate) fn wrap_block_text(
     face: &crate::textmetrics::ResolvedFace,
@@ -758,14 +759,19 @@ pub(crate) fn wrap_block_text(
 
 /// Character runs for the wrap (see [`wrap_block_text_scaled`]): per
 /// character of the text, the run's size over the block's and the
-/// run's face (`None` = the block face).
+/// run's face (`None` = the block face). The `cs_` pair is the same
+/// for RTL paragraphs: the complex-script size over the block's, and
+/// the face `face` picks there.
+#[derive(Default)]
 pub(crate) struct WrapRuns {
     pub factor: Vec<f64>,
     pub face: Vec<Option<usize>>,
     pub faces: Vec<crate::textmetrics::ResolvedFace>,
+    pub cs_factor: Vec<f64>,
+    pub cs_faces: Vec<crate::textmetrics::ResolvedFace>,
 }
 
-/// [`wrap_block_text`] with character runs. An LTR paragraph that
+/// [`wrap_block_text`] with character runs. A paragraph that
 /// carries runs measures each stretch of equal size and face with that
 /// run's face at that run's size, so a label whose tail is set smaller
 /// fits where Visio fits it (the network LLD's P2MP labels: 10 pt +
@@ -788,18 +794,12 @@ pub(crate) fn wrap_block_text_scaled(
     runs: Option<&WrapRuns>,
 ) -> Vec<WrapLine> {
     let mut lines: Vec<WrapLine> = Vec::new();
-    // CRLF / lone CR normalize to one break; the run keys follow the
-    // characters they belong to.
+    // CRLF / lone CR normalize to one break; `src` keeps each
+    // character's index in `text`, which the run keys go by.
     let mut norm = String::with_capacity(text.len());
-    let mut keys: Vec<(f64, Option<usize>)> = Vec::new();
+    let mut src: Vec<usize> = Vec::new();
     let mut chars = text.chars().enumerate().peekable();
     while let Some((i, c)) = chars.next() {
-        let key = runs.map_or((1.0, None), |r| {
-            (
-                r.factor.get(i).copied().unwrap_or(1.0),
-                r.face.get(i).copied().flatten(),
-            )
-        });
         if c == '\r' {
             if chars.peek().is_some_and(|&(_, n)| n == '\n') {
                 continue;
@@ -808,14 +808,26 @@ pub(crate) fn wrap_block_text_scaled(
         } else {
             norm.push(c);
         }
-        keys.push(key);
+        src.push(i);
     }
     let same =
         |a: (f64, Option<usize>), b: (f64, Option<usize>)| (a.0 - b.0).abs() <= 1e-9 && a.1 == b.1;
     let mut para_off = 0usize;
     for para in norm.split('\n') {
         let para_len = para.chars().count();
-        let para_keys = &keys[para_off.min(keys.len())..(para_off + para_len).min(keys.len())];
+        let rtl = paragraph_base_rtl(para);
+        let para_keys: Vec<(f64, Option<usize>)> = runs.map_or_else(Vec::new, |r| {
+            let factor = if rtl { &r.cs_factor } else { &r.factor };
+            src[para_off.min(src.len())..(para_off + para_len).min(src.len())]
+                .iter()
+                .map(|&i| {
+                    (
+                        factor.get(i).copied().unwrap_or(1.0),
+                        r.face.get(i).copied().flatten(),
+                    )
+                })
+                .collect()
+        });
         para_off += para_len + 1;
         let styled = runs.is_some() && para_keys.iter().any(|k| !same(*k, (1.0, None)));
         let para_chars: Vec<char> = if styled {
@@ -838,7 +850,6 @@ pub(crate) fn wrap_block_text_scaled(
                 }
             }
         };
-        let rtl = paragraph_base_rtl(para);
         // Run-by-run measurement with the faces the raster paints
         // with (PR #269 review for RTL; #282 extended it to LTR for
         // the CJK runs): the paragraph's own face/size pair over the
@@ -846,10 +857,15 @@ pub(crate) fn wrap_block_text_scaled(
         // face covers measures as one run through the same single-
         // face path as before.
         let measure = |k: (f64, Option<usize>), seg: &str| {
-            let f =
-                k.1.and_then(|i| runs.and_then(|r| r.faces.get(i)))
-                    .unwrap_or(face);
-            f.width_in_runs(fb_chain, seg, size * k.0)
+            let own = k
+                .1
+                .and_then(|i| runs.and_then(|r| if rtl { &r.cs_faces } else { &r.faces }.get(i)));
+            let (f, z) = if rtl {
+                (own.unwrap_or(cs_face), cs_size)
+            } else {
+                (own.unwrap_or(face), size)
+            };
+            f.width_in_runs(fb_chain, seg, z * k.0)
         };
         let width_in = |s: &str| {
             if s.is_empty() {
@@ -857,23 +873,20 @@ pub(crate) fn wrap_block_text_scaled(
                 // emitted whole token leaves the cursor at the paragraph
                 // end (Greptile on PR #350).
                 0.0
-            } else if rtl {
-                cs_face.width_in_runs(fb_chain, s, cs_size)
             } else if let Some(p) = styled.then(|| locate(s)).flatten() {
                 // Equal-key stretches, each with its own face and size.
+                let sc: Vec<char> = s.chars().collect();
                 let mut total = 0.0;
-                let mut seg = String::new();
-                let mut seg_k = para_keys[p];
-                for (k, c) in s.chars().enumerate() {
-                    let key = para_keys[p + k];
-                    if !same(key, seg_k) {
-                        total += measure(seg_k, &seg);
-                        seg.clear();
-                        seg_k = key;
+                let mut lo = 0;
+                for hi in 1..=sc.len() {
+                    if hi == sc.len() || !same(para_keys[p + hi], para_keys[p + lo]) {
+                        total += measure(para_keys[p + lo], &joined_stretch(&sc, lo, hi));
+                        lo = hi;
                     }
-                    seg.push(c);
                 }
-                total + measure(seg_k, &seg)
+                total
+            } else if rtl {
+                cs_face.width_in_runs(fb_chain, s, cs_size)
             } else {
                 face.width_in_runs(fb_chain, s, size)
             }
@@ -1133,13 +1146,8 @@ pub(crate) fn emit_text(
     } else {
         None
     };
-    let layout_text: String;
-    let text = if text.contains(['\u{2028}', '\t']) {
-        layout_text = text.replace('\u{2028}', "\n").replace('\t', "    ");
-        layout_text.as_str()
-    } else {
-        text
-    };
+    let layout = layout_text(text);
+    let text: &str = &layout;
     let (tx, ty) = tb.pin;
     let (tw, th) = tb.size;
     let angle = tb.angle;
@@ -1306,35 +1314,7 @@ pub(crate) fn emit_text(
     } else {
         // Character runs measure with their own size and face (the
         // raster paints them so).
-        let wrap_runs: Option<WrapRuns> = runs.as_ref().map(|r| {
-            let mut faces: Vec<crate::textmetrics::ResolvedFace> = Vec::new();
-            let mut face_of: Vec<Option<usize>> = Vec::new();
-            for st in &r.styles {
-                let (b, i) = (st.bold.unwrap_or(tb.bold), st.italic.unwrap_or(tb.italic));
-                face_of.push(if (b, i) == (tb.bold, tb.italic) {
-                    None
-                } else {
-                    faces.push(crate::textmetrics::resolve(tb.font.as_deref(), b, i));
-                    Some(faces.len() - 1)
-                });
-            }
-            let n = text.chars().count();
-            WrapRuns {
-                factor: (0..n)
-                    .map(|i| {
-                        r.styles
-                            .get(r.style_at(i))
-                            .and_then(|st| st.size)
-                            .filter(|z| *z > 0.0 && size > 0.0)
-                            .map_or(1.0, |z| z / size)
-                    })
-                    .collect(),
-                face: (0..n)
-                    .map(|i| face_of.get(r.style_at(i)).copied().flatten())
-                    .collect(),
-                faces,
-            }
-        });
+        let wrap_runs: Option<WrapRuns> = runs.as_ref().map(|r| r.wrap_runs(&tb, text));
         (
             wrap_block_text_scaled(
                 &face,
@@ -1362,22 +1342,9 @@ pub(crate) fn emit_text(
     // TEXTHEIGHT (textfunc) measured the same too-small block. Slots
     // stay NOMINAL under Character.Pos (#230: TEXTHEIGHT retains the
     // nominal size).
-    // Each wrapped line's character range in the layout text (lines are
-    // exact substrings, in order; the separators a break consumed are
-    // skipped) — only needed when the block carries runs.
+    // Only needed when the block carries runs.
     let line_ranges: Vec<Option<(usize, usize)>> = if runs.is_some() {
-        let chars: Vec<char> = text.chars().collect();
-        let mut cursor = 0usize;
-        lines
-            .iter()
-            .map(|l| {
-                let lc: Vec<char> = l.text.chars().collect();
-                let found = (cursor..=chars.len().saturating_sub(lc.len()))
-                    .find(|&k| chars[k..k + lc.len()] == lc[..])?;
-                cursor = found + lc.len();
-                Some((found, found + lc.len()))
-            })
-            .collect()
+        line_char_ranges(text, &lines)
     } else {
         Vec::new()
     };
@@ -1387,7 +1354,7 @@ pub(crate) fn emit_text(
     // misplaced centered and right-aligned mixed-size lines).
     let run_segs = |r: &TextRuns, content: &str, lo: usize| {
         let chars: Vec<char> = content.chars().collect();
-        let mut segs: Vec<(String, usize, f64, f64)> = Vec::new();
+        let mut segs: Vec<RunSeg> = Vec::new();
         let mut i = 0;
         while i < chars.len() {
             let st = r.style_at(lo + i);
@@ -1404,24 +1371,70 @@ pub(crate) fn emit_text(
                 rs.italic.unwrap_or(tb.italic),
             );
             let w = seg_face.width_in_runs(&fb_chain, &seg, fs);
-            segs.push((seg, st, fs, w));
+            segs.push(RunSeg {
+                text: seg,
+                style: st,
+                size: fs,
+                width: w,
+            });
             i = j;
         }
         segs
     };
-    // A run line's height factor: its largest run over the block size
-    // (Greptile on PR #350: a 30 pt run in a 10 pt block overlapped its
-    // neighbours at 12 pt spacing). A line set wholly in smaller runs is
-    // that much shorter, as in Visio 2021 (the network LLD: 6 pt address
-    // lines in an 8 pt block sit 6 pt apart; at 8 pt they overflowed the
-    // box). An empty line keeps the block's height.
+    // The same for an RTL line, in VISUAL order (left to right): each
+    // segment is its own positioned chunk, so the bidi reordering
+    // happens here. Painted with the complex-script pair; an RTL
+    // segment keeps its isolates, a number or Latin word inside the
+    // line runs left to right.
+    let rtl_run_segs = |r: &TextRuns, content: &str, lo: usize| -> Option<Vec<RunSeg>> {
+        let chars: Vec<char> = content.chars().collect();
+        let stretches = rtl_visual_stretches(content, |i| r.style_at(lo + i))?;
+        Some(
+            stretches
+                .into_iter()
+                .map(|(a, b, rtl)| {
+                    let st = r.style_at(lo + a);
+                    let rs = &r.styles[st];
+                    let fs = rs
+                        .cs_size
+                        .map_or(cs_paint_size, |z| z * script_cs.map_or(1.0, |(red, _)| red));
+                    let seg_face = crate::textmetrics::resolve(
+                        cs_chain,
+                        rs.bold.unwrap_or(tb.bold),
+                        rs.italic.unwrap_or(tb.italic),
+                    );
+                    let seg = joined_stretch(&chars, a, b);
+                    let width = seg_face.width_in_runs(&fb_chain, &seg, fs);
+                    RunSeg {
+                        text: if rtl {
+                            // A space that ends the chunk would take the
+                            // chunk's LTR base (bidi rule L1) and swap to
+                            // its other side; the RTL mark holds it.
+                            let hold = if seg.ends_with(char::is_whitespace) {
+                                "\u{200F}"
+                            } else {
+                                ""
+                            };
+                            format!("\u{2067}{seg}{hold}\u{2069}")
+                        } else {
+                            seg
+                        },
+                        style: st,
+                        size: fs,
+                        width,
+                    }
+                })
+                .collect(),
+        )
+    };
     let run_scale = |line_no: usize| -> f64 {
-        match (&runs, line_ranges.get(line_no).copied().flatten()) {
-            (Some(r), Some((lo, hi))) if !lines[line_no].rtl && size > 0.0 && hi > lo => (lo..hi)
-                .map(|i| r.styles[r.style_at(i)].size.map_or(1.0, |z| z / size))
-                .fold(0.0, f64::max),
-            _ => 1.0,
-        }
+        runs.as_ref().map_or(1.0, |r| {
+            r.line_scale(
+                &tb,
+                lines[line_no].rtl,
+                line_ranges.get(line_no).copied().flatten(),
+            )
+        })
     };
     let slots: Vec<f64> = if greeked {
         vec![line_h; n_lines as usize]
@@ -1437,7 +1450,7 @@ pub(crate) fn emit_text(
     // under Pos — the shift applies to the baseline, not the slot).
     let first_size = lines.first().map_or(size, |l| {
         if l.rtl {
-            effective_cs_size(&tb)
+            effective_cs_size(&tb) * run_scale(0)
         } else {
             size * run_scale(0)
         }
@@ -1516,6 +1529,10 @@ pub(crate) fn emit_text(
     let mut deco = String::new();
     for (line_no, (line, slot)) in lines.iter().zip(&slots).enumerate() {
         let range = line_ranges.get(line_no).copied().flatten();
+        let rtl_segs = match (&runs, range) {
+            (Some(r), Some((lo, _))) if line.rtl => rtl_run_segs(r, &line.text, lo),
+            _ => None,
+        };
         let (content, line_x, line_attrs, pre, y) = if line.rtl {
             any_rtl = true;
             // The RTL line paints with the complex-script pair; its
@@ -1525,7 +1542,10 @@ pub(crate) fn emit_text(
             // element-level attrs stay Latin. (Bullets and paragraph
             // indents stay unwitnessed on RTL lines — #231 open
             // questions — so RTL keeps the plain band placement.)
-            let lw = cs_face.width_in_runs(&fb_chain, &line.text, cs_paint_size);
+            let lw = match &rtl_segs {
+                Some(segs) => segs.iter().map(|g| g.width).sum(),
+                None => cs_face.width_in_runs(&fb_chain, &line.text, cs_paint_size),
+            };
             let content = format!("\u{2067}{}\u{2069}", line.text);
             let vx = match halign {
                 0 | 3 => right_x - lw, // start (reading order) = visual right edge
@@ -1556,7 +1576,7 @@ pub(crate) fn emit_text(
                     font_family_attr(cs_chain)
                 }
             );
-            let line_size = effective_cs_size(&tb);
+            let line_size = effective_cs_size(&tb) * run_scale(line_no);
             let y = top + line_size * 0.8 - script_r.map_or(0.0, |(_, shift)| shift * line_size);
             // The RTL line's laid-out extent joins the #229 background
             // union too (PR review, wave 4) — an all-RTL block must
@@ -1604,7 +1624,9 @@ pub(crate) fn emit_text(
             // chain falls back to `width_in` when the face covers
             // the whole line.
             let line_w = match (&runs, range) {
-                (Some(r), Some((lo, _))) => run_segs(r, &line.text, lo).iter().map(|g| g.3).sum(),
+                (Some(r), Some((lo, _))) => {
+                    run_segs(r, &line.text, lo).iter().map(|g| g.width).sum()
+                }
                 _ => face.width_in_runs(&fb_chain, &line.text, paint_size),
             };
             let bulleted = line.first_of_para && bullet_layout.is_some();
@@ -1722,36 +1744,56 @@ pub(crate) fn emit_text(
         // A bulleted first line anchors "start" at its text x (its only
         // line attribute); it keeps its runs too (Greptile on PR #350).
         let run_line = match (&runs, range) {
-            (Some(r), Some(rg)) if !line.rtl && content == line.text => Some((r, rg)),
+            (Some(r), _) if line.rtl => rtl_segs.map(|segs| (r, segs)),
+            (Some(r), Some((lo, _))) if content == line.text => {
+                Some((r, run_segs(r, &content, lo)))
+            }
             _ => None,
         };
-        if let Some((r, (lo, _))) = run_line {
+        if let Some((r, segs)) = run_line {
             // One positioned chunk per run (its own fill/weight even in
             // the PDF export, which paints a chunk in one style);
             // underline/strike-through as real lines after the text.
-            let segs = run_segs(r, &content, lo);
-            let line_w: f64 = segs.iter().map(|g| g.3).sum();
-            let line_anchor = if line_attrs.is_empty() {
+            let line_w: f64 = segs.iter().map(|g| g.width).sum();
+            // An RTL line's x is its visual left edge, except centered.
+            let line_anchor = if line.rtl {
+                if anchor == "middle" {
+                    "middle"
+                } else {
+                    "start"
+                }
+            } else if line_attrs.is_empty() {
                 anchor
             } else {
                 "start"
+            };
+            let cs_family = if line.rtl {
+                font_family_attr(cs_chain)
+            } else {
+                String::new()
             };
             let mut x = match line_anchor {
                 "start" => line_x,
                 "end" => line_x - line_w,
                 _ => line_x - line_w / 2.0,
             };
-            for (seg, st, fs, seg_w) in &segs {
-                let rs = &r.styles[*st];
+            for seg in &segs {
+                let (fs, seg_w) = (seg.size, seg.width);
+                let rs = &r.styles[seg.style];
+                let own_size = if line.rtl {
+                    ((fs - paint_size).abs() > 1e-9).then_some(fs)
+                } else {
+                    rs.size.map(|z| z * reduce)
+                };
                 let _ = write!(
                     body,
-                    r#"<tspan x="{x:.4}" y="{y:.4}" text-anchor="start"{}>{}</tspan>"#,
-                    rs.attrs(reduce),
-                    escape_text(seg)
+                    r#"<tspan x="{x:.4}" y="{y:.4}" text-anchor="start"{cs_family}{}>{}</tspan>"#,
+                    rs.attrs(own_size),
+                    escape_text(&seg.text)
                 );
                 let ink = rs.color.as_deref().unwrap_or(&color);
                 for (on, dy) in [(rs.underline, 0.11), (rs.strike, -0.27)] {
-                    if on && !seg.trim().is_empty() {
+                    if on && !seg.text.trim().is_empty() {
                         let _ = write!(
                             deco,
                             r#"<line x1="{x:.4}" y1="{yy:.4}" x2="{x2:.4}" y2="{yy:.4}" stroke="{c}" stroke-width="{w:.4}"/>"#,
@@ -1876,15 +1918,17 @@ struct RunStyle {
     bold: Option<bool>,
     italic: Option<bool>,
     size: Option<f64>,
+    /// The size in an RTL paragraph (`ComplexScriptSize`).
+    cs_size: Option<f64>,
     underline: bool,
     strike: bool,
 }
 
 impl RunStyle {
-    /// `reduce` is the Character.Pos size reduction the run was measured
-    /// with: a super- or subscript run draws at the same reduced size
-    /// (Greptile on PR #350).
-    fn attrs(&self, reduce: f64) -> String {
+    /// `size` is the run's own paint size, if it differs: with the
+    /// Character.Pos reduction the run was measured with, so a super- or
+    /// subscript run draws at the same reduced size (Greptile on PR #350).
+    fn attrs(&self, size: Option<f64>) -> String {
         let mut a = String::new();
         if let Some(c) = &self.color {
             let _ = write!(a, r#" fill="{}""#, escape_attr(c));
@@ -1903,8 +1947,8 @@ impl RunStyle {
                 r#" font-style="normal""#
             });
         }
-        if let Some(z) = self.size {
-            let _ = write!(a, r#" font-size="{:.4}""#, z * reduce);
+        if let Some(z) = size {
+            let _ = write!(a, r#" font-size="{z:.4}""#);
         }
         a
     }
@@ -1912,7 +1956,7 @@ impl RunStyle {
 
 /// A block's character runs: the style index of every layout-text
 /// character (tabs count four, like the layout) and the styles.
-struct TextRuns {
+pub(crate) struct TextRuns {
     per_char: Vec<usize>,
     styles: Vec<RunStyle>,
 }
@@ -1920,6 +1964,223 @@ struct TextRuns {
 impl TextRuns {
     fn style_at(&self, i: usize) -> usize {
         self.per_char.get(i).copied().unwrap_or(0)
+    }
+
+    /// The runs as the wrap measures them, per character of `text`
+    /// (the [`layout_text`]).
+    pub(crate) fn wrap_runs(&self, tb: &TextBlock, text: &str) -> WrapRuns {
+        let cs_chain = tb.cs_font.as_deref().or(tb.font.as_deref());
+        let cs_size = tb.cs_size.unwrap_or(tb.font_size);
+        let mut out = WrapRuns::default();
+        let mut face_of: Vec<Option<usize>> = Vec::new();
+        for st in &self.styles {
+            let (b, i) = (st.bold.unwrap_or(tb.bold), st.italic.unwrap_or(tb.italic));
+            face_of.push(if (b, i) == (tb.bold, tb.italic) {
+                None
+            } else {
+                out.faces
+                    .push(crate::textmetrics::resolve(tb.font.as_deref(), b, i));
+                out.cs_faces
+                    .push(crate::textmetrics::resolve(cs_chain, b, i));
+                Some(out.faces.len() - 1)
+            });
+        }
+        let over = |z: Option<f64>, base: f64| {
+            z.filter(|z| *z > 0.0 && base > 0.0)
+                .map_or(1.0, |z| z / base)
+        };
+        for i in 0..text.chars().count() {
+            let ix = self.style_at(i);
+            let st = self.styles.get(ix);
+            out.factor
+                .push(over(st.and_then(|st| st.size), tb.font_size));
+            out.cs_factor
+                .push(over(st.and_then(|st| st.cs_size), cs_size));
+            out.face.push(face_of.get(ix).copied().flatten());
+        }
+        out
+    }
+
+    /// A line's height factor: its largest run over the block size
+    /// (Greptile on PR #350: a 30 pt run in a 10 pt block overlapped its
+    /// neighbours at 12 pt spacing). A line set wholly in smaller runs is
+    /// that much shorter, as in Visio 2021 (the network LLD: 6 pt address
+    /// lines in an 8 pt block sit 6 pt apart; at 8 pt they overflowed the
+    /// box). An empty line keeps the block's height. An RTL line goes by
+    /// the rule of [`effective_cs_size`]: the larger of a run's two sizes.
+    ///
+    /// The renderer and the TEXTHEIGHT measure share it, so the ink box
+    /// covers what is painted (Greptile on PR #350).
+    pub(crate) fn line_scale(
+        &self,
+        tb: &TextBlock,
+        rtl: bool,
+        range: Option<(usize, usize)>,
+    ) -> f64 {
+        let base = if rtl {
+            effective_cs_size(tb)
+        } else {
+            tb.font_size
+        };
+        match range {
+            Some((lo, hi)) if base > 0.0 && hi > lo => (lo..hi)
+                .map(|i| {
+                    let st = &self.styles[self.style_at(i)];
+                    let em = st.size.unwrap_or(tb.font_size);
+                    if rtl {
+                        let cs = st.cs_size.or(tb.cs_size).unwrap_or(em);
+                        cs.max(em) / base
+                    } else {
+                        st.size.map_or(1.0, |_| em / base)
+                    }
+                })
+                .fold(0.0, f64::max),
+            _ => 1.0,
+        }
+    }
+}
+
+/// One painted stretch of a run line: its text, style index, paint size
+/// and width.
+struct RunSeg {
+    text: String,
+    style: usize,
+    size: f64,
+    width: f64,
+}
+
+/// The text as laid out: U+2028 is a line break, a tab advances like
+/// four spaces.
+pub(crate) fn layout_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains(['\u{2028}', '\t']) {
+        text.replace('\u{2028}', "\n").replace('\t', "    ").into()
+    } else {
+        text.into()
+    }
+}
+
+/// Each wrapped line's character range in the layout text (lines are
+/// exact substrings, in order; the separators a break consumed are
+/// skipped).
+pub(crate) fn line_char_ranges(text: &str, lines: &[WrapLine]) -> Vec<Option<(usize, usize)>> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut cursor = 0usize;
+    lines
+        .iter()
+        .map(|l| {
+            let lc: Vec<char> = l.text.chars().collect();
+            let found = (cursor..=chars.len().checked_sub(lc.len())?)
+                .find(|&k| chars[k..k + lc.len()] == lc[..])?;
+            cursor = found + lc.len();
+            Some((found, found + lc.len()))
+        })
+        .collect()
+}
+
+/// An RTL line's stretches of one style and one direction, in visual
+/// order from the left: character range and whether it reads right to
+/// left. `None` for a line the bidi algorithm splits into paragraphs.
+fn rtl_visual_stretches(
+    line: &str,
+    style_at: impl Fn(usize) -> usize,
+) -> Option<Vec<(usize, usize, bool)>> {
+    let info = unicode_bidi::BidiInfo::new(line, Some(unicode_bidi::Level::rtl()));
+    let [para] = info.paragraphs.as_slice() else {
+        return None;
+    };
+    let (levels, level_runs) = info.visual_runs(para, para.range.clone());
+    let mut out = Vec::new();
+    for run in level_runs {
+        let rtl = levels[run.start].is_rtl();
+        let lo = line[..run.start].chars().count();
+        let hi = lo + line[run].chars().count();
+        let first = out.len();
+        let mut a = lo;
+        for b in lo + 1..=hi {
+            if b == hi || style_at(b) != style_at(a) {
+                out.push((a, b, rtl));
+                a = b;
+            }
+        }
+        if rtl {
+            out[first..].reverse();
+        }
+    }
+    Some(out)
+}
+
+/// `chars[lo..hi]` as a stretch shaped on its own. Where the cut falls
+/// inside a joined Arabic word, a ZERO WIDTH JOINER keeps the letters on
+/// both sides in their connected forms.
+pub(crate) fn joined_stretch(chars: &[char], lo: usize, hi: usize) -> String {
+    let joins = |at: usize| {
+        let mark = |c: &&char| {
+            unicode_general_category::get_general_category(**c)
+                == unicode_general_category::GeneralCategory::NonspacingMark
+        };
+        let before = chars[..at].iter().rev().find(|c| !mark(c));
+        let after = chars[at..].iter().find(|c| !mark(c));
+        matches!((before, after), (Some(&b), Some(&a))
+            if arabic_joining(b) == ArabicJoining::Dual && arabic_joining(a) != ArabicJoining::None)
+    };
+    let mut s = String::new();
+    if lo > 0 && joins(lo) {
+        s.push('\u{200D}');
+    }
+    s.extend(&chars[lo..hi]);
+    if hi < chars.len() && joins(hi) {
+        s.push('\u{200D}');
+    }
+    s
+}
+
+#[derive(PartialEq)]
+enum ArabicJoining {
+    /// Connects to the letter before and the letter after.
+    Dual,
+    /// Connects to the letter before only (alef, dal, reh, waw …).
+    Right,
+    None,
+}
+
+/// Unicode `Joining_Type` of the Arabic and Arabic Supplement letters.
+fn arabic_joining(c: char) -> ArabicJoining {
+    use ArabicJoining::*;
+    match c {
+        '\u{0621}' | '\u{0674}' => None,
+        '\u{0622}'..='\u{0625}'
+        | '\u{0627}'
+        | '\u{0629}'
+        | '\u{062F}'..='\u{0632}'
+        | '\u{0648}'
+        | '\u{0671}'..='\u{0673}'
+        | '\u{0675}'..='\u{0677}'
+        | '\u{0688}'..='\u{0699}'
+        | '\u{06C0}'
+        | '\u{06C3}'..='\u{06CB}'
+        | '\u{06CD}'
+        | '\u{06CF}'
+        | '\u{06D2}'
+        | '\u{06D3}'
+        | '\u{06D5}'
+        | '\u{06EE}'
+        | '\u{06EF}'
+        | '\u{0759}'..='\u{075B}'
+        | '\u{076B}'
+        | '\u{076C}'
+        | '\u{0771}'
+        | '\u{0773}'
+        | '\u{0774}'
+        | '\u{0778}'
+        | '\u{0779}' => Right,
+        '\u{0620}'..='\u{064A}'
+        | '\u{066E}'
+        | '\u{066F}'
+        | '\u{0678}'..='\u{06D3}'
+        | '\u{06FA}'..='\u{06FC}'
+        | '\u{06FF}'
+        | '\u{0750}'..='\u{077F}' => Dual,
+        _ => None,
     }
 }
 
@@ -1929,53 +2190,36 @@ impl TextRuns {
 /// and underlined runs authored through the Characters object).
 /// `None` when no run differs (the block renders as before), when the
 /// raw text does not reproduce the plain text, or it carries fields.
-fn text_runs(doc: &Document, s: &Shape, chain: &[&Shape], tb: &TextBlock) -> Option<TextRuns> {
+pub(crate) fn text_runs(
+    doc: &Document,
+    s: &Shape,
+    chain: &[&Shape],
+    tb: &TextBlock,
+) -> Option<TextRuns> {
     let tsheet = crate::fields::text_sheet(doc, s, chain);
     let raw = tsheet.text_raw.as_deref()?;
-    if !raw.contains("<cp") || raw.contains("<fld") {
+    if !raw.contains("<cp") {
         return None;
     }
     let mut plain = String::new();
     let mut idx: Vec<usize> = Vec::new();
     let mut cur = 0usize;
-    let mut rest = raw;
-    while let Some(c) = rest.chars().next() {
-        if c == '<' {
-            let end = rest.find('>')?;
-            let tag = &rest[..=end];
-            if tag.starts_with("<cp") {
-                let ix = tag
-                    .split("IX=")
-                    .nth(1)
-                    .and_then(|v| v.trim_start_matches(['\'', '"']).split(['\'', '"']).next())
-                    .and_then(|v| v.parse::<usize>().ok())?;
-                cur = ix;
+    // The shared parser also reads CDATA sections as text (Greptile on
+    // PR #350).
+    for piece in vsdx::text::text_pieces(raw) {
+        match piece {
+            vsdx::text::Piece::Cp { ix } => cur = usize::try_from(ix).ok()?,
+            vsdx::text::Piece::Text(t) => {
+                for ch in t.chars() {
+                    // A tab lays out as four spaces.
+                    let n = if ch == '\t' { 4 } else { 1 };
+                    idx.extend(std::iter::repeat_n(cur, n));
+                }
+                plain.push_str(&t);
             }
-            rest = &rest[end + 1..];
-            continue;
+            vsdx::text::Piece::Fld { .. } => return None,
+            _ => {}
         }
-        let (ch, len) = if c == '&' {
-            let end = rest.find(';')?;
-            let ent = &rest[1..end];
-            let ch = match ent {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                e if e.starts_with("#x") => char::from_u32(u32::from_str_radix(&e[2..], 16).ok()?)?,
-                e if e.starts_with('#') => char::from_u32(e[1..].parse().ok()?)?,
-                _ => return None,
-            };
-            (ch, end + 1)
-        } else {
-            (c, c.len_utf8())
-        };
-        plain.push(ch);
-        // A tab lays out as four spaces.
-        let n = if ch == '\t' { 4 } else { 1 };
-        idx.extend(std::iter::repeat_n(cur, n));
-        rest = &rest[len..];
     }
     let expected = tsheet.text.as_deref().unwrap_or("");
     if plain.replace("\r\n", "\n") != expected.replace("\r\n", "\n") {
@@ -2032,11 +2276,24 @@ fn text_runs(doc: &Document, s: &Shape, chain: &[&Shape], tb: &TextBlock) -> Opt
             let size = row_cell(ix, "Size")
                 .and_then(|c| c.numeric())
                 .filter(|z| (z - tb.font_size).abs() > 1e-6);
+            // In an RTL paragraph: the row's ComplexScriptSize (0 = its
+            // Size, negative = percent of it), else its Size when the
+            // block names no complex-script size either.
+            let em = size.unwrap_or(tb.font_size);
+            let cs_size = match row_cell(ix, "ComplexScriptSize").and_then(|c| c.numeric()) {
+                Some(v) if v > 0.0 => Some(v),
+                Some(v) if v < 0.0 => Some(v.abs() * em / 100.0),
+                Some(_) => Some(em),
+                None if tb.cs_size.is_none() => Some(em),
+                None => None,
+            }
+            .filter(|z| (z - tb.cs_size.unwrap_or(tb.font_size)).abs() > 1e-6);
             RunStyle {
                 color,
                 bold,
                 italic,
                 size,
+                cs_size,
                 underline,
                 strike,
             }
