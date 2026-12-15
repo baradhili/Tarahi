@@ -436,8 +436,8 @@ fn tellme_click_opens_panel_esc_closes() {
 // Multi-page tabs (GitHub #54)
 // ---------------------------------------------------------------------------
 
-/// Pointer click at a position (the interactions.rs convention: press +
-/// release queued together, then settle).
+/// Pointer click at a position (the `click_at` convention in
+/// `interactions/main.rs`: press + release queued together, then settle).
 fn click_at(h: &mut Harness<'_, App>, pos: egui::Pos2, button: egui::PointerButton) {
     let b = |pressed| egui::Event::PointerButton {
         pos,
