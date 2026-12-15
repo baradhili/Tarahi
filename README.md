@@ -2,46 +2,31 @@
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![CI](https://img.shields.io/github/actions/workflow/status/baradhili/DiagramCraft/ci.yml?style=flat-square&label=CI)](https://github.com/baradhili/DiagramCraft/actions/workflows/ci.yml)
-[![Powered by Z.ai GLM](https://img.shields.io/badge/Powered_by-Z.ai_GLM_5.x-0066FF?style=flat-square)](https://z.ai)
-[![AI harness: ZCode](https://img.shields.io/badge/AI_harness-ZCode-000000?style=flat-square)](https://z.ai)
+[![CI](https://img.shields.io/github/actions/workflow/status/baradhili/Tarahi/ci.yml?style=flat-square&label=CI)](https://github.com/baradhili/Tarahi/actions/workflows/ci.yml)
 [![RE tooling: morluto/rea](https://img.shields.io/badge/RE_tooling-morluto/rea-555555?style=flat-square)](https://github.com/morluto/rea)
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=ea4aaa)](https://github.com/sponsors/baradhili)
 
 A Linux/Windows/MacOS-native reimplementation of the Visio 2016 drawing experience in Rust: read and write `.vsdx`/`.vstx`/`.vssx` packages losslessly, render
-them to SVG/PNG, edit them through an undoable command layer, and work in
+them to SVG/PNG/PDF, edit them through an undoable command layer, and work in
 a native desktop GUI with the Visio shell (ribbon, stencils, ShapeSheet).
 
 Built clean-room: from recorded file-format and application-behavior
 observations. No Microsoft code, content, or assets.
 
-## Powered by
-
-Tarahi is built in public using **[Z.ai GLM-5.x](https://z.ai)** for long-horizon agentic coding on a 1M-token context window, with deep binary-format reverse engineering supported by **[morluto/rea](https://github.com/morluto/rea)**.
-
-The workload — multi-file refactors across a real binary format reverse-engineering effort — is exactly the long-running software-engineering task that GLM-5.x was designed for. The project would not be moving at this pace without Z.ai's Coding Plan. Hint Hint - [sponsorship?..](https://github.com/sponsors/baradhili)
-
-If you're building a long-horizon coding project, [try GLM-5.x](https://z.ai) or [inquire about Z.ai open source sponsorships](https://z.ai/contact).
-
-[![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
-
-## Current screenshots
+## Current screenshot
 
 ![Screenshot.png](Screenshot.png)
 
 ## Helping
 
-It's sort of usable!
+It's sort of usable! How can you help?
 
-How can you help?
-
-1. Create issues - it gives me and my agent a way to track what could be fixed
-
-2. Close issues - there are plenty now and I only have so much token quota
-
-2. Create PR - awesome! - but please keep the PRs on a narrow feature (no 10000 line PRs please!) and make sure they are at least checked by CodeRabbit - or better Greptile
-
-3. Spread the word!
+1. Create issues — it gives me and my agent a way to track what could be fixed.
+2. Close issues — there are plenty now and I only have so much token quota.
+3. Create PRs — awesome! — but keep them on a narrow feature (no 10000-line
+   PRs please) and make sure they are at least checked by CodeRabbit, or
+   better Greptile.
+4. Spread the word!
 
 ## Workspace
 
@@ -49,22 +34,25 @@ How can you help?
   XML parsing into a typed document model, master/stylesheet inheritance
   (`F='Inh'`, row-cell and per-section inheritance), a ShapeSheet formula
   evaluator subset, and lossless writing (canonical-XML round-trip).
-- **`crates/dc`** — the CLI: `render` (SVG backend with themes, gradients,
-  Bézier/arc geometry, images, wrapped text, connector arrowheads),
-  `info` / `inspect`, `roundtrip` (re-write + verify), and `edit`
-  (undoable cell/text/shape edits).
+- **`crates/dc`** — the CLI: `render` (SVG/PNG/PDF backends with themes,
+  gradients, Bézier/arc geometry, images, wrapped text, connector
+  arrowheads), `info` / `inspect`, `roundtrip` (re-write + verify), and
+  `edit` (undoable cell/text/shape edits).
 - **`crates/dc-core`** — the editing core: `Command` trait, undo/redo
   history, scope addressing (`page:1/shape:5`), shape/page/layer/connect
   edits, stencil-master import, crash-safe saves.
+- **`crates/dc-data`** — the data-linking readers: CSV/JSON/SQLite
+  recordset snapshots for shape data (#32, in flight).
 - **`crates/dc-ui`** — the native desktop GUI (egui/eframe): Visio-2016
-  shell with ribbon/QAT/status bar, canvas with rulers/grid/zoom, the
-  Shapes pane (multiple open stencils, pane-wide search, Quick Shapes,
-  and a built-in catalog of Visio-derived stencils), drag-to-page
-  placement that imports stencil masters into the drawing, selection /
-  resize / 1D-endpoint handles with live drag previews, double-click
-  text editing, right-click context menus (including master Actions),
-  ShapeSheet inspector, off-thread progressive rasterization, and
-  headless kittest pixel/interaction tests.
+  shell with ribbon/QAT/status bar and per-tab fidelity, backstage
+  New/Open/Export, canvas with rulers/grid/zoom, the Shapes pane (multiple
+  open stencils, pane-wide search, Quick Shapes, a built-in catalog of
+  Visio-derived stencils, offline starter templates), drag-to-page
+  placement, selection / resize / 1D-endpoint handles with live drag
+  previews, double-click text editing, context menus (including master
+  Actions), ShapeSheet inspector, seven UI languages including RTL Persian,
+  off-thread progressive rasterization, and headless kittest pixel/
+  interaction tests.
 - **`third_party/craft-ui`** — vendored egui widget library (see its
   README for provenance).
 
@@ -78,9 +66,9 @@ cargo test --workspace
 ## Usage
 
 ```sh
-# Inspect and render a drawing
+# Inspect and render a drawing (output format from the extension)
 cargo run -p dc -- info    path/to/file.vsdx
-cargo run -p dc -- render  path/to/file.vsdx -o out.svg
+cargo run -p dc -- render  path/to/file.vsdx -o out.svg   # or .png / .pdf
 cargo run -p dc -- render  path/to/file.vssx -o sheet.svg --masters
 
 # Lossless round-trip with verification
@@ -130,7 +118,7 @@ it as `dc` for development (`cargo run -p dc`); the shipped name avoids the
 to cut a release:
 
 ```sh
-git tag v0.2.5 && git push origin v0.2.5
+git tag v0.2.24 && git push origin v0.2.24
 ```
 
 Packaging metadata lives in the `dc-ui` manifest (`[package.metadata.deb]`,
@@ -148,12 +136,10 @@ deliberately are NOT (#292): they must match the host's Mesa EGL driver, which
 is always loaded from the host, and a bundled older copy shadows the host's and
 crashes startup on current-Mesa Wayland sessions. Every Wayland-session host
 ships libwayland anyway, and an X11-only host simply falls back to X11. The
-release enforces the floor
-at build time (`GLIBC_FLOOR=2.35` symbol check) and will fail loudly if the
-base ever drifts. Raise the floor (or lower it via an older-baseline linker)
-only with an explicit compat decision. The AppImage also embeds
-AppImageUpdate metadata and ships a `.zsync` sidecar (#281), so
-`AppImageUpdate` can delta-update it against the latest stable release.
+release enforces the floor at build time (`GLIBC_FLOOR=2.35` symbol check) and
+will fail loudly if the base ever drifts. The AppImage also embeds
+AppImageUpdate metadata and ships a `.zsync` sidecar (#281), so `AppImageUpdate`
+can delta-update it against the latest stable release.
 
 ## Commit conventions
 
@@ -170,43 +156,40 @@ Bypass a single commit with `COMMITLINT_SKIP=1`.
 
 ## Roadmap
 
-### M1–M5 — Current
+### M1–M5 — shipped
 
-M1–M4 (read VSDX, render to SVG, lossless write/round-trip, editing
-core) shipped before the first public release. M5 — the GUI — shipped
-as v0.1.0 and has deepened through the 0.2.x waves:
+M1–M4 (read VSDX, render to SVG, lossless write/round-trip, editing core)
+shipped before the first public release. M5 — the GUI — shipped as v0.1.0
+and has deepened through the 0.2.x waves (v0.2.23 current):
 
-- **v0.1.1** — render-fidelity wave (text-block placement, HorzAlign
-  mapping, ArcTo bulge direction, LinePattern 0 stroke suppression).
-- **0.2.1** — ShapeSheet inspector for every shape (#76).
-- **0.2.2** — render-path performance (#66): render-on-miss texture
-  cache, parsed-tree reuse, off-thread rasterization, and per-shape
-  canvas layers (moves re-render nothing, edits re-render only the
-  touched shape); live drag previews (#96); AppImage glibc-2.39 floor
-  fix (#100).
-- **0.2.3** — Shapes pane wave (#63): multiple open stencils (#82),
-  open `.vssx` through More Shapes / File→Open (#83), stencil masters
-  imported into the drawing on first placement (#84), source-keyed
-  thumbnail cache (#85), pane-wide search (#86), the built-in stencil
-  catalog (#87), and Quick Shapes (#88).
-- **0.2.4** — test-architecture wave (#97): de-duplicated and
-  de-brittled suites across all four crates (#125).
+- **Canvas & editing** — selection/resize/1D-endpoint handles with live
+  drag previews, WYSIWYG text editing with measured word-wrap, freeform
+  geometry drawing (#132), Change Shape (#131), full-screen presentation
+  mode (#130), bounded pan with keyboard-accessible scrollbars (#286 #287).
+- **Shell fidelity** — per-tab ribbon sweep against Visio reference
+  screenshots (#252), backstage New/Open/Export, offline starter templates
+  with a New-page section (#111), seven UI languages including RTL Persian
+  and CJK with vendored fonts (#282).
+- **Shapes pane** — multiple open stencils, pane-wide search, Quick
+  Shapes, and the built-in Visio-derived stencil catalog (#87) with
+  master import on first placement.
+- **Performance** — render-on-miss texture cache, parsed-tree reuse,
+  off-thread rasterization, per-shape canvas layers.
+- **Everywhere else** — ShapeSheet inspector, WASM browser build + Pages
+  demo (#511), cross-platform installers (NSIS/dmg/deb/rpm/AppImage/Arch),
+  and PDF export beside SVG/PNG.
 
-Open GUI depth (not yet scheduled to a release): full-screen
-presentation mode (#130), Change Shape (#131), freeform geometry
-drawing (#132), native table shapes (#135), plus the standing
-carry-forward — contextual ribbon tabs, snap/glue indicators,
-connector routing UX, and the template flow.
+Still open in M5: native tables (#135, in flight), the online template
+gallery (#111), snap/glue indicators, and connector-routing UX.
 
 ### M6 — Ecosystem
 
-- Data linking (`data` crate): CSV/SQLite recordsets → shape data
-  (URS category "Data Linking"; spec'd in VeeTrace).
+- Data linking (`dc-data`): CSV/JSON/SQLite recordsets → shape data
+  (#32, in flight; spec'd in VeeTrace).
 - Validation rules; automatic diagram layout (#134) and org-chart
   layout (`layout` crate — cleanroom analog of `@Visgrf` concepts).
-- Export filters beyond SVG/PNG: PDF, interactive HTML (#127),
-  PowerPoint (#128); competitor-format import — draw.io, Gliffy,
-  Lucidchart (#126).
+- Export beyond SVG/PNG/PDF: interactive HTML (#127), PowerPoint
+  (#128); competitor-format import — draw.io, Gliffy, Lucidchart (#126).
 - Document version history and restore (#133); LaTeX math typesetting
   in shape text (#129). From the 2026-10-27 competitive review of
   ConceptDraw, draw.io, Lucidchart, SmartDraw, EdrawMax, OmniGraffle,
@@ -214,8 +197,6 @@ connector routing UX, and the template flow.
 - Legacy `.vsd` reader: OLE compound + `VisioDocument` stream reversal
   — needs deeper RE (the `CDMConvert*` inventory in VISLIB marks the
   migration seams to study).
-- The "scripting/automation facade" formerly listed here has grown
-  into M7/M8 below (owner direction 2026-10-16).
 
 ### M7 — VBA / `.vsdm` macro execution (planned)
 
