@@ -35,7 +35,11 @@ use crate::readers::check_source_size;
 /// budget during the read, the engine-side and reader-side value
 /// limits) and the tables-only rule treat a crafted database as a
 /// refusal, not a hang — including a computed one, since `SELECT *`
-/// evaluates generated columns at read time.
+/// evaluates generated columns at read time. The whole read — kind
+/// lookup, compile, scan — runs inside ONE deferred transaction, so
+/// the object checked is the object scanned: the first read pins
+/// the schema (a shared lock in rollback-journal mode, a snapshot
+/// in WAL) and holds it through the scan.
 pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     check_source_size(path)?;
     // The identifier is interpolated, never a bind parameter — keep
@@ -43,7 +47,7 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     if table.contains('"') || table.contains('\0') || table.is_empty() {
         return Err(DataError::BadTable(table.to_string()));
     }
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     // The engine-side value-length limit: `SELECT *` evaluates
     // GENERATED ALWAYS AS expressions at read time, so a ~2 KB file
     // can ask for a computed ~800 MB TEXT that no file-size or count
@@ -57,6 +61,16 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
         model::MAX_VALUE_BYTES as i32,
     );
 
+    // One read transaction around the kind lookup, the compile, and
+    // the scan. DEFERRED: no lock until the first read, which is the
+    // sqlite_master lookup below — from there the schema cannot
+    // change under the read (a concurrent writer would need the
+    // exclusive lock / a newer WAL snapshot), so the object whose
+    // kind was checked is the object the prepared statement scans.
+    // The transaction is read-only; dropping it rolls back, which
+    // only releases the lock.
+    let tx = connection.transaction()?;
+
     // Tables only — this is the anti-hang guard as much as a
     // contract: a VIEW can wrap an unbounded recursive CTE whose
     // aggregate never yields a row, so no row/column/cell cap would
@@ -66,7 +80,7 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     // case-insensitively, as SQLite itself resolves names; an absent
     // name falls through to prepare's own no-such-table error.
     use rusqlite::OptionalExtension;
-    let kind: Option<String> = connection
+    let kind: Option<String> = tx
         .query_row(
             "SELECT type FROM sqlite_master WHERE lower(name) = lower(?1)",
             [table],
@@ -92,9 +106,9 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     // plain form accepts is a vtab refusal.
     let sql = format!("SELECT * FROM \"{table}\"");
     let mut statement =
-        match connection.prepare_with_flags(&sql, rusqlite::PrepFlags::SQLITE_PREPARE_NO_VTAB) {
+        match tx.prepare_with_flags(&sql, rusqlite::PrepFlags::SQLITE_PREPARE_NO_VTAB) {
             Ok(statement) => statement,
-            Err(flagged) => match connection.prepare(&sql) {
+            Err(flagged) => match tx.prepare(&sql) {
                 Err(plain) => {
                     let _ = flagged;
                     return Err(plain.into());
@@ -118,6 +132,23 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
             limit: model::MAX_COLUMNS,
         });
     }
+
+    // The per-row share of the byte budget, now that the width is
+    // known: one row may not materialize more text than the WHOLE
+    // import budget allows. The single-value cap above still admits
+    // a wide row of near-cap values (computed or stored) that would
+    // be materialized in full before the post-row check below could
+    // see it — so the engine-side length limit tightens to
+    // budget / column count (stored values are already file-bounded
+    // by the byte cap; the engine limit is what refuses the computed
+    // ones at evaluation, before they exist). Floor division keeps
+    // the arithmetic: column count × share ≤ budget.
+    let per_value_share =
+        (model::MAX_SOURCE_BYTES as usize / names.len().max(1)).min(model::MAX_VALUE_BYTES);
+    let _ = tx.set_limit(
+        rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH,
+        per_value_share as i32,
+    );
 
     let mut rows: Vec<Row> = Vec::new();
     let mut cells_seen = 0usize;

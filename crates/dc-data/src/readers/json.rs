@@ -25,10 +25,14 @@ use crate::readers::{read_source, strip_bom};
 /// row cap (never materializing a multi-million-element array to
 /// then refuse it), and each row is kept as raw JSON text
 /// (`raw_value`) re-parsed through a streaming map visitor, which
-/// walks the object in document order; collecting into serde_json's
-/// own `Map` would sort the keys and lose that. A row missing a
-/// column's key reads [`Value::Empty`] at that position. Per-key
-/// values map: number tokens classify through the shared
+/// walks the object in document order AND registers its keys into
+/// the shared column set as they are encountered — discovery rides
+/// the same traversal, so the column cap fires at the first key
+/// past the limit and the rest of the oversized row (and any row
+/// after it) is never collected. Collecting into serde_json's own
+/// `Map` would sort the keys and lose the appearance order. A row
+/// missing a column's key reads [`Value::Empty`] at that position.
+/// Per-key values map: number tokens classify through the shared
 /// [`Value::from_raw_field`] gate (so integers beyond the integer
 /// ranges keep their exact decimal text instead of collapsing
 /// through serde_json's f64 fallback), JSON strings to text, `null`
@@ -36,8 +40,8 @@ use crate::readers::{read_source, strip_bom};
 /// JSON text (a presentation string, never a linkable number). The
 /// recordset name is the file stem. The import caps
 /// ([`crate::MAX_SOURCE_BYTES`] bounding the read itself, the row
-/// cap inside the sequence visitor, the column cap during key
-/// discovery, the cell cap before the grid is allocated) treat a
+/// cap inside the sequence visitor, the column cap inside the row
+/// traversal, the cell cap before the grid is allocated) treat a
 /// crafted file as a refusal, not an allocation bomb.
 pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     let bytes = read_source(path)?;
@@ -47,15 +51,20 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     // stays a Json error.
     let collector = RowCollector::default();
     let mut deserializer = serde_json::Deserializer::from_slice(strip_bom(&bytes));
-    let rows_raw = deserializer
-        .deserialize_seq(&collector)
-        .map_err(classify_json_error)?;
+    // The overflow flag outranks the parse result: stopping one row
+    // past the cap leaves the array unclosed, so for anything
+    // longer than cap+1 elements serde_json's end-of-sequence check
+    // reports TrailingCharacters — a syntax-classified error that
+    // would otherwise mask the row-cap refusal. (The exactly cap+1
+    // case alone happens to close its bracket and return Ok.)
+    let result = deserializer.deserialize_seq(&collector);
     if collector.overflowed.get() {
         return Err(DataError::TooManyRows {
             count: model::MAX_ROWS + 1,
             limit: model::MAX_ROWS,
         });
     }
+    let rows_raw = result.map_err(classify_json_error)?;
     // Nothing may follow the array — `[{"a":1}] garbage` or a second
     // array must not import with the tail silently skipped.
     // (serde_json::from_slice did this internally; the bounded
@@ -64,35 +73,20 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
 
     // (key, raw value) pairs per row, in document order; a non-object
     // element fails the map deserialization and becomes JsonShape.
+    // The traversal also registers columns (first-appearance order,
+    // with a name→index map so discovery and placement stay O(1) per
+    // field) and stops at the first column past the cap — a crafted
+    // row of fresh keys would otherwise be collected whole, and a
+    // crafted file of such rows materialize a rows ×
+    // total-distinct-keys dense grid (quadratic in file size),
+    // before any later check could run.
+    let mut columns = Columns::default();
     let mut rows_pairs = Vec::with_capacity(rows_raw.len());
     for raw in &rows_raw {
-        rows_pairs.push(row_pairs(raw)?);
+        rows_pairs.push(row_pairs(raw, &mut columns)?);
     }
 
-    // The column set, first-appearance order, with a name→index map
-    // so discovery and placement stay O(1) per field. The column cap
-    // fires HERE, during discovery — a crafted file of rows with
-    // fresh keys each would otherwise materialize a rows ×
-    // total-distinct-keys dense grid (quadratic in file size) before
-    // any later check could run.
-    let mut names: Vec<String> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    for pairs in &rows_pairs {
-        for (key, _) in pairs {
-            if !index.contains_key(key) {
-                index.insert(key.clone(), names.len());
-                names.push(key.clone());
-                if names.len() > model::MAX_COLUMNS {
-                    return Err(DataError::TooManyColumns {
-                        count: names.len(),
-                        limit: model::MAX_COLUMNS,
-                    });
-                }
-            }
-        }
-    }
-
-    let width = names.len();
+    let width = columns.names.len();
     // The cell cap BEFORE the grid: the row and column caps bound
     // each axis alone, but one wide row plus a million tiny ones is
     // a few MB of file that would decode to billions of cells.
@@ -109,10 +103,11 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     for pairs in rows_pairs {
         let mut row = vec![Value::Empty; width];
         for (key, raw_value) in pairs {
-            let i = index
+            let i = columns
+                .index
                 .get(&key)
                 .copied()
-                .expect("registered in the discovery pass");
+                .expect("registered in the row traversal");
             row[i] = cell_from_raw(&raw_value)?;
         }
         rows.push(row);
@@ -121,7 +116,7 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     let name = path
         .file_stem()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-    Recordset::build(name, names, rows)
+    Recordset::build(name, columns.names, rows)
 }
 
 /// The bounded top-level array: rows in document order, collection
@@ -162,10 +157,46 @@ impl<'de> Visitor<'de> for &RowCollector {
     }
 }
 
-/// One row object's (key, raw value) pairs, in document order.
-fn row_pairs(raw: &RawValue) -> Result<Vec<(String, Box<RawValue>)>, DataError> {
-    struct RowVisitor;
-    impl<'de> Visitor<'de> for RowVisitor {
+/// The discovered column set: names in first-appearance order with
+/// a name→index map, plus the overflow flag set when a fresh key
+/// pushes the count past the cap. The flag — not a visitor error —
+/// carries the refusal out of the traversal: an error raised
+/// through serde would classify as Data and surface as JsonShape.
+#[derive(Default)]
+struct Columns {
+    names: Vec<String>,
+    index: HashMap<String, usize>,
+    overflowed: bool,
+}
+
+impl Columns {
+    /// Register one row key: a first appearance extends the column
+    /// list; the first column past the cap flags overflow (the
+    /// traversal stops there instead of collecting the rest of the
+    /// row, and the caller refuses on the typed error).
+    fn register(&mut self, key: &str) {
+        if self.index.contains_key(key) {
+            return;
+        }
+        let i = self.names.len();
+        self.index.insert(key.to_string(), i);
+        self.names.push(key.to_string());
+        if self.names.len() > model::MAX_COLUMNS {
+            self.overflowed = true;
+        }
+    }
+}
+
+/// One row object's (key, raw value) pairs, in document order,
+/// registering keys into `columns` as they are encountered.
+fn row_pairs(
+    raw: &RawValue,
+    columns: &mut Columns,
+) -> Result<Vec<(String, Box<RawValue>)>, DataError> {
+    struct RowVisitor<'a> {
+        columns: &'a mut Columns,
+    }
+    impl<'de> Visitor<'de> for RowVisitor<'_> {
         type Value = Vec<(String, Box<RawValue>)>;
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -175,14 +206,29 @@ fn row_pairs(raw: &RawValue) -> Result<Vec<(String, Box<RawValue>)>, DataError> 
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut pairs = Vec::with_capacity(map.size_hint().unwrap_or(0));
             while let Some((key, value)) = map.next_entry::<String, Box<RawValue>>()? {
+                self.columns.register(&key);
+                if self.columns.overflowed {
+                    return Ok(pairs);
+                }
                 pairs.push((key, value));
             }
             Ok(pairs)
         }
     }
-    serde_json::Deserializer::from_str(raw.get())
-        .deserialize_map(RowVisitor)
-        .map_err(|_| DataError::JsonShape)
+    let result =
+        serde_json::Deserializer::from_str(raw.get()).deserialize_map(RowVisitor { columns });
+    // The overflow flag outranks the parse result, same rule as the
+    // sequence reader: stopping mid-object leaves it unclosed, so
+    // serde_json reports TrailingCharacters and the classification
+    // below would otherwise swallow the column-cap refusal into
+    // JsonShape.
+    if columns.overflowed {
+        return Err(DataError::TooManyColumns {
+            count: columns.names.len(),
+            limit: model::MAX_COLUMNS,
+        });
+    }
+    result.map_err(|_| DataError::JsonShape)
 }
 
 /// One raw field to one cell. A token that BEGINS like a number

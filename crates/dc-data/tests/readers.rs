@@ -308,9 +308,10 @@ fn giant_integer_ids_stay_distinct_across_readers() {
 }
 
 /// The crafted-JSON denial cases: fresh keys per row must hit the
-/// column cap during discovery (before the dense grid is ever
-/// allocated), a huge row count must hit the row cap, and an
-/// oversized file must be refused from metadata before any read.
+/// column cap during the row traversal (before the oversized row or
+/// the dense grid is ever collected), a huge row count must hit the
+/// row cap, and an oversized file must be refused from metadata
+/// before any read.
 #[test]
 fn crafted_sources_hit_the_import_caps() {
     // 64 rows × 300 fresh keys each: 19,200 distinct columns > the
@@ -338,6 +339,27 @@ fn crafted_sources_hit_the_import_caps() {
         dc_data::from_json(&path),
         Err(DataError::TooManyColumns { count, limit: 16_384 }) if count == 16_385
     ));
+
+    // The single oversized row: 16,385 fresh keys in row one. The
+    // cap fires mid-traversal of that row — the rest of the row is
+    // never collected as (key, value) pairs.
+    let mut body = String::from("{");
+    for k in 0..=16_384 {
+        if k > 0 {
+            body.push(',');
+        }
+        body.push_str(&format!("\"k{k}\":1"));
+    }
+    body.push('}');
+    let (wide_dir, wide_path) = write_temp("wide-row.json", format!("[{body}]").as_bytes());
+    assert!(matches!(
+        dc_data::from_json(&wide_path),
+        Err(DataError::TooManyColumns {
+            count: 16_385,
+            limit: 16_384
+        })
+    ));
+    drop(wide_dir);
 
     // Row cap, JSON side: one more than the cap of empty rows.
     let path = dir.path().join("many-rows.json");
@@ -673,4 +695,93 @@ fn json_trailing_content_after_the_array_is_an_error() {
     let (dir, path) = write_temp("clean.json", b"[{\"a\":1}] \n");
     assert!(dc_data::from_json(&path).is_ok());
     drop(dir);
+}
+
+/// The row cap must outrank the syntax artifacts of stopping early:
+/// the bounded visitor returns one row past the cap with the array
+/// unclosed, and for any array longer than cap+1 elements
+/// serde_json's `end_seq` then reports TrailingCharacters — a
+/// syntax-classified error that masks the row-cap refusal unless
+/// the overflow flag is checked BEFORE the parse result. (The
+/// exactly cap+1 case alone happens to close its bracket and reach
+/// the flag check as Ok; it stays covered above in
+/// `crafted_sources_hit_the_import_caps`.)
+#[test]
+fn json_row_cap_survives_an_unclosed_array() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("over-cap.json");
+    let mut body = String::with_capacity(3 * dc_data::MAX_ROWS + 16);
+    body.push('[');
+    for r in 0..=dc_data::MAX_ROWS + 1 {
+        if r > 0 {
+            body.push(',');
+        }
+        body.push_str("{\"a\":1}");
+    }
+    body.push(']');
+    std::fs::write(&path, body).unwrap();
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::TooManyRows { .. })
+    ));
+}
+
+/// The per-row byte budget: a wide table's computed value, under
+/// the 64 MiB single-value cap but over the per-row share of the
+/// byte budget (budget / column count), must be refused at
+/// evaluation. This table's one 60 MB generated value passes the
+/// single-value cap and the aggregate budget both — without the
+/// tightened engine-side length limit it imports, materializing a
+/// row heavier than anything a file source of the whole budget
+/// could ever carry.
+#[test]
+fn sqlite_wide_computed_rows_are_refused_per_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("wide-row.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    // 5 columns → the per-value share is 256 MiB / 5 ≈ 51.2 MiB;
+    // hex(zeroblob(30000000)) computes a 60 MB string — over the
+    // share, under the 64 MiB single-value cap.
+    conn.execute_batch(
+        "CREATE TABLE t(id INTEGER, a TEXT, b TEXT, c TEXT, \
+         g TEXT GENERATED ALWAYS AS (hex(zeroblob(30000000))));
+         INSERT INTO t(id, a, b, c) VALUES(1, 'x', 'y', 'z');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let start = std::time::Instant::now();
+    let result = dc_data::from_sqlite(&db, "t");
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "the wide computed row must not import");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused fast, not ground through: {elapsed:?}"
+    );
+}
+
+/// The read transaction spans the object-kind lookup, the compile,
+/// and the scan — one snapshot in either journal mode. The WAL case
+/// keeps the writer's connection open so the import reads through a
+/// live -wal file; the rollback-journal case runs the default mode.
+#[test]
+fn sqlite_reads_one_snapshot_in_both_journal_modes() {
+    for mode in ["WAL", "delete"] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(format!("{mode}.db"));
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA journal_mode={mode};
+             CREATE TABLE t (a);
+             INSERT INTO t VALUES ('w');",
+        ))
+        .unwrap();
+        let rs = dc_data::from_sqlite(&db, "t").unwrap();
+        assert_eq!(
+            rs.rows[0][0],
+            Value::String("w".into()),
+            "{mode}: read inside the transaction"
+        );
+        drop(conn);
+    }
 }

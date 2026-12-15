@@ -207,10 +207,11 @@ fn is_integer_syntax(field: &str) -> bool {
 impl Recordset {
     /// Build a recordset from column names and materialized values:
     /// validate the header, infer each column's type over its
-    /// non-empty values, then coerce the rows to the inferred types
-    /// (numbers in a String column render through [`Value::render`],
-    /// so a mixed column degrades to text exactly once, everywhere —
-    /// the ADO schema declares one type per column, witnessed).
+    /// non-empty values, budget the bytes the coercion itself will
+    /// render, then coerce the rows to the inferred types (numbers
+    /// in a String column render through [`Value::render`], so a
+    /// mixed column degrades to text exactly once, everywhere — the
+    /// ADO schema declares one type per column, witnessed).
     pub fn build(
         name: String,
         column_names: Vec<String>,
@@ -269,6 +270,32 @@ impl Recordset {
                 ty: Self::infer_column(&rows, i),
             })
             .collect();
+
+        // The materialized-byte budget, build-side: coercing a
+        // Number in a String column renders FRESH text no reader
+        // counted — their budgets see only the values the source
+        // itself carried. Dormant under today's caps (the cell cap
+        // bounds the renders to MAX_CELLS × the ~24-byte worst f64
+        // render, under the byte budget), so this guards a future
+        // cap raise, not a live vector; the check rides the shared
+        // path so SQLite, CSV, and JSON are covered alike.
+        let mut rendered_bytes = 0usize;
+        for (i, column) in columns.iter().enumerate() {
+            if column.ty != ColumnType::String {
+                continue;
+            }
+            for row in &rows {
+                if let Value::Number(_) = &row[i] {
+                    rendered_bytes += row[i].render().len();
+                    if rendered_bytes > MAX_SOURCE_BYTES as usize {
+                        return Err(DataError::ValuesTooLarge {
+                            bytes: rendered_bytes,
+                            limit: MAX_SOURCE_BYTES as usize,
+                        });
+                    }
+                }
+            }
+        }
 
         // Coerce numbers sitting in String columns to their text —
         // rows stay consistent with the declared column types.
