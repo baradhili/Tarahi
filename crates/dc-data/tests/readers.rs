@@ -481,3 +481,67 @@ fn sqlite_rejects_views_before_preparing() {
     let rs = dc_data::from_sqlite(&db, "t").unwrap();
     assert_eq!(rs.columns[0].name, "a");
 }
+
+/// The round-two hardening: a header wider than the column cap is
+/// refused before the names are collected, JSON integers beyond the
+/// integer ranges keep their exact decimal text (serde_json's own
+/// number parse falls back to f64 there), and virtual tables —
+/// type='table' in sqlite_master like any other — are refused on
+/// their stored definition.
+#[test]
+fn round_two_caps_and_exactness() {
+    // CSV: 16,385 header names (one past the cap).
+    let header: Vec<String> = (0..=16_384).map(|c| format!("c{c}")).collect();
+    let (dir, path) = write_temp(
+        "wide-header.csv",
+        format!("{}\n", header.join(",")).as_bytes(),
+    );
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::TooManyColumns {
+            count: 16_385,
+            limit: 16_384
+        })
+    ));
+
+    // JSON: integers past u64::MAX and below i64::MIN — the f64
+    // fallback would round both 2^64 and 2^64+1 onto one float.
+    let path = dir.path().join("giants.json");
+    std::fs::write(
+        &path,
+        "[{\"id\":18446744073709551616},{\"id\":18446744073709551617},\
+          {\"id\":-9223372036854775809}]",
+    )
+    .unwrap();
+    let rs = dc_data::from_json(&path).unwrap();
+    assert_eq!(rs.rows[0][0].render(), "18446744073709551616", "2^64 exact");
+    assert_eq!(
+        rs.rows[1][0].render(),
+        "18446744073709551617",
+        "2^64+1 not rounded onto its neighbor"
+    );
+    assert_eq!(
+        rs.rows[2][0].render(),
+        "-9223372036854775809",
+        "below i64::MIN exact"
+    );
+    assert_ne!(rs.rows[0][0], rs.rows[1][0]);
+    assert_eq!(rs.detect_key(), Some(0));
+
+    // SQLite: a virtual table (fts5) is type='table' in
+    // sqlite_master; the stored definition is what refuses it.
+    let db = dir.path().join("vtab.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE plain (a);
+         CREATE VIRTUAL TABLE vt USING fts5(content);",
+    )
+    .unwrap();
+    drop(conn);
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "vt"),
+        Err(DataError::NotATable { ref name, kind }) if name == "vt" && kind == "virtual table"
+    ));
+    // The ordinary table beside it still imports.
+    assert!(dc_data::from_sqlite(&db, "plain").is_ok());
+}

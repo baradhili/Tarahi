@@ -303,7 +303,11 @@ impl Recordset {
 
     /// Suggest a primary-key column: the FIRST column, in source
     /// order, whose values are all non-empty and pairwise unique,
-    /// over at least one row.
+    /// over at least one row. "Non-empty" here is the key-suggestion
+    /// predicate, broader than [`Value::is_empty`]: a zero-length
+    /// string (a JSON `""`, a SQLite `TEXT ''`) cannot key a row
+    /// either, so a column carrying one is skipped and the search
+    /// continues.
     ///
     /// Visio makes the author choose — the corpus `PrimaryKey
     /// ColumnNameID` is the author-picked `Step_ID`, first column
@@ -314,11 +318,16 @@ impl Recordset {
         if self.rows.is_empty() {
             return None;
         }
+        let keyable = |cell: &Value| match cell {
+            Value::Empty => false,
+            Value::String(s) => !s.is_empty(),
+            Value::Number(_) => true,
+        };
         (0..self.columns.len()).find(|&i| {
             let mut seen = HashSet::new();
             self.rows
                 .iter()
-                .all(|row| !row[i].is_empty() && seen.insert(row[i].render()))
+                .all(|row| keyable(&row[i]) && seen.insert(row[i].render()))
         })
     }
 
@@ -452,6 +461,33 @@ mod tests {
         )
         .unwrap();
         // `dup` repeats, `key` is unique and full, `gap` has an empty.
+        assert_eq!(rs.detect_key(), Some(1));
+    }
+
+    #[test]
+    fn key_detection_skips_zero_length_strings() {
+        // A zero-length string (JSON `""`, SQLite TEXT '') cannot
+        // key a row either — the search continues past it. Built
+        // directly: the text readers classify empty CSV fields as
+        // Empty, but the string form reaches the model from JSON
+        // and SQLite.
+        let rs = Recordset {
+            name: "t".into(),
+            columns: vec![
+                Column {
+                    name: "blank".into(),
+                    ty: ColumnType::String,
+                },
+                Column {
+                    name: "key".into(),
+                    ty: ColumnType::String,
+                },
+            ],
+            rows: vec![
+                vec![Value::String(String::new()), Value::String("a".into())],
+                vec![Value::String("x".into()), Value::String("b".into())],
+            ],
+        };
         assert_eq!(rs.detect_key(), Some(1));
     }
 

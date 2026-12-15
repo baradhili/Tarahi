@@ -46,27 +46,41 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     // Tables only — this is the anti-hang guard as much as a
     // contract: a VIEW can wrap an unbounded recursive CTE whose
     // aggregate never yields a row, so no row/column/cell cap would
-    // ever fire. sqlite_master settles what the identifier is
+    // ever fire; and a VIRTUAL table also carries type='table' in
+    // sqlite_master, so the stored DEFINITION is what distinguishes
+    // it — `SELECT *` on one runs the module's code (fts5, rtree,
+    // …), which is not ours to trust. sqlite_master settles both
     // (case-insensitively, as SQLite itself resolves names) before
     // anything is prepared; an absent name falls through to
     // prepare's own no-such-table error.
     use rusqlite::OptionalExtension;
-    let kind: Option<String> = connection
+    let object: Option<(String, Option<String>)> = connection
         .query_row(
-            "SELECT type FROM sqlite_master WHERE lower(name) = lower(?1)",
+            "SELECT type, sql FROM sqlite_master WHERE lower(name) = lower(?1)",
             [table],
-            |row| row.get(0),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
         )
         .optional()?;
-    match kind.as_deref() {
-        Some("table") => {}
-        Some(other) => {
-            return Err(DataError::NotATable {
-                name: table.to_string(),
-                kind: other.to_string(),
-            })
+    if let Some((kind, definition)) = object {
+        match kind.as_str() {
+            "table" => {
+                if definition
+                    .as_deref()
+                    .is_some_and(is_virtual_table_definition)
+                {
+                    return Err(DataError::NotATable {
+                        name: table.to_string(),
+                        kind: "virtual table".to_string(),
+                    });
+                }
+            }
+            other => {
+                return Err(DataError::NotATable {
+                    name: table.to_string(),
+                    kind: other.to_string(),
+                })
+            }
         }
-        None => {}
     }
 
     let mut statement = connection.prepare(&format!("SELECT * FROM \"{table}\""))?;
@@ -133,4 +147,14 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     }
 
     Recordset::build(table.to_string(), names, rows)
+}
+
+/// Whether a stored CREATE definition is a virtual table's — the one
+/// marker sqlite_master's `type` column cannot give (vtabs are
+/// 'table' too).
+fn is_virtual_table_definition(definition: &str) -> bool {
+    definition
+        .trim_start()
+        .get(..20)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("create virtual table"))
 }

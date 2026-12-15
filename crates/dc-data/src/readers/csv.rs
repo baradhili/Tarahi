@@ -2,12 +2,11 @@
 //! the `csv` crate (embedded commas, quotes, newlines and CRLF are
 //! its job, not ours).
 
-use std::fs;
 use std::path::Path;
 
 use crate::error::DataError;
 use crate::model::{self, Recordset, Row, Value};
-use crate::readers::{check_source_size, strip_bom};
+use crate::readers::{read_source, strip_bom};
 
 /// Import a CSV file as one snapshot recordset: the first record is
 /// the header (column names), every following record a row. The
@@ -17,18 +16,28 @@ use crate::readers::{check_source_size, strip_bom};
 /// [`Value::from_raw_field`] classification, unified per column by
 /// [`Recordset::build`]. Ragged rows and duplicate or empty header
 /// names are errors — a keyable recordset cannot rest on either —
-/// and the import caps ([`crate::MAX_SOURCE_BYTES`] checked before
-/// the read, the row cap during it) treat a crafted file as a
-/// refusal, not a hang.
+/// and the import caps ([`crate::MAX_SOURCE_BYTES`] bounding the
+/// read itself, the column cap before the header is collected, the
+/// row and cell caps during it) treat a crafted file as a refusal,
+/// not a hang.
 pub fn from_csv(path: &Path) -> Result<Recordset, DataError> {
-    check_source_size(path)?;
-    let bytes = fs::read(path)?;
+    let bytes = read_source(path)?;
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(true)
         .flexible(false)
         .from_reader(strip_bom(&bytes));
 
-    let names: Vec<String> = reader.headers()?.iter().map(str::to_string).collect();
+    // The column cap before the names are collected — the header
+    // record is already materialized by the csv crate, and a second
+    // full-width allocation is exactly what the cap exists to refuse.
+    let header = reader.headers()?;
+    if header.len() > model::MAX_COLUMNS {
+        return Err(DataError::TooManyColumns {
+            count: header.len(),
+            limit: model::MAX_COLUMNS,
+        });
+    }
+    let names: Vec<String> = header.iter().map(str::to_string).collect();
     let mut rows: Vec<Row> = Vec::new();
     let mut cells_seen = 0usize;
     for record in reader.records() {
