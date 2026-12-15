@@ -39,6 +39,56 @@ pub struct MediaRef {
     pub ext: String,
 }
 
+/// The Office color scheme from `visio/theme/theme1.xml`'s
+/// `<a:clrScheme>` (GitHub #392): the twelve DrawingML slots plus
+/// Visio's thirteenth `vt:bkgnd` extension. Each slot is `#RRGGBB`,
+/// or `None` when the theme does not define it (or no readable
+/// scheme exists at all — no theme part, no `<a:clrScheme>`).
+///
+/// `lt1` keeps its stored off-by-one white (`#FEFFFF`) verbatim:
+/// that is the value Visio itself writes and draws, not a typo to
+/// correct (the #392 labels are lt1 exactly).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThemeSchemeColors {
+    pub dk1: Option<String>,
+    pub lt1: Option<String>,
+    pub dk2: Option<String>,
+    pub lt2: Option<String>,
+    pub accent1: Option<String>,
+    pub accent2: Option<String>,
+    pub accent3: Option<String>,
+    pub accent4: Option<String>,
+    pub accent5: Option<String>,
+    pub accent6: Option<String>,
+    pub hlink: Option<String>,
+    pub fol_hlink: Option<String>,
+    /// Visio's `<vt:bkgnd>` extension inside the clrScheme's `extLst`
+    /// — the BackgroundColor quick-color slot.
+    pub bkgnd: Option<String>,
+}
+
+impl ThemeSchemeColors {
+    /// No readable slot at all: no theme part, or a `<a:clrScheme>`
+    /// without a single parseable color. Callers treat this as
+    /// theme-less (GitHub #392: a page only counts as themed when
+    /// its index cells point at a scheme that can actually answer).
+    pub fn is_empty(&self) -> bool {
+        self.dk1.is_none()
+            && self.lt1.is_none()
+            && self.dk2.is_none()
+            && self.lt2.is_none()
+            && self.accent1.is_none()
+            && self.accent2.is_none()
+            && self.accent3.is_none()
+            && self.accent4.is_none()
+            && self.accent5.is_none()
+            && self.accent6.is_none()
+            && self.hlink.is_none()
+            && self.fol_hlink.is_none()
+            && self.bkgnd.is_none()
+    }
+}
+
 /// A fully parsed VSDX-family package.
 #[derive(Debug, Clone, Default)]
 pub struct Document {
@@ -80,6 +130,10 @@ pub struct Document {
     /// use: style resolution asks for them on every THEMEVAL cell, and
     /// re-reading the theme XML each time made big pages crawl.
     pub theme_variants: std::sync::OnceLock<Vec<String>>,
+    /// The theme's Office color scheme, read once from `package` on
+    /// first use (GitHub #392) — page-aware resolution asks for it on
+    /// every Themed cell.
+    pub theme_scheme: std::sync::OnceLock<ThemeSchemeColors>,
     /// The main part's content type, read from the source package —
     /// the package KIND (drawing, template, stencil). A save preserves
     /// it so a round-trip keeps the kind byte-stable in
@@ -310,6 +364,128 @@ impl Document {
         self.theme_variants_cached().to_vec()
     }
 
+    /// The Office color scheme from `visio/theme/theme1.xml`, parsed
+    /// once (GitHub #392). The all-`None` value means "no readable
+    /// scheme": no theme part, or no `<a:clrScheme>` in it — callers
+    /// treat that as theme-less and keep today's walk.
+    pub fn theme_scheme_colors(&self) -> ThemeSchemeColors {
+        self.theme_scheme_cached().clone()
+    }
+
+    /// [`Document::theme_scheme_colors`] without the clone, parsed once.
+    fn theme_scheme_cached(&self) -> &ThemeSchemeColors {
+        self.theme_scheme
+            .get_or_init(|| self.parse_theme_scheme_colors())
+    }
+
+    /// `<a:clrScheme>` slots from `visio/theme/theme1.xml` (GitHub
+    /// #392). String-windowed like the variant parser: the theme part
+    /// needs no lossless round-trip, only its colors read out. A slot
+    /// element carries exactly one color child —
+    /// `<a:srgbClr val="RRGGBB"/>` or `<a:sysClr val="windowText"
+    /// lastClr="RRGGBB"/>` (the RGB lives in `lastClr` for sysClr;
+    /// DrawingML themes usually express dk1/lt1 that way even though
+    /// the four #392 samples all ship srgbClr). Anything else leaves
+    /// the slot `None` rather than guessing.
+    fn parse_theme_scheme_colors(&self) -> ThemeSchemeColors {
+        let read = |xml: &str, slot: &str| -> Option<String> {
+            // The match must START a tag's local name (`<a:hlink>`),
+            // never sit inside a longer one (`folHlink` ends with
+            // `Hlink`, case apart) — skip matches with a name
+            // character before them. The first boundary-clean
+            // occurrence is the slot's own opening tag (its closing
+            // tag spells the same name but comes later).
+            let mut from = 0;
+            let pos = loop {
+                let pos = xml[from..].find(slot)? + from;
+                let boundary = xml[..pos]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+                if boundary {
+                    break pos;
+                }
+                from = pos + slot.len();
+            };
+            // The slot's own element, and nothing further: its color
+            // child is self-closing (`<a:srgbClr …/>`), so the first
+            // close tag after the slot name is the slot's own
+            // `</…slot>` — cutting there keeps dk1's window from
+            // reading the next slot's color when dk1 carries no
+            // srgbClr at all.
+            let close = xml[pos + slot.len()..]
+                .find("</")
+                .map(|c| pos + slot.len() + c)
+                .unwrap_or(xml.len());
+            let window = &xml[pos..close];
+            let hex = |marker: &str| -> Option<String> {
+                let at = window.find(marker)?;
+                let rest = &window[at + marker.len()..];
+                let end = rest.find('"')?;
+                (end == 6).then(|| format!("#{}", &rest[..end]))
+            };
+            hex("srgbClr val=\"").or_else(|| hex("lastClr=\""))
+        };
+        let Some(pkg) = self.package.as_ref() else {
+            return ThemeSchemeColors::default();
+        };
+        let Some(raw) = pkg.part("visio/theme/theme1.xml") else {
+            return ThemeSchemeColors::default();
+        };
+        let xml = String::from_utf8_lossy(raw).into_owned();
+        // The clrScheme window: from its opening tag to the next
+        // occurrence of the name (its closing tag — the variation
+        // extensions inside the scheme's extLst spell it
+        // `ClrScheme`, capital C, so a case-sensitive find cannot
+        // land inside them; `vt:bkgnd` in the same extLst stays in
+        // the window on purpose).
+        let Some(start) = xml.find("clrScheme") else {
+            return ThemeSchemeColors::default();
+        };
+        let end = xml[start + 9..]
+            .find("clrScheme")
+            .map(|e| start + 9 + e)
+            .unwrap_or(xml.len());
+        let scheme = &xml[start..end];
+        ThemeSchemeColors {
+            dk1: read(scheme, "dk1"),
+            lt1: read(scheme, "lt1"),
+            dk2: read(scheme, "dk2"),
+            lt2: read(scheme, "lt2"),
+            accent1: read(scheme, "accent1"),
+            accent2: read(scheme, "accent2"),
+            accent3: read(scheme, "accent3"),
+            accent4: read(scheme, "accent4"),
+            accent5: read(scheme, "accent5"),
+            accent6: read(scheme, "accent6"),
+            hlink: read(scheme, "hlink"),
+            fol_hlink: read(scheme, "folHlink"),
+            bkgnd: read(scheme, "bkgnd"),
+        }
+    }
+
+    /// Does `page` carry a theme this document can actually resolve
+    /// (GitHub #392)? Themed pages set the Theme Properties row on
+    /// their `PageSheet` (`ThemeIndex`/`ColorSchemeIndex` …; index 0
+    /// is "no theme" — the shipped stencils and corpus carry no theme
+    /// parts at all, which is why nothing in-repo exercises this
+    /// path). Either index non-zero counts: Visio's `Page.SetTheme`
+    /// writes the row as a unit, and the color scheme is what fill
+    /// resolution reads. The document side needs a readable
+    /// `<a:clrScheme>` — an index pointing at nothing keeps today's
+    /// theme-less walk. Matching the index to a specific
+    /// `vt:schemeID` (for `theme2.xml` parts) stays out until such
+    /// parts appear in evidence.
+    pub fn page_theme_resolves(&self, page: &Page) -> bool {
+        let Some(sheet) = page.sheet() else {
+            return false;
+        };
+        let index = ["ColorSchemeIndex", "ThemeIndex"]
+            .into_iter()
+            .find_map(|n| sheet.cell(n).and_then(|c| c.numeric()).filter(|v| *v > 0.0));
+        index.is_some() && !self.theme_scheme_cached().is_empty()
+    }
+
     /// [`Document::theme_variant_colors`] without the copy, parsed once.
     fn theme_variants_cached(&self) -> &[String] {
         self.theme_variants
@@ -392,6 +568,13 @@ impl Document {
     /// attribute link was followed, the cell-only walk ended early) and
     /// paint theme-less drawings solid black.
     fn stylesheet_cascade_cell(&self, start_id: i64, name: &str) -> Option<Cell> {
+        self.stylesheet_cascade_cell_opt(start_id, name, false)
+    }
+
+    /// The walk above with the #392 page-theme arm armed (`themed`):
+    /// identical to it otherwise — `themed=false` is the only caller
+    /// the shipped corpus exercises, and it must stay byte-for-byte.
+    fn stylesheet_cascade_cell_opt(&self, start_id: i64, name: &str, themed: bool) -> Option<Cell> {
         let mut cur = self.stylesheet(start_id)?;
         // The style's own parent for THIS kind of cell (a style's
         // FillStyle/LineStyle/TextStyle attributes name three parents).
@@ -405,6 +588,16 @@ impl Document {
         for _ in 0..8 {
             if let Some(c) = cur.sheet.cell(name) {
                 if (!c.is_inherited() && !c.is_themed()) || self.theme_evaluates(c) {
+                    return Some(c.clone());
+                }
+                // A resolving page theme turns the Themed cell into the
+                // value's source (#392): return it — formula included —
+                // instead of walking past it to No Style. The Theme
+                // style's `FillForegnd=THEMEVAL()` is the witnessed
+                // chain's stop; `F='Inh'` Themed cells on the
+                // in-between styles stop here too (the cell NAME maps
+                // to the theme property downstream).
+                if themed && c.is_themed() {
                     return Some(c.clone());
                 }
                 // THEMEVAL() with no evaluated theme: the No Style value.
@@ -448,6 +641,50 @@ impl Document {
     }
 
     pub fn resolve_cell(&self, shape: &Shape, ancestors: &[&Shape], name: &str) -> Option<Cell> {
+        self.resolve_cell_opt(shape, ancestors, name, false)
+    }
+
+    /// [`Document::resolve_cell`] for a page whose theme resolves
+    /// (GitHub #392, plan step 3): the SAME walk — shape → master →
+    /// style cascade → terminal defaults — but a `V='Themed'`
+    /// candidate cell is returned WITH ITS FORMULA instead of being
+    /// skipped or diverted to No Style, because the page's theme can
+    /// actually evaluate it. The witnessed chain: page shapes carry
+    /// no fill cells, the Theme style's `FillForegnd` is
+    /// `V='Themed' F='THEMEVAL()'`, and Visio draws accent1 — the
+    /// renderer evaluates the returned formula against the page's
+    /// scheme (the follow-up task); this method only decides WHICH
+    /// cell wins.
+    ///
+    /// Theme-less pages keep today's walk byte-for-byte: the
+    /// predicate fails and the call delegates to
+    /// [`resolve_cell`](Self::resolve_cell) outright — the pinned
+    /// theme-less witnesses (white fill / black line, never the
+    /// style tint; `cell.rs`) must not move, and every existing
+    /// `resolve_cell` caller is untouched.
+    pub fn resolve_cell_for_page(
+        &self,
+        page: &Page,
+        shape: &Shape,
+        ancestors: &[&Shape],
+        name: &str,
+    ) -> Option<Cell> {
+        if !self.page_theme_resolves(page) {
+            return self.resolve_cell(shape, ancestors, name);
+        }
+        self.resolve_cell_opt(shape, ancestors, name, true)
+    }
+
+    /// The shared [`Document::resolve_cell`] walk; `themed` arms the
+    /// #392 page-theme return of Themed candidate cells (see
+    /// [`resolve_cell_for_page`](Self::resolve_cell_for_page)).
+    fn resolve_cell_opt(
+        &self,
+        shape: &Shape,
+        ancestors: &[&Shape],
+        name: &str,
+        themed: bool,
+    ) -> Option<Cell> {
         if let Some(c) = shape.sheet.cell(name) {
             // Xform/placement cells keep an instance-local snapshot under
             // F='Inh': Visio caches the resolved position in `V` when the
@@ -458,6 +695,12 @@ impl Document {
                 return Some(c.clone());
             }
             if (!c.is_inherited() && !c.is_themed()) || self.theme_evaluates(c) {
+                return Some(c.clone());
+            }
+            // A resolving page theme: the Themed cell wins as-is
+            // (#392) — before the theme-less No Style diversion
+            // below, which must not fire for it.
+            if themed && c.is_themed() {
                 return Some(c.clone());
             }
             // THEMEVAL() with no evaluated theme: the No Style value, else
@@ -475,6 +718,10 @@ impl Document {
                 if (!c.is_inherited() && !c.is_themed()) || self.theme_evaluates(c) {
                     return Some(c.clone());
                 }
+                // Same page-theme arm as above, on the master's cell.
+                if themed && c.is_themed() {
+                    return Some(c.clone());
+                }
                 if c.is_theme_eval() {
                     return self
                         .stylesheet_cascade_cell(0, name)
@@ -484,7 +731,7 @@ impl Document {
         }
         // Stylesheet cascade.
         let style_id = self.shape_style_for(shape, ancestors, name);
-        if let Some(c) = self.stylesheet_cascade_cell(style_id, name) {
+        if let Some(c) = self.stylesheet_cascade_cell_opt(style_id, name, themed) {
             return Some(c);
         }
         self.terminal_default(name)
