@@ -966,6 +966,7 @@ dependencies = [
  "flate2",
  "fontdb",
  "harfrust",
+ "icu_properties",
  "image",
  "pdf-writer",
  "resvg",

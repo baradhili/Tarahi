@@ -159,6 +159,18 @@ fn is_text_block_cell(name: &str) -> bool {
     )
 }
 
+/// Fill Format cells: the fill itself and the shape's shadow, which
+/// Visio keeps in the same section and so inherits through the fill
+/// style (Greptile on PR #335: shadow cells walked the line style).
+fn is_fill_format_cell(name: &str) -> bool {
+    name.starts_with("Fill")
+        || name.starts_with("ShapeShdw")
+        || matches!(
+            name,
+            "ShdwForegnd" | "ShdwForegndTrans" | "ShdwPattern" | "ShdwBkgnd" | "ShdwBkgndTrans"
+        )
+}
+
 impl Document {
     pub fn master(&self, id: i64) -> Option<&Master> {
         self.masters.iter().find(|m| m.id == id)
@@ -600,7 +612,7 @@ impl Document {
     pub fn shape_style_for(&self, shape: &Shape, ancestors: &[&Shape], name: &str) -> i64 {
         let pick = |s: &Shape| match name {
             n if n.starts_with("Line") => s.line_style,
-            n if n.starts_with("Fill") => s.fill_style,
+            n if is_fill_format_cell(n) => s.fill_style,
             n if n.starts_with("Txt") | n.starts_with("Text") | is_text_block_cell(n) => {
                 s.text_style
             }
@@ -614,7 +626,7 @@ impl Document {
     /// The shared stylesheet walk (GitHub #294): `start_id`'s sheet first,
     /// then up the style chain, 8 links deep — the linking `LineStyle`
     /// cell when a style carries one, else the style's own parent
-    /// attribute for this kind of cell (`FillStyle` for Fill cells,
+    /// attribute for this kind of cell (`FillStyle` for Fill and shadow cells,
     /// `TextStyle` for text-block cells, `LineStyle` otherwise; the
     /// schema carries the link in both places). A `V='Themed'` value is
     /// no value without an evaluated theme ([`Cell::is_themed`]), so the
@@ -635,7 +647,7 @@ impl Document {
         // The style's own parent for THIS kind of cell (a style's
         // FillStyle/LineStyle/TextStyle attributes name three parents).
         let parent_attr = match name {
-            n if n.starts_with("Fill") => "FillStyle",
+            n if is_fill_format_cell(n) => "FillStyle",
             n if n.starts_with("Txt") | n.starts_with("Text") | is_text_block_cell(n) => {
                 "TextStyle"
             }

@@ -239,6 +239,46 @@ fn style_parents_are_picked_per_kind_of_cell() {
     assert_eq!(v("TextBkgnd").as_deref(), Some("#000033"));
 }
 
+/// Shadow cells belong to the Fill Format section: they come from the
+/// shape's fill style and walk its `FillStyle` parent (Greptile on PR
+/// #335: they followed the line style).
+#[test]
+fn shadow_cells_follow_the_fill_style() {
+    let mut doc = Document::default();
+    let cells = ["ShdwForegnd", "ShdwPattern", "ShapeShdwOffsetX"];
+    for (id, v) in [(41, "1"), (42, "2")] {
+        let mut st = StyleSheet {
+            id,
+            ..Default::default()
+        };
+        for n in cells {
+            st.sheet.set_cell(n, Cell::value(v));
+        }
+        doc.stylesheets.push(st);
+    }
+    doc.stylesheets.push(StyleSheet {
+        id: 40,
+        attrs: vec![
+            ("LineStyle".to_string(), "41".to_string()),
+            ("FillStyle".to_string(), "42".to_string()),
+        ],
+        ..Default::default()
+    });
+    let shape = |line: i64, fill: i64| Shape {
+        id: 1,
+        line_style: Some(line),
+        fill_style: Some(fill),
+        ..Shape::default()
+    };
+    for n in cells {
+        // One style with two parents, and two different styles.
+        for s in [shape(40, 40), shape(41, 42)] {
+            let c = doc.resolve_cell(&s, &[], n).unwrap();
+            assert_eq!(c.v.as_deref(), Some("2"), "{n}");
+        }
+    }
+}
+
 /// A document whose theme part defines `varColor1`.
 fn doc_with_theme() -> Document {
     use std::io::Write;

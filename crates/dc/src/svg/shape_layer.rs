@@ -3468,7 +3468,18 @@ pub(crate) type Stop = (String, f64, f64);
 /// The `<prefix>Gradient` stop rows (FillGradient / LineGradient)
 /// through the instance → master → style chain; per-row cells the
 /// instance row omits come from the master's row of the same IX.
-fn gradient_stops(doc: &Document, s: &Shape, chain: &[&Shape], prefix: &str) -> Vec<Stop> {
+///
+/// A position or transparency whose cell carries only a formula
+/// evaluates against the SHAPE's own cells: inherited geometry paints in
+/// the master's frame, whose Width is not the shape's (CodeRabbit on PR
+/// #578).
+pub(crate) fn gradient_stops(
+    doc: &Document,
+    s: &Shape,
+    chain: &[&Shape],
+    prefix: &str,
+) -> Vec<Stop> {
+    let env = std::cell::OnceCell::new();
     let name = format!("{prefix}Gradient");
     fn first<'a>(sheet: &'a Sheet, name: &str) -> Option<&'a vsdx::Section> {
         sheet.sections_named(name).into_iter().next()
@@ -3539,14 +3550,18 @@ fn gradient_stops(doc: &Document, s: &Shape, chain: &[&Shape], prefix: &str) -> 
             };
             let col = cell("GradientStopColor")?;
             let color = color_value(doc, col.v.as_deref().unwrap_or(""), col.f.as_deref());
-            let trans = cell("GradientStopColorTrans")
-                .and_then(|c| c.numeric())
-                .unwrap_or(0.0)
-                .clamp(0.0, 1.0);
-            let pos = cell("GradientStopPosition")
-                .and_then(|c| c.numeric())
-                .unwrap_or(0.0)
-                .clamp(0.0, 1.0);
+            let fraction = |n: &str| {
+                cell(n)
+                    .and_then(|c| {
+                        c.numeric()
+                            .or_else(|| cell_num(c, env.get_or_init(|| shape_env(doc, s, chain))))
+                    })
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0)
+            };
+            let trans = fraction("GradientStopColorTrans");
+            let pos = fraction("GradientStopPosition");
             Some((color, 1.0 - trans, pos))
         })
         .collect();

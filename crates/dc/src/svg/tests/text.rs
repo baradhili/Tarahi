@@ -610,6 +610,7 @@ fn wrap_runs_measure_uniform_sizes_bold_faces_and_empty_rests() {
         factor: vec![2.0; n],
         face: vec![None; n],
         faces: Vec::new(),
+        ..WrapRuns::default()
     };
     assert!(wrap(w * 1.05, Some(&big)) > 1, "a 2x paragraph wraps");
     let bold_face = crate::textmetrics::resolve(Some("Calibri"), true, false);
@@ -619,12 +620,14 @@ fn wrap_runs_measure_uniform_sizes_bold_faces_and_empty_rests() {
         factor: vec![1.0; n],
         face: vec![Some(0); n],
         faces: vec![bold_face],
+        ..WrapRuns::default()
     };
     assert!(wrap(w * 1.005, Some(&bold)) > 1, "a bold run wraps bold");
     let cjk = WrapRuns {
         factor: vec![1.0, 0.5],
         face: vec![None, None],
         faces: Vec::new(),
+        ..WrapRuns::default()
     };
     let lines = wrap_block_text_scaled(
         &face,
@@ -739,6 +742,278 @@ fn smaller_run_lines_space_at_their_own_size() {
         (small - same * 0.0833 / 0.1111).abs() < 0.01,
         "small {small} same {same}"
     );
+}
+
+/// Text in a CDATA section keeps its runs (Greptile on PR #350).
+#[test]
+fn cdata_text_keeps_its_runs() {
+    let mut s = rect_shape(1, (2.0, 2.0));
+    s.sheet.text = Some("a < b red".into());
+    s.sheet.text_raw = Some("<cp IX='0'/><![CDATA[a < b ]]><cp IX='1'/><![CDATA[red]]>".into());
+    s.sheet.children.push(SheetChild::Section(Section {
+        name: "Character".into(),
+        rows: vec![
+            Row::default(),
+            Row {
+                ix: 1,
+                cells: vec![("Color".into(), Cell::value("#ff0000"))],
+                ..Row::default()
+            },
+        ],
+        ..Section::default()
+    }));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(svg.contains(r##"fill="#ff0000">red</tspan>"##), "{svg}");
+    assert!(svg.contains(">a &lt; b </tspan>"), "{svg}");
+}
+
+/// The ink box covers a run set larger than the block: the canvas
+/// layer is sized by it (Greptile on PR #350: a 30 pt run in a short
+/// 10 pt block was clipped).
+#[test]
+fn ink_box_covers_a_larger_run() {
+    let ink = |raw: &str, size: &str| {
+        let mut s = shape_at(1, (2.0, 2.0), 3.0, 0.1, 0.0);
+        s.sheet.text = Some("small\nbig".into());
+        s.sheet.text_raw = Some(raw.into());
+        s.sheet.children.push(SheetChild::Section(Section {
+            name: "Character".into(),
+            rows: vec![
+                Row::default(),
+                Row {
+                    ix: 1,
+                    cells: vec![("Size".into(), Cell::value(size))],
+                    ..Row::default()
+                },
+            ],
+            ..Section::default()
+        }));
+        let (doc, page) = page_fixture(vec![s]);
+        shape_ink_bounds(&doc, &page, 1).unwrap().3
+    };
+    let runs = "<cp IX='0'/>small\n<cp IX='1'/>big";
+    let same = ink(runs, "0.13888");
+    let big = ink(runs, "0.4167");
+    // The second line's slot grows from 12 pt to 36 pt.
+    assert!(
+        (big - same - 1.2 * (0.4167 - 0.13888)).abs() < 1e-3,
+        "same {same} big {big}"
+    );
+}
+
+/// An RTL line paints its runs in their own style, in reading order
+/// from the right (Greptile on PR #350: the line fell back to one span
+/// in the block's style).
+#[test]
+fn rtl_runs_keep_their_styles_and_order() {
+    // "shalom" + red bold "olam", in Hebrew.
+    let svg = emit_runs(
+        "<cp IX='0'/>\u{05E9}\u{05DC}\u{05D5}\u{05DD} <cp IX='1'/>\u{05E2}\u{05D5}\u{05DC}\u{05DD}",
+        &[(0, &[]), (1, &[("Color", "#ff0000"), ("Style", "1")])],
+        &[],
+        &[("HorzAlign", "0")],
+    );
+    let red = svg
+        .split("<tspan ")
+        .position(|t| t.contains(r##"fill="#ff0000""##))
+        .expect("a red run");
+    let chunk = svg.split("<tspan ").nth(red).unwrap();
+    assert!(chunk.contains(r#"font-weight="bold""#), "{svg}");
+    assert!(
+        chunk.contains("\u{2067}\u{05E2}\u{05D5}\u{05DC}\u{05DD}\u{2069}"),
+        "{svg}"
+    );
+    let xs: Vec<f64> = tspan_xy(&svg).iter().map(|p| p.0).collect();
+    assert_eq!(xs.len(), 2, "{svg}");
+    assert_eq!(red, 1, "the second word is painted leftmost: {svg}");
+    assert!(xs[0] < xs[1], "{svg}");
+}
+
+/// A Latin word or number inside an RTL line stays left to right, and
+/// a style change inside it keeps that order.
+#[test]
+fn rtl_runs_keep_numbers_left_to_right() {
+    let svg = emit_runs(
+        "<cp IX='0'/>\u{05D0}\u{05D1} 12<cp IX='1'/>34",
+        &[(0, &[]), (1, &[("Color", "#ff0000")])],
+        &[],
+        &[("HorzAlign", "0")],
+    );
+    let texts: Vec<&str> = svg
+        .split("</tspan>")
+        .filter_map(|t| t.rsplit_once('>').map(|p| p.1))
+        .collect();
+    assert_eq!(
+        &texts[..3],
+        ["12", "34", "\u{2067}\u{05D0}\u{05D1} \u{200F}\u{2069}"],
+        "{svg}"
+    );
+}
+
+/// An RTL run's ComplexScriptSize sizes its glyphs, its line and the
+/// wrap; the Latin Size does not.
+#[test]
+fn rtl_runs_take_the_complex_script_size() {
+    let render = |row: &[(&str, &str)]| {
+        emit_runs(
+            "<cp IX='0'/>\u{05D0}\u{05D1}\n<cp IX='1'/>\u{05D2}\u{05D3}\n\u{05D4}",
+            &[(0, &[("ComplexScriptSize", "0.1")]), (1, row)],
+            &[],
+            &[],
+        )
+    };
+    let big = render(&[("ComplexScriptSize", "0.4")]);
+    assert!(big.contains(r#"font-size="0.4000""#), "{big}");
+    let gap = |svg: &str| {
+        let ys: Vec<f64> = tspan_xy(svg).iter().map(|p| p.1).collect();
+        ys[2] - ys[0]
+    };
+    let same = render(&[("Color", "#ff0000")]);
+    assert!(gap(&big) > gap(&same) + 0.3, "{big}\n{same}");
+}
+
+/// A style change inside a joined Arabic word keeps the letters
+/// connected; after a letter that does not connect forward, and
+/// between words, there is nothing to keep.
+#[test]
+fn arabic_style_cuts_keep_the_letters_joined() {
+    let cut = |text: &str, at: usize| {
+        let c: Vec<char> = text.chars().collect();
+        (joined_stretch(&c, 0, at), joined_stretch(&c, at, c.len()))
+    };
+    // seen | lam
+    assert_eq!(
+        cut("\u{0633}\u{0644}", 1),
+        ("\u{0633}\u{200D}".into(), "\u{200D}\u{0644}".into())
+    );
+    // alef | meem: alef does not connect forward.
+    assert_eq!(
+        cut("\u{0627}\u{0645}", 1),
+        ("\u{0627}".into(), "\u{0645}".into())
+    );
+    // seen + fatha | alef: the vowel mark is transparent.
+    assert_eq!(
+        cut("\u{0633}\u{064E}\u{0627}", 2),
+        ("\u{0633}\u{064E}\u{200D}".into(), "\u{200D}\u{0627}".into())
+    );
+    assert_eq!(cut("\u{0633} \u{0644}", 1).0, "\u{0633}");
+    assert_eq!(cut("\u{05D0}\u{05D1}", 1).0, "\u{05D0}");
+    // CodeRabbit on PR #578: an authored joiner keeps joining the next
+    // stretch, a letter outside the basic block joins, ZWNJ does not.
+    assert_eq!(
+        cut("\u{0628}\u{200D}\u{0628}", 2),
+        ("\u{0628}\u{200D}".into(), "\u{200D}\u{0628}".into())
+    );
+    assert_eq!(cut("\u{08A0}\u{0628}", 1).0, "\u{08A0}\u{200D}");
+    assert_eq!(cut("\u{0628}\u{200C}\u{0628}", 2).1, "\u{0628}");
+}
+
+/// A combining mark in a run of its own stays with its base: a separate
+/// chunk would shape it alone (CodeRabbit on PR #578).
+#[test]
+fn combining_marks_stay_with_their_base() {
+    for (raw, pair) in [
+        (
+            "<cp IX='0'/>\u{0628}<cp IX='1'/>\u{064E}",
+            "\u{0628}\u{064E}",
+        ),
+        ("<cp IX='0'/>e<cp IX='1'/>\u{0301}x", "e\u{0301}"),
+    ] {
+        let svg = emit_runs(raw, &[(0, &[]), (1, &[("Color", "#ff0000")])], &[], &[]);
+        assert!(svg.contains(pair), "{svg}");
+    }
+}
+
+/// An underlined space of its own in an RTL line gets no underline, like
+/// in an LTR line (CodeRabbit on PR #578).
+#[test]
+fn rtl_blank_runs_take_no_underline() {
+    let lines = |word: &str| {
+        emit_runs(
+            &format!("<cp IX='0'/>\u{05D0}<cp IX='1'/>{word}<cp IX='0'/>\u{05D1}"),
+            &[(0, &[]), (1, &[("Style", "4")])],
+            &[],
+            &[],
+        )
+        .matches("<line ")
+        .count()
+    };
+    assert_eq!(lines(" "), 0);
+    assert_eq!(lines("\u{05D2}"), 1);
+}
+
+/// An RTL line wraps by its runs' ComplexScriptSize (CodeRabbit on PR
+/// #578).
+#[test]
+fn rtl_runs_wrap_at_the_complex_script_size() {
+    let lines = |z: &str| {
+        let svg = emit_runs(
+            "<cp IX='1'/>\u{05D0}\u{05D1}\u{05D2} \u{05D3}\u{05D4}\u{05D5}",
+            &[
+                (0, &[("ComplexScriptSize", "0.1")]),
+                (1, &[("ComplexScriptSize", z), ("Color", "#ff0000")]),
+            ],
+            &[("Width", "1.2")],
+            &[],
+        );
+        let mut ys: Vec<String> = tspan_xy(&svg)
+            .iter()
+            .map(|p| format!("{:.3}", p.1))
+            .collect();
+        ys.dedup();
+        ys.len()
+    };
+    assert_eq!(lines("0.1"), 1);
+    assert!(lines("0.5") > 1);
+}
+
+/// A letter wider than its frame widens the ink box on the side its
+/// alignment leaves open (Greptile on PR #578: the canvas clipped it).
+#[test]
+fn ink_box_covers_a_letter_wider_than_its_frame() {
+    let ink = |text: &str, size: &str, halign: &str| {
+        let mut s = shape_at(1, (4.0, 4.0), 0.5, 1.5, 0.0);
+        s.sheet.text = Some(text.into());
+        s.sheet.text_raw = Some(format!("<cp IX='1'/>{text}"));
+        s.sheet.children.push(SheetChild::Section(Section {
+            name: "Character".into(),
+            rows: vec![
+                Row::default(),
+                Row {
+                    ix: 1,
+                    cells: vec![
+                        ("Size".into(), Cell::value(size)),
+                        ("ComplexScriptSize".into(), Cell::value(size)),
+                    ],
+                    ..Row::default()
+                },
+            ],
+            ..Section::default()
+        }));
+        s.sheet.children.push(SheetChild::Section(Section {
+            name: "Paragraph".into(),
+            rows: vec![Row {
+                cells: vec![("HorzAlign".into(), Cell::value(halign))],
+                ..Row::default()
+            }],
+            ..Section::default()
+        }));
+        let (doc, page) = page_fixture(vec![s]);
+        let (x, _, w, _) = shape_ink_bounds(&doc, &page, 1).unwrap();
+        (x, x + w)
+    };
+    let grows = |text: &str, halign: &str| {
+        let (a, b) = (ink(text, "0.1", halign), ink(text, "1", halign));
+        (a.0 - b.0 > 0.1, b.1 - a.1 > 0.1)
+    };
+    // The frame is half an inch, a 72 pt W nearly an inch.
+    assert_eq!(grows("W", "0"), (false, true), "left");
+    assert_eq!(grows("W", "1"), (true, true), "center");
+    assert_eq!(grows("W", "2"), (true, false), "right");
+    // Start and end swap in an RTL line.
+    assert_eq!(grows("\u{05E9}", "0"), (true, false), "RTL start");
+    assert_eq!(grows("\u{05E9}", "2"), (false, true), "RTL end");
 }
 
 /// A document-controlled `IX` does not size an allocation (Greptile

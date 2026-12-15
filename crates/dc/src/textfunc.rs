@@ -55,17 +55,40 @@ pub struct SheetTextMeasure {
     /// `resolve_text_block` call; font/size/style, line height,
     /// insets).
     tb: crate::svg::TextBlock,
+    /// The character runs `text` is painted with (see
+    /// [`SheetTextMeasure::painted`]).
+    runs: Option<crate::svg::TextRuns>,
 }
 
 impl SheetTextMeasure {
     /// Resolve the measurement context for `shape` with `text` as the
-    /// text the formulas will see.
+    /// text the formulas will see. A text edit drops the run markers,
+    /// so it measures in the block's style.
     pub fn new(doc: &Document, shape: &Shape, chain: &[&Shape], text: impl Into<String>) -> Self {
         let (w, h) = crate::svg::shape_size(doc, shape, chain);
         SheetTextMeasure {
             text: text.into(),
             tb: crate::svg::resolve_text_block(doc, shape, chain, w, h),
+            runs: None,
         }
+    }
+
+    /// [`SheetTextMeasure::new`] for the text the shape carries now,
+    /// with its character runs: a line is as tall as its largest run
+    /// (Greptile on PR #350: a 30 pt run in a 10 pt block drew past the
+    /// ink box and the canvas clipped it).
+    pub(crate) fn painted(
+        doc: &Document,
+        shape: &Shape,
+        chain: &[&Shape],
+        text: impl Into<String>,
+    ) -> Self {
+        let mut m = Self::new(doc, shape, chain, text);
+        let sheet = crate::fields::text_sheet(doc, shape, chain);
+        if sheet.text.as_deref() == Some(m.text.as_str()) {
+            m.runs = crate::svg::text_runs(doc, shape, chain, &m.tb);
+        }
+        m
     }
 
     /// The per-direction PAINT metrics — the faces and sizes
@@ -149,7 +172,15 @@ impl SheetTextMeasure {
     /// computed tab stop, so the measure must wrap at the same width
     /// or a bulleted multi-line block's TxtHeight disagrees with the
     /// laid-out lines.
-    fn lines_at(&self, text: &str, width: f64) -> Vec<crate::svg::WrapLine> {
+    ///
+    /// With each line goes its painted width: a word or letter wider than
+    /// the block overflows it.
+    fn lines_at(
+        &self,
+        text: &str,
+        width: f64,
+        widths: bool,
+    ) -> (Vec<crate::svg::WrapLine>, Vec<f64>) {
         // Per-direction paint metrics (CodeRabbit local review +
         // Greptile PR #284 round 6): LTR paragraphs wrap at the Latin
         // family's drawn size, RTL paragraphs at the complex-script
@@ -195,7 +226,8 @@ impl SheetTextMeasure {
         } else {
             crate::svg::unbulleted_first_offset_in(&self.tb)
         };
-        crate::svg::wrap_block_text(
+        let runs = self.runs.as_ref().map(|r| r.wrap_runs(&self.tb, text));
+        let lines = crate::svg::wrap_block_text_scaled(
             &face,
             text,
             size_l,
@@ -205,7 +237,100 @@ impl SheetTextMeasure {
             &fb_chain,
             first_off,
             self.tb.ind_left,
-        )
+            runs.as_ref(),
+        );
+        if !widths {
+            return (lines, Vec::new());
+        }
+        let ranges = crate::svg::line_char_ranges(text, &lines);
+        let widths = lines
+            .iter()
+            .zip(ranges)
+            .map(|(l, range)| {
+                let (f, z) = if l.rtl {
+                    (&cs_face, size_r)
+                } else {
+                    (&face, size_l)
+                };
+                match (&runs, range) {
+                    (Some(r), Some((lo, _))) => {
+                        let chars: Vec<char> = l.text.chars().collect();
+                        crate::svg::stretches_width(
+                            &chars,
+                            |i| r.key(lo + i, l.rtl),
+                            |k, seg| {
+                                r.own_face(k, l.rtl).unwrap_or(f).width_in_runs(
+                                    &fb_chain,
+                                    seg,
+                                    z * k.0,
+                                )
+                            },
+                        )
+                    }
+                    _ => f.width_in_runs(&fb_chain, &l.text, z),
+                }
+            })
+            .collect();
+        (lines, widths)
+    }
+
+    /// The height of `lines` as `emit_text` spaces them.
+    fn lines_height(&self, layout: &str, lines: &[crate::svg::WrapLine]) -> f64 {
+        match &self.runs {
+            Some(r) => lines
+                .iter()
+                .zip(crate::svg::line_char_ranges(layout, lines))
+                .map(|(l, range)| self.q_slot(l.rtl) * r.line_scale(&self.tb, l.rtl, range))
+                .sum::<f64>(),
+            None => lines.iter().map(|l| self.q_slot(l.rtl)).sum::<f64>(),
+        }
+    }
+
+    /// The painted block in a frame `width` wide: its height, and the
+    /// left and right edge of its lines from the frame's left edge. A
+    /// letter wider than the frame overflows on the side its alignment
+    /// leaves open (Greptile and CodeRabbit on PR #578: the canvas
+    /// clipped it there).
+    pub(crate) fn painted_extent(&self, width: f64) -> Option<(f64, f64, f64)> {
+        let trimmed = self.text.trim_end_matches(TRAILING_TRIM);
+        if trimmed.is_empty() {
+            return None;
+        }
+        let tb = &self.tb;
+        let layout = crate::svg::layout_text(trimmed);
+        let (lines, widths) = self.lines_at(&layout, width, true);
+        let height =
+            self.lines_height(&layout, &lines) + tb.insets.2 + tb.insets.3 + COMPOSED_SLACK;
+        let (left, right) = (tb.insets.0, width - tb.insets.1);
+        let stop = tb
+            .bullet
+            .as_ref()
+            .map(|_| crate::svg::bullet_stop_offset_in(tb).unwrap_or(tb.ind_first));
+        let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
+        for (l, w) in lines.iter().zip(widths) {
+            // As `emit_text` places the line: the band after its indent,
+            // a bulleted first line as one unit with its bullet, an RTL
+            // line with start and end swapped and no indent.
+            let (lo, w) = match stop {
+                Some(stop) if !l.rtl && l.first_of_para => {
+                    let lo = match tb.halign {
+                        0 | 3 => left + tb.ind_first,
+                        _ => left,
+                    };
+                    (lo, stop - tb.ind_first + w)
+                }
+                _ if l.rtl => (left, w),
+                _ if l.first_of_para => (left + crate::svg::unbulleted_first_offset_in(tb), w),
+                _ => (left + tb.ind_left, w),
+            };
+            let x = match (tb.halign, l.rtl) {
+                (0 | 3, false) | (2, true) => lo,
+                (2, false) | (0 | 3, true) => right - w,
+                _ => (lo + right - w) / 2.0,
+            };
+            edges = (edges.0.min(x), edges.1.max(x + w));
+        }
+        Some((height, edges.0, edges.1))
     }
 }
 
@@ -242,6 +367,7 @@ impl TextMeasure for SheetTextMeasure {
         if text.is_empty() {
             return Some(0.0);
         }
+        let text = crate::svg::layout_text(text);
         let (face, cs_face, size_l, size_r) = self.paint_metrics();
         // The same fallback chain `lines_at`/`emit_text` measure with
         // (see `lines_at` for the CJK_FACE_ORDER walk) — BOTH
@@ -305,11 +431,10 @@ impl TextMeasure for SheetTextMeasure {
             }
             return Some(self.q_line_height() + ins_tb);
         }
-        let lines_h = self
-            .lines_at(trimmed, width)
-            .iter()
-            .map(|l| self.q_slot(l.rtl))
-            .sum::<f64>();
+        // The text as `emit_text` lays it out.
+        let layout = crate::svg::layout_text(trimmed);
+        let (lines, _) = self.lines_at(&layout, width, false);
+        let lines_h = self.lines_height(&layout, &lines);
         Some(lines_h + ins_tb + COMPOSED_SLACK)
     }
 }

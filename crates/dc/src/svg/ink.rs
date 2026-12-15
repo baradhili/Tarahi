@@ -596,22 +596,22 @@ pub(crate) fn node_ink_box(
         // middle. Bound the laid-out height (TEXTHEIGHT, the same
         // slots emit_text paints), not just the frame (CodeRabbit on
         // PR #325).
-        let (ty0, ty1) = {
+        // A line wider than the frame (a letter that cannot wrap)
+        // overflows it sideways the same way.
+        let (ty0, ty1, lo, hi) = {
             let text = crate::fields::substituted_text(doc, s, chain, None)
                 .or_else(|| tsheet.text.clone())
                 .unwrap_or_default();
-            let m = crate::textfunc::SheetTextMeasure::new(doc, s, chain, text.clone());
-            let h = {
-                use vsdx::formula::TextMeasure as _;
-                m.text_height(&text, tw)
-            }
-            .unwrap_or(th)
-            .max(th);
-            match tb.valign {
+            let (h, lo, hi) = crate::textfunc::SheetTextMeasure::painted(doc, s, chain, text)
+                .painted_extent(tw)
+                .unwrap_or((th, 0.0, tw));
+            let h = h.max(th);
+            let (ty0, ty1) = match tb.valign {
                 1 => (y0, y0 + h),
                 3 => (y0 + th - h, y0 + th),
                 _ => (y0 + (th - h) / 2.0, y0 + (th + h) / 2.0),
-            }
+            };
+            (ty0, ty1, lo.min(0.0), hi.max(tw))
         };
         let bullet_escape = tb.bullet.as_ref().map_or(0.0, |b| {
             let escape = tb.insets.0 + tb.ind_first;
@@ -621,6 +621,7 @@ pub(crate) fn node_ink_box(
                 0.0
             }
         });
+        let (tx0, tx1) = (x0 + lo.min(-bullet_escape), x0 + hi);
         if get("TxtAngle", &text_env).unwrap_or(0.0) != 0.0 {
             // Rotated text: push the extended frame's corners through
             // emit_text's own wrapper — the pin rotation (flips
@@ -654,9 +655,9 @@ pub(crate) fn node_ink_box(
             // rotated page coordinates around a shape-local pivot,
             // landing the hull far from the shape (Greptile round 9).
             let a_text = a.then(&text_tf);
-            box_union(x0 - bullet_escape, ty0, x0 + tw, ty1, &a_text, &mut u);
+            box_union(tx0, ty0, tx1, ty1, &a_text, &mut u);
         } else {
-            box_union(x0 - bullet_escape, ty0, x0 + tw, ty1, &a, &mut u);
+            box_union(tx0, ty0, tx1, ty1, &a, &mut u);
         }
     }
     (u.acc.unwrap_or((0.0, 0.0, 0.0, 0.0)), a)
