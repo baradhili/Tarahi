@@ -20,6 +20,14 @@ pub const MAX_ROWS: usize = 1_048_576;
 pub const MAX_CELLS: usize = 8_388_608;
 pub const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 
+/// One materialized value larger than 64 MiB is refused — a SQLite
+/// guard specifically: `SELECT *` evaluates `GENERATED ALWAYS AS`
+/// expressions at read time, so a ~2 KB file can ask for a computed
+/// ~800 MB TEXT no file-size or count cap can see. The file readers
+/// need no such cap: their values are substrings of the already
+/// bounded 256 MiB read.
+pub const MAX_VALUE_BYTES: usize = 64 * 1024 * 1024;
+
 /// One imported recordset — the snapshot a source read produced.
 ///
 /// A pure in-memory value: nothing here re-reads or re-queries the

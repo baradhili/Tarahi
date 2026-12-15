@@ -20,7 +20,7 @@ clap = { version = "4", features = ["derive"] }
 csv = "1"
 serde = "1"
 serde_json = { version = "1", features = ["raw_value"] }
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "limits"] }
 
 # #539: the vendored font consts' bytes materialize once per codegen
 # unit that references them (consts carry no stable symbol), so a

@@ -545,3 +545,33 @@ fn round_two_caps_and_exactness() {
     // The ordinary table beside it still imports.
     assert!(dc_data::from_sqlite(&db, "plain").is_ok());
 }
+
+/// The computed-value bomb: `SELECT *` evaluates GENERATED ALWAYS AS
+/// expressions at read time, so a ~2 KB file can ask for an ~800 MB
+/// TEXT that no file-size or count cap ever sees. The engine-side
+/// length limit refuses the computation itself; the per-value check
+/// and the running byte budget are the layers under it.
+#[test]
+fn sqlite_computed_value_bomb_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("boom.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE boom(id INTEGER, x TEXT GENERATED ALWAYS AS \
+         (hex(zeroblob(400000000))));
+         INSERT INTO boom(id) VALUES(1);",
+    )
+    .unwrap();
+    drop(conn);
+
+    // Refused — by the engine limit, the value cap, or the budget,
+    // whichever sees it first — never a multi-GB hang.
+    let start = std::time::Instant::now();
+    let result = dc_data::from_sqlite(&db, "boom");
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "the computed monster must not import");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused fast, not ground through: {elapsed:?}"
+    );
+}

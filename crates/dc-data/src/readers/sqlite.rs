@@ -31,9 +31,11 @@ use crate::readers::check_source_size;
 /// would break the snapshot contract (distinct bad bytes would
 /// collapse into the same replacement characters). The import caps
 /// ([`crate::MAX_SOURCE_BYTES`] before the open, the column cap
-/// before the first row, the row and cell caps during the read) and
-/// the tables-only rule treat a crafted database as a refusal, not
-/// a hang.
+/// before the first row, the row/cell caps and the materialized-byte
+/// budget during the read, the engine-side and reader-side value
+/// limits) and the tables-only rule treat a crafted database as a
+/// refusal, not a hang — including a computed one, since `SELECT *`
+/// evaluates generated columns at read time.
 pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     check_source_size(path)?;
     // The identifier is interpolated, never a bind parameter — keep
@@ -42,6 +44,18 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
         return Err(DataError::BadTable(table.to_string()));
     }
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // The engine-side value-length limit: `SELECT *` evaluates
+    // GENERATED ALWAYS AS expressions at read time, so a ~2 KB file
+    // can ask for a computed ~800 MB TEXT that no file-size or count
+    // cap ever sees. With the limit set, SQLite refuses to compute
+    // the oversized value at all (SQLITE_TOOBIG); the reader-side
+    // per-value check below is the second layer.
+    // Returns the previous limit; this connection is dropped after
+    // the one read, so there is nothing to restore.
+    let _ = connection.set_limit(
+        rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH,
+        model::MAX_VALUE_BYTES as i32,
+    );
 
     // Tables only — this is the anti-hang guard as much as a
     // contract: a VIEW can wrap an unbounded recursive CTE whose
@@ -98,6 +112,7 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
 
     let mut rows: Vec<Row> = Vec::new();
     let mut cells_seen = 0usize;
+    let mut bytes_seen = 0usize;
     let mut cursor = statement.query([])?;
     while let Some(row) = cursor.next()? {
         let mut cells = Vec::with_capacity(names.len());
@@ -111,20 +126,46 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
                 // then degrades the whole column.
                 ValueRef::Real(f) if f.is_finite() => Value::Number(f),
                 ValueRef::Real(f) => Value::String(format!("{f}")),
-                ValueRef::Text(t) => match std::str::from_utf8(t) {
-                    Ok(text) => Value::String(text.to_string()),
-                    Err(e) => {
-                        return Err(DataError::InvalidText {
-                            column: name.clone(),
-                            offset: e.valid_up_to(),
-                        })
+                ValueRef::Text(t) => {
+                    // Second layer under the engine-side length
+                    // limit: check the slice length BEFORE the copy.
+                    if t.len() > model::MAX_VALUE_BYTES {
+                        return Err(DataError::ValueTooLarge {
+                            bytes: t.len(),
+                            limit: model::MAX_VALUE_BYTES,
+                        });
                     }
-                },
+                    match std::str::from_utf8(t) {
+                        Ok(text) => Value::String(text.to_string()),
+                        Err(e) => {
+                            return Err(DataError::InvalidText {
+                                column: name.clone(),
+                                offset: e.valid_up_to(),
+                            })
+                        }
+                    }
+                }
                 ValueRef::Blob(_) => {
                     return Err(DataError::Blob {
                         column: name.clone(),
                     })
                 }
+            });
+        }
+        // And the materialized bytes — computed values can dwarf
+        // the file they came from, so the total carries the same
+        // budget a file source could ever pay.
+        bytes_seen += cells
+            .iter()
+            .map(|c| match c {
+                Value::String(s) => s.len(),
+                _ => 0,
+            })
+            .sum::<usize>();
+        if bytes_seen > model::MAX_SOURCE_BYTES as usize {
+            return Err(DataError::ValuesTooLarge {
+                bytes: bytes_seen,
+                limit: model::MAX_SOURCE_BYTES as usize,
             });
         }
         rows.push(cells);

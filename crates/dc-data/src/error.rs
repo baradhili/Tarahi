@@ -91,7 +91,26 @@ pub enum DataError {
     NotATable {
         /// The requested identifier.
         name: String,
-        /// What sqlite_master says it is ("view", …).
+        /// What sqlite_master says it is ("view", "virtual table", …).
         kind: String,
+    },
+
+    #[error("a computed value of {bytes} bytes is over the {limit}-byte single-value cap")]
+    ValueTooLarge {
+        /// The value's size in bytes.
+        bytes: usize,
+        /// The cap ([`crate::MAX_VALUE_BYTES`]).
+        limit: usize,
+    },
+
+    #[error(
+        "materialized values total {bytes} bytes, over the {limit}-byte \
+         budget (a computed table can dwarf its file)"
+    )]
+    ValuesTooLarge {
+        /// The running total of materialized value bytes.
+        bytes: usize,
+        /// The budget ([`crate::MAX_SOURCE_BYTES`]).
+        limit: usize,
     },
 }
