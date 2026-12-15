@@ -116,12 +116,25 @@ impl Value {
         matches!(self, Self::Empty)
     }
 
-    /// Classify one raw source field: empty stays empty, a strict
-    /// finite `f64` parse becomes a number, anything else text.
-    /// Shared by every text-ish reader so CSV and JSON infer alike.
+    /// Classify one raw source field: empty stays empty, an integer
+    /// or a strict finite `f64` parse becomes a number — unless the
+    /// integer is beyond what `f64` holds exactly — and anything
+    /// else text. Shared by every text-ish reader so CSV and JSON
+    /// infer alike.
     pub(crate) fn from_raw_field(field: &str) -> Self {
         if field.is_empty() {
             return Self::Empty;
+        }
+        // Integers classify first, through the exactness gate: an
+        // f64 parse of "9007199254740993" would silently round to
+        // its 2^53 neighbor and merge two distinct IDs.
+        if let Ok(n) = field.parse::<i64>() {
+            return Self::from_i64_exact(n);
+        }
+        // Past i64 range but still a pure integer: beyond exact f64
+        // range by construction — keep the source text.
+        if field.parse::<u64>().is_ok() {
+            return Self::String(field.to_string());
         }
         match field.parse::<f64>() {
             // `inf`/`NaN` parse as floats but are text to Visio's
@@ -130,7 +143,27 @@ impl Value {
             _ => Self::String(field.to_string()),
         }
     }
+
+    /// An integer as a cell: [`Value::Number`] when `f64` holds it
+    /// exactly (|n| ≤ 2^53), its exact decimal text otherwise.
+    ///
+    /// The boundary is real for linking: snowflake-scale IDs live
+    /// above 2^53, a rounded `f64` would change the value the
+    /// snapshot records, and two distinct integers rounding to the
+    /// same float would collapse into one render string and kill an
+    /// otherwise-unique key column.
+    pub(crate) fn from_i64_exact(n: i64) -> Self {
+        if n.unsigned_abs() <= EXACT_I64_LIMIT {
+            Self::Number(n as f64)
+        } else {
+            Self::String(n.to_string())
+        }
+    }
 }
+
+/// The last integer magnitude `f64` represents exactly (2^53);
+/// larger integers keep their exact value as text.
+pub(crate) const EXACT_I64_LIMIT: u64 = 9_007_199_254_740_992;
 
 impl Recordset {
     /// Build a recordset from column names and materialized values:
@@ -281,6 +314,47 @@ mod tests {
         assert_eq!(cell("NaN"), Value::String("NaN".into()));
         assert_eq!(cell(" 42"), Value::String(" 42".into()));
         assert_eq!(cell("42"), Value::Number(42.0));
+    }
+
+    #[test]
+    fn integers_beyond_exact_f64_range_keep_their_text() {
+        // 2^53 is the last exactly representable integer.
+        assert_eq!(cell("9007199254740992"), Value::Number(9007199254740992.0));
+        assert_eq!(
+            cell("-9007199254740992"),
+            Value::Number(-9007199254740992.0)
+        );
+        // 2^53+1 would round onto its neighbor — exact text instead.
+        assert_eq!(
+            cell("9007199254740993"),
+            Value::String("9007199254740993".into())
+        );
+        assert_eq!(
+            cell("-9007199254740993"),
+            Value::String("-9007199254740993".into())
+        );
+        // Past i64 range, same rule.
+        assert_eq!(
+            cell("9223372036854775808"),
+            Value::String("9223372036854775808".into())
+        );
+    }
+
+    #[test]
+    fn giant_integer_ids_stay_distinct_and_keyable() {
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["id".into(), "v".into()],
+            vec![
+                row(&["9007199254740992", "a"]),
+                row(&["9007199254740993", "a"]),
+                row(&["9007199254740994", "a"]),
+            ],
+        )
+        .unwrap();
+        // Distinct strings, not three renderings of two floats.
+        assert_eq!(rs.detect_key(), Some(0));
+        assert_eq!(rs.columns[0].ty, ColumnType::String);
     }
 
     #[test]

@@ -100,10 +100,24 @@ fn row_pairs(raw: &RawValue) -> Result<Vec<(String, serde_json::Value)>, DataErr
 fn json_value(value: serde_json::Value) -> Value {
     match value {
         serde_json::Value::Null => Value::Empty,
-        serde_json::Value::Number(n) => match n.as_f64() {
-            Some(f) if f.is_finite() => Value::Number(f),
-            _ => Value::String(n.to_string()),
-        },
+        serde_json::Value::Number(n) => {
+            // Integer-backed numbers (the ID case) classify through
+            // the exactness gate: beyond 2^53 the exact decimal text
+            // survives instead of an f64 rounding that would merge
+            // distinct IDs. serde_json keeps i64/u64 exactly; only
+            // float-backed numbers route through as_f64.
+            if let Some(i) = n.as_i64() {
+                Value::from_i64_exact(i)
+            } else if let Some(u) = n.as_u64() {
+                // Past i64 range — and past exact f64 range.
+                Value::String(u.to_string())
+            } else {
+                match n.as_f64() {
+                    Some(f) if f.is_finite() => Value::Number(f),
+                    _ => Value::String(n.to_string()),
+                }
+            }
+        }
         serde_json::Value::String(s) => Value::String(s),
         // Booleans, objects, arrays: their compact JSON text.
         other => Value::String(other.to_string()),

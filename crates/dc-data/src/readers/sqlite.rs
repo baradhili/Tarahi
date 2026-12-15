@@ -15,12 +15,15 @@ use crate::model::{Recordset, Row, Value};
 ///
 /// The recordset name is the table name (a database's counterpart of
 /// the file stem Visio writes as `DataRecordSet@Name`). Values map
-/// per dynamic type: INTEGER/REAL to [`Value::Number`], TEXT to
-/// [`Value::String`], NULL to [`Value::Empty`]. A non-finite REAL —
-/// SQLite stores `1e999` as infinity (NaN it maps to NULL) — reads
-/// as its text form (`"inf"`, `"-inf"`), exactly like an `inf` field
-/// in a CSV: [`Value::Number`] carries finite numbers only, and the
-/// column then degrades to text through [`Recordset::build`]. A BLOB
+/// per dynamic type: INTEGER to [`Value::Number`] when `f64` holds
+/// it exactly and to its decimal text otherwise (an INTEGER ID above
+/// 2^53 must not round through `f64` — distinct IDs would merge),
+/// REAL to [`Value::Number`], TEXT to [`Value::String`], NULL to
+/// [`Value::Empty`]. A non-finite REAL — SQLite stores `1e999` as
+/// infinity (NaN it maps to NULL) — reads as its text form (`"inf"`,
+/// `"-inf"`), exactly like an `inf` field in a CSV:
+/// [`Value::Number`] carries finite numbers only, and the column
+/// then degrades to text through [`Recordset::build`]. A BLOB
 /// anywhere in the table is an error — there is no linkable
 /// representation — and so is TEXT that is not valid UTF-8: SQLite
 /// imposes no encoding check on stored text, and a lossy rewrite
@@ -44,7 +47,7 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
         for (i, name) in names.iter().enumerate() {
             cells.push(match row.get_ref(i)? {
                 ValueRef::Null => Value::Empty,
-                ValueRef::Integer(n) => Value::Number(n as f64),
+                ValueRef::Integer(n) => Value::from_i64_exact(n),
                 // A non-finite REAL is text to the model, like an
                 // `inf` CSV field — the finite-number contract is
                 // Value::Number's, and the shared column inference

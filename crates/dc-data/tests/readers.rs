@@ -238,3 +238,65 @@ fn sqlite_rejects_unquotable_identifiers() {
         Err(DataError::BadTable(_))
     ));
 }
+
+/// The giant-ID case, across all three readers: integers an f64
+/// cannot hold exactly (beyond 2^53) keep their decimal text instead
+/// of rounding — distinct IDs must not merge, and the ID column must
+/// stay key-detectable.
+#[test]
+fn giant_integer_ids_stay_distinct_across_readers() {
+    // 2^53 and 2^53+1 round to the same f64; both must survive.
+    let giants = ["9007199254740992", "9007199254740993"];
+
+    // CSV: text fields through the shared classifier.
+    let (dir, csv_path) = write_temp(
+        "ids.csv",
+        format!("id,name\n{},alpha\n{},beta\n", giants[0], giants[1]).as_bytes(),
+    );
+    let csv = dc_data::from_csv(&csv_path).unwrap();
+
+    // JSON: integer-backed numbers.
+    let json_path = dir.path().join("ids.json");
+    std::fs::write(
+        &json_path,
+        format!(
+            "[{{\"id\":{},\"name\":\"alpha\"}},{{\"id\":{},\"name\":\"beta\"}}]",
+            giants[0], giants[1]
+        ),
+    )
+    .unwrap();
+    let json = dc_data::from_json(&json_path).unwrap();
+
+    // SQLite: INTEGER storage.
+    let db = dir.path().join("ids.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(&format!(
+        "CREATE TABLE ids (id INTEGER, name TEXT);
+         INSERT INTO ids VALUES ({}, 'alpha');
+         INSERT INTO ids VALUES ({}, 'beta');",
+        giants[0], giants[1]
+    ))
+    .unwrap();
+    drop(conn);
+    let sql = dc_data::from_sqlite(&db, "ids").unwrap();
+
+    for (format, rs) in [("csv", &csv), ("json", &json), ("sqlite", &sql)] {
+        assert_eq!(
+            rs.rows[0][0].render(),
+            "9007199254740992",
+            "{format}: first id exact"
+        );
+        assert_eq!(
+            rs.rows[1][0].render(),
+            "9007199254740993",
+            "{format}: second id not rounded onto its neighbor"
+        );
+        assert_ne!(rs.rows[0][0], rs.rows[1][0], "{format}: ids distinct");
+        assert_eq!(rs.detect_key(), Some(0), "{format}: id column keyable");
+        assert_eq!(
+            rs.columns[0].ty,
+            ColumnType::String,
+            "{format}: text column"
+        );
+    }
+}
