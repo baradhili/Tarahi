@@ -7,7 +7,8 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::error::DataError;
-use crate::model::{Recordset, Row, Value};
+use crate::model::{self, Recordset, Row, Value};
+use crate::readers::check_source_size;
 
 /// Import one table of a SQLite database file as a snapshot
 /// recordset: `SELECT * FROM <table>`, read to exhaustion, then the
@@ -28,8 +29,11 @@ use crate::model::{Recordset, Row, Value};
 /// representation — and so is TEXT that is not valid UTF-8: SQLite
 /// imposes no encoding check on stored text, and a lossy rewrite
 /// would break the snapshot contract (distinct bad bytes would
-/// collapse into the same replacement characters).
+/// collapse into the same replacement characters). The import caps
+/// ([`crate::MAX_SOURCE_BYTES`] before the open, the row cap during
+/// the read) treat a crafted database as a refusal, not a hang.
 pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
+    check_source_size(path)?;
     // The identifier is interpolated, never a bind parameter — keep
     // it quotable: no embedded quote, no NUL.
     if table.contains('"') || table.contains('\0') || table.is_empty() {
@@ -71,6 +75,12 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
             });
         }
         rows.push(cells);
+        if rows.len() > model::MAX_ROWS {
+            return Err(DataError::TooManyRows {
+                count: rows.len(),
+                limit: model::MAX_ROWS,
+            });
+        }
     }
 
     Recordset::build(table.to_string(), names, rows)

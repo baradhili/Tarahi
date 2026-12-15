@@ -51,4 +51,28 @@ pub enum DataError {
         /// Byte offset of the first invalid sequence.
         offset: usize,
     },
+
+    #[error("source is {bytes} bytes, over the {limit}-byte import cap")]
+    SourceTooLarge {
+        /// The source's size in bytes.
+        bytes: u64,
+        /// The cap ([`crate::MAX_SOURCE_BYTES`]).
+        limit: u64,
+    },
+
+    #[error("source has {count} columns, over the {limit}-column import cap")]
+    TooManyColumns {
+        /// The column count seen.
+        count: usize,
+        /// The cap ([`crate::MAX_COLUMNS`]).
+        limit: usize,
+    },
+
+    #[error("source has {count} rows, over the {limit}-row import cap")]
+    TooManyRows {
+        /// The row count seen.
+        count: usize,
+        /// The cap ([`crate::MAX_ROWS`]).
+        limit: usize,
+    },
 }

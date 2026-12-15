@@ -5,6 +5,17 @@ use std::collections::HashSet;
 
 use crate::error::DataError;
 
+/// Import caps: a source beyond any real tabular dataset is treated
+/// as hostile rather than imported (the same trust boundary as
+/// opening a `.vsdx`). Excel's grid bounds are the ceiling — no
+/// linkable recordset is wider than its 16,384 columns or taller
+/// than its 1,048,576 rows, and a snapshot source larger than
+/// 256 MiB is not a linking source. Caps error, never truncate: a
+/// silently shortened snapshot would be worse than a refused one.
+pub const MAX_COLUMNS: usize = 16_384;
+pub const MAX_ROWS: usize = 1_048_576;
+pub const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
+
 /// One imported recordset — the snapshot a source read produced.
 ///
 /// A pure in-memory value: nothing here re-reads or re-queries the
@@ -177,6 +188,20 @@ impl Recordset {
         column_names: Vec<String>,
         rows: Vec<Row>,
     ) -> Result<Self, DataError> {
+        // The caps first — cheap, and every reader funnels through
+        // here, so a programmatic builder hits them too.
+        if column_names.len() > MAX_COLUMNS {
+            return Err(DataError::TooManyColumns {
+                count: column_names.len(),
+                limit: MAX_COLUMNS,
+            });
+        }
+        if rows.len() > MAX_ROWS {
+            return Err(DataError::TooManyRows {
+                count: rows.len(),
+                limit: MAX_ROWS,
+            });
+        }
         let mut seen = HashSet::new();
         for (i, n) in column_names.iter().enumerate() {
             if n.is_empty() {

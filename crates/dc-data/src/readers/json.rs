@@ -11,8 +11,8 @@ use serde::Deserializer as _;
 use serde_json::value::RawValue;
 
 use crate::error::DataError;
-use crate::model::{Recordset, Row, Value};
-use crate::readers::strip_bom;
+use crate::model::{self, Recordset, Row, Value};
+use crate::readers::{check_source_size, strip_bom};
 
 /// Import a JSON file as one snapshot recordset.
 ///
@@ -27,7 +27,11 @@ use crate::readers::strip_bom;
 /// [`Value::Number`], `null` to empty, and booleans/nested
 /// objects/arrays to their compact JSON text (a presentation string,
 /// never a linkable number). The recordset name is the file stem.
+/// The import caps ([`crate::MAX_SOURCE_BYTES`] before the read, the
+/// row cap while collecting, the column cap during key discovery)
+/// treat a crafted file as a refusal, not an allocation bomb.
 pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
+    check_source_size(path)?;
     let bytes = fs::read(path)?;
     let rows_raw: Vec<Box<RawValue>> = serde_json::from_slice(strip_bom(&bytes))?;
 
@@ -36,12 +40,20 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     let mut rows_pairs = Vec::with_capacity(rows_raw.len());
     for raw in &rows_raw {
         rows_pairs.push(row_pairs(raw)?);
+        if rows_pairs.len() > model::MAX_ROWS {
+            return Err(DataError::TooManyRows {
+                count: rows_pairs.len(),
+                limit: model::MAX_ROWS,
+            });
+        }
     }
 
     // The column set, first-appearance order, with a name→index map
-    // so discovery and placement stay O(1) per field — a wide export
-    // would otherwise pay O(R × C²) string comparisons across the
-    // two passes.
+    // so discovery and placement stay O(1) per field. The column cap
+    // fires HERE, during discovery — a crafted file of rows with
+    // fresh keys each would otherwise materialize a rows ×
+    // total-distinct-keys dense grid (quadratic in file size) before
+    // any later check could run.
     let mut names: Vec<String> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for pairs in &rows_pairs {
@@ -49,6 +61,12 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
             if !index.contains_key(key) {
                 index.insert(key.clone(), names.len());
                 names.push(key.clone());
+                if names.len() > model::MAX_COLUMNS {
+                    return Err(DataError::TooManyColumns {
+                        count: names.len(),
+                        limit: model::MAX_COLUMNS,
+                    });
+                }
             }
         }
     }

@@ -6,8 +6,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::error::DataError;
-use crate::model::{Recordset, Row, Value};
-use crate::readers::strip_bom;
+use crate::model::{self, Recordset, Row, Value};
+use crate::readers::{check_source_size, strip_bom};
 
 /// Import a CSV file as one snapshot recordset: the first record is
 /// the header (column names), every following record a row. The
@@ -16,8 +16,12 @@ use crate::readers::strip_bom;
 /// Empty fields are [`Value::Empty`]; field typing is the shared
 /// [`Value::from_raw_field`] classification, unified per column by
 /// [`Recordset::build`]. Ragged rows and duplicate or empty header
-/// names are errors — a keyable recordset cannot rest on either.
+/// names are errors — a keyable recordset cannot rest on either —
+/// and the import caps ([`crate::MAX_SOURCE_BYTES`] checked before
+/// the read, the row cap during it) treat a crafted file as a
+/// refusal, not a hang.
 pub fn from_csv(path: &Path) -> Result<Recordset, DataError> {
+    check_source_size(path)?;
     let bytes = fs::read(path)?;
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(true)
@@ -29,6 +33,12 @@ pub fn from_csv(path: &Path) -> Result<Recordset, DataError> {
     for record in reader.records() {
         let record = record?;
         rows.push(record.iter().map(Value::from_raw_field).collect());
+        if rows.len() > model::MAX_ROWS {
+            return Err(DataError::TooManyRows {
+                count: rows.len(),
+                limit: model::MAX_ROWS,
+            });
+        }
     }
 
     let name = path

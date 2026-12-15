@@ -300,3 +300,84 @@ fn giant_integer_ids_stay_distinct_across_readers() {
         );
     }
 }
+
+/// The crafted-JSON denial cases: fresh keys per row must hit the
+/// column cap during discovery (before the dense grid is ever
+/// allocated), a huge row count must hit the row cap, and an
+/// oversized file must be refused from metadata before any read.
+#[test]
+fn crafted_sources_hit_the_import_caps() {
+    // 64 rows × 300 fresh keys each: 19,200 distinct columns > the
+    // 16,384 cap — a ~1 MB file that would otherwise try to build a
+    // 64 × 19,200 grid, and scale quadratically from there.
+    let mut body = String::from("[");
+    for r in 0..64 {
+        if r > 0 {
+            body.push(',');
+        }
+        body.push('{');
+        for k in 0..300 {
+            if k > 0 {
+                body.push(',');
+            }
+            body.push_str(&format!("\"k{r}_{k}\":1"));
+        }
+        body.push('}');
+    }
+    body.push(']');
+    let (dir, path) = write_temp("fresh-keys.json", body.as_bytes());
+    // Fail-fast: the error fires at the first column over the cap,
+    // not after the whole grid is discovered.
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::TooManyColumns { count, limit: 16_384 }) if count == 16_385
+    ));
+
+    // Row cap, JSON side: one more than the cap of empty rows.
+    let path = dir.path().join("many-rows.json");
+    let mut body = String::with_capacity(3 * dc_data::MAX_ROWS + 2);
+    body.push('[');
+    for r in 0..=dc_data::MAX_ROWS {
+        if r > 0 {
+            body.push(',');
+        }
+        body.push_str("{\"a\":1}");
+    }
+    body.push(']');
+    std::fs::write(&path, body).unwrap();
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::TooManyRows {
+            limit: 1_048_576,
+            ..
+        })
+    ));
+
+    // Row cap, CSV side: minimal one-column rows.
+    let path = dir.path().join("many-rows.csv");
+    let mut body = String::with_capacity(2 * dc_data::MAX_ROWS + 4);
+    body.push_str("id\n");
+    for _ in 0..=dc_data::MAX_ROWS {
+        body.push_str("1\n");
+    }
+    std::fs::write(&path, body).unwrap();
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::TooManyRows { .. })
+    ));
+
+    // Size cap: a sparse file set_len'd past the byte cap is
+    // refused from metadata, before a single byte is read.
+    let path = dir.path().join("huge.json");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(dc_data::MAX_SOURCE_BYTES + 1).unwrap();
+    drop(file);
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::SourceTooLarge { .. })
+    ));
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::SourceTooLarge { .. })
+    ));
+}
