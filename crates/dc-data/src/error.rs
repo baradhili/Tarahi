@@ -75,4 +75,23 @@ pub enum DataError {
         /// The cap ([`crate::MAX_ROWS`]).
         limit: usize,
     },
+
+    #[error(
+        "source decodes to {count} cells (rows × columns), \
+         over the {limit}-cell import cap"
+    )]
+    TooManyCells {
+        /// The decoded cell count (saturating).
+        count: usize,
+        /// The cap ([`crate::MAX_CELLS`]).
+        limit: usize,
+    },
+
+    #[error("{name:?} is a {kind}, not a table; the SQLite reader imports tables only")]
+    NotATable {
+        /// The requested identifier.
+        name: String,
+        /// What sqlite_master says it is ("view", …).
+        kind: String,
+    },
 }

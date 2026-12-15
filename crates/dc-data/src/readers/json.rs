@@ -28,12 +28,23 @@ use crate::readers::{check_source_size, strip_bom};
 /// objects/arrays to their compact JSON text (a presentation string,
 /// never a linkable number). The recordset name is the file stem.
 /// The import caps ([`crate::MAX_SOURCE_BYTES`] before the read, the
-/// row cap while collecting, the column cap during key discovery)
-/// treat a crafted file as a refusal, not an allocation bomb.
+/// row cap while collecting, the column cap during key discovery,
+/// the cell cap before the grid is allocated) treat a crafted file
+/// as a refusal, not an allocation bomb.
 pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     check_source_size(path)?;
     let bytes = fs::read(path)?;
-    let rows_raw: Vec<Box<RawValue>> = serde_json::from_slice(strip_bom(&bytes))?;
+    // A structurally wrong top level (an object, a scalar) is a
+    // SHAPE failure, not a syntax one — callers match on JsonShape
+    // to say "not a recordset export"; only real syntax damage
+    // stays a Json error.
+    let rows_raw: Vec<Box<RawValue>> = serde_json::from_slice(strip_bom(&bytes)).map_err(|e| {
+        if e.classify() == serde_json::error::Category::Data {
+            DataError::JsonShape
+        } else {
+            DataError::Json(e)
+        }
+    })?;
 
     // (key, value) pairs per row, in document order; a non-object
     // element fails the map deserialization and becomes JsonShape.
@@ -72,6 +83,18 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     }
 
     let width = names.len();
+    // The cell cap BEFORE the grid: the row and column caps bound
+    // each axis alone, but one wide row plus a million tiny ones is
+    // a few MB of file that would decode to billions of cells.
+    match rows_pairs.len().checked_mul(width) {
+        Some(cells) if cells <= model::MAX_CELLS => {}
+        over => {
+            return Err(DataError::TooManyCells {
+                count: over.unwrap_or(usize::MAX),
+                limit: model::MAX_CELLS,
+            })
+        }
+    }
     let mut rows: Vec<Row> = Vec::with_capacity(rows_pairs.len());
     for pairs in rows_pairs {
         let mut row = vec![Value::Empty; width];

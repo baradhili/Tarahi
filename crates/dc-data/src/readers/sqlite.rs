@@ -30,8 +30,10 @@ use crate::readers::check_source_size;
 /// imposes no encoding check on stored text, and a lossy rewrite
 /// would break the snapshot contract (distinct bad bytes would
 /// collapse into the same replacement characters). The import caps
-/// ([`crate::MAX_SOURCE_BYTES`] before the open, the row cap during
-/// the read) treat a crafted database as a refusal, not a hang.
+/// ([`crate::MAX_SOURCE_BYTES`] before the open, the column cap
+/// before the first row, the row and cell caps during the read) and
+/// the tables-only rule treat a crafted database as a refusal, not
+/// a hang.
 pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     check_source_size(path)?;
     // The identifier is interpolated, never a bind parameter — keep
@@ -40,11 +42,48 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
         return Err(DataError::BadTable(table.to_string()));
     }
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+
+    // Tables only — this is the anti-hang guard as much as a
+    // contract: a VIEW can wrap an unbounded recursive CTE whose
+    // aggregate never yields a row, so no row/column/cell cap would
+    // ever fire. sqlite_master settles what the identifier is
+    // (case-insensitively, as SQLite itself resolves names) before
+    // anything is prepared; an absent name falls through to
+    // prepare's own no-such-table error.
+    use rusqlite::OptionalExtension;
+    let kind: Option<String> = connection
+        .query_row(
+            "SELECT type FROM sqlite_master WHERE lower(name) = lower(?1)",
+            [table],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match kind.as_deref() {
+        Some("table") => {}
+        Some(other) => {
+            return Err(DataError::NotATable {
+                name: table.to_string(),
+                kind: other.to_string(),
+            })
+        }
+        None => {}
+    }
+
     let mut statement = connection.prepare(&format!("SELECT * FROM \"{table}\""))?;
 
     let names: Vec<String> = statement.column_names().map(str::to_string).collect();
+    // The column cap before any row is read — a wide table's row
+    // count is discovered only by reading, but its width is known
+    // here.
+    if names.len() > model::MAX_COLUMNS {
+        return Err(DataError::TooManyColumns {
+            count: names.len(),
+            limit: model::MAX_COLUMNS,
+        });
+    }
 
     let mut rows: Vec<Row> = Vec::new();
+    let mut cells_seen = 0usize;
     let mut cursor = statement.query([])?;
     while let Some(row) = cursor.next()? {
         let mut cells = Vec::with_capacity(names.len());
@@ -79,6 +118,16 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
             return Err(DataError::TooManyRows {
                 count: rows.len(),
                 limit: model::MAX_ROWS,
+            });
+        }
+        // Rows × width is the decoded grid — SQLite rows can be tiny
+        // on disk (columns added by ALTER TABLE store nothing in old
+        // rows), so the byte cap alone does not bound it.
+        cells_seen += names.len();
+        if cells_seen > model::MAX_CELLS {
+            return Err(DataError::TooManyCells {
+                count: cells_seen,
+                limit: model::MAX_CELLS,
             });
         }
     }

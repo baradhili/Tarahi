@@ -96,12 +96,18 @@ fn json_bom_is_stripped() {
 
 #[test]
 fn json_must_be_an_array_of_objects() {
-    // A non-array top level fails the array parse itself.
+    // A non-array top level is a SHAPE failure (Category::Data),
+    // distinct from syntax damage.
     let (dir, path) = write_temp("scalar.json", br#"{"a":1}"#);
     assert!(matches!(
         dc_data::from_json(&path),
-        Err(DataError::Json(_) | DataError::JsonShape)
+        Err(DataError::JsonShape)
     ));
+    drop(dir);
+
+    // Truncated input is still a syntax error, not a shape one.
+    let (dir, path) = write_temp("truncated.json", b"[{\"a\":1");
+    assert!(matches!(dc_data::from_json(&path), Err(DataError::Json(_))));
     drop(dir);
 
     let (dir, path) = write_temp("elems.json", b"[1,\"two\"]");
@@ -380,4 +386,98 @@ fn crafted_sources_hit_the_import_caps() {
         dc_data::from_csv(&path),
         Err(DataError::SourceTooLarge { .. })
     ));
+}
+
+/// The rows × columns grid cap: one axis each under its cap, the
+/// product over the cell cap — refused before the dense grid is
+/// materialized, in all three readers.
+#[test]
+fn cell_cap_bounds_the_decoded_grid() {
+    // JSON: one row of 16,384 keys (at the column cap) plus 513
+    // filler rows reusing one of those keys — 8,421,376 cells from
+    // a ~230 KB file.
+    let mut body = String::from("[{");
+    for k in 0..16_384 {
+        if k > 0 {
+            body.push(',');
+        }
+        body.push_str(&format!("\"k{k}\":1"));
+    }
+    body.push_str("},");
+    for _ in 0..513 {
+        body.push_str("{\"k0\":1},");
+    }
+    body.pop(); // the trailing comma
+    body.push(']');
+    let (dir, path) = write_temp("grid-bomb.json", body.as_bytes());
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::TooManyCells {
+            limit: 8_388_608,
+            ..
+        })
+    ));
+
+    // CSV: 1,000 columns × 8,389 rows of bare separators.
+    let path = dir.path().join("grid-bomb.csv");
+    let header: Vec<String> = (0..1_000).map(|c| format!("c{c}")).collect();
+    let row = ",".repeat(999);
+    let mut body = format!("{header}\n", header = header.join(","));
+    for _ in 0..8_389 {
+        body.push_str(&row);
+        body.push('\n');
+    }
+    std::fs::write(&path, body).unwrap();
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::TooManyCells { .. })
+    ));
+
+    // SQLite: 1,024 columns × 8,200 rows filled through a recursive
+    // INSERT (tiny SQL, wide grid) — 8,396,800 cells.
+    let db = dir.path().join("grid-bomb.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let cols: Vec<String> = (0..1_024).map(|c| format!("c{c}")).collect();
+    let nulls: Vec<&str> = std::iter::repeat_n("NULL", 1_024).collect();
+    conn.execute_batch(&format!(
+        "CREATE TABLE wide ({});\nINSERT INTO wide WITH RECURSIVE cnt(n) AS \
+         (VALUES(1) UNION ALL SELECT n+1 FROM cnt LIMIT 8200) SELECT {} FROM cnt;",
+        cols.join(","),
+        nulls.join(",")
+    ))
+    .unwrap();
+    drop(conn);
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "wide"),
+        Err(DataError::TooManyCells { .. })
+    ));
+}
+
+/// Views are refused before anything is prepared: a view wrapping an
+/// unbounded recursive CTE never yields the row the caps wait for.
+#[test]
+fn sqlite_rejects_views_before_preparing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("view.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t (a);
+         CREATE VIEW v AS WITH RECURSIVE r(x) AS \
+         (VALUES(1) UNION ALL SELECT x FROM r) SELECT count(*) AS n FROM r;",
+    )
+    .unwrap();
+    drop(conn);
+
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "v"),
+        Err(DataError::NotATable { ref name, kind }) if name == "v" && kind == "view"
+    ));
+    // Case-insensitive resolution, like SQLite itself.
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "V"),
+        Err(DataError::NotATable { .. })
+    ));
+    // The table beside it still imports.
+    let rs = dc_data::from_sqlite(&db, "t").unwrap();
+    assert_eq!(rs.columns[0].name, "a");
 }

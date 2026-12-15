@@ -30,13 +30,24 @@ pub fn from_csv(path: &Path) -> Result<Recordset, DataError> {
 
     let names: Vec<String> = reader.headers()?.iter().map(str::to_string).collect();
     let mut rows: Vec<Row> = Vec::new();
+    let mut cells_seen = 0usize;
     for record in reader.records() {
         let record = record?;
         rows.push(record.iter().map(Value::from_raw_field).collect());
+        cells_seen += names.len();
         if rows.len() > model::MAX_ROWS {
             return Err(DataError::TooManyRows {
                 count: rows.len(),
                 limit: model::MAX_ROWS,
+            });
+        }
+        // The decoded grid again: every field costs a byte of file,
+        // but the byte cap alone still admits hundreds of millions
+        // of cells of bare separators.
+        if cells_seen > model::MAX_CELLS {
+            return Err(DataError::TooManyCells {
+                count: cells_seen,
+                limit: model::MAX_CELLS,
             });
         }
     }

@@ -9,11 +9,15 @@ use crate::error::DataError;
 /// as hostile rather than imported (the same trust boundary as
 /// opening a `.vsdx`). Excel's grid bounds are the ceiling — no
 /// linkable recordset is wider than its 16,384 columns or taller
-/// than its 1,048,576 rows, and a snapshot source larger than
-/// 256 MiB is not a linking source. Caps error, never truncate: a
-/// silently shortened snapshot would be worse than a refused one.
+/// than its 1,048,576 rows, or larger than 2^23 cells (8,388,608 —
+/// 16 columns at the full row cap, 512 at the full column cap; the
+/// decoded grid stays in the low hundreds of MB), and a snapshot
+/// source larger than 256 MiB is not a linking source. Caps error,
+/// never truncate: a silently shortened snapshot would be worse
+/// than a refused one.
 pub const MAX_COLUMNS: usize = 16_384;
 pub const MAX_ROWS: usize = 1_048_576;
+pub const MAX_CELLS: usize = 8_388_608;
 pub const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// One imported recordset — the snapshot a source read produced.
@@ -147,6 +151,13 @@ impl Value {
         if field.parse::<u64>().is_ok() {
             return Self::String(field.to_string());
         }
+        // Integer syntax beyond BOTH integer ranges (2^64 and up,
+        // negatives below i64::MIN): the f64 fallback would round
+        // these onto shared neighbors — distinct IDs would merge —
+        // so they keep their text too.
+        if is_integer_syntax(field) {
+            return Self::String(field.to_string());
+        }
         match field.parse::<f64>() {
             // `inf`/`NaN` parse as floats but are text to Visio's
             // inference and ours; so is anything with padding.
@@ -176,6 +187,15 @@ impl Value {
 /// larger integers keep their exact value as text.
 pub(crate) const EXACT_I64_LIMIT: u64 = 9_007_199_254_740_992;
 
+/// The shape of an integer literal — optional sign, then ASCII
+/// digits — whatever the magnitude. Values matching this but past
+/// both integer ranges still classify as integers (text), never as
+/// a rounded float.
+fn is_integer_syntax(field: &str) -> bool {
+    let digits = field.strip_prefix(['+', '-']).unwrap_or(field);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 impl Recordset {
     /// Build a recordset from column names and materialized values:
     /// validate the header, infer each column's type over its
@@ -201,6 +221,20 @@ impl Recordset {
                 count: rows.len(),
                 limit: MAX_ROWS,
             });
+        }
+        // The row and column caps bound each axis alone; the decoded
+        // grid is their product, and THAT is what allocates. A
+        // checked multiply: on 32-bit targets the product of the two
+        // caps itself overflows, which is over the cap by
+        // definition.
+        match column_names.len().checked_mul(rows.len()) {
+            Some(cells) if cells <= MAX_CELLS => {}
+            over => {
+                return Err(DataError::TooManyCells {
+                    count: over.unwrap_or(usize::MAX),
+                    limit: MAX_CELLS,
+                })
+            }
         }
         let mut seen = HashSet::new();
         for (i, n) in column_names.iter().enumerate() {
@@ -362,6 +396,22 @@ mod tests {
         assert_eq!(
             cell("9223372036854775808"),
             Value::String("9223372036854775808".into())
+        );
+        // Past BOTH integer ranges: the f64 fallback would round
+        // 2^64 and 2^64+1 onto the same float — distinct text.
+        assert_eq!(
+            cell("18446744073709551616"),
+            Value::String("18446744073709551616".into())
+        );
+        assert_eq!(
+            cell("18446744073709551617"),
+            Value::String("18446744073709551617".into())
+        );
+        assert_ne!(cell("18446744073709551616"), cell("18446744073709551617"));
+        // Below i64::MIN, same rule.
+        assert_eq!(
+            cell("-9223372036854775809"),
+            Value::String("-9223372036854775809".into())
         );
     }
 

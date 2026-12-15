@@ -21,7 +21,7 @@ pub mod readers;
 
 pub use error::DataError;
 pub use model::{
-    Column, ColumnType, Recordset, Row, Value, MAX_COLUMNS, MAX_ROWS, MAX_SOURCE_BYTES,
+    Column, ColumnType, Recordset, Row, Value, MAX_CELLS, MAX_COLUMNS, MAX_ROWS, MAX_SOURCE_BYTES,
 };
 pub use readers::csv::from_csv;
 pub use readers::json::from_json;
