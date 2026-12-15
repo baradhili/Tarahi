@@ -148,6 +148,40 @@ fn import_without_a_keyable_column_reports_none() {
     assert!(stdout.contains("key: (none"), "stdout: {stdout}");
 }
 
+/// Control characters are legal in names — a quoted CSV header
+/// field may carry an embedded newline (RFC 4180), and so may a
+/// file stem — but the report is line-oriented and grepped by
+/// W2–W4's tests: every name stays on ONE line, escaped, and can
+/// never forge a `key:` (or any other) report line.
+#[test]
+fn control_characters_in_names_stay_on_one_report_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The stem carries a newline; the first header field carries a
+    // newline, and the second's name would FORGE a key line if
+    // printed raw (data values never print — names are the vector).
+    let csv = tmp.path().join("bad\nname.csv");
+    std::fs::write(&csv, "\"Order\nID\",\"plain\nkey: forged\"\n1,a\n").unwrap();
+    let out = run(&["data", "import", &csv.display().to_string()]);
+    let stdout = ok(&out);
+
+    // The recordset name and both multiline names render escaped...
+    assert!(stdout.contains("recordset: bad\\nname"), "stdout: {stdout}");
+    assert!(stdout.contains("Order\\nID"), "stdout: {stdout}");
+    // ...each on ONE line, and the report carries exactly one key
+    // line: the real one, naming the escaped column — never a line
+    // forged from the second name's embedded text.
+    assert_eq!(
+        stdout.lines().filter(|l| l.starts_with("key:")).count(),
+        1,
+        "stdout: {stdout}"
+    );
+    assert!(stdout.contains("key: Order\\nID"), "stdout: {stdout}");
+    assert!(
+        !stdout.lines().any(|l| l == "key: forged"),
+        "stdout: {stdout}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The refusal contracts: extension dispatch and --table hygiene are
 // flag surface, checked before any source is read (the fixtureless
