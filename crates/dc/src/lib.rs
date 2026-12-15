@@ -2,6 +2,13 @@
 //! the `dc` binary and the `dc-ui` desktop app.
 
 pub mod curve;
+// Native-only (#32 W2.1): `dc data` rides dc-data (rusqlite/bundled
+// underneath), which does not build for wasm32 — and dc-web's browser
+// graph reaches this lib through dc-ui. The #511 empty-web-stand-in
+// pattern does not fit a driver surface, so the module is simply
+// absent on the web target.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod data;
 pub mod edit;
 pub mod emf;
 pub mod export;

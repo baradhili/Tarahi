@@ -1,0 +1,126 @@
+//! `dc data` — the data-linking driver group (#32).
+//!
+//! W0's D2 decision (`Analysis/data-linking-parts.md`, outer repo)
+//! pinned the CLI surface: a **noun subcommand group** —
+//! `dc data import|link|refresh|export …` — NOT `dc edit` flags,
+//! because a recordset lifecycle references an external source and
+//! would bloat the flat edit driver's `--help` with multi-arg flag
+//! families. The group is the stable test namespace for W2–W4; the
+//! verbs land with their waves (`import` here in W2.1; `link` W2.5,
+//! `refresh` W2.6, `export` W4.4). Everything that later mutates a
+//! document still routes through dc-core commands — the group is a
+//! driver, not a bypass.
+//!
+//! `dc data import` is the W2.1 report-only half: run the dc-data
+//! reader the source's extension selects and print the snapshot —
+//! recordset name, row count, columns with their inferred types, and
+//! the key suggestion. Embedding the recordset in a package (`-o`)
+//! is W2.2's write path.
+
+use anyhow::{bail, Context as _, Result};
+use dc_data::Recordset;
+use std::path::Path;
+
+/// `dc data import <source>` — import one tier-1 source as a
+/// snapshot recordset and report it (W2.1).
+///
+/// The extension selects the reader: `.csv`, `.json`, and
+/// `.db`/`.sqlite`/`.sqlite3` (the last requiring `--table` — a
+/// database holds several recordsets and Visio's model is that the
+/// author picks one). A `--table` against a non-SQLite source is an
+/// error, not a silent ignore — the report must reflect the flags
+/// the author typed.
+pub fn run_import(source: &Path, table: Option<&str>) -> Result<()> {
+    let ext = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    let recordset = match ext.as_deref() {
+        Some("csv") => {
+            reject_table(source, table, "CSV")?;
+            dc_data::from_csv(source)
+        }
+        Some("json") => {
+            reject_table(source, table, "JSON")?;
+            dc_data::from_json(source)
+        }
+        Some("db" | "sqlite" | "sqlite3") => match table {
+            Some(table) => dc_data::from_sqlite(source, table),
+            None => bail!(
+                "a SQLite source needs --table to pick its recordset: {} \
+                 (W2.2 will list tables when a package is in play)",
+                source.display()
+            ),
+        },
+        _ => bail!(
+            "cannot infer a source format from {} — use .csv, .json or .db/.sqlite/.sqlite3",
+            source.display()
+        ),
+    }
+    .with_context(|| format!("importing {}", source.display()))?;
+    report(&recordset);
+    Ok(())
+}
+
+/// `--table` against a file source that has exactly one recordset is
+/// a flag the import would silently drop — refuse it instead.
+fn reject_table(source: &Path, table: Option<&str>, format: &str) -> Result<()> {
+    if let Some(table) = table {
+        bail!(
+            "--table {table:?} does not apply to the {format} source {} \
+             (a file is one recordset; --table picks a SQLite table)",
+            source.display()
+        );
+    }
+    Ok(())
+}
+
+/// Print the snapshot report — the stable surface W2–W4's tests and
+/// the W2.8 External Data window report alike:
+///
+/// ```text
+/// recordset: visio_basic_flowchart_test
+/// rows: 8
+/// columns: 6
+///   Step_ID      number
+///   Shape_Name   string
+///   …
+/// key: Step_ID
+/// ```
+///
+/// Rows are counted, never dumped — a snapshot runs to a million
+/// rows and the report is a summary, not a pager.
+fn report(recordset: &Recordset) {
+    println!("recordset: {}", recordset.name);
+    println!("rows: {}", recordset.rows.len());
+    println!("columns: {}", recordset.columns.len());
+    // Align to the widest name, CAPPED: a header-only source can be
+    // legal at the caps and still carry one ~1 MiB column name —
+    // padding all 16,384 lines to that width would amplify a ~1 MiB
+    // source into ~16 GiB of report. Names past the cap print
+    // unpadded (each still appears once, at its own length).
+    let width = recordset
+        .columns
+        .iter()
+        .map(|c| c.name.len())
+        .max()
+        .unwrap_or(0)
+        .min(32);
+    for column in &recordset.columns {
+        println!(
+            "  {:<width$}  {}",
+            column.name,
+            match column.ty {
+                dc_data::ColumnType::Number => "number",
+                dc_data::ColumnType::String => "string",
+            },
+        );
+    }
+    // The detection is a SUGGESTION the author confirms (the corpus
+    // PrimaryKey was author-picked) — say so when one is found, and
+    // say what disqualifies the rest when nothing is.
+    match recordset.detect_key() {
+        Some(i) => println!("key: {}", recordset.columns[i].name),
+        None => println!("key: (none — no column is unique and non-empty)"),
+    }
+}

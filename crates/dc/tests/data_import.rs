@@ -1,0 +1,179 @@
+//! `dc data import` CLI contract (#32 W2.1): the subcommand the
+//! issue calls "the stable test driver for W2–W4". The acceptance
+//! gate — CSV/JSON/SQLite import reports the W0-witnessed
+//! recordset (6 columns, 8 rows, key = Step_ID) — runs the BINARY,
+//! not the library: what these tests pin is what every later wave's
+//! CLI tests will grep. The CSV is the tracked corpus fixture (the
+//! flat export of the workbook the owner data-linked in Visio
+//! 2016); the JSON and SQLite siblings are authored beside it in a
+//! tempdir from the SAME rows through dc-data's own model, so the
+//! three reports come out byte-identical (each source names its
+//! recordset `visio_basic_flowchart_test`: file stem twice, table
+//! name once).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn dc_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_dc").unwrap().into()
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(dc_bin())
+        .args(args)
+        .output()
+        .expect("spawn dc")
+}
+
+fn ok(out: &Output) -> &str {
+    assert!(
+        out.status.success(),
+        "dc failed: {}\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::str::from_utf8(&out.stdout).unwrap()
+}
+
+fn fails(out: &Output) -> String {
+    assert!(
+        !out.status.success(),
+        "dc unexpectedly succeeded: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn corpus_csv() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/imported/visio_basic_flowchart_test.csv")
+}
+
+/// The full report every tier-1 source of the corpus rows must print
+/// — columns padded to the widest name ("Shape_Name"/"Department",
+/// 10), two spaces, then the inferred type; the key line closes.
+const WITNESSED_REPORT: &str = "\
+recordset: visio_basic_flowchart_test
+rows: 8
+columns: 6
+  Step_ID     number
+  Shape_Name  string
+  Label       string
+  Department  string
+  Owner       string
+  SLA_Hours   number
+key: Step_ID
+";
+
+/// The corpus CSV — the W0-witnessed recordset, reported whole
+/// (W2.1's acceptance gate, CSV third).
+#[test]
+fn csv_import_reports_the_witnessed_recordset() {
+    let out = run(&["data", "import", &corpus_csv().display().to_string()]);
+    assert_eq!(ok(&out), WITNESSED_REPORT);
+}
+
+/// JSON and SQLite carrying the same rows report the same
+/// recordset, byte-identical down to the name (the remaining
+/// thirds of the acceptance gate).
+#[test]
+fn json_and_sqlite_imports_report_the_same_recordset() {
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = dc_data::from_csv(&corpus_csv()).unwrap();
+
+    // The JSON sibling: the same rows as an array of row objects.
+    let json_path = tmp.path().join("visio_basic_flowchart_test.json");
+    let rows_json: Vec<String> = csv
+        .rows
+        .iter()
+        .map(|row| {
+            let fields = csv
+                .columns
+                .iter()
+                .zip(row)
+                .map(|(c, v)| match v {
+                    dc_data::Value::Number(n) => format!("\"{}\":{}", c.name, n),
+                    _ => format!("\"{}\":{}", c.name, serde_json::json!(v.render())),
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{{{fields}}}")
+        })
+        .collect();
+    std::fs::write(&json_path, format!("[{}]", rows_json.join(","))).unwrap();
+
+    // The SQLite sibling: the same rows in the like-named table.
+    let db_path = tmp.path().join("visio_basic_flowchart_test.db");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE visio_basic_flowchart_test (
+             Step_ID REAL, Shape_Name TEXT, Label TEXT,
+             Department TEXT, Owner TEXT, SLA_Hours REAL);
+         INSERT INTO visio_basic_flowchart_test VALUES
+             (100,'Start/End','Start Order Process','Sales','Alex Morgan',1),
+             (200,'Process','Receive Customer Order','Sales','Alex Morgan',2),
+             (300,'Decision','Inventory Available?','Warehouse','Samira Patel',4),
+             (400,'Process','Pick and Pack Items','Warehouse','Samira Patel',8),
+             (500,'Subprocess','Backorder Fulfillment','Procurement','Liam Chen',48),
+             (600,'Document','Generate Shipping Label','Logistics','Jordan Taylor',1),
+             (700,'Data','Update CRM Tracking','IT / Ops','System Automated',0),
+             (800,'Start/End','Order Complete','Logistics','Jordan Taylor',1);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let json = run(&["data", "import", &json_path.display().to_string()]);
+    assert_eq!(ok(&json), WITNESSED_REPORT, "the JSON source");
+
+    let sql = run(&[
+        "data",
+        "import",
+        &db_path.display().to_string(),
+        "--table",
+        "visio_basic_flowchart_test",
+    ]);
+    assert_eq!(ok(&sql), WITNESSED_REPORT, "the SQLite source");
+}
+
+/// A recordset with no unique non-empty column says so on the key
+/// line — the author must pick or forgo the key (Visio's model),
+/// and the report must not pretend otherwise.
+#[test]
+fn import_without_a_keyable_column_reports_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = tmp.path().join("dupes.csv");
+    std::fs::write(&csv, "id,ref\n1,a\n1,a\n").unwrap();
+    let out = run(&["data", "import", &csv.display().to_string()]);
+    let stdout = ok(&out);
+    assert!(stdout.contains("key: (none"), "stdout: {stdout}");
+}
+
+// ---------------------------------------------------------------------------
+// The refusal contracts: extension dispatch and --table hygiene are
+// flag surface, checked before any source is read (the fixtureless
+// paths prove that ordering too — no file needs to exist).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_unknown_extension_is_refused_with_the_supported_set() {
+    let out = run(&["data", "import", "notes.txt"]);
+    let stderr = fails(&out);
+    assert!(
+        stderr.contains("cannot infer a source format") && stderr.contains(".csv"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn a_sqlite_source_without_table_is_refused() {
+    let out = run(&["data", "import", "flowchart.db"]);
+    let stderr = fails(&out);
+    assert!(stderr.contains("needs --table"), "stderr: {stderr}");
+}
+
+#[test]
+fn table_against_a_file_source_is_refused() {
+    let out = run(&["data", "import", "flowchart.csv", "--table", "whatever"]);
+    let stderr = fails(&out);
+    assert!(stderr.contains("does not apply"), "stderr: {stderr}");
+}

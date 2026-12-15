@@ -6,8 +6,9 @@
 //!   dc render    <file> -o out.svg   render every page to SVG
 //!   dc roundtrip <file> -o out.vsdx  re-write the package from the model
 //!   dc edit      <file> -o out.vsdx  apply undoable edits, save (M4)
+//!   dc data      import <source>     data linking (#32): recordsets
 
-use dc::{edit, export, roundtrip, svg};
+use dc::{data, edit, export, roundtrip, svg};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -141,6 +142,32 @@ enum Cmd {
         #[arg(long)]
         history: bool,
     },
+    /// Data linking (#32): recordsets from external sources. A noun
+    /// group per the W0 D2 decision — the recordset lifecycle
+    /// (import → link → refresh → export) outgrows `dc edit`'s flat
+    /// flag surface; the verbs land with their waves.
+    #[cfg(not(target_arch = "wasm32"))]
+    Data {
+        #[command(subcommand)]
+        cmd: DataCmd,
+    },
+}
+
+/// The `dc data` verbs — one per lifecycle step, landed wave by wave.
+/// Native-only with the whole `dc data` surface (dc-data has no
+/// wasm32 build; the lib gates the module the same way).
+#[derive(Subcommand)]
+#[cfg(not(target_arch = "wasm32"))]
+enum DataCmd {
+    /// Import a source as a snapshot recordset and report it:
+    /// columns, inferred types, key suggestion, row count (#32 W2.1)
+    Import {
+        /// Source file (.csv, .json, or .db/.sqlite/.sqlite3)
+        source: PathBuf,
+        /// The table to import (required for SQLite sources)
+        #[arg(long, value_name = "TABLE")]
+        table: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -248,6 +275,10 @@ fn main() -> Result<()> {
             };
             edit::run(&file, &out, args)
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Cmd::Data { cmd } => match cmd {
+            DataCmd::Import { source, table } => data::run_import(&source, table.as_deref()),
+        },
     }
 }
 
