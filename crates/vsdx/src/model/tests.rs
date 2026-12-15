@@ -358,6 +358,327 @@ fn a_missed_themeval_fallback_does_not_resume_inheritance() {
     assert!(doc.resolve_cell_explicit(&s, &[], "FillForegnd").is_none());
 }
 
+/// A document whose `theme1.xml` is `theme_xml` verbatim (GitHub
+/// #392).
+fn doc_with_theme_xml(theme_xml: &str) -> Document {
+    use std::io::Write;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("[Content_Types].xml", opts).unwrap();
+        z.write_all(br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#)
+            .unwrap();
+        z.start_file("visio/theme/theme1.xml", opts).unwrap();
+        z.write_all(theme_xml.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    buf.set_position(0);
+    Document {
+        package: Some(Package::from_reader(buf).unwrap()),
+        ..Document::default()
+    }
+}
+
+/// The Office `<a:clrScheme>` every #392 themed sample ships: twelve
+/// srgbClr slots plus the `vt:bkgnd` extension, with the
+/// capital-C `variationClrSchemeLst` extension in between — slot
+/// values as witnessed, `lt1` off-by-one white included.
+const OFFICE_CLR_SCHEME: &str = r#"<a:theme><a:themeElements><a:clrScheme name="Office">
+<a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FEFFFF"/></a:lt1>
+<a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>
+<a:accent1><a:srgbClr val="5B9BD5"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+<a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+<a:accent5><a:srgbClr val="4672C4"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+<a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink>
+<a:extLst><a:ext uri="{E5AB0F22-1F6E-4C1F-AFAB-0C16D3C8B3D8}">
+<vt:variationClrSchemeLst><vt:variationClrScheme><vt:varColor1><a:srgbClr val="4472C4"/></vt:varColor1></vt:variationClrScheme></vt:variationClrSchemeLst>
+<vt:bkgnd><a:srgbClr val="FFFFFF"/></vt:bkgnd></a:ext></a:extLst>
+</a:clrScheme></a:themeElements></a:theme>"#;
+
+#[test]
+fn theme_scheme_colors_reads_the_office_scheme() {
+    let doc = doc_with_theme_xml(OFFICE_CLR_SCHEME);
+    // Parsed once, cached like the variant colors.
+    assert!(doc.theme_scheme.get().is_none());
+    let scheme = doc.theme_scheme_colors();
+    assert!(doc.theme_scheme.get().is_some());
+    assert_eq!(scheme.dk1.as_deref(), Some("#000000"));
+    // The stored off-by-one white, verbatim — Visio draws lt1 as
+    // #FEFFFF and so must any resolver reading it.
+    assert_eq!(scheme.lt1.as_deref(), Some("#FEFFFF"));
+    assert_eq!(scheme.dk2.as_deref(), Some("#44546A"));
+    assert_eq!(scheme.lt2.as_deref(), Some("#E7E6E6"));
+    assert_eq!(scheme.accent1.as_deref(), Some("#5B9BD5"));
+    assert_eq!(scheme.accent2.as_deref(), Some("#ED7D31"));
+    assert_eq!(scheme.accent3.as_deref(), Some("#A5A5A5"));
+    assert_eq!(scheme.accent4.as_deref(), Some("#FFC000"));
+    assert_eq!(scheme.accent5.as_deref(), Some("#4672C4"));
+    assert_eq!(scheme.accent6.as_deref(), Some("#70AD47"));
+    assert_eq!(scheme.hlink.as_deref(), Some("#0563C1"));
+    assert_eq!(scheme.fol_hlink.as_deref(), Some("#954F72"));
+    assert_eq!(scheme.bkgnd.as_deref(), Some("#FFFFFF"));
+    assert!(!scheme.is_empty());
+}
+
+#[test]
+fn theme_scheme_colors_reads_sysclr_and_leaves_missing_slots_none() {
+    let doc = doc_with_theme_xml(
+        r#"<a:theme><a:clrScheme>
+<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>
+<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>
+<a:accent1><a:srgbClr val="5B9BD5"/></a:accent1>
+</a:clrScheme></a:theme>"#,
+    );
+    let scheme = doc.theme_scheme_colors();
+    assert_eq!(scheme.dk1.as_deref(), Some("#000000"));
+    assert_eq!(scheme.lt1.as_deref(), Some("#FFFFFF"));
+    assert_eq!(scheme.accent1.as_deref(), Some("#5B9BD5"));
+    // Slots the scheme does not define stay None, never a guess.
+    assert_eq!(scheme.accent2, None);
+    assert_eq!(scheme.bkgnd, None);
+    assert!(!scheme.is_empty());
+}
+
+/// No theme part, or a theme part without a `<a:clrScheme>`, is the
+/// all-`None` scheme — theme-less, whatever the page claims.
+#[test]
+fn a_theme_part_without_a_clrscheme_is_theme_less() {
+    assert!(Document::default().theme_scheme_colors().is_empty());
+    let variants_only = doc_with_theme();
+    assert!(variants_only.theme_scheme_colors().is_empty());
+}
+
+/// Legal-but-non-canonical attribute spellings — single quotes,
+/// whitespace around `=` — parse like canonical XML (PR #576 review:
+/// the package keeps the part's original bytes, so a theme written
+/// this way must not silently fall to the theme-less walk).
+#[test]
+fn theme_scheme_colors_parse_any_legal_attribute_spelling() {
+    let doc = doc_with_theme_xml(
+        r#"<a:theme><a:clrScheme>
+<a:dk1><a:sysClr val = 'windowText' lastClr = '000000'/></a:dk1>
+<a:accent1><a:srgbClr val = "5B9BD5"/></a:accent1>
+<a:accent2><a:srgbClr val='ED7D31'/></a:accent2>
+</a:clrScheme></a:theme>"#,
+    );
+    let scheme = doc.theme_scheme_colors();
+    assert_eq!(scheme.dk1.as_deref(), Some("#000000"));
+    assert_eq!(scheme.accent1.as_deref(), Some("#5B9BD5"));
+    assert_eq!(scheme.accent2.as_deref(), Some("#ED7D31"));
+    // The end-to-end stake: such a theme still resolves its page.
+    assert!(doc.page_theme_resolves(&themed_page(Some("33"))));
+}
+
+/// A themed page: a `PageSheet` Theme Properties index plus a
+/// readable scheme. Index 0 is "no theme"; an index pointing at
+/// nothing keeps the theme-less walk.
+fn themed_page(index: Option<&str>) -> Page {
+    let mut page = Page::default();
+    if let Some(v) = index {
+        let mut sheet = Sheet::default();
+        sheet.set_cell("ThemeIndex", Cell::value(v));
+        sheet.set_cell("ColorSchemeIndex", Cell::value(v));
+        page.children.push(IndexChild::Sheet {
+            tag: "PageSheet".to_string(),
+            sheet,
+        });
+    }
+    page
+}
+
+#[test]
+fn page_theme_resolves_needs_an_index_and_a_readable_scheme() {
+    let doc = doc_with_theme_xml(OFFICE_CLR_SCHEME);
+    assert!(doc.page_theme_resolves(&themed_page(Some("33"))));
+    // Index 0: no theme, even with the scheme readable.
+    assert!(!doc.page_theme_resolves(&themed_page(Some("0"))));
+    // No PageSheet at all.
+    assert!(!doc.page_theme_resolves(&themed_page(None)));
+    // A readable scheme cannot come from a document without one.
+    let bare = Document::default();
+    assert!(!bare.page_theme_resolves(&themed_page(Some("33"))));
+    // Nor from a theme part without a clrScheme.
+    let variants_only = doc_with_theme();
+    assert!(!variants_only.page_theme_resolves(&themed_page(Some("33"))));
+}
+
+/// The #392 witnessed chain under a page theme: No Style → Normal →
+/// Theme (`V='Themed' F='THEMEVAL()'`), page shapes carrying no
+/// fill/line cells of their own. The page-aware walk returns the
+/// Theme style's Themed cell WITH its formula; the plain walk keeps
+/// diverting to No Style (white fill, black line) exactly as the
+/// theme-less witnesses pin.
+fn witnessed_chain() -> Document {
+    let mut doc = doc_with_theme_xml(OFFICE_CLR_SCHEME);
+    let themed = |f: &str| Cell {
+        v: Some("Themed".into()),
+        f: Some(f.into()),
+        ..Cell::default()
+    };
+    let mut no_style = StyleSheet::default();
+    no_style.sheet.set_cell("FillForegnd", Cell::value("1"));
+    no_style.sheet.set_cell("LineColor", Cell::value("0"));
+    let mut normal = StyleSheet {
+        id: 3,
+        ..Default::default()
+    };
+    for a in ["LineStyle", "FillStyle"] {
+        normal.attrs.push((a.to_string(), "6".to_string()));
+    }
+    let mut theme = StyleSheet {
+        id: 6,
+        ..Default::default()
+    };
+    theme.sheet.set_cell("FillForegnd", themed("THEMEVAL()"));
+    theme.sheet.set_cell("LineColor", themed("THEMEVAL()"));
+    doc.stylesheets.extend([no_style, normal, theme]);
+    doc
+}
+
+#[test]
+fn page_aware_cascade_returns_the_theme_style_cell() {
+    let mut doc = witnessed_chain();
+    doc.pages.push(themed_page(Some("33")));
+    let shape = Shape {
+        id: 1,
+        fill_style: Some(3),
+        line_style: Some(3),
+        ..Shape::default()
+    };
+    for name in ["FillForegnd", "LineColor"] {
+        let c = doc
+            .resolve_cell_for_page(&doc.pages[0], &shape, &[], name)
+            .unwrap_or_else(|| panic!("no {name} cell"));
+        assert_eq!(c.v.as_deref(), Some("Themed"), "{name}");
+        assert_eq!(c.f.as_deref(), Some("THEMEVAL()"), "{name}");
+        // Control — the plain walk on the same document: No Style.
+        let plain = doc.resolve_cell(&shape, &[], name).unwrap();
+        assert_eq!(
+            plain.v.as_deref(),
+            Some(if name == "FillForegnd" { "1" } else { "0" }),
+            "{name}: theme-less witnesses unchanged"
+        );
+    }
+}
+
+/// Theme-less pages — no index, index 0, or no readable scheme —
+/// keep the current walk byte-for-byte: the page-aware call is the
+/// plain `resolve_cell` result, cell for cell.
+#[test]
+fn page_aware_cascade_keeps_theme_less_pages_byte_for_byte() {
+    let mut doc = witnessed_chain();
+    doc.pages
+        .extend([themed_page(None), themed_page(Some("0"))]);
+    let shape = Shape {
+        id: 1,
+        fill_style: Some(3),
+        line_style: Some(3),
+        ..Shape::default()
+    };
+    for page in &doc.pages {
+        for name in ["FillForegnd", "LineColor"] {
+            assert_eq!(
+                doc.resolve_cell_for_page(page, &shape, &[], name),
+                doc.resolve_cell(&shape, &[], name),
+                "page with ThemeIndex {:?}, {name}",
+                page.sheet()
+                    .and_then(|s| s.cell("ThemeIndex"))
+                    .and_then(|c| c.v.clone())
+            );
+        }
+    }
+    // And with a page index but no scheme behind it.
+    let mut bare = witnessed_chain();
+    bare.package = None;
+    bare.pages.push(themed_page(Some("33")));
+    for name in ["FillForegnd", "LineColor"] {
+        assert_eq!(
+            bare.resolve_cell_for_page(&bare.pages[0], &shape, &[], name),
+            bare.resolve_cell(&shape, &[], name),
+            "{name}"
+        );
+    }
+}
+
+/// Themed candidates on the shape itself and on its master return
+/// through the page-aware walk too — including `F='Inh'` Themed
+/// cells, whose cell NAME is what maps to the theme property. A
+/// local non-themed value still wins over the theme.
+#[test]
+fn page_aware_cascade_returns_shape_and_master_themed_cells() {
+    let mut doc = witnessed_chain();
+    doc.pages.push(themed_page(Some("33")));
+    let page = &doc.pages[0];
+    // The shape's own Themed cell, inherited form and all.
+    let mut own = Shape {
+        id: 1,
+        fill_style: Some(3),
+        ..Shape::default()
+    };
+    own.sheet.set_cell(
+        "FillForegnd",
+        Cell {
+            v: Some("Themed".into()),
+            f: Some("Inh".into()),
+            ..Cell::default()
+        },
+    );
+    let c = doc
+        .resolve_cell_for_page(page, &own, &[], "FillForegnd")
+        .unwrap();
+    assert_eq!(c.v.as_deref(), Some("Themed"));
+    assert_eq!(c.f.as_deref(), Some("Inh"));
+    // A local non-themed value wins over the page theme.
+    own.sheet.set_cell("FillForegnd", Cell::value("#123456"));
+    assert_eq!(
+        doc.resolve_cell_for_page(page, &own, &[], "FillForegnd")
+            .unwrap()
+            .v
+            .as_deref(),
+        Some("#123456")
+    );
+    // The master shape's Themed cell, through `instance_source`.
+    let mut master_root = Shape {
+        id: 40,
+        fill_style: Some(3),
+        ..Shape::default()
+    };
+    master_root.sheet.set_cell(
+        "FillForegnd",
+        Cell {
+            v: Some("Themed".into()),
+            f: Some("THEMEVAL()".into()),
+            ..Cell::default()
+        },
+    );
+    doc.masters.push(Master {
+        id: 12,
+        shapes: vec![master_root],
+        ..Master::default()
+    });
+    let mut inst = Shape {
+        id: 2,
+        ..Shape::default()
+    };
+    inst.master = Some(12);
+    let c = doc
+        .resolve_cell_for_page(page, &inst, &[], "FillForegnd")
+        .unwrap();
+    assert_eq!(c.v.as_deref(), Some("Themed"));
+    assert_eq!(c.f.as_deref(), Some("THEMEVAL()"));
+    // Theme-less control on the same document: No Style white —
+    // neither the master's nor the Theme style's value.
+    let bare_page = themed_page(None);
+    assert_eq!(
+        doc.resolve_cell_for_page(&bare_page, &inst, &[], "FillForegnd")
+            .unwrap()
+            .v
+            .as_deref(),
+        Some("1")
+    );
+}
+
 /// A minimal document carrying one verbatim `DocumentSettings`
 /// element (exactly what the parser produces for the corpus shape
 /// — the RawEl round-trip itself is covered by the corpus tests).
