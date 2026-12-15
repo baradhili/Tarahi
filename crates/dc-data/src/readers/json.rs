@@ -16,7 +16,9 @@ use crate::readers::{read_source, strip_bom};
 
 /// Import a JSON file as one snapshot recordset.
 ///
-/// The document must be `[`row-object, …`]`. Columns are the union
+/// The document must be `[`row-object, …`]` and nothing else —
+/// trailing content after the array is a parse error, never a
+/// silently skipped tail. Columns are the union
 /// of the row objects' keys **in first-appearance order** — the
 /// order the CSV path gives for free. The top-level array is read
 /// through a BOUNDED sequence visitor that stops one row past the
@@ -44,21 +46,21 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
     // to say "not a recordset export"; only real syntax damage
     // stays a Json error.
     let collector = RowCollector::default();
-    let rows_raw = serde_json::Deserializer::from_slice(strip_bom(&bytes))
+    let mut deserializer = serde_json::Deserializer::from_slice(strip_bom(&bytes));
+    let rows_raw = deserializer
         .deserialize_seq(&collector)
-        .map_err(|e| {
-            if e.classify() == serde_json::error::Category::Data {
-                DataError::JsonShape
-            } else {
-                DataError::Json(e)
-            }
-        })?;
+        .map_err(classify_json_error)?;
     if collector.overflowed.get() {
         return Err(DataError::TooManyRows {
             count: model::MAX_ROWS + 1,
             limit: model::MAX_ROWS,
         });
     }
+    // Nothing may follow the array — `[{"a":1}] garbage` or a second
+    // array must not import with the tail silently skipped.
+    // (serde_json::from_slice did this internally; the bounded
+    // visitor needed the bare Deserializer, which dropped it.)
+    deserializer.end().map_err(classify_json_error)?;
 
     // (key, raw value) pairs per row, in document order; a non-object
     // element fails the map deserialization and becomes JsonShape.
@@ -128,6 +130,16 @@ pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
 #[derive(Default)]
 struct RowCollector {
     overflowed: Cell<bool>,
+}
+
+/// A structurally wrong value (Category::Data) is a SHAPE failure;
+/// syntax damage stays a Json error.
+fn classify_json_error(e: serde_json::Error) -> DataError {
+    if e.classify() == serde_json::error::Category::Data {
+        DataError::JsonShape
+    } else {
+        DataError::Json(e)
+    }
 }
 
 impl<'de> Visitor<'de> for &RowCollector {

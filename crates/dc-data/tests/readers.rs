@@ -654,3 +654,23 @@ fn sqlite_printf_computed_values_are_refused() {
         "refused fast, not ground through: {elapsed:?}"
     );
 }
+
+/// Trailing content after the top-level array must not import with
+/// the tail silently skipped (`serde_json::from_slice` checked this
+/// internally; the bounded visitor needed the bare Deserializer,
+/// which dropped it until `end()` was added back).
+#[test]
+fn json_trailing_content_after_the_array_is_an_error() {
+    let (dir, path) = write_temp("trailing.json", b"[{\"a\":1}] garbage");
+    assert!(matches!(dc_data::from_json(&path), Err(DataError::Json(_))));
+    drop(dir);
+
+    let (dir, path) = write_temp("two-arrays.json", b"[{\"a\":1}][{\"a\":2}]");
+    assert!(matches!(dc_data::from_json(&path), Err(DataError::Json(_))));
+    drop(dir);
+
+    // Whitespace-only trailing is fine.
+    let (dir, path) = write_temp("clean.json", b"[{\"a\":1}] \n");
+    assert!(dc_data::from_json(&path).is_ok());
+    drop(dir);
+}
