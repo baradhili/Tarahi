@@ -168,6 +168,36 @@ fn sqlite_mixed_dynamic_types_degrade_to_text() {
 }
 
 #[test]
+fn sqlite_rejects_invalid_utf8_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("badtext.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE bad (s TEXT);
+         -- SQLite stores TEXT without an encoding check: a lone 0x80
+         -- is invalid UTF-8.
+         INSERT INTO bad VALUES (CAST(X'80' AS TEXT));
+         CREATE TABLE ok (s TEXT);
+         -- C3 A9 is 'é': valid UTF-8, same storage route.
+         INSERT INTO ok VALUES (CAST(X'C3A9' AS TEXT));",
+    )
+    .unwrap();
+    drop(conn);
+
+    // The invalid text fails the import instead of silently becoming
+    // replacement characters — distinct bad bytes must not collapse.
+    let err = dc_data::from_sqlite(&db, "bad").unwrap_err();
+    assert!(
+        matches!(err, DataError::InvalidText { ref column, offset: 0 } if column == "s"),
+        "{err}"
+    );
+
+    // Valid multi-byte text through the same route imports as-is.
+    let rs = dc_data::from_sqlite(&db, "ok").unwrap();
+    assert_eq!(rs.rows[0][0], Value::String("é".into()));
+}
+
+#[test]
 fn sqlite_rejects_unquotable_identifiers() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("none.db");

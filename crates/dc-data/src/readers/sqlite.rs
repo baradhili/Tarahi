@@ -17,7 +17,11 @@ use crate::model::{Recordset, Row, Value};
 /// the file stem Visio writes as `DataRecordSet@Name`). Values map
 /// per dynamic type: INTEGER/REAL to [`Value::Number`], TEXT to
 /// [`Value::String`], NULL to [`Value::Empty`]; a BLOB anywhere in
-/// the table is an error — there is no linkable representation.
+/// the table is an error — there is no linkable representation —
+/// and so is TEXT that is not valid UTF-8: SQLite imposes no
+/// encoding check on stored text, and a lossy rewrite would break
+/// the snapshot contract (distinct bad bytes would collapse into
+/// the same replacement characters).
 pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
     // The identifier is interpolated, never a bind parameter — keep
     // it quotable: no embedded quote, no NUL.
@@ -38,7 +42,15 @@ pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
                 ValueRef::Null => Value::Empty,
                 ValueRef::Integer(n) => Value::Number(n as f64),
                 ValueRef::Real(f) => Value::Number(f),
-                ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+                ValueRef::Text(t) => match std::str::from_utf8(t) {
+                    Ok(text) => Value::String(text.to_string()),
+                    Err(e) => {
+                        return Err(DataError::InvalidText {
+                            column: name.clone(),
+                            offset: e.valid_up_to(),
+                        })
+                    }
+                },
                 ValueRef::Blob(_) => {
                     return Err(DataError::Blob {
                         column: name.clone(),

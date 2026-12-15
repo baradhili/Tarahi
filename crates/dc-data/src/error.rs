@@ -36,5 +36,19 @@ pub enum DataError {
     },
 
     #[error("column {column:?} carries a BLOB value, which linking does not support")]
-    Blob { column: String },
+    Blob {
+        /// The column the BLOB was read from.
+        column: String,
+    },
+
+    #[error(
+        "column {column:?} carries text that is not valid UTF-8 \
+         (first bad byte at offset {offset}), which linking does not support"
+    )]
+    InvalidText {
+        /// The column the bad text was read from.
+        column: String,
+        /// Byte offset of the first invalid sequence.
+        offset: usize,
+    },
 }
