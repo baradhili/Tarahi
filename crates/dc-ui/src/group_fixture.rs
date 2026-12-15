@@ -2,10 +2,11 @@
 //! 10 "TaskG" (root group + proportional Body sub + fixed-size GUARD'ed
 //! Icon sub) instanced with inline `F='Inh'` snapshot caches, the shape
 //! real task masters produce. Shared by the `group_cache_refresh` unit
-//! test in `cmd.rs` and the kittest wiring test in
-//! `tests/interactions.rs` (#97 §4 relocation: the refresh semantics
-//! are tested at the command layer; the harness only proves the resize
-//! gesture commits them).
+//! test in `cmd.rs` and the kittest wiring test
+//! `resizing_a_flattened_group_commits_the_cache_refresh` in
+//! `tests/interactions/groups_containers.rs` (#97 §4 relocation: the
+//! refresh semantics are tested at the command layer; the harness only
+//! proves the resize gesture commits them).
 
 use dc_core::Editor;
 use vsdx::model::{Cell, IndexChild, Master, Row, Section, Shape, Sheet, SheetChild};

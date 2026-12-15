@@ -300,7 +300,7 @@ fn open_group_via_flyout(h: &mut Harness<'_, App>, open_label: &str) {
 }
 
 /// A natural press-drag-release across frames (the #59 gesture shape;
-/// see interactions.rs).
+/// see `drag_naturally` in `interactions/main.rs`).
 fn drag_naturally(h: &mut Harness<'_, App>, from: egui::Pos2, by: egui::Vec2) {
     let b = |pos, pressed| egui::Event::PointerButton {
         pos,
