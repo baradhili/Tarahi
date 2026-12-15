@@ -1891,14 +1891,72 @@ fn gradient_stop_formulas_evaluate() {
         ..Section::default()
     }));
     let (doc, _) = page_fixture(vec![s.clone()]);
-    let env = shape_env(&doc, &s, &[&s]);
     assert_eq!(
-        gradient_stops(&doc, &s, &[&s], &env, "Fill"),
+        gradient_stops(&doc, &s, &[&s], "Fill"),
         vec![
             ("#ff0000".to_string(), 0.5, 0.0),
             ("#0000ff".to_string(), 1.0, 1.0),
         ]
     );
+}
+
+/// With geometry inherited from a smaller master, a shape's stop formulas
+/// still use the shape's own Width (CodeRabbit on PR #578).
+#[test]
+fn gradient_stop_formulas_use_the_instance_size() {
+    let mut inst = shape_at(1, (2.0, 2.0), 2.0, 1.0, 0.0);
+    inst.master = Some(7);
+    let stop = |ix: i64, color: &str, f: &str| Row {
+        ix,
+        cells: vec![
+            ("GradientStopColor".into(), Cell::value(color)),
+            (
+                "GradientStopPosition".into(),
+                Cell {
+                    f: Some(f.into()),
+                    ..Cell::default()
+                },
+            ),
+        ],
+        ..Row::default()
+    };
+    for kind in ["Fill", "Line"] {
+        inst.sheet
+            .set_cell(&format!("{kind}GradientEnabled"), Cell::value("1"));
+        inst.sheet.children.push(SheetChild::Section(Section {
+            name: format!("{kind}Gradient"),
+            rows: vec![
+                stop(0, "#ff0000", "Width*0"),
+                stop(1, "#0000ff", "Width*0.25"),
+            ],
+            ..Section::default()
+        }));
+    }
+    let (mut doc, page) = page_fixture(vec![inst]);
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![rect_shape(1, (0.5, 0.5))],
+        ..vsdx::model::Master::default()
+    });
+    let svg = render_page(&doc, &page).unwrap();
+    let last = |svg: &str| -> Vec<String> {
+        svg.split("<stop ")
+            .skip(1)
+            .filter(|t| t.contains("#0000ff"))
+            .filter_map(|t| {
+                t.split("offset=\"")
+                    .nth(1)?
+                    .split('"')
+                    .next()
+                    .map(String::from)
+            })
+            .collect()
+    };
+    let offsets = last(&svg);
+    assert!(!offsets.is_empty(), "{svg}");
+    for o in offsets {
+        assert!((o.parse::<f64>().unwrap() - 0.5).abs() < 1e-6, "{svg}");
+    }
 }
 
 /// Visio 2013+ gradients (Visio 2021 witnesses t08–t10): the

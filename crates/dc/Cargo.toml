@@ -25,6 +25,9 @@ unicode-bidi = "0.3"
 # font stack; normalization composes pasted text for the dictionary.
 unicode-general-category = "1"
 unicode-normalization = "0.1"
+# Joining_Type of the cursive scripts, for a style change inside a joined
+# word. Already in the graph through url/idna.
+icu_properties = "2"
 # The shared SVG raster stack (#35): the same resvg 0.50 the GUI's
 # svgimg canvas half uses (matching lock entries), so PNG exports are
 # the canvas picture.

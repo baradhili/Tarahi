@@ -899,6 +899,121 @@ fn arabic_style_cuts_keep_the_letters_joined() {
     );
     assert_eq!(cut("\u{0633} \u{0644}", 1).0, "\u{0633}");
     assert_eq!(cut("\u{05D0}\u{05D1}", 1).0, "\u{05D0}");
+    // CodeRabbit on PR #578: an authored joiner keeps joining the next
+    // stretch, a letter outside the basic block joins, ZWNJ does not.
+    assert_eq!(
+        cut("\u{0628}\u{200D}\u{0628}", 2),
+        ("\u{0628}\u{200D}".into(), "\u{200D}\u{0628}".into())
+    );
+    assert_eq!(cut("\u{08A0}\u{0628}", 1).0, "\u{08A0}\u{200D}");
+    assert_eq!(cut("\u{0628}\u{200C}\u{0628}", 2).1, "\u{0628}");
+}
+
+/// A combining mark in a run of its own stays with its base: a separate
+/// chunk would shape it alone (CodeRabbit on PR #578).
+#[test]
+fn combining_marks_stay_with_their_base() {
+    for (raw, pair) in [
+        (
+            "<cp IX='0'/>\u{0628}<cp IX='1'/>\u{064E}",
+            "\u{0628}\u{064E}",
+        ),
+        ("<cp IX='0'/>e<cp IX='1'/>\u{0301}x", "e\u{0301}"),
+    ] {
+        let svg = emit_runs(raw, &[(0, &[]), (1, &[("Color", "#ff0000")])], &[], &[]);
+        assert!(svg.contains(pair), "{svg}");
+    }
+}
+
+/// An underlined space of its own in an RTL line gets no underline, like
+/// in an LTR line (CodeRabbit on PR #578).
+#[test]
+fn rtl_blank_runs_take_no_underline() {
+    let lines = |word: &str| {
+        emit_runs(
+            &format!("<cp IX='0'/>\u{05D0}<cp IX='1'/>{word}<cp IX='0'/>\u{05D1}"),
+            &[(0, &[]), (1, &[("Style", "4")])],
+            &[],
+            &[],
+        )
+        .matches("<line ")
+        .count()
+    };
+    assert_eq!(lines(" "), 0);
+    assert_eq!(lines("\u{05D2}"), 1);
+}
+
+/// An RTL line wraps by its runs' ComplexScriptSize (CodeRabbit on PR
+/// #578).
+#[test]
+fn rtl_runs_wrap_at_the_complex_script_size() {
+    let lines = |z: &str| {
+        let svg = emit_runs(
+            "<cp IX='1'/>\u{05D0}\u{05D1}\u{05D2} \u{05D3}\u{05D4}\u{05D5}",
+            &[
+                (0, &[("ComplexScriptSize", "0.1")]),
+                (1, &[("ComplexScriptSize", z), ("Color", "#ff0000")]),
+            ],
+            &[("Width", "1.2")],
+            &[],
+        );
+        let mut ys: Vec<String> = tspan_xy(&svg)
+            .iter()
+            .map(|p| format!("{:.3}", p.1))
+            .collect();
+        ys.dedup();
+        ys.len()
+    };
+    assert_eq!(lines("0.1"), 1);
+    assert!(lines("0.5") > 1);
+}
+
+/// A letter wider than its frame widens the ink box on the side its
+/// alignment leaves open (Greptile on PR #578: the canvas clipped it).
+#[test]
+fn ink_box_covers_a_letter_wider_than_its_frame() {
+    let ink = |text: &str, size: &str, halign: &str| {
+        let mut s = shape_at(1, (4.0, 4.0), 0.5, 1.5, 0.0);
+        s.sheet.text = Some(text.into());
+        s.sheet.text_raw = Some(format!("<cp IX='1'/>{text}"));
+        s.sheet.children.push(SheetChild::Section(Section {
+            name: "Character".into(),
+            rows: vec![
+                Row::default(),
+                Row {
+                    ix: 1,
+                    cells: vec![
+                        ("Size".into(), Cell::value(size)),
+                        ("ComplexScriptSize".into(), Cell::value(size)),
+                    ],
+                    ..Row::default()
+                },
+            ],
+            ..Section::default()
+        }));
+        s.sheet.children.push(SheetChild::Section(Section {
+            name: "Paragraph".into(),
+            rows: vec![Row {
+                cells: vec![("HorzAlign".into(), Cell::value(halign))],
+                ..Row::default()
+            }],
+            ..Section::default()
+        }));
+        let (doc, page) = page_fixture(vec![s]);
+        let (x, _, w, _) = shape_ink_bounds(&doc, &page, 1).unwrap();
+        (x, x + w)
+    };
+    let grows = |text: &str, halign: &str| {
+        let (a, b) = (ink(text, "0.1", halign), ink(text, "1", halign));
+        (a.0 - b.0 > 0.1, b.1 - a.1 > 0.1)
+    };
+    // The frame is half an inch, a 72 pt W nearly an inch.
+    assert_eq!(grows("W", "0"), (false, true), "left");
+    assert_eq!(grows("W", "1"), (true, true), "center");
+    assert_eq!(grows("W", "2"), (true, false), "right");
+    // Start and end swap in an RTL line.
+    assert_eq!(grows("\u{05E9}", "0"), (true, false), "RTL start");
+    assert_eq!(grows("\u{05E9}", "2"), (false, true), "RTL end");
 }
 
 /// A document-controlled `IX` does not size an allocation (Greptile

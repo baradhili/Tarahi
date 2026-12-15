@@ -3470,15 +3470,16 @@ pub(crate) type Stop = (String, f64, f64);
 /// instance row omits come from the master's row of the same IX.
 ///
 /// A position or transparency whose cell carries only a formula
-/// evaluates against `env` (the shape's cells), like every other
-/// gradient cell.
+/// evaluates against the SHAPE's own cells: inherited geometry paints in
+/// the master's frame, whose Width is not the shape's (CodeRabbit on PR
+/// #578).
 pub(crate) fn gradient_stops(
     doc: &Document,
     s: &Shape,
     chain: &[&Shape],
-    env: &vsdx::formula::Env,
     prefix: &str,
 ) -> Vec<Stop> {
+    let env = std::cell::OnceCell::new();
     let name = format!("{prefix}Gradient");
     fn first<'a>(sheet: &'a Sheet, name: &str) -> Option<&'a vsdx::Section> {
         sheet.sections_named(name).into_iter().next()
@@ -3551,7 +3552,10 @@ pub(crate) fn gradient_stops(
             let color = color_value(doc, col.v.as_deref().unwrap_or(""), col.f.as_deref());
             let fraction = |n: &str| {
                 cell(n)
-                    .and_then(|c| cell_num(c, env))
+                    .and_then(|c| {
+                        c.numeric()
+                            .or_else(|| cell_num(c, env.get_or_init(|| shape_env(doc, s, chain))))
+                    })
                     .filter(|v| v.is_finite())
                     .unwrap_or(0.0)
                     .clamp(0.0, 1.0)
@@ -3694,7 +3698,7 @@ fn gradient_paint(
     if num("GradientEnabled").is_none_or(|v| v == 0.0) {
         return None;
     }
-    let mut stops = gradient_stops(doc, s, chain, env, prefix);
+    let mut stops = gradient_stops(doc, s, chain, prefix);
     if stops.is_empty() {
         stops = vec![
             (fallback.0.to_string(), 1.0, 0.0),

@@ -771,6 +771,33 @@ pub(crate) struct WrapRuns {
     pub cs_faces: Vec<crate::textmetrics::ResolvedFace>,
 }
 
+/// What a character measures with: its size over the block's and its
+/// face's index (`None` = the block face).
+pub(crate) type WrapKey = (f64, Option<usize>);
+
+fn same_key(a: WrapKey, b: WrapKey) -> bool {
+    (a.0 - b.0).abs() <= 1e-9 && a.1 == b.1
+}
+
+impl WrapRuns {
+    pub(crate) fn key(&self, i: usize, rtl: bool) -> WrapKey {
+        let factor = if rtl { &self.cs_factor } else { &self.factor };
+        (
+            factor.get(i).copied().unwrap_or(1.0),
+            self.face.get(i).copied().flatten(),
+        )
+    }
+
+    /// The run's own face for a key, if it has one.
+    pub(crate) fn own_face(
+        &self,
+        key: WrapKey,
+        rtl: bool,
+    ) -> Option<&crate::textmetrics::ResolvedFace> {
+        if rtl { &self.cs_faces } else { &self.faces }.get(key.1?)
+    }
+}
+
 /// [`wrap_block_text`] with character runs. A paragraph that
 /// carries runs measures each stretch of equal size and face with that
 /// run's face at that run's size, so a label whose tail is set smaller
@@ -810,26 +837,18 @@ pub(crate) fn wrap_block_text_scaled(
         }
         src.push(i);
     }
-    let same =
-        |a: (f64, Option<usize>), b: (f64, Option<usize>)| (a.0 - b.0).abs() <= 1e-9 && a.1 == b.1;
     let mut para_off = 0usize;
     for para in norm.split('\n') {
         let para_len = para.chars().count();
         let rtl = paragraph_base_rtl(para);
-        let para_keys: Vec<(f64, Option<usize>)> = runs.map_or_else(Vec::new, |r| {
-            let factor = if rtl { &r.cs_factor } else { &r.factor };
+        let para_keys: Vec<WrapKey> = runs.map_or_else(Vec::new, |r| {
             src[para_off.min(src.len())..(para_off + para_len).min(src.len())]
                 .iter()
-                .map(|&i| {
-                    (
-                        factor.get(i).copied().unwrap_or(1.0),
-                        r.face.get(i).copied().flatten(),
-                    )
-                })
+                .map(|&i| r.key(i, rtl))
                 .collect()
         });
         para_off += para_len + 1;
-        let styled = runs.is_some() && para_keys.iter().any(|k| !same(*k, (1.0, None)));
+        let styled = runs.is_some() && para_keys.iter().any(|k| !same_key(*k, (1.0, None)));
         let para_chars: Vec<char> = if styled {
             para.chars().collect()
         } else {
@@ -856,10 +875,8 @@ pub(crate) fn wrap_block_text_scaled(
         // shared fallback chain. A pure-script paragraph the primary
         // face covers measures as one run through the same single-
         // face path as before.
-        let measure = |k: (f64, Option<usize>), seg: &str| {
-            let own = k
-                .1
-                .and_then(|i| runs.and_then(|r| if rtl { &r.cs_faces } else { &r.faces }.get(i)));
+        let measure = |k: WrapKey, seg: &str| {
+            let own = runs.and_then(|r| r.own_face(k, rtl));
             let (f, z) = if rtl {
                 (own.unwrap_or(cs_face), cs_size)
             } else {
@@ -876,15 +893,7 @@ pub(crate) fn wrap_block_text_scaled(
             } else if let Some(p) = styled.then(|| locate(s)).flatten() {
                 // Equal-key stretches, each with its own face and size.
                 let sc: Vec<char> = s.chars().collect();
-                let mut total = 0.0;
-                let mut lo = 0;
-                for hi in 1..=sc.len() {
-                    if hi == sc.len() || !same(para_keys[p + hi], para_keys[p + lo]) {
-                        total += measure(para_keys[p + lo], &joined_stretch(&sc, lo, hi));
-                        lo = hi;
-                    }
-                }
-                total
+                stretches_width(&sc, |i| para_keys[p + i], measure)
             } else if rtl {
                 cs_face.width_in_runs(fb_chain, s, cs_size)
             } else {
@@ -1372,6 +1381,7 @@ pub(crate) fn emit_text(
             );
             let w = seg_face.width_in_runs(&fb_chain, &seg, fs);
             segs.push(RunSeg {
+                blank: seg.trim().is_empty(),
                 text: seg,
                 style: st,
                 size: fs,
@@ -1406,6 +1416,7 @@ pub(crate) fn emit_text(
                     let seg = joined_stretch(&chars, a, b);
                     let width = seg_face.width_in_runs(&fb_chain, &seg, fs);
                     RunSeg {
+                        blank: seg.trim().is_empty(),
                         text: if rtl {
                             // A space that ends the chunk would take the
                             // chunk's LTR base (bidi rule L1) and swap to
@@ -1793,7 +1804,7 @@ pub(crate) fn emit_text(
                 );
                 let ink = rs.color.as_deref().unwrap_or(&color);
                 for (on, dy) in [(rs.underline, 0.11), (rs.strike, -0.27)] {
-                    if on && !seg.text.trim().is_empty() {
+                    if on && !seg.blank {
                         let _ = write!(
                             deco,
                             r#"<line x1="{x:.4}" y1="{yy:.4}" x2="{x2:.4}" y2="{yy:.4}" stroke="{c}" stroke-width="{w:.4}"/>"#,
@@ -2047,6 +2058,8 @@ struct RunSeg {
     style: usize,
     size: f64,
     width: f64,
+    /// Nothing but whitespace: takes no underline or strike-through.
+    blank: bool,
 }
 
 /// The text as laid out: U+2028 is a line break, a tab advances like
@@ -2110,78 +2123,51 @@ fn rtl_visual_stretches(
 }
 
 /// `chars[lo..hi]` as a stretch shaped on its own. Where the cut falls
-/// inside a joined Arabic word, a ZERO WIDTH JOINER keeps the letters on
-/// both sides in their connected forms.
+/// inside a joined word (Arabic and other cursive scripts), a ZERO WIDTH
+/// JOINER keeps the letters on both sides in their connected forms.
 pub(crate) fn joined_stretch(chars: &[char], lo: usize, hi: usize) -> String {
+    use icu_properties::{props::JoiningType as J, CodePointMapData};
+    const ZWJ: char = '\u{200D}';
+    let joining = |c: &char| CodePointMapData::<J>::new().get(*c);
+    let solid = |c: &&char| joining(c) != J::Transparent;
     let joins = |at: usize| {
-        let mark = |c: &&char| {
-            unicode_general_category::get_general_category(**c)
-                == unicode_general_category::GeneralCategory::NonspacingMark
-        };
-        let before = chars[..at].iter().rev().find(|c| !mark(c));
-        let after = chars[at..].iter().find(|c| !mark(c));
-        matches!((before, after), (Some(&b), Some(&a))
-            if arabic_joining(b) == ArabicJoining::Dual && arabic_joining(a) != ArabicJoining::None)
+        let before = chars[..at].iter().rev().find(solid).map(joining);
+        let after = chars[at..].iter().find(solid).map(joining);
+        matches!(
+            before,
+            Some(J::DualJoining | J::LeftJoining | J::JoinCausing)
+        ) && matches!(
+            after,
+            Some(J::DualJoining | J::RightJoining | J::JoinCausing)
+        )
     };
     let mut s = String::new();
-    if lo > 0 && joins(lo) {
-        s.push('\u{200D}');
+    if lo > 0 && chars[lo] != ZWJ && joins(lo) {
+        s.push(ZWJ);
     }
     s.extend(&chars[lo..hi]);
-    if hi < chars.len() && joins(hi) {
-        s.push('\u{200D}');
+    if hi < chars.len() && chars[hi - 1] != ZWJ && joins(hi) {
+        s.push(ZWJ);
     }
     s
 }
 
-#[derive(PartialEq)]
-enum ArabicJoining {
-    /// Connects to the letter before and the letter after.
-    Dual,
-    /// Connects to the letter before only (alef, dal, reh, waw …).
-    Right,
-    None,
-}
-
-/// Unicode `Joining_Type` of the Arabic and Arabic Supplement letters.
-fn arabic_joining(c: char) -> ArabicJoining {
-    use ArabicJoining::*;
-    match c {
-        '\u{0621}' | '\u{0674}' => None,
-        '\u{0622}'..='\u{0625}'
-        | '\u{0627}'
-        | '\u{0629}'
-        | '\u{062F}'..='\u{0632}'
-        | '\u{0648}'
-        | '\u{0671}'..='\u{0673}'
-        | '\u{0675}'..='\u{0677}'
-        | '\u{0688}'..='\u{0699}'
-        | '\u{06C0}'
-        | '\u{06C3}'..='\u{06CB}'
-        | '\u{06CD}'
-        | '\u{06CF}'
-        | '\u{06D2}'
-        | '\u{06D3}'
-        | '\u{06D5}'
-        | '\u{06EE}'
-        | '\u{06EF}'
-        | '\u{0759}'..='\u{075B}'
-        | '\u{076B}'
-        | '\u{076C}'
-        | '\u{0771}'
-        | '\u{0773}'
-        | '\u{0774}'
-        | '\u{0778}'
-        | '\u{0779}' => Right,
-        '\u{0620}'..='\u{064A}'
-        | '\u{066E}'
-        | '\u{066F}'
-        | '\u{0678}'..='\u{06D3}'
-        | '\u{06FA}'..='\u{06FC}'
-        | '\u{06FF}'
-        | '\u{0750}'..='\u{077F}' => Dual,
-        _ => None,
+/// The width of `chars` in stretches of one key, each measured on its
+/// own as it is painted.
+pub(crate) fn stretches_width(
+    chars: &[char],
+    key_at: impl Fn(usize) -> WrapKey,
+    measure: impl Fn(WrapKey, &str) -> f64,
+) -> f64 {
+    let mut total = 0.0;
+    let mut lo = 0;
+    for hi in 1..=chars.len() {
+        if hi == chars.len() || !same_key(key_at(hi), key_at(lo)) {
+            total += measure(key_at(lo), &joined_stretch(chars, lo, hi));
+            lo = hi;
+        }
     }
+    total
 }
 
 /// Parse the raw text's `<cp IX='n'/>` markers into per-character
@@ -2213,7 +2199,13 @@ pub(crate) fn text_runs(
                 for ch in t.chars() {
                     // A tab lays out as four spaces.
                     let n = if ch == '\t' { 4 } else { 1 };
-                    idx.extend(std::iter::repeat_n(cur, n));
+                    // A combining mark takes its base's run: set apart, it
+                    // would be shaped without a base (CodeRabbit on PR #578).
+                    let style = match idx.last() {
+                        Some(&base) if unicode_normalization::char::is_combining_mark(ch) => base,
+                        _ => cur,
+                    };
+                    idx.extend(std::iter::repeat_n(style, n));
                 }
                 plain.push_str(&t);
             }
