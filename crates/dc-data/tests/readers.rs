@@ -198,6 +198,33 @@ fn sqlite_rejects_invalid_utf8_text() {
 }
 
 #[test]
+fn sqlite_non_finite_real_reads_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("inf.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t (r REAL, neg REAL, finite REAL);
+         -- 1e999 overflows to +inf, -9e999 to -inf (NaN would be NULL).
+         INSERT INTO t VALUES (1e999, -9e999, 2.5);
+         INSERT INTO t VALUES (1.5, 2.5, 3.5);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let rs = dc_data::from_sqlite(&db, "t").unwrap();
+    // The infinity-carrying columns degrade to text — inf as its
+    // text form, the finite values coerced to theirs.
+    assert_eq!(rs.columns[0].ty, ColumnType::String);
+    assert_eq!(rs.rows[0][0], Value::String("inf".into()));
+    assert_eq!(rs.rows[1][0], Value::String("1.5".into()));
+    assert_eq!(rs.columns[1].ty, ColumnType::String);
+    assert_eq!(rs.rows[0][1], Value::String("-inf".into()));
+    // An all-finite column keeps its numeric type.
+    assert_eq!(rs.columns[2].ty, ColumnType::Number);
+    assert_eq!(rs.rows[0][2], Value::Number(2.5));
+}
+
+#[test]
 fn sqlite_rejects_unquotable_identifiers() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("none.db");
