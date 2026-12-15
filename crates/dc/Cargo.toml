@@ -50,7 +50,17 @@ spellbook = "0.4"
 # use for exactly this.
 encoding_rs = "0.8"
 
+# The recordset core (#32 W1) — `dc data import` drives its readers.
+# Native-only, the #511 pattern: dc-web's wasm graph reaches this
+# crate through dc-ui, and dc-data's rusqlite/bundled compiles C that
+# has no wasm32 build — the browser keeps a dc-data-free dc lib.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dc-data = { path = "../dc-data" }
+
 [dev-dependencies]
 serde_json = "1"
 tempfile = "3"
 zip.workspace = true
+# Authoring the SQLite sibling of the corpus fixture in the W2.1 CLI
+# test — the same engine dc-data reads through.
+rusqlite.workspace = true
