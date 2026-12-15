@@ -1,0 +1,53 @@
+//! SQLite source reader — a table read once, read-only, into the
+//! same snapshot model the file readers produce.
+
+use std::path::Path;
+
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags};
+
+use crate::error::DataError;
+use crate::model::{Recordset, Row, Value};
+
+/// Import one table of a SQLite database file as a snapshot
+/// recordset: `SELECT * FROM <table>`, read to exhaustion, then the
+/// connection is dropped — snapshot semantics, no handle kept.
+///
+/// The recordset name is the table name (a database's counterpart of
+/// the file stem Visio writes as `DataRecordSet@Name`). Values map
+/// per dynamic type: INTEGER/REAL to [`Value::Number`], TEXT to
+/// [`Value::String`], NULL to [`Value::Empty`]; a BLOB anywhere in
+/// the table is an error — there is no linkable representation.
+pub fn from_sqlite(path: &Path, table: &str) -> Result<Recordset, DataError> {
+    // The identifier is interpolated, never a bind parameter — keep
+    // it quotable: no embedded quote, no NUL.
+    if table.contains('"') || table.contains('\0') || table.is_empty() {
+        return Err(DataError::BadTable(table.to_string()));
+    }
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut statement = connection.prepare(&format!("SELECT * FROM \"{table}\""))?;
+
+    let names: Vec<String> = statement.column_names().map(str::to_string).collect();
+
+    let mut rows: Vec<Row> = Vec::new();
+    let mut cursor = statement.query([])?;
+    while let Some(row) = cursor.next()? {
+        let mut cells = Vec::with_capacity(names.len());
+        for (i, name) in names.iter().enumerate() {
+            cells.push(match row.get_ref(i)? {
+                ValueRef::Null => Value::Empty,
+                ValueRef::Integer(n) => Value::Number(n as f64),
+                ValueRef::Real(f) => Value::Number(f),
+                ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+                ValueRef::Blob(_) => {
+                    return Err(DataError::Blob {
+                        column: name.clone(),
+                    })
+                }
+            });
+        }
+        rows.push(cells);
+    }
+
+    Recordset::build(table.to_string(), names, rows)
+}

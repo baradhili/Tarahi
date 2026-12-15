@@ -1,0 +1,105 @@
+//! JSON source reader — the deepseek tier-1 shape: a top-level
+//! array of row objects; one array, one recordset.
+
+use std::fmt;
+use std::fs;
+use std::path::Path;
+
+use serde::de::{MapAccess, Visitor};
+use serde::Deserializer as _;
+use serde_json::value::RawValue;
+
+use crate::error::DataError;
+use crate::model::{Recordset, Row, Value};
+use crate::readers::strip_bom;
+
+/// Import a JSON file as one snapshot recordset.
+///
+/// The document must be `[`row-object, …`]`. Columns are the union
+/// of the row objects' keys **in first-appearance order** — the
+/// order the CSV path gives for free. Each row is kept as raw JSON
+/// text (`raw_value`) and re-parsed through a streaming map visitor,
+/// which walks the object in document order; collecting into
+/// serde_json's own `Map` would sort the keys and lose that. A row
+/// missing a column's key reads [`Value::Empty`] at that position.
+/// Per-key values map: JSON strings to text, numbers to
+/// [`Value::Number`], `null` to empty, and booleans/nested
+/// objects/arrays to their compact JSON text (a presentation string,
+/// never a linkable number). The recordset name is the file stem.
+pub fn from_json(path: &Path) -> Result<Recordset, DataError> {
+    let bytes = fs::read(path)?;
+    let rows_raw: Vec<Box<RawValue>> = serde_json::from_slice(strip_bom(&bytes))?;
+
+    // (key, value) pairs per row, in document order; a non-object
+    // element fails the map deserialization and becomes JsonShape.
+    let mut rows_pairs = Vec::with_capacity(rows_raw.len());
+    for raw in &rows_raw {
+        rows_pairs.push(row_pairs(raw)?);
+    }
+
+    // The column set, first-appearance order.
+    let mut names: Vec<String> = Vec::new();
+    for pairs in &rows_pairs {
+        for (key, _) in pairs {
+            if !names.iter().any(|n| n == key) {
+                names.push(key.clone());
+            }
+        }
+    }
+
+    let width = names.len();
+    let mut rows: Vec<Row> = Vec::with_capacity(rows_pairs.len());
+    for pairs in rows_pairs {
+        let mut row = vec![Value::Empty; width];
+        for (key, value) in pairs {
+            let i = names
+                .iter()
+                .position(|n| *n == key)
+                .expect("registered above");
+            row[i] = json_value(value);
+        }
+        rows.push(row);
+    }
+
+    let name = path
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    Recordset::build(name, names, rows)
+}
+
+/// One row object's (key, value) pairs, in document order.
+fn row_pairs(raw: &RawValue) -> Result<Vec<(String, serde_json::Value)>, DataError> {
+    struct RowVisitor;
+    impl<'de> Visitor<'de> for RowVisitor {
+        type Value = Vec<(String, serde_json::Value)>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a row object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut pairs = Vec::with_capacity(map.size_hint().unwrap_or(0));
+            while let Some((key, value)) = map.next_entry::<String, serde_json::Value>()? {
+                pairs.push((key, value));
+            }
+            Ok(pairs)
+        }
+    }
+    serde_json::Deserializer::from_str(raw.get())
+        .deserialize_map(RowVisitor)
+        .map_err(|_| DataError::JsonShape)
+}
+
+/// One JSON value to one cell.
+fn json_value(value: serde_json::Value) -> Value {
+    match value {
+        serde_json::Value::Null => Value::Empty,
+        serde_json::Value::Number(n) => match n.as_f64() {
+            Some(f) if f.is_finite() => Value::Number(f),
+            _ => Value::String(n.to_string()),
+        },
+        serde_json::Value::String(s) => Value::String(s),
+        // Booleans, objects, arrays: their compact JSON text.
+        other => Value::String(other.to_string()),
+    }
+}

@@ -1,0 +1,373 @@
+//! The recordset model: columns with inferred types, positional
+//! rows, and the author-facing key suggestion.
+
+use std::collections::HashSet;
+
+use crate::error::DataError;
+
+/// One imported recordset — the snapshot a source read produced.
+///
+/// A pure in-memory value: nothing here re-reads or re-queries the
+/// source. That is the snapshot contract the W0 note witnessed
+/// (`ADOData` caches the full recordset in the document; refresh is
+/// a later, explicit keyed diff through the command layer — W2).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Recordset {
+    /// The recordset name: the source stem for file sources, the
+    /// table name for SQLite. Visio persists it as
+    /// `DataRecordSet@Name` (witnessed: the workbook stem).
+    pub name: String,
+    /// Columns in source order, one per source field.
+    pub columns: Vec<Column>,
+    /// Positional rows, each aligned with `columns` by index.
+    pub rows: Vec<Row>,
+}
+
+/// One positional row of a [`Recordset`].
+pub type Row = Vec<Value>;
+
+/// A source field with its inferred type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Column {
+    /// The source field name — `DataColumn@ColumnNameID` in Visio's
+    /// parts, never the `_VisDM_` name W2's link path mints.
+    pub name: String,
+    /// The inferred type over the column's non-empty values.
+    pub ty: ColumnType,
+}
+
+/// The two kinds the W0 corpus file witnessed Visio distinguishing:
+/// numeric columns carried `DataColumn@DataType="2"` and Property-row
+/// `Type='2'`; string columns carried no `DataType` and `Type='0'`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnType {
+    /// Text — the degrade target for mixed columns.
+    String,
+    /// A finite number (`f64`).
+    Number,
+}
+
+impl ColumnType {
+    /// The `DataColumn@DataType` attribute Visio writes for the type
+    /// — `2` numeric, absent for string (corpus-witnessed; W2's part
+    /// authoring consumes this).
+    pub fn data_column_attr(self) -> Option<&'static str> {
+        match self {
+            Self::Number => Some("2"),
+            Self::String => None,
+        }
+    }
+
+    /// The Property-row `Type` cell value for the type — `2` numeric,
+    /// `0` string (corpus-witnessed).
+    pub fn property_row_type(self) -> &'static str {
+        match self {
+            Self::Number => "2",
+            Self::String => "0",
+        }
+    }
+}
+
+/// One cell of a row. Sources only ever yield these three shapes;
+/// anything richer (a JSON object, a SQL BLOB) is rejected at the
+/// reader or carried as its compact text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    /// Absent: an empty CSV field, a JSON null or a key a row object
+    /// did not carry, a SQL NULL.
+    Empty,
+    /// A finite number.
+    Number(f64),
+    /// Text.
+    String(String),
+}
+
+impl Value {
+    /// The cell as display text: empty for [`Value::Empty`], the
+    /// number in shortest round-trip form (integral values without a
+    /// trailing `.0` — Visio wrote `V='100'`, not `V='100.0'`), the
+    /// string as-is.
+    pub fn render(&self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Number(n) => format!("{n}"),
+            Self::String(s) => s.clone(),
+        }
+    }
+
+    /// The number, if this cell is one.
+    pub fn as_number(&self) -> Option<f64> {
+        match self {
+            Self::Number(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    /// The text, if this cell is one.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Whether the cell is [`Value::Empty`].
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    /// Classify one raw source field: empty stays empty, a strict
+    /// finite `f64` parse becomes a number, anything else text.
+    /// Shared by every text-ish reader so CSV and JSON infer alike.
+    pub(crate) fn from_raw_field(field: &str) -> Self {
+        if field.is_empty() {
+            return Self::Empty;
+        }
+        match field.parse::<f64>() {
+            // `inf`/`NaN` parse as floats but are text to Visio's
+            // inference and ours; so is anything with padding.
+            Ok(n) if n.is_finite() => Self::Number(n),
+            _ => Self::String(field.to_string()),
+        }
+    }
+}
+
+impl Recordset {
+    /// Build a recordset from column names and materialized values:
+    /// validate the header, infer each column's type over its
+    /// non-empty values, then coerce the rows to the inferred types
+    /// (numbers in a String column render through [`Value::render`],
+    /// so a mixed column degrades to text exactly once, everywhere —
+    /// the ADO schema declares one type per column, witnessed).
+    pub fn build(
+        name: String,
+        column_names: Vec<String>,
+        rows: Vec<Row>,
+    ) -> Result<Self, DataError> {
+        let mut seen = HashSet::new();
+        for (i, n) in column_names.iter().enumerate() {
+            if n.is_empty() {
+                return Err(DataError::EmptyColumn(i));
+            }
+            if !seen.insert(n.as_str()) {
+                return Err(DataError::DuplicateColumn(n.clone()));
+            }
+        }
+        for (r, row) in rows.iter().enumerate() {
+            if row.len() != column_names.len() {
+                return Err(DataError::RowWidth {
+                    row: r,
+                    got: row.len(),
+                    want: column_names.len(),
+                });
+            }
+        }
+
+        let columns: Vec<Column> = (0..column_names.len())
+            .map(|i| Column {
+                name: column_names[i].clone(),
+                ty: Self::infer_column(&rows, i),
+            })
+            .collect();
+
+        // Coerce numbers sitting in String columns to their text —
+        // rows stay consistent with the declared column types.
+        let mut rows = rows;
+        for row in &mut rows {
+            for (i, cell) in row.iter_mut().enumerate() {
+                if columns[i].ty == ColumnType::String {
+                    if let Value::Number(_) = cell {
+                        *cell = Value::String(cell.render());
+                    }
+                }
+            }
+        }
+
+        Ok(Self {
+            name,
+            columns,
+            rows,
+        })
+    }
+
+    /// A column is [`ColumnType::Number`] when it has at least one
+    /// non-empty value and every non-empty value is a number;
+    /// otherwise [`ColumnType::String`] (all-empty included).
+    fn infer_column(rows: &[Row], i: usize) -> ColumnType {
+        let mut any = false;
+        for row in rows {
+            match &row[i] {
+                Value::Empty => {}
+                Value::Number(_) => any = true,
+                Value::String(_) => return ColumnType::String,
+            }
+        }
+        if any {
+            ColumnType::Number
+        } else {
+            ColumnType::String
+        }
+    }
+
+    /// Suggest a primary-key column: the FIRST column, in source
+    /// order, whose values are all non-empty and pairwise unique,
+    /// over at least one row.
+    ///
+    /// Visio makes the author choose — the corpus `PrimaryKey
+    /// ColumnNameID` is the author-picked `Step_ID`, first column
+    /// and unique. This is the suggestion an import dialog
+    /// preselects (W2), not a binding decision; `None` means no
+    /// column qualifies and the author must pick or forgo the key.
+    pub fn detect_key(&self) -> Option<usize> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        (0..self.columns.len()).find(|&i| {
+            let mut seen = HashSet::new();
+            self.rows
+                .iter()
+                .all(|row| !row[i].is_empty() && seen.insert(row[i].render()))
+        })
+    }
+
+    /// The 0-based index of the column named `name`, if present.
+    pub fn column_index(&self, name: &str) -> Option<usize> {
+        self.columns.iter().position(|c| c.name == name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell(s: &str) -> Value {
+        Value::from_raw_field(s)
+    }
+
+    fn row(cells: &[&str]) -> Row {
+        cells.iter().map(|c| cell(c)).collect()
+    }
+
+    #[test]
+    fn numeric_inference_needs_every_non_empty_value_numeric() {
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["a".into(), "b".into(), "c".into()],
+            vec![row(&["100", "x", ""]), row(&["2.5", "y", ""])],
+        )
+        .unwrap();
+        assert_eq!(rs.columns[0].ty, ColumnType::Number);
+        assert_eq!(rs.columns[1].ty, ColumnType::String);
+        // All-empty degrades to string.
+        assert_eq!(rs.columns[2].ty, ColumnType::String);
+    }
+
+    #[test]
+    fn mixed_column_degrades_once_to_text() {
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["a".into()],
+            vec![row(&["abc"]), row(&["100"])],
+        )
+        .unwrap();
+        assert_eq!(rs.columns[0].ty, ColumnType::String);
+        // The numeric field coerced to its rendered text.
+        assert_eq!(rs.rows[1][0], Value::String("100".into()));
+    }
+
+    #[test]
+    fn non_finite_parses_are_text() {
+        assert_eq!(cell("inf"), Value::String("inf".into()));
+        assert_eq!(cell("NaN"), Value::String("NaN".into()));
+        assert_eq!(cell(" 42"), Value::String(" 42".into()));
+        assert_eq!(cell("42"), Value::Number(42.0));
+    }
+
+    #[test]
+    fn integral_numbers_render_without_trailing_zero() {
+        assert_eq!(Value::Number(100.0).render(), "100");
+        assert_eq!(Value::Number(0.5).render(), "0.5");
+        assert_eq!(Value::Empty.render(), "");
+    }
+
+    #[test]
+    fn key_detection_picks_first_unique_non_empty_column() {
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["dup".into(), "key".into(), "gap".into()],
+            vec![
+                row(&["a", "1", ""]),
+                row(&["a", "2", "x"]),
+                row(&["b", "3", "x"]),
+            ],
+        )
+        .unwrap();
+        // `dup` repeats, `key` is unique and full, `gap` has an empty.
+        assert_eq!(rs.detect_key(), Some(1));
+    }
+
+    #[test]
+    fn key_detection_requires_rows_and_uniqueness() {
+        let empty = Recordset::build("t".into(), vec!["a".into()], vec![]).unwrap();
+        assert_eq!(empty.detect_key(), None);
+        let no_unique = Recordset::build(
+            "t".into(),
+            vec!["a".into(), "b".into()],
+            vec![row(&["1", "1"]), row(&["1", "1"])],
+        )
+        .unwrap();
+        assert_eq!(no_unique.detect_key(), None);
+    }
+
+    #[test]
+    fn number_and_its_text_collide_for_key_uniqueness() {
+        // 100 and "100" render alike; a key must not claim both.
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["a".into()],
+            vec![row(&["100"]), row(&["100.0"])],
+        )
+        .unwrap();
+        assert_eq!(rs.detect_key(), None);
+    }
+
+    #[test]
+    fn build_rejects_bad_headers_and_ragged_rows() {
+        assert!(matches!(
+            Recordset::build("t".into(), vec!["a".into(), "a".into()], vec![]),
+            Err(DataError::DuplicateColumn(_))
+        ));
+        assert!(matches!(
+            Recordset::build("t".into(), vec!["a".into(), String::new()], vec![]),
+            Err(DataError::EmptyColumn(1))
+        ));
+        assert!(matches!(
+            Recordset::build("t".into(), vec!["a".into(), "b".into()], vec![row(&["1"])]),
+            Err(DataError::RowWidth {
+                row: 0,
+                got: 1,
+                want: 2
+            })
+        ));
+    }
+
+    #[test]
+    fn visio_type_mappings_are_the_witnessed_ones() {
+        assert_eq!(ColumnType::Number.data_column_attr(), Some("2"));
+        assert_eq!(ColumnType::String.data_column_attr(), None);
+        assert_eq!(ColumnType::Number.property_row_type(), "2");
+        assert_eq!(ColumnType::String.property_row_type(), "0");
+    }
+
+    #[test]
+    fn column_lookup_by_source_name() {
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["Step_ID".into(), "Owner".into()],
+            vec![row(&["100", "Alex"])],
+        )
+        .unwrap();
+        assert_eq!(rs.column_index("Owner"), Some(1));
+        assert_eq!(rs.column_index("owner"), None);
+    }
+}

@@ -1,0 +1,183 @@
+//! Reader edge coverage: CSV quoting/BOM/ragged rows, JSON shape and
+//! key order, SQLite typing and identifier guard — the failure modes
+//! the corpus fixture's clean export does not exercise.
+
+use std::io::Write;
+use std::path::PathBuf;
+
+use dc_data::{ColumnType, DataError, Value};
+
+fn write_temp(name: &str, content: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    let mut f = std::fs::File::create(&path).unwrap();
+    f.write_all(content).unwrap();
+    (dir, path)
+}
+
+// --- CSV -----------------------------------------------------------------
+
+#[test]
+fn csv_quoting_bom_and_crlf_survive() {
+    let body = concat!(
+        "Name,Note,Score\r\n",
+        "\"Comma, in name\",\"line one\nline two\",1.5\r\n",
+        "plain,\"quote \"\"inside\"\"\",\r\n",
+    );
+    let (dir, path) = write_temp("edges.csv", format!("\u{feff}{body}").as_bytes());
+    let rs = dc_data::from_csv(&path).unwrap();
+    drop(dir);
+
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Name", "Note", "Score"]); // BOM did not stick
+    assert_eq!(rs.rows[0][0], Value::String("Comma, in name".into()));
+    assert_eq!(rs.rows[0][1], Value::String("line one\nline two".into()));
+    assert_eq!(rs.rows[0][2], Value::Number(1.5));
+    assert_eq!(rs.rows[1][1], Value::String("quote \"inside\"".into()));
+    assert!(rs.rows[1][2].is_empty());
+}
+
+#[test]
+fn csv_rejects_duplicate_headers() {
+    let (dir, path) = write_temp("dup.csv", b"a,b,a\n1,2,3\n");
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::DuplicateColumn(_))
+    ));
+    drop(dir);
+}
+
+#[test]
+fn csv_rejects_ragged_rows() {
+    let (dir, path) = write_temp("ragged.csv", b"a,b\n1\n");
+    assert!(dc_data::from_csv(&path).is_err());
+    drop(dir);
+}
+
+// --- JSON ----------------------------------------------------------------
+
+#[test]
+fn json_columns_follow_first_appearance_order() {
+    let (dir, path) = write_temp("order.json", b"[{\"z\":1,\"a\":\"x\"},{\"q\":true}]");
+    let rs = dc_data::from_json(&path).unwrap();
+    drop(dir);
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["z", "a", "q"]);
+    // A key a later row lacks reads Empty; a boolean is its text.
+    assert!(rs.rows[1][1].is_empty());
+    assert_eq!(rs.rows[1][2], Value::String("true".into()));
+}
+
+#[test]
+fn json_value_kinds_map_to_the_model() {
+    let (dir, path) = write_temp(
+        "kinds.json",
+        br#" [{"n":2.5,"s":"text","nil":null,"obj":{"k":1},"arr":[1,2],"neg":-3,"e":""}] "#,
+    );
+    let rs = dc_data::from_json(&path).unwrap();
+    drop(dir);
+    let row = &rs.rows[0];
+    assert_eq!(row[0], Value::Number(2.5));
+    assert_eq!(row[1], Value::String("text".into()));
+    assert!(row[2].is_empty());
+    assert_eq!(row[3], Value::String("{\"k\":1}".into()));
+    assert_eq!(row[4], Value::String("[1,2]".into()));
+    assert_eq!(row[5], Value::Number(-3.0));
+    // An explicit empty string is text, not the Empty cell.
+    assert_eq!(row[6], Value::String(String::new()));
+}
+
+#[test]
+fn json_bom_is_stripped() {
+    let (dir, path) = write_temp("bom.json", "\u{feff}[{\"a\":1}]".as_bytes());
+    assert!(dc_data::from_json(&path).is_ok());
+    drop(dir);
+}
+
+#[test]
+fn json_must_be_an_array_of_objects() {
+    // A non-array top level fails the array parse itself.
+    let (dir, path) = write_temp("scalar.json", br#"{"a":1}"#);
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::Json(_) | DataError::JsonShape)
+    ));
+    drop(dir);
+
+    let (dir, path) = write_temp("elems.json", b"[1,\"two\"]");
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::JsonShape)
+    ));
+    drop(dir);
+
+    let (dir, path) = write_temp("mixed.json", br#"[{"a":1},3]"#);
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::JsonShape)
+    ));
+    drop(dir);
+}
+
+// --- SQLite --------------------------------------------------------------
+
+#[test]
+fn sqlite_values_map_by_dynamic_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("kinds.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t (i INTEGER, f REAL, s TEXT, n TEXT, zero INTEGER);
+         INSERT INTO t VALUES (7, 2.5, 'x', NULL, 0);",
+    )
+    .unwrap();
+    let rs = dc_data::from_sqlite(&db, "t").unwrap();
+    drop(conn);
+
+    assert_eq!(rs.name, "t");
+    assert_eq!(rs.rows[0][0], Value::Number(7.0));
+    assert_eq!(rs.rows[0][1], Value::Number(2.5));
+    assert_eq!(rs.rows[0][2], Value::String("x".into()));
+    assert!(rs.rows[0][3].is_empty());
+    // Zero is a number, not empty.
+    assert_eq!(rs.rows[0][4], Value::Number(0.0));
+}
+
+#[test]
+fn sqlite_mixed_dynamic_types_degrade_to_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("mixed.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t (a);
+         INSERT INTO t VALUES (100);      -- integer, no declared affinity
+         INSERT INTO t VALUES ('abc');    -- text in the same column
+         CREATE TABLE b (x);
+         INSERT INTO b VALUES (X'00');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let rs = dc_data::from_sqlite(&db, "t").unwrap();
+    assert_eq!(rs.columns[0].ty, ColumnType::String);
+    assert_eq!(rs.rows[0][0], Value::String("100".into()));
+
+    // A BLOB anywhere is an error naming the column.
+    let err = dc_data::from_sqlite(&db, "b").unwrap_err();
+    assert!(matches!(err, DataError::Blob { .. }), "{err}");
+}
+
+#[test]
+fn sqlite_rejects_unquotable_identifiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("none.db");
+    rusqlite::Connection::open(&db).unwrap();
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "ta\"ble"),
+        Err(DataError::BadTable(_))
+    ));
+    assert!(matches!(
+        dc_data::from_sqlite(&db, ""),
+        Err(DataError::BadTable(_))
+    ));
+}

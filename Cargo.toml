@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vsdx", "crates/dc", "crates/dc-ui", "crates/dc-web"]
+members = ["crates/vsdx", "crates/dc", "crates/dc-data", "crates/dc-ui", "crates/dc-web"]
 
 [workspace.package]
 edition = "2021"
@@ -13,6 +13,14 @@ thiserror = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
 clap = { version = "4", features = ["derive"] }
+# #32 W1 recordset readers: CSV (RFC 4180 quoting is not hand-rolled),
+# JSON (`raw_value` keeps per-row key order without the graph-wide
+# `preserve_order` behavior change), and SQLite (`bundled` so the
+# 3-OS CI legs need no system library).
+csv = "1"
+serde = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # #539: the vendored font consts' bytes materialize once per codegen
 # unit that references them (consts carry no stable symbol), so a

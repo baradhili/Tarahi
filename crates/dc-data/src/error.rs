@@ -1,0 +1,40 @@
+//! Reader and model errors — one enum for the whole import surface.
+
+/// Everything a tier-1 source import can fail with.
+#[derive(Debug, thiserror::Error)]
+pub enum DataError {
+    #[error("source read failed: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("CSV parse failed: {0}")]
+    Csv(#[from] csv::Error),
+
+    #[error("JSON parse failed: {0}")]
+    Json(#[from] serde_json::Error),
+
+    #[error("SQLite read failed: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
+    #[error("the JSON source must be an array of row objects")]
+    JsonShape,
+
+    #[error("table name {0:?} is not a quotable identifier")]
+    BadTable(String),
+
+    #[error("column {0:?} appears more than once in the source")]
+    DuplicateColumn(String),
+
+    #[error("column {0} (0-based) has an empty name")]
+    EmptyColumn(usize),
+
+    #[error("row {row} (0-based) has {got} fields, expected {want}")]
+    RowWidth {
+        /// 0-based row index.
+        row: usize,
+        got: usize,
+        want: usize,
+    },
+
+    #[error("column {column:?} carries a BLOB value, which linking does not support")]
+    Blob { column: String },
+}
