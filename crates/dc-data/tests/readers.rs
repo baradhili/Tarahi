@@ -1,0 +1,787 @@
+//! Reader edge coverage: CSV quoting/BOM/ragged rows, JSON shape and
+//! key order, SQLite typing and identifier guard — the failure modes
+//! the corpus fixture's clean export does not exercise.
+
+use std::io::Write;
+use std::path::PathBuf;
+
+use dc_data::{ColumnType, DataError, Value};
+
+fn write_temp(name: &str, content: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    let mut f = std::fs::File::create(&path).unwrap();
+    f.write_all(content).unwrap();
+    (dir, path)
+}
+
+// --- CSV -----------------------------------------------------------------
+
+#[test]
+fn csv_quoting_bom_and_crlf_survive() {
+    let body = concat!(
+        "Name,Note,Score\r\n",
+        "\"Comma, in name\",\"line one\nline two\",1.5\r\n",
+        "plain,\"quote \"\"inside\"\"\",\r\n",
+    );
+    let (dir, path) = write_temp("edges.csv", format!("\u{feff}{body}").as_bytes());
+    let rs = dc_data::from_csv(&path).unwrap();
+    drop(dir);
+
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Name", "Note", "Score"]); // BOM did not stick
+    assert_eq!(rs.rows[0][0], Value::String("Comma, in name".into()));
+    assert_eq!(rs.rows[0][1], Value::String("line one\nline two".into()));
+    assert_eq!(rs.rows[0][2], Value::Number(1.5));
+    assert_eq!(rs.rows[1][1], Value::String("quote \"inside\"".into()));
+    assert!(rs.rows[1][2].is_empty());
+}
+
+#[test]
+fn csv_rejects_duplicate_headers() {
+    let (dir, path) = write_temp("dup.csv", b"a,b,a\n1,2,3\n");
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::DuplicateColumn(_))
+    ));
+    drop(dir);
+}
+
+#[test]
+fn csv_rejects_ragged_rows() {
+    let (dir, path) = write_temp("ragged.csv", b"a,b\n1\n");
+    assert!(dc_data::from_csv(&path).is_err());
+    drop(dir);
+}
+
+// --- JSON ----------------------------------------------------------------
+
+#[test]
+fn json_columns_follow_first_appearance_order() {
+    let (dir, path) = write_temp("order.json", b"[{\"z\":1,\"a\":\"x\"},{\"q\":true}]");
+    let rs = dc_data::from_json(&path).unwrap();
+    drop(dir);
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["z", "a", "q"]);
+    // A key a later row lacks reads Empty; a boolean is its text.
+    assert!(rs.rows[1][1].is_empty());
+    assert_eq!(rs.rows[1][2], Value::String("true".into()));
+}
+
+#[test]
+fn json_value_kinds_map_to_the_model() {
+    let (dir, path) = write_temp(
+        "kinds.json",
+        br#" [{"n":2.5,"s":"text","nil":null,"obj":{"k":1},"arr":[1,2],"neg":-3,"e":""}] "#,
+    );
+    let rs = dc_data::from_json(&path).unwrap();
+    drop(dir);
+    let row = &rs.rows[0];
+    assert_eq!(row[0], Value::Number(2.5));
+    assert_eq!(row[1], Value::String("text".into()));
+    assert!(row[2].is_empty());
+    assert_eq!(row[3], Value::String("{\"k\":1}".into()));
+    assert_eq!(row[4], Value::String("[1,2]".into()));
+    assert_eq!(row[5], Value::Number(-3.0));
+    // An explicit empty string is text, not the Empty cell.
+    assert_eq!(row[6], Value::String(String::new()));
+}
+
+#[test]
+fn json_bom_is_stripped() {
+    let (dir, path) = write_temp("bom.json", "\u{feff}[{\"a\":1}]".as_bytes());
+    assert!(dc_data::from_json(&path).is_ok());
+    drop(dir);
+}
+
+#[test]
+fn json_must_be_an_array_of_objects() {
+    // A non-array top level is a SHAPE failure (Category::Data),
+    // distinct from syntax damage.
+    let (dir, path) = write_temp("scalar.json", br#"{"a":1}"#);
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::JsonShape)
+    ));
+    drop(dir);
+
+    // Truncated input is still a syntax error, not a shape one.
+    let (dir, path) = write_temp("truncated.json", b"[{\"a\":1");
+    assert!(matches!(dc_data::from_json(&path), Err(DataError::Json(_))));
+    drop(dir);
+
+    let (dir, path) = write_temp("elems.json", b"[1,\"two\"]");
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::JsonShape)
+    ));
+    drop(dir);
+
+    let (dir, path) = write_temp("mixed.json", br#"[{"a":1},3]"#);
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::JsonShape)
+    ));
+    drop(dir);
+}
+
+// --- SQLite --------------------------------------------------------------
+
+#[test]
+fn sqlite_values_map_by_dynamic_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("kinds.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t (i INTEGER, f REAL, s TEXT, n TEXT, zero INTEGER);
+         INSERT INTO t VALUES (7, 2.5, 'x', NULL, 0);",
+    )
+    .unwrap();
+    let rs = dc_data::from_sqlite(&db, "t").unwrap();
+    drop(conn);
+
+    assert_eq!(rs.name, "t");
+    assert_eq!(rs.rows[0][0], Value::Number(7.0));
+    assert_eq!(rs.rows[0][1], Value::Number(2.5));
+    assert_eq!(rs.rows[0][2], Value::String("x".into()));
+    assert!(rs.rows[0][3].is_empty());
+    // Zero is a number, not empty.
+    assert_eq!(rs.rows[0][4], Value::Number(0.0));
+}
+
+#[test]
+fn sqlite_mixed_dynamic_types_degrade_to_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("mixed.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t (a);
+         INSERT INTO t VALUES (100);      -- integer, no declared affinity
+         INSERT INTO t VALUES ('abc');    -- text in the same column
+         CREATE TABLE b (x);
+         INSERT INTO b VALUES (X'00');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let rs = dc_data::from_sqlite(&db, "t").unwrap();
+    assert_eq!(rs.columns[0].ty, ColumnType::String);
+    assert_eq!(rs.rows[0][0], Value::String("100".into()));
+
+    // A BLOB anywhere is an error naming the column.
+    let err = dc_data::from_sqlite(&db, "b").unwrap_err();
+    assert!(matches!(err, DataError::Blob { .. }), "{err}");
+}
+
+#[test]
+fn sqlite_rejects_invalid_utf8_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("badtext.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE bad (s TEXT);
+         -- SQLite stores TEXT without an encoding check: a lone 0x80
+         -- is invalid UTF-8.
+         INSERT INTO bad VALUES (CAST(X'80' AS TEXT));
+         CREATE TABLE ok (s TEXT);
+         -- C3 A9 is 'é': valid UTF-8, same storage route.
+         INSERT INTO ok VALUES (CAST(X'C3A9' AS TEXT));",
+    )
+    .unwrap();
+    drop(conn);
+
+    // The invalid text fails the import instead of silently becoming
+    // replacement characters — distinct bad bytes must not collapse.
+    let err = dc_data::from_sqlite(&db, "bad").unwrap_err();
+    assert!(
+        matches!(err, DataError::InvalidText { ref column, offset: 0 } if column == "s"),
+        "{err}"
+    );
+
+    // Valid multi-byte text through the same route imports as-is.
+    let rs = dc_data::from_sqlite(&db, "ok").unwrap();
+    assert_eq!(rs.rows[0][0], Value::String("é".into()));
+}
+
+#[test]
+fn sqlite_non_finite_real_reads_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("inf.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t (r REAL, neg REAL, finite REAL);
+         -- 1e999 overflows to +inf, -9e999 to -inf (NaN would be NULL).
+         INSERT INTO t VALUES (1e999, -9e999, 2.5);
+         INSERT INTO t VALUES (1.5, 2.5, 3.5);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let rs = dc_data::from_sqlite(&db, "t").unwrap();
+    // The infinity-carrying columns degrade to text — inf as its
+    // text form, the finite values coerced to theirs.
+    assert_eq!(rs.columns[0].ty, ColumnType::String);
+    assert_eq!(rs.rows[0][0], Value::String("inf".into()));
+    assert_eq!(rs.rows[1][0], Value::String("1.5".into()));
+    assert_eq!(rs.columns[1].ty, ColumnType::String);
+    assert_eq!(rs.rows[0][1], Value::String("-inf".into()));
+    // An all-finite column keeps its numeric type.
+    assert_eq!(rs.columns[2].ty, ColumnType::Number);
+    assert_eq!(rs.rows[0][2], Value::Number(2.5));
+}
+
+#[test]
+fn sqlite_rejects_unquotable_identifiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("none.db");
+    rusqlite::Connection::open(&db).unwrap();
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "ta\"ble"),
+        Err(DataError::BadTable(_))
+    ));
+    assert!(matches!(
+        dc_data::from_sqlite(&db, ""),
+        Err(DataError::BadTable(_))
+    ));
+}
+
+/// The giant-ID case, across all three readers: integers an f64
+/// cannot hold exactly (beyond 2^53) keep their decimal text instead
+/// of rounding — distinct IDs must not merge, and the ID column must
+/// stay key-detectable.
+#[test]
+fn giant_integer_ids_stay_distinct_across_readers() {
+    // 2^53 and 2^53+1 round to the same f64; both must survive.
+    let giants = ["9007199254740992", "9007199254740993"];
+
+    // CSV: text fields through the shared classifier.
+    let (dir, csv_path) = write_temp(
+        "ids.csv",
+        format!("id,name\n{},alpha\n{},beta\n", giants[0], giants[1]).as_bytes(),
+    );
+    let csv = dc_data::from_csv(&csv_path).unwrap();
+
+    // JSON: integer-backed numbers.
+    let json_path = dir.path().join("ids.json");
+    std::fs::write(
+        &json_path,
+        format!(
+            "[{{\"id\":{},\"name\":\"alpha\"}},{{\"id\":{},\"name\":\"beta\"}}]",
+            giants[0], giants[1]
+        ),
+    )
+    .unwrap();
+    let json = dc_data::from_json(&json_path).unwrap();
+
+    // SQLite: INTEGER storage.
+    let db = dir.path().join("ids.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(&format!(
+        "CREATE TABLE ids (id INTEGER, name TEXT);
+         INSERT INTO ids VALUES ({}, 'alpha');
+         INSERT INTO ids VALUES ({}, 'beta');",
+        giants[0], giants[1]
+    ))
+    .unwrap();
+    drop(conn);
+    let sql = dc_data::from_sqlite(&db, "ids").unwrap();
+
+    for (format, rs) in [("csv", &csv), ("json", &json), ("sqlite", &sql)] {
+        assert_eq!(
+            rs.rows[0][0].render(),
+            "9007199254740992",
+            "{format}: first id exact"
+        );
+        assert_eq!(
+            rs.rows[1][0].render(),
+            "9007199254740993",
+            "{format}: second id not rounded onto its neighbor"
+        );
+        assert_ne!(rs.rows[0][0], rs.rows[1][0], "{format}: ids distinct");
+        assert_eq!(rs.detect_key(), Some(0), "{format}: id column keyable");
+        assert_eq!(
+            rs.columns[0].ty,
+            ColumnType::String,
+            "{format}: text column"
+        );
+    }
+}
+
+/// The crafted-JSON denial cases: fresh keys per row must hit the
+/// column cap during the row traversal (before the oversized row or
+/// the dense grid is ever collected), a huge row count must hit the
+/// row cap, and an oversized file must be refused from metadata
+/// before any read.
+#[test]
+fn crafted_sources_hit_the_import_caps() {
+    // 64 rows × 300 fresh keys each: 19,200 distinct columns > the
+    // 16,384 cap — a ~1 MB file that would otherwise try to build a
+    // 64 × 19,200 grid, and scale quadratically from there.
+    let mut body = String::from("[");
+    for r in 0..64 {
+        if r > 0 {
+            body.push(',');
+        }
+        body.push('{');
+        for k in 0..300 {
+            if k > 0 {
+                body.push(',');
+            }
+            body.push_str(&format!("\"k{r}_{k}\":1"));
+        }
+        body.push('}');
+    }
+    body.push(']');
+    let (dir, path) = write_temp("fresh-keys.json", body.as_bytes());
+    // Fail-fast: the error fires at the first column over the cap,
+    // not after the whole grid is discovered.
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::TooManyColumns { count, limit: 16_384 }) if count == 16_385
+    ));
+
+    // The single oversized row: 16,385 fresh keys in row one. The
+    // cap fires mid-traversal of that row — the rest of the row is
+    // never collected as (key, value) pairs.
+    let mut body = String::from("{");
+    for k in 0..=16_384 {
+        if k > 0 {
+            body.push(',');
+        }
+        body.push_str(&format!("\"k{k}\":1"));
+    }
+    body.push('}');
+    let (wide_dir, wide_path) = write_temp("wide-row.json", format!("[{body}]").as_bytes());
+    assert!(matches!(
+        dc_data::from_json(&wide_path),
+        Err(DataError::TooManyColumns {
+            count: 16_385,
+            limit: 16_384
+        })
+    ));
+    drop(wide_dir);
+
+    // Row cap, JSON side: one more than the cap of empty rows.
+    let path = dir.path().join("many-rows.json");
+    let mut body = String::with_capacity(3 * dc_data::MAX_ROWS + 2);
+    body.push('[');
+    for r in 0..=dc_data::MAX_ROWS {
+        if r > 0 {
+            body.push(',');
+        }
+        body.push_str("{\"a\":1}");
+    }
+    body.push(']');
+    std::fs::write(&path, body).unwrap();
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::TooManyRows {
+            limit: 1_048_576,
+            ..
+        })
+    ));
+
+    // Row cap, CSV side: minimal one-column rows.
+    let path = dir.path().join("many-rows.csv");
+    let mut body = String::with_capacity(2 * dc_data::MAX_ROWS + 4);
+    body.push_str("id\n");
+    for _ in 0..=dc_data::MAX_ROWS {
+        body.push_str("1\n");
+    }
+    std::fs::write(&path, body).unwrap();
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::TooManyRows { .. })
+    ));
+
+    // Size cap: a sparse file set_len'd past the byte cap is
+    // refused from metadata, before a single byte is read.
+    let path = dir.path().join("huge.json");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(dc_data::MAX_SOURCE_BYTES + 1).unwrap();
+    drop(file);
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::SourceTooLarge { .. })
+    ));
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::SourceTooLarge { .. })
+    ));
+}
+
+/// The rows × columns grid cap: one axis each under its cap, the
+/// product over the cell cap — refused before the dense grid is
+/// materialized, in all three readers.
+#[test]
+fn cell_cap_bounds_the_decoded_grid() {
+    // JSON: one row of 16,384 keys (at the column cap) plus 513
+    // filler rows reusing one of those keys — 8,421,376 cells from
+    // a ~230 KB file.
+    let mut body = String::from("[{");
+    for k in 0..16_384 {
+        if k > 0 {
+            body.push(',');
+        }
+        body.push_str(&format!("\"k{k}\":1"));
+    }
+    body.push_str("},");
+    for _ in 0..513 {
+        body.push_str("{\"k0\":1},");
+    }
+    body.pop(); // the trailing comma
+    body.push(']');
+    let (dir, path) = write_temp("grid-bomb.json", body.as_bytes());
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::TooManyCells {
+            limit: 8_388_608,
+            ..
+        })
+    ));
+
+    // CSV: 1,000 columns × 8,389 rows of bare separators.
+    let path = dir.path().join("grid-bomb.csv");
+    let header: Vec<String> = (0..1_000).map(|c| format!("c{c}")).collect();
+    let row = ",".repeat(999);
+    let mut body = format!("{header}\n", header = header.join(","));
+    for _ in 0..8_389 {
+        body.push_str(&row);
+        body.push('\n');
+    }
+    std::fs::write(&path, body).unwrap();
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::TooManyCells { .. })
+    ));
+
+    // SQLite: 1,024 columns × 8,200 rows filled through a recursive
+    // INSERT (tiny SQL, wide grid) — 8,396,800 cells.
+    let db = dir.path().join("grid-bomb.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let cols: Vec<String> = (0..1_024).map(|c| format!("c{c}")).collect();
+    let nulls: Vec<&str> = std::iter::repeat_n("NULL", 1_024).collect();
+    conn.execute_batch(&format!(
+        "CREATE TABLE wide ({});\nINSERT INTO wide WITH RECURSIVE cnt(n) AS \
+         (VALUES(1) UNION ALL SELECT n+1 FROM cnt LIMIT 8200) SELECT {} FROM cnt;",
+        cols.join(","),
+        nulls.join(",")
+    ))
+    .unwrap();
+    drop(conn);
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "wide"),
+        Err(DataError::TooManyCells { .. })
+    ));
+}
+
+/// Views are refused before anything is prepared: a view wrapping an
+/// unbounded recursive CTE never yields the row the caps wait for.
+#[test]
+fn sqlite_rejects_views_before_preparing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("view.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t (a);
+         CREATE VIEW v AS WITH RECURSIVE r(x) AS \
+         (VALUES(1) UNION ALL SELECT x FROM r) SELECT count(*) AS n FROM r;",
+    )
+    .unwrap();
+    drop(conn);
+
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "v"),
+        Err(DataError::NotATable { ref name, kind }) if name == "v" && kind == "view"
+    ));
+    // Case-insensitive resolution, like SQLite itself.
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "V"),
+        Err(DataError::NotATable { .. })
+    ));
+    // The table beside it still imports.
+    let rs = dc_data::from_sqlite(&db, "t").unwrap();
+    assert_eq!(rs.columns[0].name, "a");
+}
+
+/// The round-two hardening: a header wider than the column cap is
+/// refused before the names are collected, JSON integers beyond the
+/// integer ranges keep their exact decimal text (serde_json's own
+/// number parse falls back to f64 there), and virtual tables —
+/// type='table' in sqlite_master like any other — are refused on
+/// their stored definition.
+#[test]
+fn round_two_caps_and_exactness() {
+    // CSV: 16,385 header names (one past the cap).
+    let header: Vec<String> = (0..=16_384).map(|c| format!("c{c}")).collect();
+    let (dir, path) = write_temp(
+        "wide-header.csv",
+        format!("{}\n", header.join(",")).as_bytes(),
+    );
+    assert!(matches!(
+        dc_data::from_csv(&path),
+        Err(DataError::TooManyColumns {
+            count: 16_385,
+            limit: 16_384
+        })
+    ));
+
+    // JSON: integers past u64::MAX and below i64::MIN — the f64
+    // fallback would round both 2^64 and 2^64+1 onto one float.
+    let path = dir.path().join("giants.json");
+    std::fs::write(
+        &path,
+        "[{\"id\":18446744073709551616},{\"id\":18446744073709551617},\
+          {\"id\":-9223372036854775809}]",
+    )
+    .unwrap();
+    let rs = dc_data::from_json(&path).unwrap();
+    assert_eq!(rs.rows[0][0].render(), "18446744073709551616", "2^64 exact");
+    assert_eq!(
+        rs.rows[1][0].render(),
+        "18446744073709551617",
+        "2^64+1 not rounded onto its neighbor"
+    );
+    assert_eq!(
+        rs.rows[2][0].render(),
+        "-9223372036854775809",
+        "below i64::MIN exact"
+    );
+    assert_ne!(rs.rows[0][0], rs.rows[1][0]);
+    assert_eq!(rs.detect_key(), Some(0));
+
+    // SQLite: a virtual table (fts5) is type='table' in
+    // sqlite_master; the stored definition is what refuses it.
+    let db = dir.path().join("vtab.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE plain (a);
+         CREATE VIRTUAL TABLE vt USING fts5(content);",
+    )
+    .unwrap();
+    drop(conn);
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "vt"),
+        Err(DataError::NotATable { ref name, kind }) if name == "vt" && kind == "virtual table"
+    ));
+    // The ordinary table beside it still imports.
+    assert!(dc_data::from_sqlite(&db, "plain").is_ok());
+}
+
+/// The computed-value bomb: `SELECT *` evaluates GENERATED ALWAYS AS
+/// expressions at read time, so a ~2 KB file can ask for an ~800 MB
+/// TEXT that no file-size or count cap ever sees. The engine-side
+/// length limit refuses the computation itself; the per-value check
+/// and the running byte budget are the layers under it.
+#[test]
+fn sqlite_computed_value_bomb_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("boom.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE boom(id INTEGER, x TEXT GENERATED ALWAYS AS \
+         (hex(zeroblob(400000000))));
+         INSERT INTO boom(id) VALUES(1);",
+    )
+    .unwrap();
+    drop(conn);
+
+    // Refused — by the engine limit, the value cap, or the budget,
+    // whichever sees it first — never a multi-GB hang.
+    let start = std::time::Instant::now();
+    let result = dc_data::from_sqlite(&db, "boom");
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "the computed monster must not import");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused fast, not ground through: {elapsed:?}"
+    );
+}
+
+/// The vtab guard must survive schema-text edits: sqlite_master.sql
+/// is attacker-writable (PRAGMA writable_schema), and a comment
+/// prefix or doubled spacing hides a vtab from any text match while
+/// SQLite's parser still registers it. The NO_VTAB compile probe
+/// asks the compiler, not the stored text.
+#[test]
+fn sqlite_vtab_guard_survives_schema_text_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("hidden-vtab.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE plain(a);
+         CREATE VIRTUAL TABLE vt USING fts5(content);",
+    )
+    .unwrap();
+    // The disguise: doubled spacing and a newline between tokens —
+    // whitespace SQLite's parser tolerates (a leading comment, by
+    // contrast, makes the schema reparse fail outright, itself a
+    // refusal) and poison to any prefix match.
+    conn.execute_batch(
+        "PRAGMA writable_schema=ON;
+         UPDATE sqlite_master
+            SET sql = 'CREATE  VIRTUAL\nTABLE vt USING fts5(content)'
+          WHERE name = 'vt';
+         PRAGMA writable_schema=OFF;",
+    )
+    .unwrap();
+    drop(conn);
+
+    // The db still opens and the vtab still registers (any failure
+    // here would mean the disguise broke the schema, not the guard).
+    let check = rusqlite::Connection::open(&db).unwrap();
+    check
+        .query_row("SELECT count(*) FROM vt", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    drop(check);
+
+    // And the reader still refuses it, text match or no text match.
+    assert!(matches!(
+        dc_data::from_sqlite(&db, "vt"),
+        Err(DataError::NotATable { ref name, kind }) if name == "vt" && kind == "virtual table"
+    ));
+    // The ordinary table beside it still imports.
+    assert!(dc_data::from_sqlite(&db, "plain").is_ok());
+}
+
+/// The printf variant of the computed-value bomb (review round
+/// three): `printf('%100000000s','x')` as a generated column makes
+/// ~95 MB of text per row from an 8 KB file. Already refused by the
+/// same three layers as the zeroblob bomb above — the engine-side
+/// length limit rejects the value at compute time, the per-value
+/// check guards the copy, the running budget bounds the total. This
+/// test pins the vector: printf is a distinct code path inside
+/// SQLite, and it refuses in microseconds, costing the suite
+/// nothing.
+#[test]
+fn sqlite_printf_computed_values_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("printf-boom.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE t(id INTEGER, s TEXT GENERATED ALWAYS AS \
+         (printf('%100000000s','x')) VIRTUAL);
+         INSERT INTO t(id) VALUES(1);
+         INSERT INTO t(id) VALUES(2);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let start = std::time::Instant::now();
+    let result = dc_data::from_sqlite(&db, "t");
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "the printf monster must not import");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused fast, not ground through: {elapsed:?}"
+    );
+}
+
+/// Trailing content after the top-level array must not import with
+/// the tail silently skipped (`serde_json::from_slice` checked this
+/// internally; the bounded visitor needed the bare Deserializer,
+/// which dropped it until `end()` was added back).
+#[test]
+fn json_trailing_content_after_the_array_is_an_error() {
+    let (dir, path) = write_temp("trailing.json", b"[{\"a\":1}] garbage");
+    assert!(matches!(dc_data::from_json(&path), Err(DataError::Json(_))));
+    drop(dir);
+
+    let (dir, path) = write_temp("two-arrays.json", b"[{\"a\":1}][{\"a\":2}]");
+    assert!(matches!(dc_data::from_json(&path), Err(DataError::Json(_))));
+    drop(dir);
+
+    // Whitespace-only trailing is fine.
+    let (dir, path) = write_temp("clean.json", b"[{\"a\":1}] \n");
+    assert!(dc_data::from_json(&path).is_ok());
+    drop(dir);
+}
+
+/// The row cap must outrank the syntax artifacts of stopping early:
+/// the bounded visitor returns one row past the cap with the array
+/// unclosed, and for any array longer than cap+1 elements
+/// serde_json's `end_seq` then reports TrailingCharacters — a
+/// syntax-classified error that masks the row-cap refusal unless
+/// the overflow flag is checked BEFORE the parse result. (The
+/// exactly cap+1 case alone happens to close its bracket and reach
+/// the flag check as Ok; it stays covered above in
+/// `crafted_sources_hit_the_import_caps`.)
+#[test]
+fn json_row_cap_survives_an_unclosed_array() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("over-cap.json");
+    let mut body = String::with_capacity(3 * dc_data::MAX_ROWS + 16);
+    body.push('[');
+    for r in 0..=dc_data::MAX_ROWS + 1 {
+        if r > 0 {
+            body.push(',');
+        }
+        body.push_str("{\"a\":1}");
+    }
+    body.push(']');
+    std::fs::write(&path, body).unwrap();
+    assert!(matches!(
+        dc_data::from_json(&path),
+        Err(DataError::TooManyRows { .. })
+    ));
+}
+
+/// The per-row byte budget: a wide table's computed value, under
+/// the 64 MiB single-value cap but over the per-row share of the
+/// byte budget (budget / column count), must be refused at
+/// evaluation. This table's one 60 MB generated value passes the
+/// single-value cap and the aggregate budget both — without the
+/// tightened engine-side length limit it imports, materializing a
+/// row heavier than anything a file source of the whole budget
+/// could ever carry.
+#[test]
+fn sqlite_wide_computed_rows_are_refused_per_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("wide-row.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    // 5 columns → the per-value share is 256 MiB / 5 ≈ 51.2 MiB;
+    // hex(zeroblob(30000000)) computes a 60 MB string — over the
+    // share, under the 64 MiB single-value cap.
+    conn.execute_batch(
+        "CREATE TABLE t(id INTEGER, a TEXT, b TEXT, c TEXT, \
+         g TEXT GENERATED ALWAYS AS (hex(zeroblob(30000000))));
+         INSERT INTO t(id, a, b, c) VALUES(1, 'x', 'y', 'z');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let start = std::time::Instant::now();
+    let result = dc_data::from_sqlite(&db, "t");
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "the wide computed row must not import");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused fast, not ground through: {elapsed:?}"
+    );
+}
+
+/// The read transaction spans the object-kind lookup, the compile,
+/// and the scan — one snapshot in either journal mode. The WAL case
+/// keeps the writer's connection open so the import reads through a
+/// live -wal file; the rollback-journal case runs the default mode.
+#[test]
+fn sqlite_reads_one_snapshot_in_both_journal_modes() {
+    for mode in ["WAL", "delete"] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(format!("{mode}.db"));
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA journal_mode={mode};
+             CREATE TABLE t (a);
+             INSERT INTO t VALUES ('w');",
+        ))
+        .unwrap();
+        let rs = dc_data::from_sqlite(&db, "t").unwrap();
+        assert_eq!(
+            rs.rows[0][0],
+            Value::String("w".into()),
+            "{mode}: read inside the transaction"
+        );
+        drop(conn);
+    }
+}

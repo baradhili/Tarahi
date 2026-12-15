@@ -1,0 +1,116 @@
+//! Reader and model errors — one enum for the whole import surface.
+
+/// Everything a tier-1 source import can fail with.
+#[derive(Debug, thiserror::Error)]
+pub enum DataError {
+    #[error("source read failed: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("CSV parse failed: {0}")]
+    Csv(#[from] csv::Error),
+
+    #[error("JSON parse failed: {0}")]
+    Json(#[from] serde_json::Error),
+
+    #[error("SQLite read failed: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
+    #[error("the JSON source must be an array of row objects")]
+    JsonShape,
+
+    #[error("table name {0:?} is not a quotable identifier")]
+    BadTable(String),
+
+    #[error("column {0:?} appears more than once in the source")]
+    DuplicateColumn(String),
+
+    #[error("column {0} (0-based) has an empty name")]
+    EmptyColumn(usize),
+
+    #[error("row {row} (0-based) has {got} fields, expected {want}")]
+    RowWidth {
+        /// 0-based row index.
+        row: usize,
+        got: usize,
+        want: usize,
+    },
+
+    #[error("column {column:?} carries a BLOB value, which linking does not support")]
+    Blob {
+        /// The column the BLOB was read from.
+        column: String,
+    },
+
+    #[error(
+        "column {column:?} carries text that is not valid UTF-8 \
+         (first bad byte at offset {offset}), which linking does not support"
+    )]
+    InvalidText {
+        /// The column the bad text was read from.
+        column: String,
+        /// Byte offset of the first invalid sequence.
+        offset: usize,
+    },
+
+    #[error("source is {bytes} bytes, over the {limit}-byte import cap")]
+    SourceTooLarge {
+        /// The source's size in bytes.
+        bytes: u64,
+        /// The cap ([`crate::MAX_SOURCE_BYTES`]).
+        limit: u64,
+    },
+
+    #[error("source has {count} columns, over the {limit}-column import cap")]
+    TooManyColumns {
+        /// The column count seen.
+        count: usize,
+        /// The cap ([`crate::MAX_COLUMNS`]).
+        limit: usize,
+    },
+
+    #[error("source has {count} rows, over the {limit}-row import cap")]
+    TooManyRows {
+        /// The row count seen.
+        count: usize,
+        /// The cap ([`crate::MAX_ROWS`]).
+        limit: usize,
+    },
+
+    #[error(
+        "source decodes to {count} cells (rows × columns), \
+         over the {limit}-cell import cap"
+    )]
+    TooManyCells {
+        /// The decoded cell count (saturating).
+        count: usize,
+        /// The cap ([`crate::MAX_CELLS`]).
+        limit: usize,
+    },
+
+    #[error("{name:?} is a {kind}, not a table; the SQLite reader imports tables only")]
+    NotATable {
+        /// The requested identifier.
+        name: String,
+        /// What sqlite_master says it is ("view", "virtual table", …).
+        kind: String,
+    },
+
+    #[error("a computed value of {bytes} bytes is over the {limit}-byte single-value cap")]
+    ValueTooLarge {
+        /// The value's size in bytes.
+        bytes: usize,
+        /// The cap ([`crate::MAX_VALUE_BYTES`]).
+        limit: usize,
+    },
+
+    #[error(
+        "materialized values total {bytes} bytes, over the {limit}-byte \
+         budget (a computed table can dwarf its file)"
+    )]
+    ValuesTooLarge {
+        /// The running total of materialized value bytes.
+        bytes: usize,
+        /// The budget ([`crate::MAX_SOURCE_BYTES`]).
+        limit: usize,
+    },
+}
