@@ -178,13 +178,18 @@ struct Entry {
     greek_sizes: Option<Arc<[f64]>>,
     greek_count: usize,
     /// The canvas stroke floor the retained SVG serialized with
-    /// (`dc::svg::stroke_floor_in` of the effective ppi), and the
-    /// SVG's narrowest stroke (#355): another bucket reuses the bytes
+    /// (`dc::svg::stroke_floor_in` of the effective bucket ppi), its
+    /// narrowest stroke, and whether the serialization raised
+    /// anything to that floor (#355): another bucket reuses the bytes
     /// only while no stroke would floor differently there — the same
     /// reuse discipline the greek profile applies, mirrored for the
-    /// device-pixel hairline floor.
+    /// device-pixel hairline floor. `floored` is authoritative when
+    /// set (the bytes embed the class); `min_stroke` covers the
+    /// all-thick case, conservatively (a scanned width can read above
+    /// its physical size in a scaled group).
     stroke_floor: f64,
     min_stroke: f64,
+    floored: bool,
     /// RGBA bytes of the landed texture (LRU accounting, #124 item 4).
     bytes: u64,
     /// Monotonic visibility stamp — the store's LRU clock (item 4).
@@ -1257,13 +1262,12 @@ impl ShapeLayers {
             // than the zoom asks. Greeking and the stroke floor both
             // key on the effective density — the floor must match the
             // device pixels the texture really has, and the greeked
-            // text tracks the size it really renders at — and the
-            // quarter-bucket twin (`bucket_ppi_eff`) feeds the
-            // profile checks the same value the serialization will
-            // see at a settled bucket.
+            // text tracks the size it really renders at. The CANONICAL
+            // form is the quarter-bucket twin (`bucket_ppi_eff`):
+            // serialization, damage patches, and the reuse profiles
+            // all read the same number.
             let cap_ppi =
                 (crate::svgimg::max_texture_dimension() as f32) / (bbox.2.max(1e-6) as f32);
-            let ppi_eff = ppi.min(cap_ppi);
             let bucket_ppi_eff = bucket_ppi.min(cap_ppi);
             let version = self
                 .versions
@@ -1292,6 +1296,7 @@ impl ShapeLayers {
                 greek_count: 0,
                 stroke_floor: 0.0,
                 min_stroke: f64::INFINITY,
+                floored: false,
                 bytes: 0,
                 last_used: 0,
             });
@@ -1507,6 +1512,16 @@ impl ShapeLayers {
                         {
                             let _s =
                                 crate::perf::span(crate::perf::Stage::Svg(crate::perf::Kind::Page));
+                            // The serialization density is the CANONICAL
+                            // one — the effective BUCKET ppi, not the raw
+                            // frame ppi — so a full render, a later damage
+                            // patch at the same bucket, and the profile
+                            // checks all derive the same floor and greek
+                            // set from the same number (CodeRabbit on the
+                            // #355 wave: a raw 90.52 ppi vs its 90.5
+                            // bucket straddling a class boundary made
+                            // patches floor a class wider than the texture
+                            // they landed into).
                             match dc::svg::render_shape_layer_opts(
                                 doc,
                                 page,
@@ -1514,12 +1529,14 @@ impl ShapeLayers {
                                 hidden,
                                 bbox,
                                 skip_text,
-                                Some(ppi_eff),
+                                Some(bucket_ppi_eff),
                                 Some(&fields),
                             ) {
                                 Ok((sizes, svg)) => {
-                                    entry.stroke_floor = dc::svg::stroke_floor_in(ppi_eff);
+                                    entry.stroke_floor =
+                                        dc::svg::stroke_floor_in(bucket_ppi_eff);
                                     entry.min_stroke = dc::svg::min_stroke_width(&svg);
+                                    entry.floored = dc::svg::layer_render_floored_a_stroke();
                                     entry.svg = Some(svg);
                                     entry.svg_version = version;
                                     entry.greek_count =
@@ -1751,18 +1768,23 @@ impl Entry {
     }
 
     /// Whether the retained SVG still paints this bucket's strokes
-    /// (#355): the same canvas stroke floor, or a floor below every
-    /// stroke at both buckets (nothing was or would be raised, so the
-    /// bytes are identical — a layer of thick strokes stays
+    /// (#355): the same canvas stroke floor — or, when the
+    /// serialization raised nothing to its floor, a floor below every
+    /// stroke at both buckets (a layer of thick strokes stays
     /// device-independent). A floored hairline otherwise stays one
     /// device pixel wide only at the zoom class it was serialized
-    /// for, so a class crossing re-serializes.
+    /// for, so a class crossing re-serializes; `floored` is the
+    /// authoritative witness (the serialized widths alone cannot say
+    /// — an arrowhead pen sits in its group's unit space).
     fn stroke_profile_matches(&self, bucket_ppi: f32) -> bool {
         let floor = dc::svg::stroke_floor_in(bucket_ppi);
-        // The SVG writes widths to 5 decimals: a stroke within that
-        // of the recorded floor was raised to it.
-        let none_floored = self.min_stroke > self.stroke_floor + 1e-5;
-        (floor - self.stroke_floor).abs() < 1e-12 || (none_floored && floor < self.min_stroke)
+        if self.floored {
+            return (floor - self.stroke_floor).abs() < 1e-12;
+        }
+        // Nothing was raised: reuse while the new floor also stays
+        // below every stroke (conservative — a scanned width can read
+        // above its physical size in a scaled group).
+        (floor - self.stroke_floor).abs() < 1e-12 || floor < self.min_stroke
     }
 }
 
@@ -2073,6 +2095,7 @@ mod tests {
             greek_count: 0,
             stroke_floor: 0.0,
             min_stroke: f64::INFINITY,
+            floored: false,
             bytes: 0,
             last_used: 0,
         }
@@ -2165,41 +2188,43 @@ mod tests {
 
     /// A plain-group entry with an explicit reuse profile, the state
     /// a real serialization leaves behind.
-    fn entry_profile(stroke_floor: f64, min_stroke: f64) -> Entry {
+    fn entry_profile(stroke_floor: f64, min_stroke: f64, floored: bool) -> Entry {
         Entry {
             stroke_floor,
             min_stroke,
+            floored,
             ..entry_inflight(1, 384)
         }
     }
 
     /// #355: a bucket change reuses the retained bytes only while no
     /// stroke would floor differently at the new ppi — the same floor
-    /// class, or a floor below every stroke at both buckets (a layer
-    /// of thick strokes is device-independent and never re-serializes
-    /// for the floor).
+    /// class always, and across classes only when the serialization
+    /// raised nothing AND the new floor stays below every stroke (a
+    /// layer of thick strokes is device-independent).
     #[test]
     fn stroke_profile_reuses_bytes_only_when_no_stroke_floors_differently() {
-        // A thin-stroke layer (min 0.0104, the Visio default weight)
-        // serialized at 96 ppi (floor class 13: 0.01105 in).
-        let thin = entry_profile(dc::svg::stroke_floor_in(96.0), 0.0104);
+        // A thin-stroke layer (the Visio default weight, floored to
+        // the class-13 floor) serialized at 96 ppi.
+        let f96 = dc::svg::stroke_floor_in(96.0);
+        let thin = entry_profile(f96, f96, true);
         assert!(thin.stroke_profile_matches(115.2), "same class reuses");
         assert!(
             !thin.stroke_profile_matches(181.0),
-            "a class crossing with a sub-floor stroke re-serializes"
+            "a class crossing with a floored stroke re-serializes"
         );
         assert!(
             !thin.stroke_profile_matches(64.0),
             "zooming out across a class re-serializes too"
         );
-        // A hatch-bearing layer: the hatch pen is exactly the floor,
-        // so it is device-dependent in every class it crosses.
-        let hatch = entry_profile(dc::svg::stroke_floor_in(96.0), dc::svg::stroke_floor_in(96.0));
+        // A hatch-bearing layer is device-dependent in every class it
+        // crosses (the hatch pen is exactly the floor).
+        let hatch = entry_profile(f96, f96, true);
         assert!(hatch.stroke_profile_matches(120.0));
         assert!(!hatch.stroke_profile_matches(200.0));
-        // A thick-stroke layer (0.05 in): above every floor both sides
-        // of the crossing — bytes identical, reuse.
-        let thick = entry_profile(dc::svg::stroke_floor_in(96.0), 0.05);
+        // A thick-stroke layer (0.05 in, nothing raised): above every
+        // floor both sides of the crossing — bytes identical, reuse.
+        let thick = entry_profile(f96, 0.05, false);
         assert!(thick.stroke_profile_matches(115.2));
         assert!(
             thick.stroke_profile_matches(181.0),
@@ -2290,6 +2315,10 @@ mod tests {
             "the floor is recorded"
         );
         assert!(
+            entry.floored,
+            "the device-dependence flag witnesses the raised stroke"
+        );
+        assert!(
             (entry.min_stroke - dc::svg::stroke_floor_in(96.0)).abs() < 1e-5,
             "the thin stroke was floored: {}",
             entry.min_stroke
@@ -2324,6 +2353,10 @@ mod tests {
             (layers.entries[&1].min_stroke - 1.0 / 96.0).abs() < 1e-5,
             "the stroke is no longer floored: {}",
             layers.entries[&1].min_stroke
+        );
+        assert!(
+            !layers.entries[&1].floored,
+            "nothing raised at the thinner class — the layer is device-independent again"
         );
     }
 

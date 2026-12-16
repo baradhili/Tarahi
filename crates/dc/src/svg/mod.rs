@@ -42,8 +42,8 @@ pub use page::{
     render_page_selection, render_page_with,
 };
 pub use shape_layer::{
-    min_stroke_width, render_shape_layer, render_shape_layer_opts, render_shape_layer_opts_culled,
-    stroke_floor_in,
+    layer_render_floored_a_stroke, min_stroke_width, render_shape_layer, render_shape_layer_opts,
+    render_shape_layer_opts_culled, stroke_floor_in,
 };
 pub use text::{
     greeked_count, paragraph_base_rtl, text_block, text_block_page_rect, text_first_baseline,

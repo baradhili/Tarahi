@@ -3383,6 +3383,17 @@ thread_local! {
     /// `render_shape_layer_inner`, whose signature-threaded
     /// alternative would widen a dozen walk signatures for one f64.
     static STROKE_FLOOR_IN: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// Whether the render in progress has RAISED any stroke to the
+    /// floor yet. `STROKE_FLOOR_IN` alone cannot tell the cache what
+    /// it needs: the serialized bytes carry widths in several
+    /// coordinate spaces (an arrowhead pen is divided by its group's
+    /// unit scale), so a width scan cannot reliably say which strokes
+    /// embed the floor (CodeRabbit on the #355 wave).
+    static FLOOR_APPLIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`FLOOR_APPLIED`] of the most recent COMPLETED layer render —
+    /// the guard's Drop hands the flag over before clearing it for
+    /// the next render.
+    static LAST_FLOOR_APPLIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The narrowest stroke the canvas paints at `ppi` device pixels per
@@ -3402,10 +3413,23 @@ pub fn stroke_floor_in(ppi: f32) -> f64 {
     1.0 / 2f64.powf(class / 2.0)
 }
 
+/// Whether the most recent canvas layer render raised any stroke to
+/// the floor (or device-scaled a hatch) — the cache's device-
+/// dependence flag: such an SVG embeds the floor class it was
+/// serialized for and may only be reused inside that class. Read
+/// right after the `render_shape_layer_opts[_culled]` call it
+/// describes.
+pub fn layer_render_floored_a_stroke() -> bool {
+    LAST_FLOOR_APPLIED.with(|f| f.get())
+}
+
 /// The narrowest positive `stroke-width` in a rendered layer SVG, for
 /// the canvas cache's tree-reuse check (#355): a bucket change may
 /// reuse the retained bytes only while no stroke would floor
-/// differently there. Infinite when the layer strokes nothing.
+/// differently there. Infinite when the layer strokes nothing. The
+/// scan reads the serialized values as written — arrowhead pens sit
+/// in their group's unit space and can read above their physical
+/// width, which only ever narrows the reuse window (conservative).
 pub fn min_stroke_width(svg: &str) -> f64 {
     svg.split("stroke-width=\"")
         .skip(1)
@@ -3418,7 +3442,11 @@ pub fn min_stroke_width(svg: &str) -> f64 {
 /// stays zero (#235: Visio paints nothing at LineWeight 0).
 pub(crate) fn floored_stroke(w: f64) -> f64 {
     if w > 0.0 {
-        w.max(STROKE_FLOOR_IN.with(|f| f.get()))
+        let floor = STROKE_FLOOR_IN.with(|f| f.get());
+        if floor > w {
+            FLOOR_APPLIED.with(|f| f.set(true));
+        }
+        w.max(floor)
     } else {
         w
     }
@@ -3432,6 +3460,7 @@ struct StrokeFloorGuard;
 impl StrokeFloorGuard {
     fn set(ppi: Option<f32>) -> StrokeFloorGuard {
         STROKE_FLOOR_IN.with(|f| f.set(ppi.map_or(0.0, stroke_floor_in)));
+        FLOOR_APPLIED.with(|f| f.set(false));
         StrokeFloorGuard
     }
 }
@@ -3439,6 +3468,9 @@ impl StrokeFloorGuard {
 impl Drop for StrokeFloorGuard {
     fn drop(&mut self) {
         STROKE_FLOOR_IN.with(|f| f.set(0.0));
+        LAST_FLOOR_APPLIED.with(|l| {
+            FLOOR_APPLIED.with(|f| l.set(f.get()));
+        });
     }
 }
 
