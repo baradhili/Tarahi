@@ -2423,10 +2423,15 @@ fn embed_authored_data(
         });
     insert_claiming(parts, &doc_rels, new_rels);
 
-    // The manifest: both parts declared as the witnessed types. An
+    // The manifest: both parts declared as the witnessed types, the
+    // new sidecar typed too (a manifest that Overrides its `.rels`
+    // parts one by one carries no rels Default for ours to ride). An
     // unreadable manifest is an ERROR here, not a skip — the parts
     // are going in regardless, and a part without its declaration is
-    // a corrupt package.
+    // a corrupt package. The exact-name read is the opener's own
+    // contract: Package::open resolves the manifest by exactly this
+    // spelling (a case-variant twin never parses as a base), and the
+    // fresh path stores the same spelling one call above.
     let ct_bytes = parts.get("[Content_Types].xml").cloned().ok_or_else(|| {
         anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is missing")
     })?;
@@ -2435,6 +2440,7 @@ fn embed_authored_data(
     })?;
     ensure_override(&mut overrides, DATA_RECORDSETS_PART, CT_RECORDSETS);
     ensure_override(&mut overrides, DATA_CACHE_PART, CT_RECORDSET);
+    ensure_override(&mut overrides, DATA_CACHE_RELS_PART, CT_RELS);
     parts.insert(
         "[Content_Types].xml".to_string(),
         build_content_types(&defaults, &overrides),

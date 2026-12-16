@@ -88,12 +88,15 @@ pub fn author(
     // header a valid XML name cannot carry — a space, a colon, a
     // leading digit — cannot be cached. Refused, not mangled: a
     // renamed attribute would break the name↔column correspondence
-    // the cache is built on.
+    // the cache is built on. Two spellings that ARE valid names still
+    // cannot serve: `c0` collides with the synthetic RowID attribute,
+    // and `xmlns` on a `z:row` is a namespace declaration, not a data
+    // attribute.
     for column in &recordset.columns {
         if !is_xml_name(&column.name) {
             return Err(DataError::ColumnNameNotXmlName(column.name.clone()));
         }
-        if column.name == ROWID_ATTR {
+        if column.name == ROWID_ATTR || column.name == "xmlns" {
             return Err(DataError::ReservedColumnName(column.name.clone()));
         }
     }
@@ -233,13 +236,22 @@ fn cache_xml(recordset: &Recordset) -> Result<String, DataError> {
             i + 2
         ));
         out.push_str("rs:nullable=\"true\" rs:maydefer=\"true\" rs:write=\"true\">\n");
-        // Numeric columns cache as `float` (fixed length 8), string
-        // columns as `string` (maxLength 255) — the witnessed pair.
+        // Numeric columns cache as `float` (fixed length 8); string
+        // columns as `string` with the witnessed `maxLength="255"` —
+        // widened to the column's longest cached value when it runs
+        // past it, so the schema block never declares a bound the
+        // rows below it break (values past 255 are legal at the caps;
+        // the bound is ours to keep true, not the witness's to break
+        // on).
         let datatype = match column.ty {
             ColumnType::Number => {
                 "dt:type=\"float\" dt:maxLength=\"8\" rs:precision=\"0\" rs:fixedlength=\"true\""
+                    .to_string()
             }
-            ColumnType::String => "dt:type=\"string\" dt:maxLength=\"255\" rs:precision=\"0\"",
+            ColumnType::String => format!(
+                "dt:type=\"string\" dt:maxLength=\"{}\" rs:precision=\"0\"",
+                string_max_length(recordset, i)
+            ),
         };
         out.push_str(&format!("\t\t\t\t<s:datatype {datatype}/>\n"));
         out.push_str("\t\t\t</s:AttributeType>\n");
@@ -285,8 +297,9 @@ fn esc_attr(s: &str, where_: &str) -> Result<String, DataError> {
             '\n' => out.push_str("&#10;"),
             '\r' => out.push_str("&#13;"),
             // XML 1.0 refuses the C0 controls (save tab/CR/LF) and
-            // accepts everything else, DEL included.
-            c if (c as u32) < 0x20 => {
+            // the two noncharacters FFFE/FFFF; it accepts everything
+            // else, DEL included.
+            c if (c as u32) < 0x20 || matches!(c as u32, 0xFFFE | 0xFFFF) => {
                 return Err(DataError::XmlIllegalChar {
                     where_: where_.to_string(),
                     byte: c as u32,
@@ -298,16 +311,61 @@ fn esc_attr(s: &str, where_: &str) -> Result<String, DataError> {
     Ok(out)
 }
 
+/// The `dt:maxLength` a string column's cache declares: the witnessed
+/// 255, or the column's longest cached value when longer — the
+/// schema block must not promise less than the rows store.
+fn string_max_length(recordset: &Recordset, i: usize) -> usize {
+    recordset
+        .rows
+        .iter()
+        .map(|row| row[i].render().encode_utf16().count())
+        .max()
+        .unwrap_or(0)
+        .max(255)
+}
+
 /// Whether a source column name can serve as an XML attribute NAME
-/// (an unprefixed one — an NCName): a letter or `_` first, then
-/// letters, digits, `.`, `-`, or `_`. Conservative on purpose: it
-/// must hold for both the ADO `s:AttributeType name` and the
-/// `z:row` attribute, and no witness covers what Visio does with a
-/// header an NCName cannot spell.
+/// (an unprefixed one — an NCName), by the XML 1.0 character
+/// PRODUCTION: the first character from `NameStartChar` (minus `:`,
+/// which a prefix carries), every later one from `NameChar`. The
+/// exact ranges matter — `char::is_alphabetic` admits characters
+/// XML excludes (U+00B5 MICRO SIGN names nothing), and a `z:row`
+/// attribute must be a name the ADO reader can parse.
 fn is_xml_name(name: &str) -> bool {
     let mut chars = name.chars();
-    matches!(chars.next(), Some(c) if c.is_alphabetic() || c == '_')
-        && chars.all(|c| c.is_alphabetic() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
+    matches!(chars.next(), Some(c) if is_name_start_char(c)) && chars.all(is_name_char)
+}
+
+/// XML 1.0 `NameStartChar` without the `:` alternative (NCName).
+fn is_name_start_char(c: char) -> bool {
+    matches!(c as u32,
+        0x41..=0x5A       // A-Z
+        | 0x5F            // _
+        | 0x61..=0x7A     // a-z
+        | 0xC0..=0xD6
+        | 0xD8..=0xF6
+        | 0xF8..=0x2FF
+        | 0x370..=0x37D
+        | 0x37F..=0x1FFF
+        | 0x200C..=0x200D
+        | 0x2070..=0x218F
+        | 0x2C00..=0x2FEF
+        | 0x3001..=0xD7FF
+        | 0xF900..=0xFDCF
+        | 0xFDF0..=0xFFFD
+        | 0x10000..=0xEFFFF)
+}
+
+/// XML 1.0 `NameChar` beyond `NameStartChar`.
+fn is_name_char(c: char) -> bool {
+    is_name_start_char(c)
+        || matches!(c as u32,
+            0x2D            // -
+            | 0x2E          // .
+            | 0x30..=0x39   // 0-9
+            | 0xB7
+            | 0x300..=0x36F
+            | 0x203F..=0x2040)
 }
 
 #[cfg(test)]
@@ -449,23 +507,33 @@ mod tests {
 
     #[test]
     fn illegal_control_characters_are_refused() {
-        let rs = Recordset {
-            name: "t".into(),
-            columns: vec![crate::model::Column {
-                name: "a".into(),
-                ty: ColumnType::String,
-            }],
-            rows: vec![vec![Value::String("x\u{1}y".into())]],
-        };
-        assert!(matches!(
-            author(&rs, None, TIME),
-            Err(DataError::XmlIllegalChar { .. })
-        ));
+        // C0 controls and the two noncharacters XML 1.0 forbids —
+        // both are ordinary Rust string contents.
+        for bad in ["x\u{1}y", "a\u{FFFE}b", "a\u{FFFF}b"] {
+            let rs = Recordset {
+                name: "t".into(),
+                columns: vec![crate::model::Column {
+                    name: "a".into(),
+                    ty: ColumnType::String,
+                }],
+                rows: vec![vec![Value::String(bad.into())]],
+            };
+            assert!(
+                matches!(
+                    author(&rs, None, TIME),
+                    Err(DataError::XmlIllegalChar { .. })
+                ),
+                "{bad:?} must be refused"
+            );
+        }
     }
 
     #[test]
     fn column_names_an_xml_name_cannot_spell_are_refused() {
-        for bad in ["Step ID", "1st", "a:b", "-x"] {
+        // "µg" matters specifically: U+00B5 is `is_alphabetic` to
+        // Rust and NOT an XML NameStartChar — the production's
+        // ranges, not Rust's classification, decide.
+        for bad in ["Step ID", "1st", "a:b", "-x", "µg"] {
             let names = vec![bad.to_string(), "ok".into()];
             let rs = Recordset::build("t".into(), names, vec![]).unwrap();
             assert!(
@@ -481,16 +549,49 @@ mod tests {
             Recordset::build("t".into(), vec![String::new()], vec![]),
             Err(DataError::EmptyColumn(0))
         ));
-        // The RowID synth name collides in the ADO schema block.
-        let rs = Recordset::build("t".into(), vec!["c0".into()], vec![]).unwrap();
-        assert!(matches!(
-            author(&rs, None, TIME),
-            Err(DataError::ReservedColumnName(_))
-        ));
+        // The RowID synth name collides in the ADO schema block, and
+        // `xmlns` on a z:row is a namespace declaration, not a data
+        // attribute.
+        for reserved in ["c0", "xmlns"] {
+            let rs = Recordset::build("t".into(), vec![reserved.to_string()], vec![]).unwrap();
+            assert!(
+                matches!(
+                    author(&rs, None, TIME),
+                    Err(DataError::ReservedColumnName(_))
+                ),
+                "{reserved:?} must be refused"
+            );
+        }
         // Dots, dashes, underscores, digits past the first, and
-        // non-ASCII letters are fine.
+        // non-ASCII NameStartChars are fine.
         let rs = Recordset::build("t".into(), vec!["a.b-c_d".into(), "é".into()], vec![]).unwrap();
         assert!(author(&rs, None, TIME).is_ok());
+    }
+
+    #[test]
+    fn string_max_length_never_understates_the_cached_values() {
+        // A 300-character value: the schema block must widen past
+        // the witnessed 255 or it would promise less than the rows
+        // store. Length in UTF-16 code units — the ADO-era unit.
+        let long = "x".repeat(300);
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["a".into()],
+            vec![vec![Value::String(long)]],
+        )
+        .unwrap();
+        let cache = author(&rs, None, TIME).unwrap().cache_xml;
+        assert!(cache.contains("dt:type=\"string\" dt:maxLength=\"300\""));
+        // Short columns keep the witnessed 255 (the corpus gate
+        // asserts it byte-exactly elsewhere).
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["a".into()],
+            vec![vec![Value::String("short".into())]],
+        )
+        .unwrap();
+        let cache = author(&rs, None, TIME).unwrap().cache_xml;
+        assert!(cache.contains("dt:type=\"string\" dt:maxLength=\"255\""));
     }
 
     #[test]

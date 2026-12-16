@@ -115,7 +115,9 @@ fn fresh_embed_carries_the_pinned_parts_and_wiring() {
     );
     assert_eq!(cache, authored.cache_xml);
 
-    // Content types: both parts declared as the witnessed types.
+    // Content types: both parts declared as the witnessed types, and
+    // the new sidecar typed too — a manifest that Overrides its
+    // `.rels` parts one by one carries no Default for ours to ride.
     let ct = String::from_utf8(pkg.part("[Content_Types].xml").unwrap().to_vec()).unwrap();
     assert!(ct.contains(
         "<Override PartName=\"/visio/data/recordsets.xml\" \
@@ -124,6 +126,10 @@ fn fresh_embed_carries_the_pinned_parts_and_wiring() {
     assert!(ct.contains(
         "<Override PartName=\"/visio/data/recordset1.xml\" \
          ContentType=\"application/vnd.ms-visio.recordset+xml\"/>"
+    ));
+    assert!(ct.contains(
+        "<Override PartName=\"/visio/data/_rels/recordsets.xml.rels\" \
+         ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
     ));
 
     // The wiring's first level: the document's relationship to the
