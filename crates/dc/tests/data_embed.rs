@@ -315,16 +315,19 @@ fn out_aliasing_the_base_is_refused() {
         &["--base".into(), s(&base), "-o".into(), s(&base)],
     ));
     assert!(err.contains("names the base itself"), "{err}");
-    // A hardlink to the base — a different path, the same file
-    // (unix carries the file identity; the check is canonicalize
-    // based elsewhere).
+    // A hardlink to the base — a different path, the same file.
+    // Both paths live in the tempdir: the tracked corpus file grows
+    // no second directory entry, and the identity check (dev/ino,
+    // the Windows file index) still has real aliases to catch.
     #[cfg(unix)]
     {
+        let copy = tmp.path().join("base-copy.vsdx");
+        std::fs::copy(&base, &copy).unwrap();
         let link = tmp.path().join("link.vsdx");
-        std::fs::hard_link(&base, &link).unwrap();
+        std::fs::hard_link(&copy, &link).unwrap();
         let err = fails(&import(
             &corpus("visio_basic_flowchart_test.csv"),
-            &["--base".into(), s(&base), "-o".into(), s(&link)],
+            &["--base".into(), s(&copy), "-o".into(), s(&link)],
         ));
         assert!(err.contains("names the base itself"), "{err}");
     }

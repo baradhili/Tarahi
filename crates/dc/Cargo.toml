@@ -59,6 +59,10 @@ encoding_rs = "0.8"
 # has no wasm32 build — the browser keeps a dc-data-free dc lib.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dc-data = { path = "../dc-data" }
+# The -o/--base alias guard (#32 W2.2): one cross-platform file-identity
+# predicate — Unix dev/ino, Windows file index; canonicalize alone does
+# not unify Windows hardlink names.
+same-file = "1"
 
 [dev-dependencies]
 serde_json = "1"

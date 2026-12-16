@@ -112,10 +112,13 @@ fn embed(recordset: &Recordset, out: &Path, base: Option<&Path>, key: Option<&st
     let mut doc = match base {
         Some(base) => {
             // The copy contract: `save` TRUNCATES its target, so `-o`
-            // may not name the base itself (or an alias of it) — the
-            // "base untouched" promise would destroy the original
-            // instead of copying it.
-            if base == out || same_file(base, out) {
+            // may not name the base itself (or a hardlink/symlink
+            // alias of it) — the "base untouched" promise would
+            // destroy the original instead of copying it.
+            // `same_file` decides by file identity (dev/ino, the
+            // Windows file index), not by path spelling; a missing
+            // `-o` target is simply not the base yet.
+            if same_file::is_same_file(base, out).unwrap_or(false) {
                 bail!(
                     "-o {} names the base itself — the embed writes a \
                      copy; pick a different -o path",
@@ -134,30 +137,6 @@ fn embed(recordset: &Recordset, out: &Path, base: Option<&Path>, key: Option<&st
         cache_xml: authored.cache_xml,
     });
     vsdx::write::save(&doc, out).with_context(|| format!("writing {}", out.display()))
-}
-
-/// Whether two paths name one file — the hardlink/symlink alias an
-/// `-o`/`--base` collision can hide behind. Unix compares the
-/// file identities (device + inode); elsewhere the canonicalized
-/// paths carry the symlink and spelling cases, leaving only exotic
-/// same-file links to slip (none that a CLI round trip produces).
-fn same_file(a: &Path, b: &Path) -> bool {
-    let (ma, mb) = match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(ma), Ok(mb)) => (ma, mb),
-        _ => return false,
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        ma.dev() == mb.dev() && ma.ino() == mb.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (ma, mb);
-        std::fs::canonicalize(a)
-            .ok()
-            .is_some_and(|ca| std::fs::canonicalize(b).ok() == Some(ca))
-    }
 }
 
 /// `--table` against a file source that has exactly one recordset is

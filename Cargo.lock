@@ -971,6 +971,7 @@ dependencies = [
  "pdf-writer",
  "resvg",
  "rusqlite",
+ "same-file",
  "serde_json",
  "spellbook",
  "tempfile",

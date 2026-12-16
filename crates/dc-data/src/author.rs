@@ -307,6 +307,9 @@ fn cache_xml_capped(recordset: &Recordset, cap: usize) -> Result<String, DataErr
     }
     out.push_str("\t</rs:data>\n");
     out.push_str("</xml>\n");
+    // The closing tags ride past the last loop check — one final
+    // budget gate so nothing lands unmeasured.
+    check_payload_budget(out.len(), cap)?;
     Ok(out)
 }
 
