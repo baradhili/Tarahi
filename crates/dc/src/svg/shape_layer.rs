@@ -131,7 +131,7 @@ fn render_shape_layer_inner(
     hidden: &[i64],
     bounds: (f64, f64, f64, f64),
     skip_text: Option<i64>,
-    greek_ppi: Option<f32>,
+    device_ppi: Option<f32>,
     cull: Option<&InkCull>,
     fields: Option<&crate::fields::FieldsCtx<'_>>,
 ) -> anyhow::Result<(Vec<f64>, String)> {
@@ -155,11 +155,11 @@ fn render_shape_layer_inner(
             .and_then(|c| c.numeric())
             .is_some_and(|m| hidden.contains(&(m as i64)))
     };
-    let greek = greek_ppi.map(GreekCtx::new);
+    let greek = device_ppi.map(GreekCtx::new);
     // The canvas render (a device ppi is given) paints every stroke at
     // least one device pixel wide, like Visio on screen (#355);
     // exports pass no ppi and floor nothing.
-    let _floor = StrokeFloorGuard::set(greek_ppi);
+    let _floor = StrokeFloorGuard::set(device_ppi);
     let mut svg = String::new();
     let (bx, by, bw, bh) = bounds;
     let _ = writeln!(
