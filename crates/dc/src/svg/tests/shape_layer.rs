@@ -1663,6 +1663,19 @@ fn canvas_layer_floors_hairlines_to_one_device_pixel() {
     // nothing.
     assert!((layer_render_min_stroke_in() - 0.05).abs() < 1e-9);
     assert!(!layer_render_floored_a_stroke());
+    // A NoLine shape emits no stroke at all, so the witnesses stay
+    // clean — a hidden default-thin line must not make fill-only
+    // shapes device-dependent (CodeRabbit on the #355 wave).
+    let mut nl = thin();
+    if let Some(SheetChild::Section(sec)) = nl.sheet.children.last_mut() {
+        sec.cells.push(("NoLine".into(), Cell::value("1")));
+    }
+    let (doc, page) = page_fixture(vec![nl]);
+    let (_, svg) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi), None).unwrap();
+    assert!(!svg.contains("stroke-width"), "{svg}");
+    assert!(!layer_render_floored_a_stroke());
+    assert_eq!(layer_render_min_stroke_in(), f64::INFINITY);
 }
 
 /// #355 follow-up: a floored dashed hairline scales its dash array by

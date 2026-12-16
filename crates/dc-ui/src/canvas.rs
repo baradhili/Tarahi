@@ -2240,12 +2240,17 @@ pub fn show(
     // Line jumps (#108): each hop breaks the JUMPING line with a
     // paper-colored gap, redraws the under line through it, and arcs
     // the jumper over the crossing (Visio's default arc style).
-    // #355: a hop stroke narrower than a device pixel fades exactly
-    // like the SVG layer hairlines — floor at one DEVICE pixel (the
-    // same floor the layer textures get), expressed in egui points,
-    // so a HiDPI display's hop arc reads the same width as its shaft.
+    // #355: the hop floor is the LAYER floor — the same quantized
+    // one-device-pixel minimum the SVG layers serialize with
+    // (stroke_floor_in of the raster density, expressed in points),
+    // so an arc reads exactly the width of its shaft at every zoom
+    // and device scale (CodeRabbit on the #355 wave: a flat 1-point
+    // floor left crossings thinner than their up-to-1.41-point shafts
+    // zoomed out). Per-layer texture capping is not modeled here —
+    // the view density is the right approximation for visible hops.
     let ppp = p.ctx().pixels_per_point().max(1.0);
-    let min_w = 1.0 / ppp;
+    let view_ppi = view.px_per_in();
+    let min_w = (dc::svg::stroke_floor_in(view_ppi * ppp) * view_ppi as f64) as f32;
     for j in jumps {
         let ppi = view.px_per_in();
         let r = j.radius_in * ppi;
@@ -2275,7 +2280,7 @@ pub fn show(
             let u2d = Vec2::new(u2.dir.0, -u2.dir.1); // y flip
             // The weight arrives in INCHES — convert like the first
             // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
-            // WS-C/B6 round), floored at one device pixel (#355).
+            // WS-C/B6 round), floored like the shaft (#355).
             let uw2 = ((u2.weight as f64 * ppi as f64) as f32).max(min_w);
             let e2 = r + uw2 + 1.0;
             p.line_segment(

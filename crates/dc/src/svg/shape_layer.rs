@@ -1655,7 +1655,16 @@ fn render_geometry(
     // throughout) by the weight it gets, so the floored weight scales
     // run and gap by the same factor the width gained — the
     // dash-to-gap ratio is unchanged and the dashes stay visible.
-    let stroke_weight = floored_stroke(line_weight);
+    // A NoLine shape emits no stroke at all, so it floors nothing —
+    // the render's device-dependence witnesses must reflect EMITTED
+    // ink only (CodeRabbit on the #355 wave: a hidden default-thin
+    // line made fill-only shapes re-serialize at every class
+    // crossing).
+    let stroke_weight = if no_line {
+        line_weight
+    } else {
+        floored_stroke(line_weight)
+    };
     let dash = line_pattern.and_then(|p| line_dasharray(p, stroke_weight));
     // #228: the section's own element is STROKE-only (fill
     // participation joins the shape's one even-odd path — Ellipse rows
@@ -3212,8 +3221,11 @@ fn emit_arrow_head(
     // The canvas stroke floor applies to the PEN only (#355): the
     // head's outline geometry keeps its authored size law
     // (`LineWeight + C[size]`, #199/#185) while its stroke stays a
-    // visible ≥1-px line when zoomed out.
-    let pen = floored_stroke(weight) / unit;
+    // visible ≥1-px line when zoomed out. The pen is computed per
+    // OPEN part — a filled-only head strokes nothing, so it must not
+    // touch the render's floor witnesses (CodeRabbit on the #355
+    // wave).
+    let pen = || format!("{:.5}", floored_stroke(weight) / unit);
     let color = escape_attr(color);
     let mut body = String::new();
     for part in parts {
@@ -3222,15 +3234,17 @@ fn emit_arrow_head(
                 format!(r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="{color}"/>"#)
             } else {
                 format!(
-                    r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{color}" stroke-width="{pen:.5}"/>"#
+                    r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{color}" stroke-width="{}"/>"#,
+                    pen()
                 )
             };
         } else if part.filled {
             body += &format!(r#"<path d="{}" fill="{color}"/>"#, part.d);
         } else {
             body += &format!(
-                r#"<path d="{}" fill="none" stroke="{color}" stroke-width="{pen:.5}" stroke-linecap="round" stroke-linejoin="round"/>"#,
-                part.d
+                r#"<path d="{}" fill="none" stroke="{color}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"#,
+                part.d,
+                pen()
             );
         }
     }
