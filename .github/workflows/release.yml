@@ -595,7 +595,15 @@ jobs:
     needs: [linux, windows, macos, arch, web]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # #517: the environment reference is where a protected `release`
+    # environment's secrets would scope the signing key. It reads the
+    # repo-level GPG_PRIVATE_KEY / GPG_PASSPHRASE secrets regardless —
+    # an environment only adds secrets on top, never hides them — so
+    # moving those two into this environment later needs no workflow
+    # change.
+    environment: release
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -606,14 +614,13 @@ jobs:
           # release takes exactly the shippable artifacts; the Pages
           # site is the pages job's own download.
           pattern: "{linux-*,arch-*,windows,macos,web}"
-      - name: Launcher asset names and SHA256SUMS.txt
+      - name: Launcher asset names
         # The ArtCraft Launcher (storytold/craft-launcher, #372) picks a
         # release asset named <app>-<version>-<os>-<arch>[-portable].<ext>
         # and verifies every download against the release's
         # SHA256SUMS.txt. Copies under those names sit next to the
         # existing files, whose names the AppImage update information
-        # (Tarahi_*_<arch>.AppImage.zsync) and earlier links rely on; the
-        # checksums cover every asset.
+        # (Tarahi_*_<arch>.AppImage.zsync) and earlier links rely on.
         #
         # The #512 assets need no copy: the Linux tarball, the Arch
         # .pkg.tar.zst and the macOS CLI zip are launcher-shaped from
@@ -647,9 +654,20 @@ jobs:
           # tarahi-web name; the launcher copy gives it the
           # <app>-<version>-<os>-<arch> grammar (web/wasm32).
           copy "tarahi-web-${v}.zip" "tarahi-${v}-web-wasm32.zip"
-          sha256sum -- * > ../SHA256SUMS.txt
-          mv ../SHA256SUMS.txt SHA256SUMS.txt
-          cat SHA256SUMS.txt
+      - name: Sign every asset and write SHA256SUMS.txt
+        # #517: GPG-sign the whole release — an armored detached
+        # signature per asset, the sums' own .asc, and the public key
+        # as release-signing-key.asc — with the repo's GPG_PRIVATE_KEY
+        # (GPG_PASSPHRASE unlocks it through loopback pinentry). The
+        # script pins the key against packaging/release-signing-key.asc
+        # and verifies every signature against the pinned public half
+        # before returning; the launcher contract is untouched (exact
+        # asset-name lookup in the sums). While the secret is absent
+        # it warns and publishes unsigned, so no tag is blocked on it.
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: bash packaging/sign-release.sh dist
       - name: Prerelease?
         id: pre
         run: |
