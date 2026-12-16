@@ -3639,8 +3639,16 @@ fn hatch_fill(pattern: f64, fg: &str, bg: &str, (w, h): (f64, f64)) -> Option<Ha
     // authored above 96 dpi, thicker below), quantized with it so a
     // re-serialize still happens only at half-octave boundaries.
     // Exports (no floor active) keep the authored 96-dpi values.
-    // The floor is divided by the current wrapper scale (a mirrored
-    // child's hatch shrinks with its group).
+    // The floor is divided by the wrapper's MINIMUM axis scale (a
+    // mirrored child's hatch shrinks with its group). Under a
+    // deliberately NON-UNIFORM instance scale the hatch therefore
+    // stretches anisotropically — scale(2,4) doubles the period and
+    // line width along one axis — while every line keeps at least one
+    // device pixel on BOTH axes (the minimum is the denominator): an
+    // INTENDED pattern exception (PR #591 review) that matches how
+    // pattern fills stretch with their shape; holding both axes at
+    // the device-pixel target would need the wrapper to carry both
+    // scales and re-space the lines per axis.
     let (period, pen) = {
         let scale = FLOOR_SCALE.with(|s| s.get());
         match STROKE_FLOOR_IN.with(|f| f.get()) {

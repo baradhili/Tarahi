@@ -961,6 +961,19 @@ fn dashed(p: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
     }
 }
 
+/// The minimum hop-stroke width in logical points (#355, #108): the
+/// layer store's canonical raster density — the request ppi quantized
+/// to the store's quarter-ppi bucket — floored to one device pixel and
+/// expressed at the view's logical scale, so an arc reads exactly the
+/// width of the shaft its layer serialized. The bucket quantization is
+/// load-bearing: the raw density and its bucket straddle a half-octave
+/// boundary apart (90.52 vs 90.5), which floored hops a class below
+/// their shafts (PR #591 review).
+fn hop_floor_points(view_ppi: f32, ppp: f32) -> f32 {
+    let bucket_ppi = ((view_ppi * ppp * 4.0).round().max(4.0)) / 4.0;
+    (dc::svg::stroke_floor_in(bucket_ppi) * view_ppi as f64) as f32
+}
+
 /// Draw the whole canvas area (fills `ui`).
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -2246,11 +2259,17 @@ pub fn show(
     // so an arc reads exactly the width of its shaft at every zoom
     // and device scale (CodeRabbit on the #355 wave: a flat 1-point
     // floor left crossings thinner than their up-to-1.41-point shafts
-    // zoomed out). Per-layer texture capping is not modeled here —
-    // the view density is the right approximation for visible hops.
+    // zoomed out). The density is the layer store's CANONICAL one —
+    // the request ppi quantized to its quarter-ppi bucket — not the
+    // raw view density: the two straddle a half-octave boundary apart
+    // (90.52 raw vs its 90.5 bucket), which floored a hop a class
+    // below the shaft it breaks (PR #591 review). Per-layer texture
+    // capping and budget degradation are not modeled here — the
+    // bucketed view density is the right approximation for visible
+    // hops.
     let ppp = p.ctx().pixels_per_point().max(1.0);
     let view_ppi = view.px_per_in();
-    let min_w = (dc::svg::stroke_floor_in(view_ppi * ppp) * view_ppi as f64) as f32;
+    let min_w = hop_floor_points(view_ppi, ppp);
     for j in jumps {
         let ppi = view.px_per_in();
         let r = j.radius_in * ppi;
@@ -3888,5 +3907,43 @@ mod tests {
         assert_eq!(v.raster_px_per_in(1.5), 288.0, "96 × 2 × 1.5");
         // The DOCUMENT/placement density is untouched by the device.
         assert_eq!(v.px_per_in(), 192.0);
+    }
+
+    /// #355 (PR #591 review): the hop floor keys on the layer store's
+    /// CANONICAL density — the request ppi quantized to its
+    /// quarter-ppi bucket — not the raw view density. 90.52 raw and
+    /// its 90.5 bucket straddle the 2^6.5 half-octave boundary, so the
+    /// raw density floors a hop a class (a √2 of width) below the
+    /// shaft its layer serialized.
+    #[test]
+    fn hop_floor_uses_the_layer_buckets_canonical_density() {
+        let w = hop_floor_points(90.52, 1.0);
+        let expected = (dc::svg::stroke_floor_in(90.5) * 90.52) as f32;
+        assert!(
+            (w - expected).abs() < 1e-3,
+            "the hop floors at the bucket's class: {w} vs {expected}"
+        );
+        // The classes really do straddle: the raw density alone would
+        // floor a class below its bucket.
+        assert_ne!(
+            dc::svg::stroke_floor_in(90.52),
+            dc::svg::stroke_floor_in(90.5),
+            "the fixture must straddle a half-octave boundary"
+        );
+        assert!(
+            w > 1.2,
+            "the bucketed floor keeps the shaft's 1.41-px class: {w}"
+        );
+        // A bucket-aligned density passes through the quantization
+        // unchanged, and the device scale enters before the bucket.
+        assert!(
+            (hop_floor_points(96.0, 1.0) - (dc::svg::stroke_floor_in(96.0) * 96.0) as f32).abs()
+                < 1e-3
+        );
+        assert!(
+            (hop_floor_points(45.26, 2.0) - (dc::svg::stroke_floor_in(90.5) * 45.26) as f32).abs()
+                < 1e-3,
+            "90.52 device density at 2× scale floors at the same class"
+        );
     }
 }
