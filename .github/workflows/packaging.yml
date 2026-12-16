@@ -239,3 +239,53 @@ jobs:
           GNUPGHOME="$x_home" gpg --batch --armor --export >pin-mixed.asc
           bash packaging/check-signing-key-expiry.sh pin-mixed.asc >/dev/null 2>&1 \
             || fail "an expired encryption subkey failed the live signing primary"
+          # Second review round: a never-expiring signing primary must
+          # not be dropped for an expired signing subkey; a subkey's
+          # listed expiry must be bounded by its primary's (gpg leaves
+          # it unclamped until the primary dies); and a cert-only
+          # primary's uppercase S must not mask the only real signer's
+          # deadline.
+          p_home="$(mktemp -d)"
+          GNUPGHOME="$p_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-gen-key "Tarahi packaging CI <p@invalid>" ed25519 sign never >/dev/null 2>&1
+          fpr_p="$(GNUPGHOME="$p_home" gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "fpr" { print $10; exit }')"
+          GNUPGHOME="$p_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-addkey "$fpr_p" ed25519 sign seconds=1 >/dev/null 2>&1
+          sleep 2
+          GNUPGHOME="$p_home" gpg --batch --armor --export >pin-primnever.asc
+          bash packaging/check-signing-key-expiry.sh pin-primnever.asc >/dev/null 2>&1 \
+            || fail "an expired signing subkey failed the never-expiring primary"
+          q_home="$(mktemp -d)"
+          GNUPGHOME="$q_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-gen-key "Tarahi packaging CI <q@invalid>" ed25519 cert seconds=2 >/dev/null 2>&1
+          fpr_q="$(GNUPGHOME="$q_home" gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "fpr" { print $10; exit }')"
+          GNUPGHOME="$q_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-addkey "$fpr_q" ed25519 sign never >/dev/null 2>&1
+          sleep 3
+          GNUPGHOME="$q_home" gpg --batch --armor --export >pin-primexp.asc
+          bash packaging/check-signing-key-expiry.sh pin-primexp.asc >/dev/null 2>&1 \
+            && fail "a subkey outliving its expired primary passed"
+          r_home="$(mktemp -d)"
+          GNUPGHOME="$r_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-gen-key "Tarahi packaging CI <r@invalid>" ed25519 cert seconds=63072000 >/dev/null 2>&1
+          fpr_r="$(GNUPGHOME="$r_home" gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "fpr" { print $10; exit }')"
+          GNUPGHOME="$r_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-addkey "$fpr_r" ed25519 sign seconds=2592000 >/dev/null 2>&1
+          GNUPGHOME="$r_home" gpg --batch --armor --export >pin-caps.asc
+          # A cert-only primary expiring in two years over a sign
+          # subkey a month out: the subkey is the only signer, so the
+          # WARNING must fire — the primary's uppercase S (usable via
+          # subkeys) must not pass it off as the two-year signer.
+          # Asserting on the warning, not the exit code: both the old
+          # selector's silent pass and the correct warning exit 0.
+          # The revoked-subkey exclusion ([erd] validity) is NOT
+          # exercised here: gpg has no portable non-interactive subkey
+          # revocation (--quick-revoke-subkey does not exist; the
+          # --edit-key revkey prompt sequence varies across versions),
+          # and the same selector condition already guards
+          # sign-release.sh's signing resolution.
+          bash packaging/check-signing-key-expiry.sh pin-caps.asc 2>/dev/null | grep -q '::warning::' \
+            || fail "a cert-only primary's uppercase S masked the only signer's deadline"

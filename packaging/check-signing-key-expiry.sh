@@ -16,6 +16,7 @@
 #   more than a month left  silent (an info line in the log)
 #   a month or less         ::warning:: — rotate now
 #   expired                 ::error::   — releases cannot sign
+#   no usable signing key   ::error::   — the pin can never sign
 set -euo pipefail
 
 pin="${1:-$(dirname "$(readlink -f "$0")")/release-signing-key.asc}"
@@ -27,17 +28,48 @@ trap 'rm -rf -- "$home"' EXIT
 gpg --homedir "$home" --batch --quiet --import "$pin"
 
 # Colons field 7 of a pub/sub line is the expiry epoch, empty for a
-# never-expiring key. Only sign-capable keys (field 12 carrying
-# s[ign]) count — an expired encryption subkey cannot stop a release
-# from signing — and the LATEST such expiry governs: sign-release.sh
-# resolves the secret's newest usable signing key, so the chain lives
-# as long as any sign-capable key in the pin does, and dies only when
-# the last one expires (#589 review).
+# never-expiring key. The deadline is the LATEST expiry over the keys
+# that can themselves sign, mirroring how sign-release.sh resolves the
+# secret's newest usable signer (#589 review rounds):
+#
+#   - only lowercase s in field 12 counts: it is the key's OWN
+#     capability — a cert-only primary prints cSC, the uppercase S
+#     meaning "usable via a subkey", and must not pass the primary
+#     off as a signer;
+#   - validity must not be expired, revoked or disabled (field 2),
+#     so a revoked-but-future-dated subkey cannot silence the check
+#     while sign-release.sh rejects it;
+#   - a subkey never outlives its primary: gpg lists a subkey's own
+#     expiry unclamped until the primary actually expires, so the
+#     effective deadline is the earlier of the two;
+#   - no usable signing key at all reports -1 (the pin can never
+#     sign, matching sign-release.sh's refusal).
 expiry="$(
   gpg --homedir "$home" --batch --with-colons --list-keys \
-    | awk -F: '($1 == "pub" || $1 == "sub") && $12 ~ /[sS]/ && $7 != "" { if ($7 + 0 > e) e = $7 + 0 } END { print e + 0 }'
+    | awk -F: '
+      BEGIN { INF = 9999999999; prim = INF }
+      $1 == "pub" {
+        if ($2 !~ /[erd]/ && $12 ~ /s/) {
+          e = ($7 == "" ? INF : $7 + 0)
+          if (e > max) max = e
+        }
+        prim = ($7 == "" ? INF : $7 + 0)
+      }
+      $1 == "sub" {
+        if ($2 !~ /[erd]/ && $12 ~ /s/) {
+          e = ($7 == "" ? INF : $7 + 0)
+          if (prim < e) e = prim
+          if (e > max) max = e
+        }
+      }
+      END { print (max == "" ? -1 : (max == INF ? 0 : max)) }
+    '
 )"
 fpr="$(gpg --homedir "$home" --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+if [ "$expiry" -eq -1 ]; then
+  echo "::error::The pinned key $fpr holds no usable signing key — sign-release.sh would fail with \"no secret key that can sign\"."
+  exit 1
+fi
 if [ "$expiry" -eq 0 ]; then
   echo "The release signing key $fpr never expires."
   exit 0
