@@ -425,3 +425,106 @@ fn embed_preserves_unrelated_manifest_markup() {
     assert!(ct.contains("/visio/data/recordsets.xml"));
     assert!(ct.contains("/visio/data/_rels/recordsets.xml.rels"));
 }
+
+/// A data part pre-declared at a FOREIGN type — alone or as a
+/// case-variant twin beside a right-typed one — is refused, not
+/// corrected: the base came pre-declaring parts it does not carry,
+/// and rewriting such a manifest in place is the surgery the
+/// folded-duplicate case cannot do safely.
+#[test]
+fn foreign_typed_data_declarations_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The plain foreign-typed declaration…
+    let foreign = rewrite_manifest(corpus("connectors1.vsdx"), |ct| {
+        ct.replacen(
+            "</Types>",
+            "<Override PartName=\"/visio/data/recordsets.xml\" \
+             ContentType=\"application/xml\"/></Types>",
+            1,
+        )
+    });
+    let err = fails(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &[
+            "--base".into(),
+            s(&foreign),
+            "-o".into(),
+            s(tmp.path().join("a.vsdx")),
+        ],
+    ));
+    assert!(err.contains("foreign content type"), "{err}");
+
+    // …and the folded twin: the right type under a case-variant
+    // spelling BESIDE the exact name at the wrong one — the
+    // exact-name binding is what the opener resolves first.
+    let twin = rewrite_manifest(corpus("connectors1.vsdx"), |ct| {
+        ct.replacen(
+            "</Types>",
+            "<Override PartName=\"/VISIO/DATA/RECORDSETS.XML\" \
+             ContentType=\"application/vnd.ms-visio.recordsets+xml\"/>\
+             <Override PartName=\"/visio/data/recordsets.xml\" \
+             ContentType=\"application/xml\"/></Types>",
+            1,
+        )
+    });
+    let err = fails(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &[
+            "--base".into(),
+            s(&twin),
+            "-o".into(),
+            s(tmp.path().join("b.vsdx")),
+        ],
+    ));
+    assert!(err.contains("foreign content type"), "{err}");
+}
+
+/// An EMPTY manifest (a self-closing `Types` root) has nothing to
+/// splice into and nothing to lose — the one case the canonical
+/// rebuild is for; the embed succeeds and declares all three parts.
+#[test]
+fn empty_self_closing_manifest_is_rebuilt_with_the_declarations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let empty = rewrite_manifest(corpus("connectors1.vsdx"), |_| {
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>"
+            .to_string()
+    });
+    let out = tmp.path().join("linked.vsdx");
+    ok(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["--base".into(), s(&empty), "-o".into(), s(&out)],
+    ));
+    let linked = vsdx::Package::open(&out).unwrap();
+    let ct = String::from_utf8(linked.part("[Content_Types].xml").unwrap().to_vec()).unwrap();
+    assert!(ct.contains("/visio/data/recordsets.xml"), "{ct}");
+    assert!(ct.contains("/visio/data/recordset1.xml"), "{ct}");
+    assert!(ct.contains("/visio/data/_rels/recordsets.xml.rels"), "{ct}");
+}
+
+/// Rewrite one package's `[Content_Types].xml` through `edit` and
+/// hand back the path of the rewritten copy in `tmp`.
+fn rewrite_manifest(base: impl AsRef<Path>, edit: impl Fn(String) -> String) -> PathBuf {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let out = tmp.keep().join("base.vsdx");
+    let mut src = zip::ZipArchive::new(std::fs::File::open(base).unwrap()).unwrap();
+    let mut w = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let stored = entry.name().map(|n| n.into_owned()).unwrap_or_default();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
+        drop(entry);
+        if stored == "[Content_Types].xml" {
+            let edited = edit(String::from_utf8(data).unwrap());
+            w.start_file(stored, opts).unwrap();
+            std::io::Write::write_all(&mut w, edited.as_bytes()).unwrap();
+        } else {
+            w.start_file(stored, opts).unwrap();
+            std::io::Write::write_all(&mut w, &data).unwrap();
+        }
+    }
+    w.finish().unwrap();
+    out
+}

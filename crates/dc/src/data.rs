@@ -137,7 +137,17 @@ fn embed(recordset: &Recordset, out: &Path, base: Option<&Path>, key: Option<&st
             vsdx::parse::parse(base)
                 .with_context(|| format!("reading the base package {}", base.display()))?
         }
-        None => vsdx::Document::default(),
+        None => {
+            // A pageless shell — the CLI's test driver, not a
+            // drawing Visio acceptance has been verified for (no
+            // oracle bottle since 2026-11-09; the writer adds no
+            // windows part to a document without pages). The tier-1
+            // flow is `--base` into a real drawing, and the parts
+            // are the corpus-pinned schema either way; opening THIS
+            // output in Visio rides the same oracle round as the
+            // `Checksum` question.
+            vsdx::Document::default()
+        }
     };
     let authored = dc_data::author(recordset, key.as_deref(), &dc_data::timestamp_now())
         .with_context(|| format!("authoring the data parts for {}", recordset.name))?;

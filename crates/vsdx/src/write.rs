@@ -2461,13 +2461,28 @@ fn embed_authored_data(
         (DATA_CACHE_PART, CT_RECORDSET),
         (DATA_CACHE_RELS_PART, CT_RELS),
     ];
-    if wanted.iter().all(|(p, c)| declared(p, c)) {
+    // A declaration is "already present" only when EVERY override
+    // folding to the part agrees on the right type — a case-variant
+    // twin at a foreign type keeps the exact-name binding the opener
+    // resolves first, and must not ride the early return through.
+    if wanted
+        .iter()
+        .all(|(p, c)| declared(p, c) && !misdeclared(p, c))
+    {
         return Ok(()); // every declaration already present — untouched
     }
+    // A data part declared at a FOREIGN type is refused, not
+    // rewritten: the base pre-declared parts it does not carry, and
+    // correcting such a manifest in place is exactly the surgery
+    // the folded-duplicate case cannot do safely.
+    if wanted.iter().any(|(p, c)| misdeclared(p, c)) {
+        anyhow::bail!(
+            "the manifest already declares a data part at a foreign content \
+             type; refusing to embed over it (#32)"
+        );
+    }
     let missing: Vec<&(&str, &str)> = wanted.iter().filter(|(p, c)| !declared(p, c)).collect();
-    let spliced_manifest = if missing.iter().any(|(p, c)| misdeclared(p, c)) {
-        None
-    } else {
+    let spliced_manifest = {
         std::str::from_utf8(&ct_bytes).ok().and_then(|text| {
             types_root(text).map(|(prefix, at)| {
                 let additions: String = missing
@@ -2485,13 +2500,29 @@ fn embed_authored_data(
             })
         })
     };
-    let new_manifest = spliced_manifest.unwrap_or_else(|| {
-        let mut fixed = overrides.clone();
-        ensure_override(&mut fixed, DATA_RECORDSETS_PART, CT_RECORDSETS);
-        ensure_override(&mut fixed, DATA_CACHE_PART, CT_RECORDSET);
-        ensure_override(&mut fixed, DATA_CACHE_RELS_PART, CT_RELS);
-        build_content_types(&defaults, &fixed)
-    });
+    let new_manifest = match spliced_manifest {
+        Some(bytes) => bytes,
+        None => {
+            // The canonical rebuild drops what its parser folds away
+            // — case-variant duplicate declarations included — so it
+            // runs only when there is nothing to lose: a manifest
+            // that parses yet offers no splicable root is an EMPTY
+            // one (a self-closing `Types` carries no children).
+            // Anything with declarations gets the refusal, not the
+            // rebuild.
+            if !overrides.is_empty() || !defaults.is_empty() {
+                anyhow::bail!(
+                    "cannot add the data declarations: [Content_Types].xml \
+                     carries declarations this writer cannot splice into (#32)"
+                );
+            }
+            let mut fixed = overrides.clone();
+            ensure_override(&mut fixed, DATA_RECORDSETS_PART, CT_RECORDSETS);
+            ensure_override(&mut fixed, DATA_CACHE_PART, CT_RECORDSET);
+            ensure_override(&mut fixed, DATA_CACHE_RELS_PART, CT_RELS);
+            build_content_types(&defaults, &fixed)
+        }
+    };
     parts.insert(MANIFEST.to_string(), new_manifest);
     Ok(())
 }

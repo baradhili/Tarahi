@@ -168,9 +168,11 @@ fn container_xml_capped(
     cap: usize,
 ) -> Result<String, DataError> {
     let where_of = |what: &str| format!("{what} of the recordset {0:?}", recordset.name);
-    let name = esc_attr(&recordset.name, &where_of("Name"))?;
-    let time = esc_attr(time_refreshed, &where_of("TimeRefreshed"))?;
     let mut out = String::new();
+    // The recordset name and timestamp are escaped against the cap
+    // from a zero base — the leading literals are bounded markup.
+    let name = esc_attr_capped(&recordset.name, &where_of("Name"), out.len(), cap)?;
+    let time = esc_attr_capped(time_refreshed, &where_of("TimeRefreshed"), out.len(), cap)?;
     out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n");
     out.push_str("<DataRecordSets NextID=\"2\" ActiveRecordsetID=\"1\" DataWindowOrder=\"1;\" ");
     out.push_str(&format!(
@@ -188,7 +190,12 @@ fn container_xml_capped(
     match key {
         Some(i) => out.push_str(&format!(
             "<DataColumns SortColumn=\"{}\">",
-            esc_attr(&recordset.columns[i].name, &where_of("SortColumn"))?
+            esc_attr_capped(
+                &recordset.columns[i].name,
+                &where_of("SortColumn"),
+                out.len(),
+                cap,
+            )?
         )),
         None => out.push_str("<DataColumns>"),
     }
@@ -200,7 +207,7 @@ fn container_xml_capped(
         // Attribute order as witnessed: ColumnNameID, Name, Label,
         // LangID, DataType (numeric only), Currency, DisplayWidth,
         // DisplayOrder.
-        let id = esc_attr(&column.name, &where_of("a ColumnNameID"))?;
+        let id = esc_attr_capped(&column.name, &where_of("a ColumnNameID"), out.len(), cap)?;
         out.push_str(&format!(
             "<DataColumn ColumnNameID=\"{id}\" Name=\"_VisDM_{id}\" Label=\"{id}\" LangID=\"en-US\""
         ));
@@ -217,7 +224,12 @@ fn container_xml_capped(
         // PLACED rows only, and W2.4's link command mints them.
         out.push_str(&format!(
             "<PrimaryKey ColumnNameID=\"{}\"/>",
-            esc_attr(&recordset.columns[i].name, &where_of("a PrimaryKey"))?
+            esc_attr_capped(
+                &recordset.columns[i].name,
+                &where_of("a PrimaryKey"),
+                out.len(),
+                cap,
+            )?
         ));
     }
     out.push_str("</DataRecordSet></DataRecordSets>");
@@ -272,7 +284,12 @@ fn cache_xml_capped(recordset: &Recordset, cap: usize) -> Result<String, DataErr
     out.push_str("\t\t\t</s:AttributeType>\n");
     for (i, column) in recordset.columns.iter().enumerate() {
         check_payload_budget(out.len(), cap)?;
-        let name = esc_attr(&column.name, &where_of("an ADO AttributeType name"))?;
+        let name = esc_attr_capped(
+            &column.name,
+            &where_of("an ADO AttributeType name"),
+            out.len(),
+            cap,
+        )?;
         out.push_str(&format!(
             "\t\t\t<s:AttributeType name=\"{name}\" rs:number=\"{}\" ",
             i + 2
@@ -314,8 +331,14 @@ fn cache_xml_capped(recordset: &Recordset, cap: usize) -> Result<String, DataErr
             if cell.is_empty() {
                 continue;
             }
-            let value = esc_attr(&cell.render(), &where_of("a cached value"))?;
-            let name = esc_attr(&recordset.columns[i].name, &where_of("a column name"))?;
+            let raw = cell.render();
+            let value = esc_attr_capped(&raw, &where_of("a cached value"), out.len(), cap)?;
+            let name = esc_attr_capped(
+                &recordset.columns[i].name,
+                &where_of("a column name"),
+                out.len(),
+                cap,
+            )?;
             out.push_str(&format!(" {name}=\"{value}\""));
         }
         out.push_str("/>\n");
@@ -328,35 +351,82 @@ fn cache_xml_capped(recordset: &Recordset, cap: usize) -> Result<String, DataErr
     Ok(out)
 }
 
-/// One attribute VALUE as XML: the five entity escapes plus numeric
-/// character references for tab/newline/carriage-return — literal
-/// whitespace would be normalized to spaces by any conformant
-/// reader of the attribute, losing the cell's exact text. A
-/// character XML 1.0 cannot carry at all is refused.
-fn esc_attr(s: &str, where_: &str) -> Result<String, DataError> {
-    let mut out = String::with_capacity(s.len());
+/// The escape one character takes in an attribute VALUE — the one
+/// table the measure ([`fits_escaped`]) and the writer
+/// ([`esc_attr`]) both walk; the two drifting apart would be a
+/// correctness bug (the measure admits what the writer must fit).
+fn attr_escape(c: char) -> Option<&'static str> {
+    Some(match c {
+        '&' => "&amp;",
+        '<' => "&lt;",
+        '>' => "&gt;",
+        '"' => "&quot;",
+        '\t' => "&#9;",
+        '\n' => "&#10;",
+        '\r' => "&#13;",
+        _ => return None,
+    })
+}
+
+/// A character XML 1.0 refuses in any position: the C0 controls
+/// (save tab/CR/LF, which escape instead) and the two noncharacters
+/// FFFE/FFFF — both ordinary Rust string contents.
+fn xml_illegal(c: char) -> bool {
+    (c as u32) < 0x20 || matches!(c as u32, 0xFFFE | 0xFFFF)
+}
+
+/// The bytes `esc_attr` will produce for `s` starting from `base`,
+/// counted WITHOUT building them, gated against `cap` as it counts:
+/// the expansion of one huge value is refused before it is
+/// allocated (a source-legal 60 MiB field of `&` escapes to five
+/// times itself — no loop boundary sees that until the memory is
+/// gone).
+fn fits_escaped(s: &str, base: usize, cap: usize, where_: &str) -> Result<usize, DataError> {
+    let mut len = base;
     for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\t' => out.push_str("&#9;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            // XML 1.0 refuses the C0 controls (save tab/CR/LF) and
-            // the two noncharacters FFFE/FFFF; it accepts everything
-            // else, DEL included.
-            c if (c as u32) < 0x20 || matches!(c as u32, 0xFFFE | 0xFFFF) => {
+        match attr_escape(c) {
+            Some(e) => len += e.len(),
+            None if xml_illegal(c) => {
                 return Err(DataError::XmlIllegalChar {
                     where_: where_.to_string(),
                     byte: c as u32,
                 })
             }
-            c => out.push(c),
+            None => len += c.len_utf8(),
+        }
+        check_payload_budget(len, cap)?;
+    }
+    Ok(len)
+}
+
+/// One attribute VALUE as XML: the five entity escapes plus numeric
+/// character references for tab/newline/carriage-return — literal
+/// whitespace would be normalized to spaces by any conformant
+/// reader of the attribute, losing the cell's exact text. A
+/// character XML 1.0 cannot carry at all is refused. The caller
+/// measures first ([`fits_escaped`]) when the value rides a budget.
+fn esc_attr(s: &str, where_: &str) -> Result<String, DataError> {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match attr_escape(c) {
+            Some(e) => out.push_str(e),
+            None if xml_illegal(c) => {
+                return Err(DataError::XmlIllegalChar {
+                    where_: where_.to_string(),
+                    byte: c as u32,
+                })
+            }
+            None => out.push(c),
         }
     }
     Ok(out)
+}
+
+/// Measure, then escape: the budget runs on the PROSPECTIVE length
+/// so the expanded text is never allocated past the cap.
+fn esc_attr_capped(s: &str, where_: &str, base: usize, cap: usize) -> Result<String, DataError> {
+    fits_escaped(s, base, cap, where_)?;
+    esc_attr(s, where_)
 }
 
 /// The `dt:maxLength` a string column's cache declares: the witnessed
@@ -641,6 +711,48 @@ mod tests {
         // The real cap leaves ordinary recordsets alone (the corpus
         // gate authors it whole).
         assert!(cache_xml(&rs).is_ok());
+    }
+
+    #[test]
+    fn measure_and_writer_walk_one_table() {
+        // The counting measure and the escaping writer must agree
+        // exactly — drift would admit payloads the writer cannot
+        // fit under the cap.
+        let adversarial = "a<b>&'\"c\u{9}\u{a}\u{d}\u{2603}g\u{7f}";
+        assert_eq!(
+            fits_escaped(adversarial, 0, usize::MAX, "t").unwrap(),
+            esc_attr(adversarial, "t").unwrap().len()
+        );
+    }
+
+    #[test]
+    fn expansion_trips_the_budget_before_the_allocation() {
+        // A field of ampersands quintuples when escaped — the
+        // measure refuses it under a cap the RAW source fits
+        // through easily.
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["a".into()],
+            vec![vec![Value::String("&".repeat(400))]],
+        )
+        .unwrap();
+        assert!(matches!(
+            cache_xml_capped(&rs, 1024),
+            Err(DataError::AuthoredTooLarge { .. })
+        ));
+        // The container's column-name path measures the same way.
+        let rs = Recordset {
+            name: "t".into(),
+            columns: vec![crate::model::Column {
+                name: "&".repeat(400),
+                ty: ColumnType::String,
+            }],
+            rows: vec![],
+        };
+        assert!(matches!(
+            container_xml_capped(&rs, None, TIME, 1024),
+            Err(DataError::AuthoredTooLarge { .. })
+        ));
     }
 
     #[test]
