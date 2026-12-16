@@ -89,6 +89,21 @@ impl ThemeSchemeColors {
     }
 }
 
+/// The data-linking part payloads a session authored (#32 W2.2):
+/// complete part texts from dc-data's authoring, embedded by the
+/// write path under `visio/data/` with their content types and the
+/// two-level rel wiring. `recordsets_xml` carries its XML
+/// declaration; `cache_xml` does not — the witnessed ADO snapshot
+/// opens with its `<xml>` root directly. Part NAMES, content types,
+/// and relationships belong to the package writer, not the payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthoredDataParts {
+    /// The `visio/data/recordsets.xml` container payload.
+    pub recordsets_xml: String,
+    /// The `visio/data/recordset1.xml` ADO snapshot cache payload.
+    pub cache_xml: String,
+}
+
 /// A fully parsed VSDX-family package.
 #[derive(Debug, Clone, Default)]
 pub struct Document {
@@ -126,6 +141,12 @@ pub struct Document {
     /// such a document writes none — the writer re-serializes only the
     /// validation the source package carried.
     pub validation: Option<Validation>,
+    /// Data-linking parts authored this session (#32 W2.2), embedded
+    /// by the write path under `visio/data/` with content types and
+    /// the two-level rel wiring. `None` for parsed documents — a
+    /// source package's own data parts ride it verbatim until W2.3
+    /// models them.
+    pub authored_data: Option<AuthoredDataParts>,
     /// The theme's variant colors, read once from `package` on first
     /// use: style resolution asks for them on every THEMEVAL cell, and
     /// re-reading the theme XML each time made big pages crawl.

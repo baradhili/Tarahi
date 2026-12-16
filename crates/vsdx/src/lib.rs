@@ -20,6 +20,6 @@ pub mod text;
 pub mod validate;
 pub mod write;
 
-pub use model::{Cell, Document, Master, Page, Row, Section, Shape, Sheet};
+pub use model::{AuthoredDataParts, Cell, Document, Master, Page, Row, Section, Shape, Sheet};
 pub use opc::Package;
 pub use write::{canonical_form, save, save_with};

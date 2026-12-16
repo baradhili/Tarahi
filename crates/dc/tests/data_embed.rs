@@ -1,0 +1,297 @@
+//! `dc data import -o` CLI contract (#32 W2.2): the write path —
+//! a dc-authored linked package carries the data parts in the
+//! W0-pinned schema (`Analysis/data-linking-parts.md`, outer repo),
+//! with content types and the two-level rel wiring. These tests run
+//! the BINARY (the wave's stable driver): the fresh-package embed,
+//! the `--base` embed into an existing drawing, the `--key`
+//! override, and the refusal contracts. The round-trip half asserts
+//! W2.2's stance — the authored parts ride VERBATIM through parse →
+//! write → parse until W2.3 upgrades them to modeled equality.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn dc_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_dc").unwrap().into()
+}
+
+/// `dc data import <source> <flags…>` — flags pre-built so the args
+/// own their strings (path displays are temporaries otherwise).
+fn import(source: &Path, flags: &[String]) -> Output {
+    let mut args: Vec<String> = vec!["data".into(), "import".into(), source.display().to_string()];
+    args.extend(flags.iter().cloned());
+    Command::new(dc_bin())
+        .args(&args)
+        .output()
+        .expect("spawn dc")
+}
+
+fn s(p: impl AsRef<Path>) -> String {
+    p.as_ref().display().to_string()
+}
+
+fn ok(out: &Output) -> &str {
+    assert!(
+        out.status.success(),
+        "dc failed: {}\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::str::from_utf8(&out.stdout).unwrap()
+}
+
+fn fails(out: &Output) -> String {
+    assert!(
+        !out.status.success(),
+        "dc unexpectedly succeeded: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn corpus(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/imported")
+        .join(relative)
+}
+
+/// The report lines before the `embedded:` line are exactly the
+/// W2.1 witnessed report — `-o` appends, it does not change the
+/// report surface later waves grep.
+#[test]
+fn embed_appends_to_the_witnessed_report() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("linked.vsdx");
+    let proc = import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["-o".into(), s(&out)],
+    );
+    let stdout = ok(&proc);
+    assert!(stdout.contains("recordset: visio_basic_flowchart_test\n"));
+    assert!(stdout.contains("key: Step_ID\n"));
+    let embedded_line = format!("embedded: {}", out.display());
+    assert_eq!(
+        stdout.lines().last().expect("an embedded line"),
+        embedded_line,
+        "the embed lands on its own closing line"
+    );
+}
+
+/// The acceptance gate: the fresh package carries the two data parts
+/// in the pinned schema, their content-type overrides, and the
+/// two-level rel wiring — document rels → `recordsets.xml`, the
+/// container's OWN rels → the cache part. The payload equals what
+/// dc-data authors for the corpus recordset under the fixed
+/// timestamp (the one wall-clock value, `TimeRefreshed`, is
+/// normalized out for the comparison).
+#[test]
+fn fresh_embed_carries_the_pinned_parts_and_wiring() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("linked.vsdx");
+    ok(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["-o".into(), s(&out)],
+    ));
+
+    let pkg = vsdx::Package::open(&out).unwrap();
+    // The parts, by exact name.
+    let recordsets =
+        String::from_utf8(pkg.part("visio/data/recordsets.xml").unwrap().to_vec()).unwrap();
+    let cache = String::from_utf8(pkg.part("visio/data/recordset1.xml").unwrap().to_vec()).unwrap();
+    // The payloads: what dc-data authors for this recordset, with
+    // the timestamp swapped for a fixed one (the wall clock is the
+    // one nondeterminism).
+    let rs = dc_data::from_csv(&corpus("visio_basic_flowchart_test.csv")).unwrap();
+    let authored = dc_data::author(&rs, None, "1970-01-01T00:00:00").unwrap();
+    let now = recordsets
+        .split("TimeRefreshed=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a TimeRefreshed value")
+        .to_string();
+    assert_eq!(
+        recordsets.replace(&now, "1970-01-01T00:00:00"),
+        authored.recordsets_xml
+    );
+    assert_eq!(cache, authored.cache_xml);
+
+    // Content types: both parts declared as the witnessed types.
+    let ct = String::from_utf8(pkg.part("[Content_Types].xml").unwrap().to_vec()).unwrap();
+    assert!(ct.contains(
+        "<Override PartName=\"/visio/data/recordsets.xml\" \
+         ContentType=\"application/vnd.ms-visio.recordsets+xml\"/>"
+    ));
+    assert!(ct.contains(
+        "<Override PartName=\"/visio/data/recordset1.xml\" \
+         ContentType=\"application/vnd.ms-visio.recordset+xml\"/>"
+    ));
+
+    // The wiring's first level: the document's relationship to the
+    // container, under the next free id past the pages entry.
+    let doc_rels =
+        String::from_utf8(pkg.part("visio/_rels/document.xml.rels").unwrap().to_vec()).unwrap();
+    assert!(doc_rels.contains(
+        "<Relationship Id=\"rId2\" \
+         Type=\"http://schemas.microsoft.com/visio/2010/relationships/recordsets\" \
+         Target=\"data/recordsets.xml\"/>"
+    ));
+    // The second level: the container's OWN rels part — rId1 → the
+    // cache, matching the `Rel r:id='rId1'` the payload carries.
+    let data_rels = String::from_utf8(
+        pkg.part("visio/data/_rels/recordsets.xml.rels")
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(data_rels.contains(
+        "<Relationship Id=\"rId1\" \
+         Type=\"http://schemas.microsoft.com/visio/2010/relationships/recordset\" \
+         Target=\"recordset1.xml\"/>"
+    ));
+}
+
+/// `--key` overrides the detected suggestion end to end — the
+/// `PrimaryKey` and `SortColumn` the package carries are the
+/// author's, not the detector's.
+#[test]
+fn key_flag_overrides_the_suggestion_in_the_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("linked.vsdx");
+    ok(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["--key".into(), "SLA_Hours".into(), "-o".into(), s(&out)],
+    ));
+    let pkg = vsdx::Package::open(&out).unwrap();
+    let recordsets =
+        String::from_utf8(pkg.part("visio/data/recordsets.xml").unwrap().to_vec()).unwrap();
+    assert!(recordsets.contains("<DataColumns SortColumn=\"SLA_Hours\">"));
+    assert!(recordsets.contains("<PrimaryKey ColumnNameID=\"SLA_Hours\"/>"));
+
+    // An unknown --key is refused naming the columns there are.
+    let err = fails(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["--key".into(), "bogus".into(), "-o".into(), s(&out)],
+    ));
+    assert!(err.contains("--key"), "{err}");
+    // And the refusal left no output behind.
+    let stale = import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &[
+            "--key".into(),
+            "bogus".into(),
+            "-o".into(),
+            s(tmp.path().join("absent.vsdx")),
+        ],
+    );
+    assert!(!stale.status.success());
+    assert!(!tmp.path().join("absent.vsdx").exists());
+}
+
+/// `--base` embeds into a COPY of an existing drawing: every base
+/// part survives beside the new data parts, and the base file
+/// itself is untouched.
+#[test]
+fn base_embed_preserves_the_drawing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("linked.vsdx");
+    let before = std::fs::read(corpus("connectors1.vsdx")).unwrap();
+    ok(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &[
+            "--base".into(),
+            s(corpus("connectors1.vsdx")),
+            "-o".into(),
+            s(&out),
+        ],
+    ));
+    let base = vsdx::Package::open(&corpus("connectors1.vsdx")).unwrap();
+    let linked = vsdx::Package::open(&out).unwrap();
+    for name in base.part_names() {
+        assert!(linked.part(name).is_some(), "{name} survives the embed");
+    }
+    // The base FILE is untouched — the embed wrote a copy. The
+    // before bytes are read ahead of the import, so a writer that
+    // touched the base in any way fails here.
+    assert_eq!(
+        before,
+        std::fs::read(corpus("connectors1.vsdx")).unwrap(),
+        "the base file's bytes are untouched"
+    );
+}
+
+/// The refusal contract: a package already carrying data parts is
+/// not merged into — and `--base` without `-o` is a flag error, not
+/// a silent report.
+#[test]
+fn already_linked_bases_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("nope.vsdx");
+    let err = fails(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &[
+            "--base".into(),
+            s(corpus("visio_basic_flowchart_test.vsdx")),
+            "-o".into(),
+            s(&out),
+        ],
+    ));
+    assert!(err.contains("already carries data-linking parts"), "{err}");
+    assert!(!out.exists(), "the refusal writes nothing");
+}
+
+#[test]
+fn base_without_out_is_a_flag_error() {
+    let err = fails(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["--base".into(), s(corpus("connectors1.vsdx"))],
+    ));
+    assert!(err.contains("--base only applies with -o"), "{err}");
+}
+
+/// W2.2's round-trip stance: the dc-authored linked file verifies
+/// under the standard contract with the data parts riding VERBATIM
+/// (unmodeled passthrough) — the upgrade to modeled equality for
+/// parts we author is W2.3's conscious step, not this wave's.
+#[test]
+fn authored_file_round_trips_with_data_parts_verbatim() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("linked.vsdx");
+    ok(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &[
+            "--base".into(),
+            s(corpus("connectors1.vsdx")),
+            "-o".into(),
+            s(&out),
+        ],
+    ));
+    let doc = vsdx::parse::parse(&out).unwrap();
+    let rt = tmp.path().join("roundtrip.vsdx");
+    vsdx::write::save(&doc, &rt).unwrap();
+    dc::roundtrip::verify_roundtrip(&doc, &out, &rt).expect("round-trip verifies");
+
+    // The authored parts byte-equal through the round-trip, and
+    // nothing models them yet.
+    let written = vsdx::Package::open(&rt).unwrap();
+    let modeled = vsdx::write::modeled_parts(&doc);
+    for part in [
+        "visio/data/recordsets.xml",
+        "visio/data/recordset1.xml",
+        "visio/data/_rels/recordsets.xml.rels",
+    ] {
+        let src = doc
+            .package
+            .as_ref()
+            .unwrap_or_else(|| panic!("source package attached"))
+            .part(part)
+            .unwrap_or_else(|| panic!("authored file carries {part}"));
+        let dst = written
+            .part(part)
+            .unwrap_or_else(|| panic!("round-trip keeps {part}"));
+        assert_eq!(src, dst, "{part} rides verbatim (W2.2 stance)");
+        assert!(
+            !modeled.iter().any(|m| m == part),
+            "{part} stays unmodeled until W2.3"
+        );
+    }
+}

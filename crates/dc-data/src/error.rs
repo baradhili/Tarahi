@@ -113,4 +113,31 @@ pub enum DataError {
         /// The budget ([`crate::MAX_SOURCE_BYTES`]).
         limit: usize,
     },
+
+    #[error("the key column {0:?} is not a column of the recordset")]
+    UnknownKeyColumn(String),
+
+    #[error(
+        "column {0:?} cannot be cached: the ADO snapshot names each \
+         column as an XML attribute, and this name is not a valid XML \
+         name — rename the column in the source"
+    )]
+    ColumnNameNotXmlName(String),
+
+    #[error(
+        "column {0:?} collides with the ADO snapshot's synthetic RowID \
+         attribute — rename the column in the source"
+    )]
+    ReservedColumnName(String),
+
+    #[error(
+        "{where_} carries U+{byte:04X}, a control character XML 1.0 \
+         cannot represent"
+    )]
+    XmlIllegalChar {
+        /// What was being authored when the character was met.
+        where_: String,
+        /// The offending character's code point.
+        byte: u32,
+    },
 }

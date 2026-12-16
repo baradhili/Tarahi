@@ -160,13 +160,25 @@ enum Cmd {
 #[cfg(not(target_arch = "wasm32"))]
 enum DataCmd {
     /// Import a source as a snapshot recordset and report it:
-    /// columns, inferred types, key suggestion, row count (#32 W2.1)
+    /// columns, inferred types, key suggestion, row count (#32 W2.1);
+    /// with -o, embed the recordset's data parts in a package (#32 W2.2)
     Import {
         /// Source file (.csv, .json, or .db/.sqlite/.sqlite3)
         source: PathBuf,
         /// The table to import (required for SQLite sources)
         #[arg(long, value_name = "TABLE")]
         table: Option<String>,
+        /// Write a package carrying the recordset (fresh, or a copy
+        /// of --base) instead of only reporting
+        #[arg(short, long, value_name = "OUT")]
+        out: Option<PathBuf>,
+        /// The existing package -o embeds into (a copy; the base is
+        /// untouched)
+        #[arg(long, value_name = "BASE")]
+        base: Option<PathBuf>,
+        /// The primary-key column (default: the detected suggestion)
+        #[arg(long, value_name = "COLUMN")]
+        key: Option<String>,
     },
 }
 
@@ -277,7 +289,19 @@ fn main() -> Result<()> {
         }
         #[cfg(not(target_arch = "wasm32"))]
         Cmd::Data { cmd } => match cmd {
-            DataCmd::Import { source, table } => data::run_import(&source, table.as_deref()),
+            DataCmd::Import {
+                source,
+                table,
+                out,
+                base,
+                key,
+            } => data::run_import(
+                &source,
+                table.as_deref(),
+                out.as_deref(),
+                base.as_deref(),
+                key.as_deref(),
+            ),
         },
     }
 }
