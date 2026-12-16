@@ -2246,8 +2246,12 @@ pub fn show(
         let at = page_to_screen(j.at.0, j.at.1, view, page);
         let dir = Vec2::new(j.dir.0 as f32, -(j.dir.1 as f32)); // y flip
         let under = Vec2::new(j.under.0 as f32, -(j.under.1 as f32));
-        let w = (j.weight * ppi as f64) as f32;
-        let uw = (j.under_weight * ppi as f64) as f32;
+        // #355: a hop stroke narrower than a point fades exactly like
+        // the SVG layer hairlines — floor at one point (the width
+        // egui chrome itself draws), like Visio's on-screen 1-px
+        // lines.
+        let w = ((j.weight * ppi as f64) as f32).max(1.0);
+        let uw = ((j.under_weight * ppi as f64) as f32).max(1.0);
         // 1. the gap — the BACKDROP color, slightly wider than the
         // jumper (the cached rasters cannot be cut, so the gap paints
         // what would show through, #324 phase 3).
@@ -2267,10 +2271,10 @@ pub fn show(
         if let Some(u2) = j.under2 {
             let u2at = page_to_screen(u2.at.0, u2.at.1, view, page);
             let u2d = Vec2::new(u2.dir.0, -u2.dir.1); // y flip
-                                                      // The weight arrives in INCHES — convert like the first
-                                                      // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
-                                                      // WS-C/B6 round).
-            let uw2 = (u2.weight as f64 * ppi as f64) as f32;
+            // The weight arrives in INCHES — convert like the first
+            // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
+            // WS-C/B6 round), floored at a point (#355).
+            let uw2 = ((u2.weight as f64 * ppi as f64) as f32).max(1.0);
             let e2 = r + uw2 + 1.0;
             p.line_segment(
                 [u2at - u2d * e2, u2at + u2d * e2],
