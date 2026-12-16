@@ -15,7 +15,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::DataError;
-use crate::model::{ColumnType, Recordset};
+use crate::model::{ColumnType, Recordset, MAX_SOURCE_BYTES};
 
 /// The Visio 2012 main namespace and the officeDocument relationships
 /// prefix the container part declares (witnessed in the corpus).
@@ -182,6 +182,10 @@ fn container_xml(
         None => out.push_str("<DataColumns>"),
     }
     for (i, column) in recordset.columns.iter().enumerate() {
+        // Same budget as the cache: the container spells every
+        // column name three times (ColumnNameID, Name, Label) — the
+        // per-column loop is the container's amplification point.
+        check_payload_budget(out.len(), MAX_SOURCE_BYTES as usize)?;
         // Attribute order as witnessed: ColumnNameID, Name, Label,
         // LangID, DataType (numeric only), Currency, DisplayWidth,
         // DisplayOrder.
@@ -214,6 +218,28 @@ fn container_xml(
 /// name with the synthetic `c0` RowID leading, then `rs:data` with
 /// EVERY row cached (placed or not — the snapshot contract).
 fn cache_xml(recordset: &Recordset) -> Result<String, DataError> {
+    cache_xml_capped(recordset, MAX_SOURCE_BYTES as usize)
+}
+
+/// The generated-payload budget: one authored part may not exceed
+/// the byte cap ([`MAX_SOURCE_BYTES`] from the callers). The cache
+/// REPEATS every column name once per non-empty row — a small
+/// source with wide headers amplifies (`name=` × rows), and the
+/// refusal lands at the budget, not in an allocation the machine
+/// cannot serve.
+fn check_payload_budget(len: usize, cap: usize) -> Result<(), DataError> {
+    if len > cap {
+        return Err(DataError::AuthoredTooLarge {
+            bytes: len,
+            limit: cap,
+        });
+    }
+    Ok(())
+}
+
+/// [`cache_xml`] with an explicit cap — the unit tests cross a tiny
+/// one instead of materializing 256 MiB.
+fn cache_xml_capped(recordset: &Recordset, cap: usize) -> Result<String, DataError> {
     let where_of = |what: &str| format!("{what} of the recordset {0:?}", recordset.name);
     let mut out = String::new();
     out.push_str("<xml ");
@@ -230,6 +256,7 @@ fn cache_xml(recordset: &Recordset) -> Result<String, DataError> {
     out.push_str("rs:precision=\"0\" rs:fixedlength=\"true\"/>\n");
     out.push_str("\t\t\t</s:AttributeType>\n");
     for (i, column) in recordset.columns.iter().enumerate() {
+        check_payload_budget(out.len(), cap)?;
         let name = esc_attr(&column.name, &where_of("an ADO AttributeType name"))?;
         out.push_str(&format!(
             "\t\t\t<s:AttributeType name=\"{name}\" rs:number=\"{}\" ",
@@ -261,6 +288,9 @@ fn cache_xml(recordset: &Recordset) -> Result<String, DataError> {
     out.push_str("\t</s:Schema>\n");
     out.push_str("\t<rs:data>\n");
     for (r, row) in recordset.rows.iter().enumerate() {
+        // The per-row budget check: the loop is where a wide header
+        // amplifies — once per non-empty row.
+        check_payload_budget(out.len(), cap)?;
         out.push_str(&format!("\t\t<z:row {ROWID_ATTR}=\"{}\"", r + 1));
         for (i, cell) in row.iter().enumerate() {
             // An absent cell omits its attribute — the ADO null. The
@@ -566,6 +596,33 @@ mod tests {
         // non-ASCII NameStartChars are fine.
         let rs = Recordset::build("t".into(), vec!["a.b-c_d".into(), "é".into()], vec![]).unwrap();
         assert!(author(&rs, None, TIME).is_ok());
+    }
+
+    #[test]
+    fn payload_amplification_trips_the_budget() {
+        // A wide header repeated per row: a ~1 KiB source is on its
+        // way to a multi-KiB cache under a cap of 1 KiB — the
+        // refusal lands at the budget, not in a giant allocation.
+        // Built directly (not through a reader): the point is the
+        // GENERATED size, which no source-byte budget sees.
+        let wide = "k".repeat(400);
+        let rs = Recordset::build(
+            "t".into(),
+            vec![wide.clone()],
+            vec![
+                vec![Value::String("v".into())],
+                vec![Value::String("v".into())],
+                vec![Value::String("v".into())],
+            ],
+        )
+        .unwrap();
+        assert!(matches!(
+            cache_xml_capped(&rs, 1024),
+            Err(DataError::AuthoredTooLarge { .. })
+        ));
+        // The real cap leaves ordinary recordsets alone (the corpus
+        // gate authors it whole).
+        assert!(cache_xml(&rs).is_ok());
     }
 
     #[test]

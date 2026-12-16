@@ -140,4 +140,16 @@ pub enum DataError {
         /// The offending character's code point.
         byte: u32,
     },
+
+    #[error(
+        "authoring the data parts would generate {bytes} bytes, over the \
+         {limit}-byte payload cap (the cache repeats every column name per \
+         row — a source with very wide headers amplifies)"
+    )]
+    AuthoredTooLarge {
+        /// The generated payload size when the budget tripped.
+        bytes: usize,
+        /// The cap ([`crate::MAX_SOURCE_BYTES`]).
+        limit: usize,
+    },
 }

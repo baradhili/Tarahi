@@ -301,3 +301,33 @@ fn authored_file_round_trips_with_data_parts_verbatim() {
         );
     }
 }
+
+/// `-o` may not name the base (or a hardlink to it): the embed
+/// writes a copy, and `save` truncates its target — the alias check
+/// keeps the "base untouched" contract from destroying the original.
+#[test]
+fn out_aliasing_the_base_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = corpus("connectors1.vsdx");
+    // The same path.
+    let err = fails(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["--base".into(), s(&base), "-o".into(), s(&base)],
+    ));
+    assert!(err.contains("names the base itself"), "{err}");
+    // A hardlink to the base — a different path, the same file
+    // (unix carries the file identity; the check is canonicalize
+    // based elsewhere).
+    #[cfg(unix)]
+    {
+        let link = tmp.path().join("link.vsdx");
+        std::fs::hard_link(&base, &link).unwrap();
+        let err = fails(&import(
+            &corpus("visio_basic_flowchart_test.csv"),
+            &["--base".into(), s(&base), "-o".into(), s(&link)],
+        ));
+        assert!(err.contains("names the base itself"), "{err}");
+    }
+    // And the base still opens afterwards — nothing was truncated.
+    vsdx::Package::open(&base).unwrap();
+}
