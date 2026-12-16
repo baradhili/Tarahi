@@ -1624,7 +1624,8 @@ fn canvas_layer_floors_hairlines_to_one_device_pixel() {
     };
     let (doc, page) = rect_doc("0.0104");
     let bounds = (3.0, 4.0, 4.0, 3.0);
-    let (_, export) = render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
+    let (_, export) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
     assert!((stroke_w(&export) - 0.0104).abs() < 1e-5, "{export}");
     let (_, canvas) =
         render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi), None).unwrap();
@@ -1642,12 +1643,10 @@ fn canvas_layer_floors_hairlines_to_one_device_pixel() {
     // Two ppis in the SAME half-octave serialize identically (the
     // cache's reuse contract), one class apart differs.
     let (_, same_class) =
-        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi * 1.2), None)
-            .unwrap();
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi * 1.2), None).unwrap();
     assert_eq!(canvas, same_class, "class-constant floor");
     let (_, next_class) =
-        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi * 1.5), None)
-            .unwrap();
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi * 1.5), None).unwrap();
     assert_ne!(canvas, next_class, "a class crossing re-floors");
     // An explicit zero stays zero on the canvas (#235).
     let (doc, page) = rect_doc("0");
@@ -1704,7 +1703,8 @@ fn canvas_layer_scales_dashes_with_the_floor() {
             .to_string()
     };
     let ppi = 96.0f32;
-    let (_, export) = render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
+    let (_, export) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
     assert_eq!(
         dasharray(&export),
         line_dasharray(2.0, 0.0104).unwrap(),
@@ -1755,7 +1755,8 @@ fn canvas_layer_floors_arrowhead_pens() {
             .unwrap();
         pen * scale
     };
-    let (_, export) = render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
+    let (_, export) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
     assert!((head_ink(&export) - 0.0104).abs() < 2e-5, "{export}");
     let (_, canvas) =
         render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(96.0), None).unwrap();
@@ -1795,7 +1796,8 @@ fn canvas_layer_scales_hatch_pattern_to_device_pixels() {
             .and_then(|t| t.parse().ok())
             .unwrap()
     };
-    let (_, export) = render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
+    let (_, export) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
     assert!((hatch_pen(&export) - 1.0 / 96.0).abs() < 1e-5, "{export}");
     let (_, canvas) =
         render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(64.0), None).unwrap();

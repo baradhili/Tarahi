@@ -1533,8 +1533,7 @@ impl ShapeLayers {
                                 Some(&fields),
                             ) {
                                 Ok((sizes, svg)) => {
-                                    entry.stroke_floor =
-                                        dc::svg::stroke_floor_in(bucket_ppi_eff);
+                                    entry.stroke_floor = dc::svg::stroke_floor_in(bucket_ppi_eff);
                                     entry.min_stroke = dc::svg::layer_render_min_stroke_in();
                                     entry.floored = dc::svg::layer_render_floored_a_stroke();
                                     entry.svg = Some(svg);
@@ -2269,10 +2268,8 @@ mod tests {
         s.sheet.set_cell("PinY", vsdx::model::Cell::value("5"));
         s.sheet.set_cell("Width", vsdx::model::Cell::value("1"));
         s.sheet.set_cell("Height", vsdx::model::Cell::value("0.6"));
-        s.sheet
-            .set_cell("LocPinX", vsdx::model::Cell::value("0.5"));
-        s.sheet
-            .set_cell("LocPinY", vsdx::model::Cell::value("0.3"));
+        s.sheet.set_cell("LocPinX", vsdx::model::Cell::value("0.5"));
+        s.sheet.set_cell("LocPinY", vsdx::model::Cell::value("0.3"));
         let row = |t: &str, x: f64, y: f64| vsdx::model::Row {
             t: Some(t.into()),
             ix: 0,
@@ -2294,9 +2291,7 @@ mod tests {
             ],
             ..vsdx::model::Section::default()
         };
-        s.sheet
-            .children
-            .push(vsdx::model::SheetChild::Section(geo));
+        s.sheet.children.push(vsdx::model::SheetChild::Section(geo));
         let doc = vsdx::Document {
             pages: vec![vsdx::model::Page {
                 id: 0,
@@ -2356,9 +2351,7 @@ mod tests {
             svg181.contains(r#"stroke-width="0.01042""#),
             "the authored width is back (floor 0.0078 is below it): {svg181}"
         );
-        assert!(
-            (layers.entries[&1].stroke_floor - dc::svg::stroke_floor_in(181.0)).abs() < 1e-12
-        );
+        assert!((layers.entries[&1].stroke_floor - dc::svg::stroke_floor_in(181.0)).abs() < 1e-12);
         assert!(
             (layers.entries[&1].min_stroke - 1.0 / 96.0).abs() < 1e-5,
             "the stroke is no longer floored: {}",

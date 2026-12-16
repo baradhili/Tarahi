@@ -2278,9 +2278,9 @@ pub fn show(
         if let Some(u2) = j.under2 {
             let u2at = page_to_screen(u2.at.0, u2.at.1, view, page);
             let u2d = Vec2::new(u2.dir.0, -u2.dir.1); // y flip
-            // The weight arrives in INCHES — convert like the first
-            // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
-            // WS-C/B6 round), floored like the shaft (#355).
+                                                      // The weight arrives in INCHES — convert like the first
+                                                      // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
+                                                      // WS-C/B6 round), floored like the shaft (#355).
             let uw2 = ((u2.weight as f64 * ppi as f64) as f32).max(min_w);
             let e2 = r + uw2 + 1.0;
             p.line_segment(
