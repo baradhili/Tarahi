@@ -420,6 +420,13 @@ impl App {
                 self.fields_caret = None;
                 self.fields_draft = None;
                 self.last_edit_caret = None;
+                // The Hyperlinks window is document-scoped the same
+                // way (#485): its draft is shape-ID-scoped, and the
+                // new document's first page can carry the same-numbered
+                // shape — a surviving window would commit the old
+                // draft onto it, so the window goes with its document.
+                self.hyperlink_open = None;
+                self.hyperlink_draft = None;
                 // The Check Spelling pass is document-scoped the same
                 // way (#121): page and shape IDs collide across
                 // documents, so the session must not outlive its own.

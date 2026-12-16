@@ -340,13 +340,19 @@ impl App {
 
     /// Drop every document-scoped session state before an editor
     /// swap: page and shape IDs collide across documents
-    /// (#267/#121/#115), so a session that outlives its document
+    /// (#267/#121/#115/#485), so a session that outlives its document
     /// would act on the incoming one's shapes.
     pub(super) fn clear_document_scoped_sessions(&mut self) {
         self.fields_open = None;
         self.fields_caret = None;
         self.fields_draft = None;
         self.last_edit_caret = None;
+        // The Hyperlinks window and its open draft are shape-ID-scoped
+        // the same way (#485): the window goes with its document, so
+        // the draft never commits onto the incoming one's
+        // same-numbered shape.
+        self.hyperlink_open = None;
+        self.hyperlink_draft = None;
         self.spell.session = None;
         self.find.session.matches.clear();
         self.find.session.key = None;
