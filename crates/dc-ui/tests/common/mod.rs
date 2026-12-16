@@ -112,13 +112,32 @@ pub fn many_shape_fixture(
     n_shapes: usize,
     n_masters: usize,
 ) -> std::path::PathBuf {
+    many_shape_fixture_lw(dir, n_shapes, n_masters, None)
+}
+
+/// [`many_shape_fixture`] with an explicit per-shape LineWeight (#355
+/// perf gates): `None` keeps the style sheet's 1/96-in default — a
+/// hairline below every canvas stroke floor, the device-DEPENDENT
+/// case whose layers re-serialize at a half-octave crossing; a weight
+/// above every floor the gates' zooms reach (0.04 in) makes every
+/// layer device-INDEPENDENT, so the parse-once reuse gates measure
+/// bucket changes alone.
+pub fn many_shape_fixture_lw(
+    dir: &std::path::Path,
+    n_shapes: usize,
+    n_masters: usize,
+    line_weight_in: Option<f64>,
+) -> std::path::PathBuf {
     let rect = |id: usize, pin_x: f64, pin_y: f64, w: f64, h: f64, text: &str| {
         let (lw, lh) = (w / 2.0, h / 2.0);
+        let weight = line_weight_in
+            .map(|lw| format!("<Cell N='LineWeight' V='{lw}'/>"))
+            .unwrap_or_default();
         format!(
             "<Shape ID='{id}' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>\n\
 <Cell N='PinX' V='{pin_x}'/><Cell N='PinY' V='{pin_y}'/>\n\
 <Cell N='Width' V='{w}'/><Cell N='Height' V='{h}'/>\n\
-<Cell N='LocPinX' V='{lw}'/><Cell N='LocPinY' V='{lh}'/>\n\
+<Cell N='LocPinX' V='{lw}'/><Cell N='LocPinY' V='{lh}'/>{weight}\n\
 <Section N='Geometry' IX='0'>\n\
 <Row T='MoveTo' IX='1'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row>\n\
 <Row T='LineTo' IX='2'><Cell N='X' V='{w}'/><Cell N='Y' V='0'/></Row>\n\
