@@ -1,0 +1,42 @@
+name: signing-key
+
+# #517: the release signing key expires 2027-12-16, and an expired key
+# fails the release job's signing step on tag day with zero lead time.
+# This check reads the committed pin (packaging/release-signing-key.asc
+# — the public half carries its own expiry, so no secrets are needed):
+# weekly for lead time, and on PRs touching the pin so a rotation that
+# pastes a nearly-spent key warns (or an already-expired one goes red)
+# on the PR instead of on tag day. The release job itself keeps its
+# hard failure — this workflow only buys time to rotate.
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays, 04:17 UTC
+  push:
+    branches: [main]
+    paths:
+      - "packaging/release-signing-key.asc"
+      - "packaging/check-signing-key-expiry.sh"
+      - ".github/workflows/signing-key.yml"
+  pull_request:
+    paths:
+      - "packaging/release-signing-key.asc"
+      - "packaging/check-signing-key-expiry.sh"
+      - ".github/workflows/signing-key.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Same shape as ci.yml's (#459) and packaging.yml's: a superseded PR run
+# cancels itself, a scheduled or main-push run never does.
+concurrency:
+  group: signing-key-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  expiry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash packaging/check-signing-key-expiry.sh

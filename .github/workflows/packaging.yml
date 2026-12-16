@@ -93,3 +93,110 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: packaging/release-version.sh --self-test
+
+  sign-release:
+    # #517: sign-release.sh first runs for real on the first tagged
+    # release after it lands — this exercises it on stand-in assets
+    # with throwaway keys, like build-pkg above (#526). Both shapes the
+    # script accepts are covered: a passphrase-protected signing
+    # primary (the shape the repo's GPG_PRIVATE_KEY has) and a bare
+    # export-secret-subkeys bundle whose stub primary forces the
+    # fingerprint resolution onto the live signing subkey. The committed
+    # production pin is imported too, proving
+    # packaging/release-signing-key.asc is a usable public key.
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Sign and verify a stand-in release
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          # The committed pin must itself be an importable public key.
+          pincheck="$(mktemp -d)"; chmod 700 "$pincheck"
+          GNUPGHOME="$pincheck" gpg --batch --quiet --import packaging/release-signing-key.asc \
+            || fail "packaging/release-signing-key.asc does not import"
+
+          # Key A: a passphrase-protected signing primary, pinned by its
+          # own public half — the production shape.
+          a_home="$(mktemp -d)"; chmod 700 "$a_home"
+          GNUPGHOME="$a_home" gpg --batch --pinentry-mode loopback --passphrase 'ci-secret' \
+            --quick-gen-key "Tarahi packaging CI <a@invalid>" ed25519 sign never >/dev/null 2>&1
+          key_a="$(GNUPGHOME="$a_home" gpg --batch --pinentry-mode loopback \
+            --passphrase 'ci-secret' --armor --export-secret-keys)"
+          GNUPGHOME="$a_home" gpg --batch --armor --export >pin-a.asc
+
+          dist=dist-sign; mkdir "$dist"
+          echo appimage >"$dist/tarahi-0.0.0-linux-x86_64.AppImage"
+          echo deb >"$dist/tarahi-0.0.0-linux-x86_64.deb"
+          echo stale >"$dist/SHA256SUMS.txt"
+          GPG_PRIVATE_KEY="$key_a" GPG_PASSPHRASE='ci-secret' RELEASE_SIGNING_PUBKEY=pin-a.asc \
+            bash packaging/sign-release.sh "$dist" >/dev/null
+          for f in tarahi-0.0.0-linux-x86_64.AppImage tarahi-0.0.0-linux-x86_64.deb SHA256SUMS.txt; do
+            test -s "$dist/$f.asc" || fail "missing $f.asc"
+          done
+          test -s "$dist/release-signing-key.asc" || fail "missing release-signing-key.asc"
+          grep -q stale "$dist/SHA256SUMS.txt" && fail "stale SHA256SUMS.txt was kept"
+          # The sums cover assets, their .asc and the key — never
+          # themselves or their own .asc, which are created after the
+          # checksum glob expands.
+          for f in tarahi-0.0.0-linux-x86_64.AppImage tarahi-0.0.0-linux-x86_64.deb \
+                   tarahi-0.0.0-linux-x86_64.AppImage.asc tarahi-0.0.0-linux-x86_64.deb.asc \
+                   release-signing-key.asc; do
+            awk -v n="$f" '$2 == n { found = 1 } END { exit !found }' "$dist/SHA256SUMS.txt" \
+              || fail "SHA256SUMS.txt does not cover $f"
+          done
+          awk '$2 == "SHA256SUMS.txt" || $2 == "SHA256SUMS.txt.asc" { bad = 1 } END { exit !bad }' \
+            "$dist/SHA256SUMS.txt" && fail "SHA256SUMS.txt lists itself"
+
+          # Independent verification, trusting ONLY the published key.
+          v_home="$(mktemp -d)"; chmod 700 "$v_home"
+          GNUPGHOME="$v_home" gpg --batch --quiet --import "$dist/release-signing-key.asc"
+          for sig in "$dist"/tarahi-*.asc "$dist/SHA256SUMS.txt.asc"; do
+            GNUPGHOME="$v_home" gpg --batch --verify "$sig" "${sig%.asc}" >/dev/null 2>&1 \
+              || fail "verification failed: $sig"
+          done
+          cp "$dist/tarahi-0.0.0-linux-x86_64.deb" tampered.deb; echo X >>tampered.deb
+          GNUPGHOME="$v_home" gpg --batch --verify "$dist/tarahi-0.0.0-linux-x86_64.deb.asc" tampered.deb \
+            >/dev/null 2>&1 && fail "a tampered asset verified"
+
+          # A secret the pin does not carry, and a wrong passphrase, are
+          # both rejected before anything is signed.
+          b_home="$(mktemp -d)"; chmod 700 "$b_home"
+          GNUPGHOME="$b_home" gpg --batch --pinentry-mode loopback --passphrase 'other' \
+            --quick-gen-key "Tarahi packaging CI <b@invalid>" ed25519 sign never >/dev/null 2>&1
+          key_b="$(GNUPGHOME="$b_home" gpg --batch --pinentry-mode loopback \
+            --passphrase 'other' --armor --export-secret-keys)"
+          d=dist-pin; mkdir "$d"; echo x >"$d/asset"
+          GPG_PRIVATE_KEY="$key_b" GPG_PASSPHRASE='other' RELEASE_SIGNING_PUBKEY=pin-a.asc \
+            bash packaging/sign-release.sh "$d" >/dev/null 2>&1 && fail "an unpinned key was accepted"
+          d=dist-pass; mkdir "$d"; echo x >"$d/asset"
+          GPG_PRIVATE_KEY="$key_a" GPG_PASSPHRASE='wrong' RELEASE_SIGNING_PUBKEY=pin-a.asc \
+            bash packaging/sign-release.sh "$d" >/dev/null 2>&1 && fail "a wrong passphrase was accepted"
+
+          # Key D: cert-only primary plus a bare signing subkey
+          # (export-secret-subkeys) — the dedicated-subkey shape.
+          d_home="$(mktemp -d)"; chmod 700 "$d_home"
+          GNUPGHOME="$d_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-gen-key "Tarahi packaging CI <d@invalid>" ed25519 cert never >/dev/null 2>&1
+          fpr_d="$(GNUPGHOME="$d_home" gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "fpr" { print $10; exit }')"
+          GNUPGHOME="$d_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-addkey "$fpr_d" ed25519 sign never >/dev/null 2>&1
+          key_d="$(GNUPGHOME="$d_home" gpg --batch --armor --export-secret-subkeys)"
+          GNUPGHOME="$d_home" gpg --batch --armor --export >pin-d.asc
+          d=dist-sub; mkdir "$d"; echo y >"$d/tarahi-0.0.0-linux-aarch64.AppImage"
+          GPG_PRIVATE_KEY="$key_d" RELEASE_SIGNING_PUBKEY=pin-d.asc \
+            bash packaging/sign-release.sh "$d" >/dev/null || fail "the subkey shape failed"
+          w_home="$(mktemp -d)"; chmod 700 "$w_home"
+          GNUPGHOME="$w_home" gpg --batch --quiet --import "$d/release-signing-key.asc"
+          GNUPGHOME="$w_home" gpg --batch --verify "$d/SHA256SUMS.txt.asc" "$d/SHA256SUMS.txt" \
+            >/dev/null 2>&1 || fail "the subkey shape did not verify"
+
+          # No secret at all: today's unsigned sums, and nothing else.
+          d=dist-unsigned; mkdir "$d"; echo z >"$d/tarahi-0.0.0-windows-x64-portable.zip"
+          bash packaging/sign-release.sh "$d" >/dev/null || fail "the unsigned path failed"
+          test -s "$d/SHA256SUMS.txt" || fail "the unsigned path wrote no sums"
+          [ "$(find "$d" -name '*.asc' | wc -l)" -eq 0 ] || fail "the unsigned path wrote signatures"
