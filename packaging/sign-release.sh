@@ -49,12 +49,30 @@ dir="${1:?usage: sign-release.sh DIR}"
 key="${GPG_PRIVATE_KEY:-}"
 pass="${GPG_PASSPHRASE:-}"
 pin="${RELEASE_SIGNING_PUBKEY:-$(dirname "$(readlink -f "$0")")/release-signing-key.asc}"
+# Canonicalize the pin before the cd below: a caller may pass a
+# relative override (the packaging.yml harness passes pin-a.asc from
+# the workspace root), and the pin check runs from inside DIR (#589
+# review — the harness's positive cases died on "missing pin" and its
+# negative ones passed for that wrong reason).
+pin="$(readlink -f "$pin")"
 cd "$dir"
 rm -f SHA256SUMS.txt SHA256SUMS.txt.asc
 
+# The sums are written OUTSIDE the hashed directory and moved in: a
+# pipeline's two sides expand in parallel subshells, so a `tee` inside
+# the globbed directory could race the `*` expansion and hash the
+# partial file (#589 review; the pre-#517 inline step wrote ../ for the
+# same reason). They cover every asset, every .asc and the key — never
+# themselves or their own .asc, which lands after this.
+write_sums() {
+  sha256sum -- * >../SHA256SUMS.txt
+  mv ../SHA256SUMS.txt SHA256SUMS.txt
+  cat SHA256SUMS.txt
+}
+
 if [ -z "$key" ]; then
   echo "::warning::GPG_PRIVATE_KEY is empty, so the assets and SHA256SUMS.txt are published unsigned."
-  sha256sum -- * | tee SHA256SUMS.txt
+  write_sums
   exit 0
 fi
 
@@ -131,9 +149,18 @@ for f in *; do
   esac
 done
 
-# The glob expands before tee creates the file, so the sums never list
-# themselves; they do cover every asset, every .asc and the key.
-sha256sum -- * | tee SHA256SUMS.txt
+# The sums are written OUTSIDE the hashed directory and moved in: a
+# pipeline's two sides expand in parallel subshells, so a `tee` inside
+# the globbed directory could race the `*` expansion and hash the
+# partial file (#589 review; the pre-#517 inline step wrote ../ for the
+# same reason). They cover every asset, every .asc and the key — never
+# themselves or their own .asc, which lands after this.
+write_sums() {
+  sha256sum -- * >../SHA256SUMS.txt
+  mv ../SHA256SUMS.txt SHA256SUMS.txt
+  cat SHA256SUMS.txt
+}
+write_sums
 sign_one SHA256SUMS.txt
 
 echo "Signed the release assets and SHA256SUMS.txt with $fpr"

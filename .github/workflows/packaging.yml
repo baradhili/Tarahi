@@ -200,3 +200,42 @@ jobs:
           bash packaging/sign-release.sh "$d" >/dev/null || fail "the unsigned path failed"
           test -s "$d/SHA256SUMS.txt" || fail "the unsigned path wrote no sums"
           [ "$(find "$d" -name '*.asc' | wc -l)" -eq 0 ] || fail "the unsigned path wrote signatures"
+
+          # check-signing-key-expiry.sh (#589 review round): the
+          # committed pin passes; the warn window warns without
+          # failing; a signing key inside its final day warns instead
+          # of reporting expired (days floors to 0 while the key is
+          # still valid); an expired signing key fails; and an expired
+          # ENCRYPTION subkey under a live signing primary changes
+          # nothing — only sign-capable keys govern the chain.
+          bash packaging/check-signing-key-expiry.sh >/dev/null \
+            || fail "the committed pin failed its own expiry check"
+          SIGNING_KEY_WARN_DAYS=400 bash packaging/check-signing-key-expiry.sh >/dev/null \
+            || fail "the warn window failed instead of warning"
+          n_home="$(mktemp -d)"
+          GNUPGHOME="$n_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-gen-key "Tarahi packaging CI <n@invalid>" ed25519 sign seconds=3600 >/dev/null 2>&1
+          GNUPGHOME="$n_home" gpg --batch --armor --export >pin-near.asc
+          bash packaging/check-signing-key-expiry.sh pin-near.asc >/dev/null 2>&1 \
+            || fail "a key inside its final day was reported expired"
+          # Its own keyring: exported alongside the still-valid near key,
+          # the latest sign-capable expiry would (correctly) govern and
+          # mask the expired one.
+          e_home="$(mktemp -d)"
+          GNUPGHOME="$e_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-gen-key "Tarahi packaging CI <e@invalid>" ed25519 sign seconds=1 >/dev/null 2>&1
+          sleep 2
+          GNUPGHOME="$e_home" gpg --batch --armor --export >pin-expired.asc
+          bash packaging/check-signing-key-expiry.sh pin-expired.asc >/dev/null 2>&1 \
+            && fail "an expired signing key passed"
+          x_home="$(mktemp -d)"
+          GNUPGHOME="$x_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-gen-key "Tarahi packaging CI <x@invalid>" ed25519 sign never >/dev/null 2>&1
+          fpr_x="$(GNUPGHOME="$x_home" gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "fpr" { print $10; exit }')"
+          GNUPGHOME="$x_home" gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-addkey "$fpr_x" rsa2048 encrypt seconds=1 >/dev/null 2>&1
+          sleep 2
+          GNUPGHOME="$x_home" gpg --batch --armor --export >pin-mixed.asc
+          bash packaging/check-signing-key-expiry.sh pin-mixed.asc >/dev/null 2>&1 \
+            || fail "an expired encryption subkey failed the live signing primary"

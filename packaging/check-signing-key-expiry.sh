@@ -27,11 +27,15 @@ trap 'rm -rf -- "$home"' EXIT
 gpg --homedir "$home" --batch --quiet --import "$pin"
 
 # Colons field 7 of a pub/sub line is the expiry epoch, empty for a
-# never-expiring key. The SOONEST one governs: a primary outliving an
-# expiring signing subkey does not keep the chain alive.
+# never-expiring key. Only sign-capable keys (field 12 carrying
+# s[ign]) count — an expired encryption subkey cannot stop a release
+# from signing — and the LATEST such expiry governs: sign-release.sh
+# resolves the secret's newest usable signing key, so the chain lives
+# as long as any sign-capable key in the pin does, and dies only when
+# the last one expires (#589 review).
 expiry="$(
   gpg --homedir "$home" --batch --with-colons --list-keys \
-    | awk -F: '($1 == "pub" || $1 == "sub") && $7 != "" { if (e == 0 || $7 + 0 < e) e = $7 + 0 } END { print e + 0 }'
+    | awk -F: '($1 == "pub" || $1 == "sub") && $12 ~ /[sS]/ && $7 != "" { if ($7 + 0 > e) e = $7 + 0 } END { print e + 0 }'
 )"
 fpr="$(gpg --homedir "$home" --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
 if [ "$expiry" -eq 0 ]; then
@@ -42,7 +46,10 @@ fi
 now="$(date +%s)"
 days=$(( (expiry - now) / 86400 ))
 datestr="$(date -u -d "@$expiry" +%Y-%m-%d)"
-if [ "$days" -le 0 ]; then
+# Compare the timestamps, not the floored day count: a key with under a
+# day left floors to days=0 but has not expired, and must warn rather
+# than fail (#589 review).
+if [ "$expiry" -le "$now" ]; then
   echo "::error::The release signing key $fpr expired $datestr — releases cannot sign until it is rotated (new GPG_PRIVATE_KEY secret + updated $pin, in one PR)."
   exit 1
 elif [ "$days" -le "$warn_days" ]; then
