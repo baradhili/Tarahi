@@ -76,8 +76,17 @@ pub fn run_import(
     if let Some(out) = out {
         embed(&recordset, out, base, key)?;
         println!("embedded: {}", out.display());
-    } else if base.is_some() {
-        bail!("--base only applies with -o (it names the package to embed into)");
+    } else {
+        // An embedding flag without `-o` is one the import would
+        // silently drop — refuse it, as `--table` on a file source
+        // already is: the report must reflect the flags the author
+        // typed.
+        if base.is_some() {
+            bail!("--base only applies with -o (it names the package to embed into)");
+        }
+        if key.is_some() {
+            bail!("--key only applies with -o (it names the primary-key column the embed writes)");
+        }
     }
     Ok(())
 }
@@ -136,7 +145,23 @@ fn embed(recordset: &Recordset, out: &Path, base: Option<&Path>, key: Option<&st
         recordsets_xml: authored.recordsets_xml,
         cache_xml: authored.cache_xml,
     });
-    vsdx::write::save(&doc, out).with_context(|| format!("writing {}", out.display()))
+    // Stage BESIDE the target, then rename over it: a plain rename
+    // REPLACES a symlink sitting at the target instead of writing
+    // through it — the swapped-symlink window the identity check
+    // above cannot close on its own — and a crash mid-write leaves a
+    // staged file to clean up, never a truncated `-o`.
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("staging the package beside {}", out.display()))?;
+    vsdx::write::save_with(&doc, staged.as_file_mut())
+        .with_context(|| format!("serializing the package for {}", out.display()))?;
+    staged
+        .persist(out)
+        .with_context(|| format!("moving the staged package onto {}", out.display()))?;
+    Ok(())
 }
 
 /// `--table` against a file source that has exactly one recordset is

@@ -334,3 +334,94 @@ fn out_aliasing_the_base_is_refused() {
     // And the base still opens afterwards — nothing was truncated.
     vsdx::Package::open(&base).unwrap();
 }
+
+/// `--key` without `-o` is a flag the report would silently drop —
+/// refused like `--base`, per the crate's contract that the report
+/// reflects the flags the author typed.
+#[test]
+fn key_without_out_is_a_flag_error() {
+    let err = fails(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["--key".into(), "Step_ID".into()],
+    ));
+    assert!(err.contains("--key only applies with -o"), "{err}");
+}
+
+/// The `-o` write is staged and RENAMED onto its target: a symlink
+/// planted at the output path is replaced, not written through — the
+/// file it pointed at keeps its bytes (the swapped-symlink window the
+/// identity check cannot close by itself).
+#[test]
+fn out_as_a_symlink_is_replaced_not_followed() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The victim a planted symlink would redirect the write into.
+    let victim = tmp.path().join("victim.txt");
+    std::fs::write(&victim, "do not clobber").unwrap();
+    let out = tmp.path().join("linked.vsdx");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&victim, &out).unwrap();
+
+    let base = corpus("connectors1.vsdx");
+    let before = std::fs::read(&base).unwrap();
+    ok(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["--base".into(), s(&base), "-o".into(), s(&out)],
+    ));
+    // The package landed at the output path (a regular file now, on
+    // unix — the rename replaced the symlink)…
+    #[cfg(unix)]
+    assert!(out.is_file(), "the rename replaced the symlink itself");
+    assert!(vsdx::Package::open(&out).is_ok());
+    // …the victim behind the symlink and the base both keep their
+    // exact bytes.
+    assert_eq!(std::fs::read(&victim).unwrap(), b"do not clobber");
+    assert_eq!(std::fs::read(&base).unwrap(), before);
+}
+
+/// The manifest additions land surgically: a comment and a custom
+/// attribute a normal manifest carries survive the embed beside the
+/// three new declarations.
+#[test]
+fn embed_preserves_unrelated_manifest_markup() {
+    let tmp = tempfile::tempdir().unwrap();
+    // connectors1 with a commented, attribute-carrying manifest.
+    let odd_base = tmp.path().join("annotated-base.vsdx");
+    {
+        let mut src =
+            zip::ZipArchive::new(std::fs::File::open(corpus("connectors1.vsdx")).unwrap()).unwrap();
+        let mut out = zip::ZipWriter::new(std::fs::File::create(&odd_base).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..src.len() {
+            let mut entry = src.by_index(i).unwrap();
+            let stored = entry.name().map(|n| n.into_owned()).unwrap_or_default();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
+            drop(entry);
+            if stored == "[Content_Types].xml" {
+                // A comment BEFORE the root and a custom attribute ON
+                // it — ordinary markup a canonical rebuild drops and
+                // a surgical splice keeps.
+                let annotated = String::from_utf8(data.clone()).unwrap().replacen(
+                    "<Types ",
+                    "<!-- declarations follow --><Types Custom=\"kept-by-the-embed\" ",
+                    1,
+                );
+                data = annotated.into_bytes();
+            }
+            out.start_file(stored, opts).unwrap();
+            std::io::Write::write_all(&mut out, &data).unwrap();
+        }
+        out.finish().unwrap();
+    }
+    let out2 = tmp.path().join("linked.vsdx");
+    ok(&import(
+        &corpus("visio_basic_flowchart_test.csv"),
+        &["--base".into(), s(&odd_base), "-o".into(), s(&out2)],
+    ));
+    let linked = vsdx::Package::open(&out2).unwrap();
+    let ct = String::from_utf8(linked.part("[Content_Types].xml").unwrap().to_vec()).unwrap();
+    assert!(ct.contains("Custom=\"kept-by-the-embed\""), "{ct}");
+    assert!(ct.contains("<!-- declarations follow -->"), "{ct}");
+    assert!(ct.contains("/visio/data/recordsets.xml"));
+    assert!(ct.contains("/visio/data/_rels/recordsets.xml.rels"));
+}

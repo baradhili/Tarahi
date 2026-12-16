@@ -156,6 +156,17 @@ fn container_xml(
     key: Option<usize>,
     time_refreshed: &str,
 ) -> Result<String, DataError> {
+    container_xml_capped(recordset, key, time_refreshed, MAX_SOURCE_BYTES as usize)
+}
+
+/// [`container_xml`] with an explicit cap — the unit tests cross a
+/// tiny one instead of materializing 256 MiB.
+fn container_xml_capped(
+    recordset: &Recordset,
+    key: Option<usize>,
+    time_refreshed: &str,
+    cap: usize,
+) -> Result<String, DataError> {
     let where_of = |what: &str| format!("{what} of the recordset {0:?}", recordset.name);
     let name = esc_attr(&recordset.name, &where_of("Name"))?;
     let time = esc_attr(time_refreshed, &where_of("TimeRefreshed"))?;
@@ -185,7 +196,7 @@ fn container_xml(
         // Same budget as the cache: the container spells every
         // column name three times (ColumnNameID, Name, Label) — the
         // per-column loop is the container's amplification point.
-        check_payload_budget(out.len(), MAX_SOURCE_BYTES as usize)?;
+        check_payload_budget(out.len(), cap)?;
         // Attribute order as witnessed: ColumnNameID, Name, Label,
         // LangID, DataType (numeric only), Currency, DisplayWidth,
         // DisplayOrder.
@@ -210,6 +221,10 @@ fn container_xml(
         ));
     }
     out.push_str("</DataRecordSet></DataRecordSets>");
+    // The closing tags ride past the last loop check — one final
+    // budget gate so nothing lands unmeasured (the cache path's own
+    // closing gate is this one's twin).
+    check_payload_budget(out.len(), cap)?;
     Ok(out)
 }
 
@@ -626,6 +641,27 @@ mod tests {
         // The real cap leaves ordinary recordsets alone (the corpus
         // gate authors it whole).
         assert!(cache_xml(&rs).is_ok());
+    }
+
+    #[test]
+    fn container_final_append_is_budget_checked() {
+        let rs = Recordset::build(
+            "t".into(),
+            vec!["a".into(), "b".into()],
+            vec![row(&["1", "x"])],
+        )
+        .unwrap();
+        // The full container authors cleanly; its exact length lets a
+        // cap one byte SHORT trip ONLY the final gate — every loop
+        // check ran at a length at least the last DataColumn entry
+        // plus the closing tags below the total.
+        let full = container_xml(&rs, rs.detect_key(), TIME).unwrap().len();
+        assert!(matches!(
+            container_xml_capped(&rs, rs.detect_key(), TIME, full - 1),
+            Err(DataError::AuthoredTooLarge { .. })
+        ));
+        // And one byte ABOVE the total still authors.
+        assert!(container_xml_capped(&rs, rs.detect_key(), TIME, full).is_ok());
     }
 
     #[test]

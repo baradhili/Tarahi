@@ -63,6 +63,11 @@ dc-data = { path = "../dc-data" }
 # predicate — Unix dev/ino, Windows file index; canonicalize alone does
 # not unify Windows hardlink names.
 same-file = "1"
+# The -o write path stages beside its target and renames over it
+# (#32 W2.2 PR review): a plain rename REPLACES a symlink at the
+# target instead of writing through it, and a crash mid-write never
+# truncates the target.
+tempfile = "3"
 
 [dev-dependencies]
 serde_json = "1"

@@ -2423,28 +2423,76 @@ fn embed_authored_data(
         });
     insert_claiming(parts, &doc_rels, new_rels);
 
-    // The manifest: both parts declared as the witnessed types, the
-    // new sidecar typed too (a manifest that Overrides its `.rels`
-    // parts one by one carries no rels Default for ours to ride). An
-    // unreadable manifest is an ERROR here, not a skip — the parts
-    // are going in regardless, and a part without its declaration is
-    // a corrupt package. The exact-name read is the opener's own
-    // contract: Package::open resolves the manifest by exactly this
-    // spelling (a case-variant twin never parses as a base), and the
-    // fresh path stores the same spelling one call above.
-    let ct_bytes = parts.get("[Content_Types].xml").cloned().ok_or_else(|| {
+    // The manifest: the three new parts declared as the witnessed
+    // types (the sidecar included — a manifest that Overrides its
+    // `.rels` parts one by one carries no rels Default for ours to
+    // ride). Additions land SURGICALLY, spliced before the root's
+    // closing tag so every other byte — comments, unknown
+    // attributes, declaration order — survives the embed; the
+    // canonical rebuild is the FALLBACK, for a manifest with no
+    // splicable root or one that declares a data part at the wrong
+    // type (a spliced duplicate would leave two declarations for one
+    // part). An unreadable manifest is an ERROR here, not a skip —
+    // the parts are going in regardless, and a part without its
+    // declaration is a corrupt package. The exact-name read is the
+    // opener's own contract: Package::open resolves the manifest by
+    // exactly this spelling (a case-variant twin never parses as a
+    // base), and the fresh path stores the same spelling one call
+    // above.
+    const MANIFEST: &str = "[Content_Types].xml";
+    let ct_bytes = parts.get(MANIFEST).cloned().ok_or_else(|| {
         anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is missing")
     })?;
-    let (defaults, mut overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
+    let (defaults, overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
         anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is not recognized")
     })?;
-    ensure_override(&mut overrides, DATA_RECORDSETS_PART, CT_RECORDSETS);
-    ensure_override(&mut overrides, DATA_CACHE_PART, CT_RECORDSET);
-    ensure_override(&mut overrides, DATA_CACHE_RELS_PART, CT_RELS);
-    parts.insert(
-        "[Content_Types].xml".to_string(),
-        build_content_types(&defaults, &overrides),
-    );
+    let declared = |part: &str, ct: &str| {
+        overrides
+            .iter()
+            .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c == ct)
+    };
+    let misdeclared = |part: &str, ct: &str| {
+        overrides
+            .iter()
+            .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c != ct)
+    };
+    let wanted = [
+        (DATA_RECORDSETS_PART, CT_RECORDSETS),
+        (DATA_CACHE_PART, CT_RECORDSET),
+        (DATA_CACHE_RELS_PART, CT_RELS),
+    ];
+    if wanted.iter().all(|(p, c)| declared(p, c)) {
+        return Ok(()); // every declaration already present — untouched
+    }
+    let missing: Vec<&(&str, &str)> = wanted.iter().filter(|(p, c)| !declared(p, c)).collect();
+    let spliced_manifest = if missing.iter().any(|(p, c)| misdeclared(p, c)) {
+        None
+    } else {
+        std::str::from_utf8(&ct_bytes).ok().and_then(|text| {
+            types_root(text).map(|(prefix, at)| {
+                let additions: String = missing
+                    .iter()
+                    .map(|(part, ct)| {
+                        let qname = if prefix.is_empty() {
+                            "Override".to_string()
+                        } else {
+                            format!("{prefix}:Override")
+                        };
+                        format!(r#"<{qname} PartName="/{part}" ContentType="{ct}"/>"#)
+                    })
+                    .collect();
+                spliced(text, at, &additions)
+            })
+        })
+    };
+    let new_manifest = spliced_manifest.unwrap_or_else(|| {
+        let mut fixed = overrides.clone();
+        ensure_override(&mut fixed, DATA_RECORDSETS_PART, CT_RECORDSETS);
+        ensure_override(&mut fixed, DATA_CACHE_PART, CT_RECORDSET);
+        ensure_override(&mut fixed, DATA_CACHE_RELS_PART, CT_RELS);
+        build_content_types(&defaults, &fixed)
+    });
+    parts.insert(MANIFEST.to_string(), new_manifest);
     Ok(())
 }
 
