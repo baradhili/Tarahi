@@ -1321,6 +1321,135 @@ fn hyperlink_draft_survives_the_escape_that_dismisses_the_report() {
     );
 }
 
+/// GitHub #485: the Hyperlinks window and its open draft never
+/// outlive their document. With a draft typed on document A's shape,
+/// opening document B — whose first page carries the same-numbered
+/// shape, so the window's shape-exists guard alone would keep it
+/// alive — must close the window at the landing: Enter afterwards
+/// writes nothing to B's shape.
+#[test]
+fn hyperlink_window_does_not_survive_a_document_swap() {
+    let mut h = harness_with_blank();
+    h.run();
+    let from = h.state().debug_master_cells()[0].1.center();
+    let to = h.state().debug_canvas_rect().center();
+    click_at(&mut h, from, egui::PointerButton::Primary);
+    click_at(&mut h, to, egui::PointerButton::Primary);
+    let (_, sid) = h.state().debug_sel().expect("placed shape selected");
+
+    click_at(&mut h, to, egui::PointerButton::Secondary);
+    h.run();
+    let menu = h.state().debug_ctx_menu_rect().expect("context menu open");
+    h.get_all_by_label_contains("Hyperlink")
+        .filter(|n| menu.expand(2.0).contains_rect(n.rect()))
+        .min_by_key(|n| n.rect().min.y as i64)
+        .expect("Hyperlink… row")
+        .click();
+    h.run();
+    h.get_by_label("New…").click();
+    h.run();
+    h.get(
+        egui_kittest::kittest::By::default()
+            .role(egui::Role::TextInput)
+            .label("Address"),
+    )
+    .set_text_value_accesskit("https://example.test/typed-on-document-A");
+    h.run();
+    assert!(hyperlink_draft_showing(&mut h), "the draft is showing");
+
+    // Document B: a one-page drawing whose page carries the
+    // same-numbered shape (IDs collide across documents — both
+    // number from 1). Synthetic content built from the model.
+    let tmp = tempfile::tempdir().unwrap();
+    let doc_b = tmp.path().join("document-b.vsdx");
+    {
+        use vsdx::model::*;
+        let mut doc = vsdx::Document {
+            root_attrs: vec![(
+                "xmlns".to_string(),
+                "http://schemas.microsoft.com/office/visio/2012/main".to_string(),
+            )],
+            pages_attrs: vec![(
+                "xmlns".to_string(),
+                "http://schemas.microsoft.com/office/visio/2012/main".to_string(),
+            )],
+            doc_part: "visio/document.xml".into(),
+            pages_part: "visio/pages/pages.xml".into(),
+            ..Document::default()
+        };
+        let mut shape = Shape {
+            id: sid,
+            type_: Some("Shape".into()),
+            ..Shape::default()
+        };
+        for (n, v) in [
+            ("PinX", 2.0),
+            ("PinY", 7.5),
+            ("Width", 2.0),
+            ("Height", 1.0),
+        ] {
+            shape.sheet.set_cell(n, Cell::value(format!("{v}")));
+        }
+        let row = |ix: i64, t: &str, x: f64, y: f64| Row {
+            t: Some(t.into()),
+            ix,
+            cells: vec![
+                ("X".to_string(), Cell::value(format!("{x}"))),
+                ("Y".to_string(), Cell::value(format!("{y}"))),
+            ],
+            ..Row::default()
+        };
+        shape.sheet.children.push(SheetChild::Section(Section {
+            name: "Geometry".into(),
+            ix: 0,
+            rows: vec![
+                row(1, "MoveTo", 0.0, 0.0),
+                row(2, "LineTo", 1.0, 0.0),
+                row(3, "LineTo", 1.0, 1.0),
+                row(4, "LineTo", 0.0, 1.0),
+                row(5, "LineTo", 0.0, 0.0),
+            ],
+            ..Section::default()
+        }));
+        let mut psheet = Sheet::default();
+        psheet.set_cell("PageWidth", Cell::value("8.5"));
+        psheet.set_cell("PageHeight", Cell::value("11"));
+        doc.pages.push(vsdx::Page {
+            id: 0,
+            name: "Page-1".into(),
+            children: vec![IndexChild::Sheet {
+                tag: "PageSheet".into(),
+                sheet: psheet,
+            }],
+            shapes: vec![shape],
+            ..Page::default()
+        });
+        vsdx::write::save(&doc, &doc_b).unwrap();
+    }
+    h.state_mut().debug_load_adds_for_test(&doc_b);
+    for _ in 0..12 {
+        h.run();
+    }
+    assert!(
+        !hyperlink_draft_showing(&mut h),
+        "the draft did not survive the landing"
+    );
+    assert_eq!(
+        h.query_all_by_label_contains("New…").count(),
+        0,
+        "the Hyperlinks window closed with its document"
+    );
+
+    // Enter — the keystroke that used to commit A's draft onto B's
+    // same-numbered shape — writes nothing to the new document.
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(
+        h.state().debug_hyperlinks_for_test(sid).is_empty(),
+        "document B's shape gained a hyperlink from A's draft"
+    );
+}
+
 /// Live report on #30: the Shape Data window must be closable — Close
 /// (always visible) and the title-bar X dismiss it.
 #[test]
