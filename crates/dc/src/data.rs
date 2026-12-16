@@ -11,18 +11,22 @@
 //! document still routes through dc-core commands — the group is a
 //! driver, not a bypass.
 //!
-//! `dc data import` is the W2.1 report-only half: run the dc-data
-//! reader the source's extension selects and print the snapshot —
-//! recordset name, row count, columns with their inferred types, and
-//! the key suggestion. Embedding the recordset in a package (`-o`)
-//! is W2.2's write path.
+//! `dc data import` runs the dc-data reader the source's extension
+//! selects and prints the snapshot — recordset name, row count,
+//! columns with their inferred types, and the key suggestion. With
+//! `-o` (W2.2) it also embeds the recordset in a package: a fresh
+//! minimal one, or a copy of `--base` — the parts authored in the
+//! W0-pinned schema (`recordsets.xml` + the ADO snapshot cache),
+//! with content types and the two-level rel wiring.
 
 use anyhow::{bail, Context as _, Result};
 use dc_data::Recordset;
 use std::path::Path;
+use vsdx::AuthoredDataParts;
 
 /// `dc data import <source>` — import one tier-1 source as a
-/// snapshot recordset and report it (W2.1).
+/// snapshot recordset, report it (W2.1), and with `-o` embed it in a
+/// package (W2.2).
 ///
 /// The extension selects the reader: `.csv`, `.json`, and
 /// `.db`/`.sqlite`/`.sqlite3` (the last requiring `--table` — a
@@ -30,7 +34,18 @@ use std::path::Path;
 /// author picks one). A `--table` against a non-SQLite source is an
 /// error, not a silent ignore — the report must reflect the flags
 /// the author typed.
-pub fn run_import(source: &Path, table: Option<&str>) -> Result<()> {
+///
+/// `--key` names the primary-key column the embedding writes; it
+/// defaults to the detected suggestion (the import dialog's
+/// preselect) and a recordset where neither resolves embeds without
+/// a `PrimaryKey` — linking (W2.4) is what requires one.
+pub fn run_import(
+    source: &Path,
+    table: Option<&str>,
+    out: Option<&Path>,
+    base: Option<&Path>,
+    key: Option<&str>,
+) -> Result<()> {
     let ext = source
         .extension()
         .and_then(|e| e.to_str())
@@ -47,8 +62,7 @@ pub fn run_import(source: &Path, table: Option<&str>) -> Result<()> {
         Some("db" | "sqlite" | "sqlite3") => match table {
             Some(table) => dc_data::from_sqlite(source, table),
             None => bail!(
-                "a SQLite source needs --table to pick its recordset: {} \
-                 (W2.2 will list tables when a package is in play)",
+                "a SQLite source needs --table to pick its recordset: {}",
                 source.display()
             ),
         },
@@ -59,6 +73,104 @@ pub fn run_import(source: &Path, table: Option<&str>) -> Result<()> {
     }
     .with_context(|| format!("importing {}", source.display()))?;
     report(&recordset);
+    if let Some(out) = out {
+        embed(&recordset, out, base, key)?;
+        println!("embedded: {}", out.display());
+    } else {
+        // An embedding flag without `-o` is one the import would
+        // silently drop — refuse it, as `--table` on a file source
+        // already is: the report must reflect the flags the author
+        // typed.
+        if base.is_some() {
+            bail!("--base only applies with -o (it names the package to embed into)");
+        }
+        if key.is_some() {
+            bail!("--key only applies with -o (it names the primary-key column the embed writes)");
+        }
+    }
+    Ok(())
+}
+
+/// Author the recordset's two data parts and save them into `out` —
+/// a copy of `base` when one is given (the tier-1 flow: import into
+/// the drawing that will be linked), else a fresh minimal package.
+fn embed(recordset: &Recordset, out: &Path, base: Option<&Path>, key: Option<&str>) -> Result<()> {
+    // Resolve the key before touching the document: an unknown
+    // `--key` is a source problem, not a package one.
+    let key = match key {
+        Some(name) => {
+            if recordset.column_index(name).is_none() {
+                bail!(
+                    "--key {name:?} is not a column of the recordset {} \
+                     (columns: {})",
+                    recordset.name,
+                    recordset
+                        .columns
+                        .iter()
+                        .map(|c| c.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            Some(name.to_string())
+        }
+        None => recordset
+            .detect_key()
+            .map(|i| recordset.columns[i].name.clone()),
+    };
+    let mut doc = match base {
+        Some(base) => {
+            // The copy contract: `save` TRUNCATES its target, so `-o`
+            // may not name the base itself (or a hardlink/symlink
+            // alias of it) — the "base untouched" promise would
+            // destroy the original instead of copying it.
+            // `same_file` decides by file identity (dev/ino, the
+            // Windows file index), not by path spelling; a missing
+            // `-o` target is simply not the base yet.
+            if same_file::is_same_file(base, out).unwrap_or(false) {
+                bail!(
+                    "-o {} names the base itself — the embed writes a \
+                     copy; pick a different -o path",
+                    out.display()
+                );
+            }
+            vsdx::parse::parse(base)
+                .with_context(|| format!("reading the base package {}", base.display()))?
+        }
+        None => {
+            // A pageless shell — the CLI's test driver, not a
+            // drawing Visio acceptance has been verified for (no
+            // oracle bottle since 2026-11-09; the writer adds no
+            // windows part to a document without pages). The tier-1
+            // flow is `--base` into a real drawing, and the parts
+            // are the corpus-pinned schema either way; opening THIS
+            // output in Visio rides the same oracle round as the
+            // `Checksum` question.
+            vsdx::Document::default()
+        }
+    };
+    let authored = dc_data::author(recordset, key.as_deref(), &dc_data::timestamp_now())
+        .with_context(|| format!("authoring the data parts for {}", recordset.name))?;
+    doc.authored_data = Some(AuthoredDataParts {
+        recordsets_xml: authored.recordsets_xml,
+        cache_xml: authored.cache_xml,
+    });
+    // Stage BESIDE the target, then rename over it: a plain rename
+    // REPLACES a symlink sitting at the target instead of writing
+    // through it — the swapped-symlink window the identity check
+    // above cannot close on its own — and a crash mid-write leaves a
+    // staged file to clean up, never a truncated `-o`.
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("staging the package beside {}", out.display()))?;
+    vsdx::write::save_with(&doc, staged.as_file_mut())
+        .with_context(|| format!("serializing the package for {}", out.display()))?;
+    staged
+        .persist(out)
+        .with_context(|| format!("moving the staged package onto {}", out.display()))?;
     Ok(())
 }
 

@@ -14,11 +14,17 @@
 //! objects, keys taken as columns in first-appearance order. All
 //! readers are one-shot: read once into memory, close the source —
 //! the snapshot semantics Visio's `ADOData` cache implements.
+//!
+//! The [`author`] module (W2.2) is the write half: a recordset plus
+//! the author's key choice become the two Visio data parts' XML, in
+//! the schema the W0 evidence note pinned from the corpus fixture.
 
+pub mod author;
 pub mod error;
 pub mod model;
 pub mod readers;
 
+pub use author::{author, timestamp_now, AuthoredRecordset};
 pub use error::DataError;
 pub use model::{
     Column, ColumnType, Recordset, Row, Value, MAX_CELLS, MAX_COLUMNS, MAX_ROWS, MAX_SOURCE_BYTES,

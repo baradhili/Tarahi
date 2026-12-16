@@ -29,7 +29,7 @@ mod style;
 mod validation;
 
 pub use cell::{Cell, Row, Section};
-pub use document::{DocItem, Document, MediaRef, ThemeSchemeColors};
+pub use document::{AuthoredDataParts, DocItem, Document, MediaRef, ThemeSchemeColors};
 pub use env::{instance_env, qualified_env};
 pub use legacy_colors::{
     legacy_color_theme, legacy_theme_color, resolve_legacy_color_theme, LegacyColorRole,

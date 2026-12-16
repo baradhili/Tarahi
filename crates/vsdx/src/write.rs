@@ -22,8 +22,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::model::{
-    Attrs, Cell, Document, IndexChild, Issue, Master, Page, RawEl, Rule, RuleSet, Section, Shape,
-    ShapeFlow, Sheet, Validation, ValidationProperties,
+    Attrs, AuthoredDataParts, Cell, Document, IndexChild, Issue, Master, Page, RawEl, Rule,
+    RuleSet, Section, Shape, ShapeFlow, Sheet, Validation, ValidationProperties,
 };
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -1099,6 +1099,7 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
         reconcile_page_parts(&mut parts, doc, pkg);
         reconcile_master_parts(&mut parts, doc, pkg);
         reconcile_media(&mut parts, doc, pkg);
+        embed_authored_data(&mut parts, &doc.doc_part, doc.authored_data.as_ref())?;
         ensure_visio_parts(
             &mut parts,
             &doc.doc_part,
@@ -1214,6 +1215,7 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
         "[Content_Types].xml".to_string(),
         content_types_xml(&parts, &doc_part, &pages_part, doc).into_bytes(),
     );
+    embed_authored_data(&mut parts, &doc_part, doc.authored_data.as_ref())?;
     ensure_visio_parts(&mut parts, &doc_part, &pages_part, !doc.pages.is_empty());
     Ok(parts)
 }
@@ -2323,6 +2325,206 @@ fn rewrite_main_content_type_surgically(
     out.push_str(&added);
     out.push_str(&body[root_end..]);
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Data-linking embed (#32 W2.2)
+// ---------------------------------------------------------------------------
+
+/// The data-linking part names and content types, pinned from the
+/// corpus fixture by the W0 evidence note.
+const DATA_RECORDSETS_PART: &str = "visio/data/recordsets.xml";
+const DATA_CACHE_PART: &str = "visio/data/recordset1.xml";
+const DATA_CACHE_RELS_PART: &str = "visio/data/_rels/recordsets.xml.rels";
+const CT_RECORDSETS: &str = "application/vnd.ms-visio.recordsets+xml";
+const CT_RECORDSET: &str = "application/vnd.ms-visio.recordset+xml";
+
+/// Embed the session-authored data parts (#32 W2.2): store the two
+/// payloads under `visio/data/`, wire the TWO-LEVEL relationships
+/// the witness pinned — the document's rels → the container, and the
+/// container's OWN rels → the cache part — and declare both parts in
+/// `[Content_Types].xml`. A package that already carries any of the
+/// data parts (or the container's relationship) is REFUSED: merging
+/// a second recordset into an existing set is later work, and a
+/// silent overwrite would strand the source's bindings and cache.
+///
+/// The parts stay unmodeled — a document re-parsed from a saved file
+/// carries them as verbatim package bytes until W2.3 upgrades the
+/// round-trip stance consciously.
+fn embed_authored_data(
+    parts: &mut BTreeMap<String, Vec<u8>>,
+    doc_part: &str,
+    authored: Option<&AuthoredDataParts>,
+) -> Result<()> {
+    let Some(authored) = authored else {
+        return Ok(());
+    };
+    // The refusal contract, under OPC name equivalence in both
+    // directions: any stored data part, or a document relationship
+    // of the recordsets type (a package whose container part sits
+    // under a name this pass does not spell).
+    let doc_rels = rels_part_of(doc_part);
+    let stored_rels = get_folded(parts, &doc_rels).cloned();
+    let rel_entries: Vec<RelEntry> = stored_rels.as_deref().map(parse_rels).unwrap_or_default();
+    let already_linked = rel_entries
+        .iter()
+        .any(|e| !e.external && e.type_ == rel_type("recordsets"));
+    if already_linked
+        || [DATA_RECORDSETS_PART, DATA_CACHE_PART, DATA_CACHE_RELS_PART]
+            .iter()
+            .any(|p| get_folded(parts, p).is_some())
+    {
+        anyhow::bail!(
+            "the package already carries data-linking parts; merging a second \
+             recordset is later work (#32)"
+        );
+    }
+
+    // The parts themselves.
+    parts.insert(
+        DATA_RECORDSETS_PART.to_string(),
+        authored.recordsets_xml.clone().into_bytes(),
+    );
+    parts.insert(
+        DATA_CACHE_PART.to_string(),
+        authored.cache_xml.clone().into_bytes(),
+    );
+    // The wiring's second level: the container's own rels part, one
+    // relationship — rId1 → the cache — matching the `Rel r:id='rId1'`
+    // the authored container carries.
+    let mut sidecar = String::from(decl());
+    sidecar.push_str(&format!("<Relationships xmlns=\"{REL_NS}\">"));
+    sidecar.push_str(&format!(
+        "<Relationship Id=\"rId1\" Type=\"{}\" Target=\"recordset1.xml\"/>",
+        rel_type("recordset")
+    ));
+    sidecar.push_str("</Relationships>");
+    parts.insert(DATA_CACHE_RELS_PART.to_string(), sidecar.into_bytes());
+
+    // The wiring's first level: the document's relationship to the
+    // container — appended surgically past every stored entry (the
+    // sidecar may be one this same save generated; the path is
+    // identical), under the next free id.
+    let ids: Vec<String> = rel_entries.iter().map(|e| e.id.clone()).collect();
+    let entry = RelEntry {
+        id: next_free_rid(&ids),
+        type_: rel_type("recordsets"),
+        target: relative_target(&dir_of(doc_part), DATA_RECORDSETS_PART),
+        external: false,
+        read: true,
+    };
+    let new_rels = stored_rels
+        .as_deref()
+        .and_then(|bytes| append_rel_surgically(bytes, &entry))
+        .unwrap_or_else(|| {
+            let mut entries = rel_entries.clone();
+            entries.push(entry);
+            build_rels(&entries)
+        });
+    insert_claiming(parts, &doc_rels, new_rels);
+
+    // The manifest: the three new parts declared as the witnessed
+    // types (the sidecar included — a manifest that Overrides its
+    // `.rels` parts one by one carries no rels Default for ours to
+    // ride). Additions land SURGICALLY, spliced before the root's
+    // closing tag so every other byte — comments, unknown
+    // attributes, declaration order — survives the embed; the
+    // canonical rebuild is the FALLBACK, for a manifest with no
+    // splicable root or one that declares a data part at the wrong
+    // type (a spliced duplicate would leave two declarations for one
+    // part). An unreadable manifest is an ERROR here, not a skip —
+    // the parts are going in regardless, and a part without its
+    // declaration is a corrupt package. The exact-name read is the
+    // opener's own contract: Package::open resolves the manifest by
+    // exactly this spelling (a case-variant twin never parses as a
+    // base), and the fresh path stores the same spelling one call
+    // above.
+    const MANIFEST: &str = "[Content_Types].xml";
+    let ct_bytes = parts.get(MANIFEST).cloned().ok_or_else(|| {
+        anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is missing")
+    })?;
+    let (defaults, overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
+        anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is not recognized")
+    })?;
+    let declared = |part: &str, ct: &str| {
+        overrides
+            .iter()
+            .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c == ct)
+    };
+    let misdeclared = |part: &str, ct: &str| {
+        overrides
+            .iter()
+            .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c != ct)
+    };
+    let wanted = [
+        (DATA_RECORDSETS_PART, CT_RECORDSETS),
+        (DATA_CACHE_PART, CT_RECORDSET),
+        (DATA_CACHE_RELS_PART, CT_RELS),
+    ];
+    // A declaration is "already present" only when EVERY override
+    // folding to the part agrees on the right type — a case-variant
+    // twin at a foreign type keeps the exact-name binding the opener
+    // resolves first, and must not ride the early return through.
+    if wanted
+        .iter()
+        .all(|(p, c)| declared(p, c) && !misdeclared(p, c))
+    {
+        return Ok(()); // every declaration already present — untouched
+    }
+    // A data part declared at a FOREIGN type is refused, not
+    // rewritten: the base pre-declared parts it does not carry, and
+    // correcting such a manifest in place is exactly the surgery
+    // the folded-duplicate case cannot do safely.
+    if wanted.iter().any(|(p, c)| misdeclared(p, c)) {
+        anyhow::bail!(
+            "the manifest already declares a data part at a foreign content \
+             type; refusing to embed over it (#32)"
+        );
+    }
+    let missing: Vec<&(&str, &str)> = wanted.iter().filter(|(p, c)| !declared(p, c)).collect();
+    let spliced_manifest = {
+        std::str::from_utf8(&ct_bytes).ok().and_then(|text| {
+            types_root(text).map(|(prefix, at)| {
+                let additions: String = missing
+                    .iter()
+                    .map(|(part, ct)| {
+                        let qname = if prefix.is_empty() {
+                            "Override".to_string()
+                        } else {
+                            format!("{prefix}:Override")
+                        };
+                        format!(r#"<{qname} PartName="/{part}" ContentType="{ct}"/>"#)
+                    })
+                    .collect();
+                spliced(text, at, &additions)
+            })
+        })
+    };
+    let new_manifest = match spliced_manifest {
+        Some(bytes) => bytes,
+        None => {
+            // The canonical rebuild drops what its parser folds away
+            // — case-variant duplicate declarations included — so it
+            // runs only when there is nothing to lose: a manifest
+            // that parses yet offers no splicable root is an EMPTY
+            // one (a self-closing `Types` carries no children).
+            // Anything with declarations gets the refusal, not the
+            // rebuild.
+            if !overrides.is_empty() || !defaults.is_empty() {
+                anyhow::bail!(
+                    "cannot add the data declarations: [Content_Types].xml \
+                     carries declarations this writer cannot splice into (#32)"
+                );
+            }
+            let mut fixed = overrides.clone();
+            ensure_override(&mut fixed, DATA_RECORDSETS_PART, CT_RECORDSETS);
+            ensure_override(&mut fixed, DATA_CACHE_PART, CT_RECORDSET);
+            ensure_override(&mut fixed, DATA_CACHE_RELS_PART, CT_RELS);
+            build_content_types(&defaults, &fixed)
+        }
+    };
+    parts.insert(MANIFEST.to_string(), new_manifest);
+    Ok(())
 }
 
 /// Make a written package one Visio 2021 opens (#345):
