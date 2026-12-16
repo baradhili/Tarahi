@@ -2240,18 +2240,20 @@ pub fn show(
     // Line jumps (#108): each hop breaks the JUMPING line with a
     // paper-colored gap, redraws the under line through it, and arcs
     // the jumper over the crossing (Visio's default arc style).
+    // #355: a hop stroke narrower than a device pixel fades exactly
+    // like the SVG layer hairlines — floor at one DEVICE pixel (the
+    // same floor the layer textures get), expressed in egui points,
+    // so a HiDPI display's hop arc reads the same width as its shaft.
+    let ppp = p.ctx().pixels_per_point().max(1.0);
+    let min_w = 1.0 / ppp;
     for j in jumps {
         let ppi = view.px_per_in();
         let r = j.radius_in * ppi;
         let at = page_to_screen(j.at.0, j.at.1, view, page);
         let dir = Vec2::new(j.dir.0 as f32, -(j.dir.1 as f32)); // y flip
         let under = Vec2::new(j.under.0 as f32, -(j.under.1 as f32));
-        // #355: a hop stroke narrower than a point fades exactly like
-        // the SVG layer hairlines — floor at one point (the width
-        // egui chrome itself draws), like Visio's on-screen 1-px
-        // lines.
-        let w = ((j.weight * ppi as f64) as f32).max(1.0);
-        let uw = ((j.under_weight * ppi as f64) as f32).max(1.0);
+        let w = ((j.weight * ppi as f64) as f32).max(min_w);
+        let uw = ((j.under_weight * ppi as f64) as f32).max(min_w);
         // 1. the gap — the BACKDROP color, slightly wider than the
         // jumper (the cached rasters cannot be cut, so the gap paints
         // what would show through, #324 phase 3).
@@ -2273,8 +2275,8 @@ pub fn show(
             let u2d = Vec2::new(u2.dir.0, -u2.dir.1); // y flip
             // The weight arrives in INCHES — convert like the first
             // under's (a raw 0.01 drew 0.01 px; CodeRabbit on the
-            // WS-C/B6 round), floored at a point (#355).
-            let uw2 = ((u2.weight as f64 * ppi as f64) as f32).max(1.0);
+            // WS-C/B6 round), floored at one device pixel (#355).
+            let uw2 = ((u2.weight as f64 * ppi as f64) as f32).max(min_w);
             let e2 = r + uw2 + 1.0;
             p.line_segment(
                 [u2at - u2d * e2, u2at + u2d * e2],
