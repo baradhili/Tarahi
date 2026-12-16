@@ -11,8 +11,12 @@ fn mirrored_proportional_child_keeps_uniform_scale() {
     let env = mirror_env(&root, &inst, iw, ih);
     // Container (Sheet.5!Width*1 …): exactly the historical uniform
     // scale — no regression for proportional children.
-    let t = mirror_child_transform(&root.sub_shapes[0], &env, (kx, ky)).unwrap();
+    let (t, k) = mirror_child_transform(&root.sub_shapes[0], &env, (kx, ky)).unwrap();
     assert_eq!(t, "scale(2.250000,7.020943)", "got {t}");
+    assert!(
+        (k - 2.25f64.min(7.020943)).abs() < 1e-6,
+        "the width scale is the smaller axis: {k}"
+    );
 }
 
 #[test]
@@ -22,7 +26,7 @@ fn mirrored_guarded_child_keeps_absolute_size() {
     let env = mirror_env(&root, &inst, iw, ih);
     // Icon: 4×4.3 mm stays absolute; its pin re-evaluates against the
     // instance Height (User.IconY = H − InfoPanelHeight/2).
-    let t = mirror_child_transform(&root.sub_shapes[1], &env, (2.25, 7.02)).unwrap();
+    let (t, _) = mirror_child_transform(&root.sub_shapes[1], &env, (2.25, 7.02)).unwrap();
     let m = parse_tf(&t);
     let e_py = ih - 0.2362204724409449 / 2.0; // 5.410191487…
     let m_py = 0.6692913385826771;
@@ -46,7 +50,7 @@ fn mirrored_literal_child_falls_back_to_uniform_scale() {
     let env = mirror_env(&root, &inst, 2.657480296178819, 5.528301723437821);
     // No formulas anywhere: behavior is byte-identical to the old
     // uniform wrapper.
-    let t = mirror_child_transform(&root.sub_shapes[2], &env, (2.25, 7.020943)).unwrap();
+    let (t, _) = mirror_child_transform(&root.sub_shapes[2], &env, (2.25, 7.020943)).unwrap();
     assert_eq!(t, "scale(2.250000,7.020943)", "got {t}");
 }
 
@@ -1628,6 +1632,13 @@ fn canvas_layer_floors_hairlines_to_one_device_pixel() {
         (stroke_w(&canvas) - floor).abs() < 1e-5,
         "thin stroke floored to {floor}: {canvas}"
     );
+    // The render's witnesses: the floored physical width, and the
+    // device-dependence flag (the cache's reuse inputs).
+    assert!(
+        (layer_render_min_stroke_in() - floor).abs() < 1e-9,
+        "physical min sees the floored value"
+    );
+    assert!(layer_render_floored_a_stroke());
     // Two ppis in the SAME half-octave serialize identically (the
     // cache's reuse contract), one class apart differs.
     let (_, same_class) =
@@ -1648,13 +1659,10 @@ fn canvas_layer_floors_hairlines_to_one_device_pixel() {
     let (_, svg) =
         render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi), None).unwrap();
     assert!((stroke_w(&svg) - 0.05).abs() < 1e-5, "{svg}");
-    // min_stroke_width sees the floored value (the reuse input).
-    assert!((min_stroke_width(&canvas) - floor).abs() < 1e-5);
-    assert_eq!(min_stroke_width("<svg/>"), f64::INFINITY);
-    assert_eq!(
-        min_stroke_width(r#"<a stroke-width="0.03000"/><b stroke-width="0.02000"/>"#),
-        0.02
-    );
+    // The thick render records its authored physical width and floors
+    // nothing.
+    assert!((layer_render_min_stroke_in() - 0.05).abs() < 1e-9);
+    assert!(!layer_render_floored_a_stroke());
 }
 
 /// #355 follow-up: a floored dashed hairline scales its dash array by
@@ -1794,6 +1802,19 @@ fn canvas_layer_scales_hatch_pattern_to_device_pixels() {
         lines(&canvas),
         lines(&export)
     );
+    // High density scales DOWN too (CodeRabbit on the #355 wave):
+    // Visio's 8-px/1-px brush holds at EVERY dpi, so at 192 ppi the
+    // pen derives from the floor (class 15: ~1.06 px) instead of the
+    // authored 1/96-in 2-px pen, and the render is device-dependent
+    // there as well.
+    let (_, hi) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(192.0), None).unwrap();
+    assert!(
+        (hatch_pen(&hi) - stroke_floor_in(192.0)).abs() < 1e-5,
+        "high density derives the pen from the floor: {hi}"
+    );
+    assert!(layer_render_floored_a_stroke());
+    assert!(lines(&hi) > lines(&export));
 }
 
 /// 1-D shapes (BeginX/EndX) fill their CLOSED sections — the

@@ -1535,7 +1535,7 @@ impl ShapeLayers {
                                 Ok((sizes, svg)) => {
                                     entry.stroke_floor =
                                         dc::svg::stroke_floor_in(bucket_ppi_eff);
-                                    entry.min_stroke = dc::svg::min_stroke_width(&svg);
+                                    entry.min_stroke = dc::svg::layer_render_min_stroke_in();
                                     entry.floored = dc::svg::layer_render_floored_a_stroke();
                                     entry.svg = Some(svg);
                                     entry.svg_version = version;
@@ -1546,6 +1546,16 @@ impl ShapeLayers {
                                     } else {
                                         Some(sizes.into())
                                     };
+                                    // The replaced serialization's retained
+                                    // tree is stale — its bytes carry the
+                                    // old floor/greek profile. Drop it so a
+                                    // bucket settling in the new class
+                                    // before the fresh parse completes
+                                    // cannot re-render the old tree over
+                                    // the correct parse (CodeRabbit on the
+                                    // #355 wave; the parse re-establishes
+                                    // it on landing).
+                                    entry.tree = None;
                                 }
                                 Err(e) => {
                                     entry.failed = Some((version, format!("{e:#}")));
