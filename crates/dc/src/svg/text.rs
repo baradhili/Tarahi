@@ -1811,7 +1811,10 @@ pub(crate) fn emit_text(
                             yy = y + dy * fs,
                             x2 = x + seg_w,
                             c = escape_attr(ink),
-                            w = fs * 0.06,
+                            // The canvas stroke floor applies (#355):
+                            // a rule on small text fades like any
+                            // other hairline when zoomed out.
+                            w = floored_stroke(fs * 0.06),
                         );
                     }
                 }

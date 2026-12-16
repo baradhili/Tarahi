@@ -23,13 +23,16 @@ pub fn render_shape_layer(
 }
 
 /// [`render_shape_layer`] with the canvas-only options (GitHub #22,
-/// #124): `skip_text_shape` suppresses one shape's text while the
-/// GUI's in-place editor is open on it, and `greek_ppi` turns on text
-/// greeking for layers rasterized at `ppi` — text blocks whose em
-/// height would fall under [`TEXT_GREEK_PX`] device pixels emit gray
-/// bars instead of glyphs. Returns the SVG plus every text size the
-/// walk met (inches), the cache's greek profile for deciding whether
-/// a ppi-bucket change re-renders or re-serializes.
+/// #124, #355): `skip_text_shape` suppresses one shape's text while
+/// the GUI's in-place editor is open on it, and `device_ppi` — the
+/// density the layer's texture really rasterizes at — turns on text
+/// greeking (text blocks whose em height would fall under
+/// [`TEXT_GREEK_PX`] device pixels emit gray bars instead of glyphs)
+/// and the canvas stroke floor ([`stroke_floor_in`]: every stroke at
+/// least one device pixel wide, like Visio on screen). Returns the
+/// SVG plus every text size the walk met (inches), the cache's greek
+/// profile for deciding whether a ppi-bucket change re-renders or
+/// re-serializes.
 ///
 /// `fields` shares one page walk's [`crate::fields::FieldsCtx`]
 /// across roots (its `Sheet.N!` layer caches per CONTEXT — a
@@ -44,11 +47,11 @@ pub fn render_shape_layer_opts(
     hidden: &[i64],
     bounds: (f64, f64, f64, f64),
     skip_text: Option<i64>,
-    greek_ppi: Option<f32>,
+    device_ppi: Option<f32>,
     fields: Option<&crate::fields::FieldsCtx<'_>>,
 ) -> anyhow::Result<(Vec<f64>, String)> {
     render_shape_layer_inner(
-        doc, page, shape_id, hidden, bounds, skip_text, greek_ppi, None, fields,
+        doc, page, shape_id, hidden, bounds, skip_text, device_ppi, None, fields,
     )
 }
 
@@ -60,7 +63,9 @@ pub fn render_shape_layer_opts(
 /// `layers::culled_patch_pixels_match_the_full_layer_render` pin
 /// holds the patch-vs-full byte comparison for the culled tree.
 /// `bounds` stays the FULL layer's viewBox: the patch renders through
-/// the same grid as the existing texture.
+/// the same grid as the existing texture. `device_ppi` must be the
+/// texture's own density so the patch floors and greeks exactly like
+/// the bytes around it (#355).
 #[allow(clippy::too_many_arguments)] // the layer's full identity + the cull rect (#236)
 pub fn render_shape_layer_opts_culled(
     doc: &Document,
@@ -69,7 +74,7 @@ pub fn render_shape_layer_opts_culled(
     hidden: &[i64],
     bounds: (f64, f64, f64, f64),
     skip_text: Option<i64>,
-    greek_ppi: Option<f32>,
+    device_ppi: Option<f32>,
     cull_rect: (f64, f64, f64, f64),
     fields: Option<&crate::fields::FieldsCtx<'_>>,
 ) -> anyhow::Result<(Vec<f64>, String)> {
@@ -86,7 +91,7 @@ pub fn render_shape_layer_opts_culled(
         hidden,
         bounds,
         skip_text,
-        greek_ppi,
+        device_ppi,
         Some(&cull),
         fields,
     )
@@ -151,6 +156,10 @@ fn render_shape_layer_inner(
             .is_some_and(|m| hidden.contains(&(m as i64)))
     };
     let greek = greek_ppi.map(GreekCtx::new);
+    // The canvas render (a device ppi is given) paints every stroke at
+    // least one device pixel wide, like Visio on screen (#355);
+    // exports pass no ppi and floor nothing.
+    let _floor = StrokeFloorGuard::set(greek_ppi);
     let mut svg = String::new();
     let (bx, by, bw, bh) = bounds;
     let _ = writeln!(
@@ -1610,7 +1619,16 @@ fn render_geometry(
     let no_fill = no_fill || fill_alpha <= 0.0;
     let no_line = no_line || line_alpha <= 0.0;
     let fill = if no_fill { "none".to_string() } else { fill };
-    let dash = line_pattern.and_then(|p| line_dasharray(p, line_weight));
+    // The canvas stroke floor (#355) applies to the width AND the dash
+    // array together: a floored hairline whose dashes still scaled
+    // with the authored weight shrank below a pixel and merged into a
+    // solid line, while Visio keeps thin dashed connectors dashed at
+    // low zoom. `line_dasharray` multiplies its table (weight-relative
+    // throughout) by the weight it gets, so the floored weight scales
+    // run and gap by the same factor the width gained — the
+    // dash-to-gap ratio is unchanged and the dashes stay visible.
+    let stroke_weight = floored_stroke(line_weight);
+    let dash = line_pattern.and_then(|p| line_dasharray(p, stroke_weight));
     // #228: the section's own element is STROKE-only (fill
     // participation joins the shape's one even-odd path — Ellipse rows
     // included).
@@ -1641,7 +1659,7 @@ fn render_geometry(
     let stroke_a = stroke_attr(
         no_line,
         &stroke_paint,
-        line_weight,
+        stroke_weight,
         dash.as_deref(),
         line_alpha,
     ) + cap_attr(line_cap, dash.is_some()).as_str();
@@ -3163,7 +3181,11 @@ fn emit_arrow_head(
     };
     // The group scales unit-space geometry by `unit`; open strokes
     // divide the pen back out so the ink is `weight` wide on paper.
-    let pen = weight / unit;
+    // The canvas stroke floor applies to the PEN only (#355): the
+    // head's outline geometry keeps its authored size law
+    // (`LineWeight + C[size]`, #199/#185) while its stroke stays a
+    // visible ≥1-px line when zoomed out.
+    let pen = floored_stroke(weight) / unit;
     let color = escape_attr(color);
     let mut body = String::new();
     for part in parts {
@@ -3351,9 +3373,81 @@ fn rel_adjust(t: &str, x: f64, y: f64, w: f64, h: f64) -> (f64, f64) {
     }
 }
 
+thread_local! {
+    /// The narrowest stroke (inches) the canvas layer render in
+    /// progress paints — see [`stroke_floor_in`]. Zero outside a
+    /// canvas layer render (export, print, thumbnails), where no
+    /// floor applies. A thread local because the floor must reach
+    /// every emission site (`stroke_attr`, the arrowhead pens, the
+    /// text decorations, the hatch patterns) deep under
+    /// `render_shape_layer_inner`, whose signature-threaded
+    /// alternative would widen a dozen walk signatures for one f64.
+    static STROKE_FLOOR_IN: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The narrowest stroke the canvas paints at `ppi` device pixels per
+/// inch: one device pixel, quantized to `ppi`'s half-octave so the
+/// serialized layer SVG changes only when the zoom moves far enough
+/// (√2) to change a floored stroke (#355) — within a class a floored
+/// line is 1 to 1.41 device px wide. Visio draws every line at least
+/// one pixel wide on screen, so hairlines stay solid when zoomed out;
+/// tiny-skia instead paints a sub-pixel stroke as faint partial
+/// coverage — container borders and connector grids faded to gray
+/// ghosts. Exports pass no ppi and floor nothing.
+pub fn stroke_floor_in(ppi: f32) -> f64 {
+    if !ppi.is_finite() || ppi <= 0.0 {
+        return 0.0;
+    }
+    let class = (2.0 * (ppi as f64).log2()).floor();
+    1.0 / 2f64.powf(class / 2.0)
+}
+
+/// The narrowest positive `stroke-width` in a rendered layer SVG, for
+/// the canvas cache's tree-reuse check (#355): a bucket change may
+/// reuse the retained bytes only while no stroke would floor
+/// differently there. Infinite when the layer strokes nothing.
+pub fn min_stroke_width(svg: &str) -> f64 {
+    svg.split("stroke-width=\"")
+        .skip(1)
+        .filter_map(|t| t.split('"').next()?.parse::<f64>().ok())
+        .filter(|w| *w > 0.0)
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// `w` raised to the current canvas stroke floor; an explicit zero
+/// stays zero (#235: Visio paints nothing at LineWeight 0).
+pub(crate) fn floored_stroke(w: f64) -> f64 {
+    if w > 0.0 {
+        w.max(STROKE_FLOOR_IN.with(|f| f.get()))
+    } else {
+        w
+    }
+}
+
+/// Sets the canvas stroke floor for the rest of a layer render and
+/// clears it on drop — [`stroke_floor_in`] of the render's device
+/// ppi, or zero when the render is not a canvas layer (no ppi given).
+struct StrokeFloorGuard;
+
+impl StrokeFloorGuard {
+    fn set(ppi: Option<f32>) -> StrokeFloorGuard {
+        STROKE_FLOOR_IN.with(|f| f.set(ppi.map_or(0.0, stroke_floor_in)));
+        StrokeFloorGuard
+    }
+}
+
+impl Drop for StrokeFloorGuard {
+    fn drop(&mut self) {
+        STROKE_FLOOR_IN.with(|f| f.set(0.0));
+    }
+}
+
 /// The stroke half of a style attribute (#228 split): dashed strokes
 /// carry `stroke-linecap="round"` — the cap the dash table's
-/// ink→geometry conversion assumes (#235).
+/// ink→geometry conversion assumes (#235). `line_weight` arrives
+/// already raised to the canvas stroke floor when one is active
+/// (#355) — the caller floors it once so the stroke and its dash
+/// array scale together.
 fn stroke_attr(
     no_line: bool,
     line_color: &str,
@@ -3395,7 +3489,8 @@ enum GradientPaint {
 /// FillForegnd over FillBkgnd (Visio 2021 witness t12). The line
 /// patterns become clipped strokes; the dot/dither patterns a mixed
 /// color (8 ≈ ¾ foreground, the rest ≈ ½ — their bitmaps are not
-/// modeled).
+/// modeled). A canvas layer render (a device ppi given) scales period
+/// and pen to device pixels first (#355) — see the body.
 enum Hatch {
     Lines(String),
     Mixed(String),
@@ -3419,6 +3514,17 @@ fn hatch_fill(pattern: f64, fg: &str, bg: &str, (w, h): (f64, f64)) -> Option<Ha
     }
     let period = 1.0 / 12.0;
     let pen = 1.0 / 96.0;
+    // On the canvas the hatch is DEVICE-PIXEL geometry like Visio's
+    // GDI brush (#355): measured live, Visio's exports keep an 8-px
+    // period and 1-px lines at 25–200 dpi, so zoomed out the authored
+    // 1/96-in lines would fade and the 1/12-in period collapse into
+    // moiré. Both scale by the same floor factor (the pen raised to
+    // the stroke floor, the period by the ratio that yields — 8
+    // device px at the class bottom): quantized with the floor, so a
+    // re-serialize still happens only at half-octave boundaries.
+    // Exports (no floor) keep the authored 96-dpi values.
+    let pen = floored_stroke(pen);
+    let period = period * (pen * 96.0);
     // The local box spans x 0…|w|, y −|h|…0 (y down); lines cover it
     // generously and the fill path clips them.
     let (w, h) = (w.abs(), h.abs());
