@@ -490,8 +490,11 @@ mod tests {
     fn bench_flags_a_loaded_machine_above_the_threshold() {
         // The threshold is normalized load; 0 CPUs cannot happen
         // (cpus() floors at 1), so a threshold of 0.0 fires on ANY
-        // positive load observation — and on /proc/loadavg-less hosts
-        // max_load1 is None, which never flags (documented behavior).
+        // positive load observation. An idle host can legitimately
+        // report 0.00 — a valid observation that stays under a strict
+        // `>` — so the test asserts the RELATION, not positivity. On
+        // /proc/loadavg-less hosts max_load1 is None, which never
+        // flags (documented behavior).
         let r = bench(
             "always-noisy",
             &Bench {
@@ -503,7 +506,11 @@ mod tests {
         .unwrap();
         match r.max_load1 {
             Some(l) => {
-                assert!(r.noisy, "load {l} over threshold 0.0 must flag");
+                assert_eq!(
+                    r.noisy,
+                    l > 0.0,
+                    "load {l} must flag only strictly above threshold 0.0"
+                );
                 assert_eq!(r.normalized_load(), Some(l / cpus() as f64));
             }
             None => assert!(!r.noisy, "no loadavg observation — no noise flag"),

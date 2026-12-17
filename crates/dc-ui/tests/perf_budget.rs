@@ -115,10 +115,17 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
     );
 
     // --- resize: the top-right handle, 4 preview moves, the release
-    //     commit's full-page re-raster. Corners re-read per run — the
-    //     shape only grows, so the handle stays findable. ---
+    //     commit's full-page re-raster. Directions alternate
+    //     run-to-run (the drag scenario's pattern): every grow is
+    //     undone by the next shrink, so the shape oscillates between
+    //     two bounded sizes — the measured work stays the same
+    //     whatever DC_PERF_RUNS is, and the handle never leaves the
+    //     canvas. ---
+    let mut resize_run_no = 0u32;
     samples.push(
         perf::bench("resize x4", &bench, || {
+            resize_run_no += 1;
+            let sign = if resize_run_no % 2 == 1 { 1.0 } else { -1.0 };
             h.state()
                 .debug_sel()
                 .expect("shape selected after the drag");
@@ -128,10 +135,12 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
                 .expect("handles for selection");
             press(&mut h, corners[1]);
             for k in 1..=4u32 {
-                h.hover_at(corners[1] + egui::vec2(k as f32 * 8.0, -(k as f32 * 5.0)));
+                h.hover_at(
+                    corners[1] + egui::vec2(k as f32 * 8.0 * sign, -(k as f32 * 5.0) * sign),
+                );
                 h.run();
             }
-            release(&mut h, corners[1] + egui::vec2(32.0, -20.0));
+            release(&mut h, corners[1] + egui::vec2(32.0 * sign, -20.0 * sign));
             Ok(())
         })
         .unwrap(),
@@ -165,19 +174,33 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
         );
     }
 
-    if let Ok(out) = std::env::var("DC_PERF_SAVE_BASELINE") {
-        perf::save_baseline(std::path::Path::new(&out), &samples).unwrap();
-        println!("baseline written to {out} ({} scenarios)", samples.len());
-    }
-
-    match std::env::var("DC_PERF_BASELINE") {
-        Ok(base) => {
+    // The comparison baseline loads BEFORE the save, not after: a run
+    // that records and enforces against the SAME file must compare
+    // against the PREVIOUS run's medians, never against its own.
+    let baseline = std::env::var("DC_PERF_BASELINE")
+        .map(|base| {
             let baseline = perf::load_baseline(std::path::Path::new(&base)).unwrap();
             println!(
                 "baseline: host {}, recorded {}",
                 baseline.host,
                 perf::unix_to_utc_string(baseline.recorded_unix)
             );
+            baseline
+        })
+        .ok();
+
+    if let Ok(out) = std::env::var("DC_PERF_SAVE_BASELINE") {
+        perf::save_baseline(std::path::Path::new(&out), &samples).unwrap();
+        println!("baseline written to {out} ({} scenarios)", samples.len());
+    }
+
+    let strict = std::env::var("DC_PERF_STRICT").is_ok_and(|v| v == "1");
+    if strict && baseline.is_none() {
+        panic!("DC_PERF_STRICT=1 requires DC_PERF_BASELINE — there is nothing to enforce without a recorded run (the CLI's --strict requires --baseline for the same reason)");
+    }
+
+    match baseline {
+        Some(baseline) => {
             let budgets = perf::budgets(&samples, &baseline, margin);
             for b in &budgets {
                 match (b.baseline_ms, b.over_pct()) {
@@ -195,7 +218,7 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
                     ),
                 }
             }
-            if std::env::var("DC_PERF_STRICT").is_ok_and(|v| v == "1") {
+            if strict {
                 let failures = perf::strict_failures(&budgets);
                 assert!(
                     failures.is_empty(),
@@ -205,6 +228,6 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
                 println!("strict budgets: all scenarios within ×{margin} on a quiet machine");
             }
         }
-        Err(_) => println!("no DC_PERF_BASELINE set — informational only"),
+        None => println!("no DC_PERF_BASELINE set — informational only"),
     }
 }

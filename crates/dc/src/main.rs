@@ -873,6 +873,10 @@ fn perf_cmd(path: &Path, args: PerfArgs<'_>) -> Result<()> {
             for line in &failures {
                 eprintln!("  {line}");
             }
+            // exit() runs no destructors — drop the scratch dir by
+            // hand so a failed run leaves no perf.png/pdf/vsdx behind
+            // in /tmp (the Ok path drops it on return).
+            drop(scratch);
             std::process::exit(1);
         }
         let note = "strict budgets: all scenarios within the margin on a quiet machine";
