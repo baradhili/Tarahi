@@ -364,6 +364,49 @@ pub fn pump_settled(h: &mut egui_kittest::Harness<'_, dc_ui::app::App>) {
     }
 }
 
+// --- wall-clock perf-harness helpers (#221/#593; shared by the
+// perf_budget and raster_async suites) ---
+
+/// Read a numeric env override, or take the default; a value that
+/// does not parse fails loudly rather than silently defaulting.
+pub fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
+    match std::env::var(name) {
+        Ok(raw) => raw
+            .parse()
+            .unwrap_or_else(|_| panic!("{name}={raw:?} does not parse")),
+        Err(_) => default,
+    }
+}
+
+/// The document a #593 scale scenario measures: the `DC_PERF_DOC`
+/// drawing when the env points at one — the real network drawings
+/// behind #593's numbers are unshareable, so the harness measures
+/// them by path, never as a committed fixture — else the many-shape
+/// synthetic page at `default_n` shapes (a dense real-size stand-in).
+/// Returns the scenario-name label and the path, so a baseline
+/// recorded over one document never silently budgets another.
+pub fn perf_doc(dir: &std::path::Path, default_n: usize) -> (String, std::path::PathBuf) {
+    match std::env::var("DC_PERF_DOC") {
+        Ok(raw) => {
+            let path = std::path::PathBuf::from(&raw);
+            assert!(
+                path.is_file(),
+                "DC_PERF_DOC={raw:?} is not a readable file — refusing to measure a missing document"
+            );
+            let label = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("doc")
+                .to_string();
+            (label, path)
+        }
+        Err(_) => {
+            let path = many_shape_fixture(dir, default_n, 4);
+            (format!("n{default_n}"), path)
+        }
+    }
+}
+
 // The shell fixture (#184 keytests share it with shell.rs): a one-page
 // (or N-page) synthetic .vsdx with one text rectangle and one master.
 pub fn shell_fixture(dir: &std::path::Path) -> std::path::PathBuf {

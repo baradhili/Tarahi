@@ -266,3 +266,235 @@ fn far_off_screen_layers_release_their_textures() {
         "all 40 layers back",
     );
 }
+
+// --- #593: the class-crossing window on the REAL pool — the real
+// app's softer-image moment, measured. The sync-seam scenarios in
+// perf_budget price the whole #591 zoom-out sweep in wall clock; this
+// profile answers the issue's OTHER half — with the production
+// off-thread pool and the settle gate actually running, how long does
+// ONE floor-class crossing keep the old scaled texture up (texture
+// age), and does the UI thread stay inside its frame budget while it
+// does? ---
+
+/// One 60 fps-paced frame: the app's own draw (`step`), then sleep
+/// out the remainder of the frame budget — a frame that overruns its
+/// budget gets no sleep, exactly the vsync contract the real app runs
+/// under. Returns the UI-thread time (the draw itself).
+fn paced_frame(h: &mut Harness<'_, App>) -> Duration {
+    // 16.666… ms; `Duration::from_secs_f64` is not const, so the
+    // nanosecond literal carries the value.
+    const FRAME: Duration = Duration::from_nanos(16_666_667);
+    let t = Instant::now();
+    h.step();
+    let ui = t.elapsed();
+    if let Some(rest) = FRAME.checked_sub(t.elapsed()) {
+        std::thread::sleep(rest);
+    }
+    ui
+}
+
+/// One measured crossing window: pump paced frames until the whole
+/// pipeline goes quiet — `common::pump_settled`'s contract (six
+/// consecutive zero-work frames on any stage) at real-time pacing,
+/// where the pool's workers grind between frames and completions
+/// land only at a frame's drain.
+struct CrossingWindow {
+    /// Frames pumped until quiet (the six quiet frames included).
+    frames: usize,
+    /// 1-based frame index of the LAST texture landing — the texture
+    /// age: how long the old scaled texture stayed up while the
+    /// crossing's re-serializes and re-parses were in flight.
+    last_landing: Option<usize>,
+    /// Wall time of the whole pump, ms.
+    wall_ms: f64,
+    /// Per-frame UI-thread (draw) time, ms — the frame-budget check.
+    ui_ms: Vec<f64>,
+    /// Counter totals across the window: layer serializations,
+    /// parses, renders, uploads (counts, and ms where it names the
+    /// stage's own time).
+    serializes: u64,
+    svg_ms: f64,
+    parses: u64,
+    parse_ms: f64,
+    renders: u64,
+    render_ms: f64,
+    uploads: u64,
+    /// The most layer serializations any single frame posted (the
+    /// per-frame post cap's slice of the crossing).
+    max_posts_per_frame: u64,
+}
+
+fn pump_crossing_window(h: &mut Harness<'_, App>) -> CrossingWindow {
+    const QUIET_FRAMES: usize = 6;
+    let start = perf::snapshot();
+    let mut quiet = 0;
+    let mut frames = 0usize;
+    let mut ui_ms = Vec::new();
+    let mut last_landing: Option<usize> = None;
+    let mut max_posts_per_frame = 0u64;
+    let t0 = Instant::now();
+    while quiet < QUIET_FRAMES {
+        let before = perf::snapshot();
+        let ui = paced_frame(h);
+        frames += 1;
+        ui_ms.push(ui.as_secs_f64() * 1000.0);
+        let d = perf::diff(&before, &perf::snapshot());
+        let uploads = d
+            .iter()
+            .find(|s| s.stage == "page/upload")
+            .map(|s| s.count)
+            .unwrap_or(0);
+        if uploads > 0 {
+            last_landing = Some(frames);
+        }
+        max_posts_per_frame = max_posts_per_frame.max(
+            d.iter()
+                .find(|s| s.stage == "page/svg")
+                .map(|s| s.count)
+                .unwrap_or(0),
+        );
+        let busy = d.iter().any(|s| s.stage != "frame" && s.count > 0);
+        quiet = if busy { 0 } else { quiet + 1 };
+        assert!(
+            frames < 4_000,
+            "the crossing window never went quiet ({frames} frames)"
+        );
+    }
+    let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let total = perf::diff(&start, &perf::snapshot());
+    let get = |stage: &str| {
+        total
+            .iter()
+            .find(|s| s.stage == stage)
+            .map(|s| (s.count, s.ns as f64 / 1e6))
+            .unwrap_or((0, 0.0))
+    };
+    let (serializes, svg_ms) = get("page/svg");
+    let (parses, parse_ms) = get("page/parse");
+    let (renders, render_ms) = get("page/render");
+    let (uploads, _) = get("page/upload");
+    CrossingWindow {
+        frames,
+        last_landing,
+        wall_ms,
+        ui_ms,
+        serializes,
+        svg_ms,
+        parses,
+        parse_ms,
+        renders,
+        render_ms,
+        uploads,
+        max_posts_per_frame,
+    }
+}
+
+fn report_window(name: &str, w: &CrossingWindow) {
+    let mut sorted = w.ui_ms.clone();
+    sorted.sort_by(f64::total_cmp);
+    let pct = |q: f64| sorted[(((sorted.len() as f64) - 1.0) * q) as usize];
+    println!(
+        "{name}: {} frames, last texture landing at frame {:>4?}, wall {:>7.1} ms — \
+         UI p50 {:>5.1} / p95 {:>5.1} / max {:>6.1} ms; {} serializes ({:.0} ms), \
+         {} parses ({:.0} ms), {} renders ({:.0} ms), {} uploads, max {}/frame",
+        w.frames,
+        w.last_landing,
+        w.wall_ms,
+        pct(0.50),
+        pct(0.95),
+        sorted[sorted.len() - 1],
+        w.serializes,
+        w.svg_ms,
+        w.parses,
+        w.parse_ms,
+        w.renders,
+        w.render_ms,
+        w.uploads,
+        w.max_posts_per_frame,
+    );
+}
+
+/// The #593 real-app profile: park the page settled at 100 %, then
+/// cross ONE floor class with a single ×0.89 out-step (96 → 85 ppi —
+/// class 13 → 12; the first crossing of the #591 verification's
+/// sweep) and pump 60 fps frames until the pipeline goes quiet. The
+/// return crossing back to 100 % is measured the same way as its own
+/// window. The `DC_PERF_DOC`/`DC_PERF_RUNS`/`DC_PERF_LOAD_THRESHOLD`
+/// env follow the perf_budget harness's conventions (default
+/// document: the n=2000 many-shape page; default 3 runs — each run
+/// parks, crosses down, and crosses back).
+#[test]
+#[ignore = "release-mode crossing-window profile (#593); run with --release --ignored --nocapture"]
+fn crossing_window_texture_age_and_frame_budget() {
+    let runs = common::env_or("DC_PERF_RUNS", 3usize);
+    assert!(runs >= 1, "DC_PERF_RUNS must be at least 1, got {runs}");
+    let load_threshold = common::env_or("DC_PERF_LOAD_THRESHOLD", 1.0f64);
+    assert!(
+        load_threshold.is_finite() && load_threshold >= 0.0,
+        "DC_PERF_LOAD_THRESHOLD must be a finite non-negative number, got {load_threshold}"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    const N_SHAPES: usize = 2000;
+    let (label, path) = common::perf_doc(tmp.path(), N_SHAPES);
+    println!(
+        "== #593 crossing window (real pool, 60 fps pacing) — host: {}, doc: {label} ({}) ==",
+        dc::perf::hostname(),
+        path.display()
+    );
+
+    let mut h = mount(App::with_doc(&path));
+    // Park at 100 % (itself a crossing from the mount's fit zoom) and
+    // settle: every measured window then starts from a settled,
+    // fully-textured page at a known floor class.
+    h.state_mut().set_zoom_for_test(1.0);
+    let _park = pump_crossing_window(&mut h);
+
+    let mut down = Vec::new();
+    let mut back = Vec::new();
+    for run in 0..runs {
+        // The return window (skipped on the first run — the park above
+        // already ended settled at 100 %): 0.89 → 1.00, class 12 → 13.
+        if run > 0 {
+            h.state_mut().set_zoom_for_test(1.0);
+            back.push(pump_crossing_window(&mut h));
+        }
+        // The down window: 1.00 → 0.89, class 13 → 12.
+        h.state_mut().set_zoom_for_test(0.89);
+        down.push(pump_crossing_window(&mut h));
+        if dc::perf::load1()
+            .map(|l| l / dc::perf::cpus() as f64 > load_threshold)
+            .unwrap_or(false)
+        {
+            println!(
+                "  (run {}: normalized load above {load_threshold} — medians suspect)",
+                run + 1
+            );
+        }
+    }
+
+    println!("\n-- per-window profiles --");
+    for (i, w) in down.iter().enumerate() {
+        report_window(&format!("down  1.00→0.89 #{i}"), w);
+    }
+    for (i, w) in back.iter().enumerate() {
+        report_window(&format!("back  0.89→1.00 #{i}"), w);
+    }
+    println!("\n-- medians over {} down windows --", down.len());
+    let age: Vec<f64> = down
+        .iter()
+        .map(|w| w.last_landing.unwrap_or(w.frames) as f64)
+        .collect();
+    let wall: Vec<f64> = down.iter().map(|w| w.wall_ms).collect();
+    let parses: Vec<f64> = down.iter().map(|w| w.parses as f64).collect();
+    let worst_ui: Vec<f64> = down
+        .iter()
+        .map(|w| w.ui_ms.iter().cloned().fold(0.0, f64::max))
+        .collect();
+    println!(
+        "texture age {} frames, window wall {:.1} ms, {} parses, worst UI frame {:.1} ms",
+        dc::perf::median(&age),
+        dc::perf::median(&wall),
+        dc::perf::median(&parses),
+        dc::perf::median(&worst_ui),
+    );
+}
