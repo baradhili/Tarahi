@@ -1103,13 +1103,17 @@ struct ValChild {
 }
 
 impl ValChild {
-    /// Whether the element's content is empty or whitespace-only — all
-    /// that an element the schema declares childless may carry and still
-    /// be modeled by type (anything else stays verbatim).
+    /// Whether the element's content is empty or XML-whitespace-only —
+    /// all that an element the schema declares childless may carry and
+    /// still be modeled by type (anything else stays verbatim).
+    /// Whitespace is XML 1.0's four characters, NOT Rust's `trim`:
+    /// U+00A0 and the other Unicode whitespace are character data the
+    /// model has no place for, so an element carrying them stays
+    /// verbatim rather than being modeled minus its text.
     fn is_blank(&self) -> bool {
         self.inner
             .as_deref()
-            .is_none_or(|inner| inner.trim().is_empty())
+            .is_none_or(|inner| is_xml_whitespace(inner.as_bytes()))
     }
 
     /// Whether the element carries anything but character data — child
@@ -1146,13 +1150,24 @@ impl ValChild {
 }
 
 /// Whether an event that is neither a tag nor the end of input is
-/// formatting a model of elements may ignore: whitespace-only text, a
-/// comment, or a processing instruction. Any other character data
-/// between elements is content the model has no place for.
+/// formatting a model of elements may ignore: XML-whitespace-only
+/// text, a comment, or a processing instruction. Any other character
+/// data between elements is content the model has no place for.
 fn is_ignorable(ev: &quick_xml::events::Event<'_>) -> bool {
     use quick_xml::events::Event;
     matches!(ev, Event::Comment(_) | Event::PI(_))
-        || matches!(ev, Event::Text(t) if t.as_ref().trim().is_empty())
+        || matches!(ev, Event::Text(t) if is_xml_whitespace(t.as_ref().as_bytes()))
+}
+
+/// Whether text is XML 1.0 whitespace — space, tab, CR, LF — the only
+/// character data the containers' formatting rule discards. Deliberately
+/// NOT Rust's `trim` (U+00A0 and the other Unicode whitespace are
+/// character data to XML, and discarding them would drop them from a
+/// modeled save).
+fn is_xml_whitespace(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 /// The next child element of the container whose opening tag was just
@@ -1627,7 +1642,11 @@ pub(crate) fn parse_data_recordsets_xml(xml: &str) -> Result<DataParts> {
     let mut known = 0usize;
     while let Some(child) = next_val_child(&mut r, false)? {
         match child.name.as_str() {
-            "DataRecordSet" => {
+            // An element with NO attributes cannot model by type: the
+            // serializer's synth-from-typed path exists for elements
+            // BUILT IN CODE and would fabricate `ID="0"` the source
+            // never carried. It stays a verbatim unknown child.
+            "DataRecordSet" if !child.attrs.is_empty() => {
                 out.recordsets
                     .push(parse_data_record_set(child.attrs, child.inner)?);
                 known += 1;
@@ -1680,7 +1699,9 @@ fn parse_data_record_set(attrs: Attrs, inner: Option<String>) -> Result<DataReco
                 out.primary_key = Some(parse_primary_key(c.attrs, c.inner)?);
                 known += 1;
             }
-            "RowMap" if c.is_blank() => {
+            // Same empty-attrs rule as the recordset (the synth
+            // would fabricate RowID/PageID/ShapeID="0").
+            "RowMap" if c.is_blank() && !c.attrs.is_empty() => {
                 out.row_maps.push(RowMap {
                     row_id: attr_i64(&c.attrs, "RowID").unwrap_or(0),
                     page_id: attr_i64(&c.attrs, "PageID").unwrap_or(0),
@@ -1705,7 +1726,10 @@ fn parse_data_columns(attrs: Attrs, inner: Option<String>) -> Result<DataColumns
     };
     val_children(inner.as_deref().unwrap_or(""), |c| {
         match c.name.as_str() {
-            "DataColumn" if c.is_blank() => {
+            // Same empty-attrs rule as the recordset: no attributes,
+            // no typed modeling (the synth would fabricate
+            // ColumnNameID="").
+            "DataColumn" if c.is_blank() && !c.attrs.is_empty() => {
                 out.columns.push(DataColumn {
                     column_name_id: attr(&c.attrs, "ColumnNameID")
                         .unwrap_or_default()
@@ -1732,7 +1756,9 @@ fn parse_primary_key(attrs: Attrs, inner: Option<String>) -> Result<PrimaryKey> 
     };
     val_children(inner.as_deref().unwrap_or(""), |c| {
         match c.name.as_str() {
-            "RowKeyValue" if c.is_blank() => {
+            // Same empty-attrs rule as the recordset (the synth would
+            // fabricate RowID="0" Value="").
+            "RowKeyValue" if c.is_blank() && !c.attrs.is_empty() => {
                 out.row_values.push(RowKeyValue {
                     row_id: attr_i64(&c.attrs, "RowID").unwrap_or(0),
                     value: attr(&c.attrs, "Value").unwrap_or_default().to_owned(),

@@ -2743,3 +2743,98 @@ fn cache_discovery_attempts_each_part_once() {
         "no recordset claims the broken cache"
     );
 }
+
+/// Local CodeRabbit round on PR #592 — an element with NO attributes
+/// cannot model by type: the serializer's synth-from-typed path
+/// exists for elements built in code and would fabricate `ID="0"`,
+/// `ColumnNameID=""`, `RowID="0" Value=""`, `RowID/PageID/ShapeID="0"`
+/// the source never carried. Such elements stay verbatim unknown
+/// children, byte-preserved through the round-trip.
+#[test]
+fn attributeless_elements_stay_verbatim_not_synthesized() {
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <DataColumns>\
+         <DataColumn/>\
+         </DataColumns>\
+         <PrimaryKey ColumnNameID='id'>\
+         <RowKeyValue/>\
+         </PrimaryKey>\
+         <RowMap/>\
+         </DataRecordSet>\
+         <DataRecordSet/>\
+         </DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    // The attributed recordset models; the attributeless one stays a
+    // verbatim root child (nothing fabricated into a typed slot).
+    assert_eq!(data.recordsets.len(), 1);
+    assert_eq!(data.raw[0].1.name, "DataRecordSet");
+    let recordset = &data.recordsets[0];
+    let columns = recordset.columns.as_ref().expect("DataColumns");
+    assert_eq!(
+        columns.columns.len(),
+        0,
+        "the attributeless DataColumn stays raw"
+    );
+    assert_eq!(columns.raw[0].1.name, "DataColumn");
+    let key = recordset.primary_key.as_ref().expect("PrimaryKey");
+    assert_eq!(
+        key.row_values.len(),
+        0,
+        "the attributeless RowKeyValue stays raw"
+    );
+    assert_eq!(key.raw[0].1.name, "RowKeyValue");
+    assert_eq!(
+        recordset.row_maps.len(),
+        0,
+        "the attributeless RowMap stays raw"
+    );
+    assert_eq!(recordset.raw[0].1.name, "RowMap");
+    // And every one of them survives the save (the canonical gate
+    // above proves it; the substrings pin it readably).
+    let written = crate::write::data_recordsets_xml(&data);
+    assert_eq!(written.matches("<DataRecordSet/>").count(), 1, "{written}");
+    assert_eq!(written.matches("<DataColumn/>").count(), 1, "{written}");
+    assert_eq!(written.matches("<RowKeyValue/>").count(), 1, "{written}");
+    assert_eq!(written.matches("<RowMap/>").count(), 1, "{written}");
+}
+
+/// Local CodeRabbit round on PR #592 — the blank/ignorable tests walk
+/// XML 1.0's four whitespace characters, not Rust's Unicode `trim`:
+/// U+00A0 between a container's children is character data the model
+/// has no place for, so the part refuses to model (byte-identical
+/// passthrough) instead of silently dropping it; inside an
+/// attribute-only element it keeps the element verbatim. Ordinary
+/// indentation (spaces, tabs, newlines) still parses — every other
+/// fixture in this file is indented with it.
+#[test]
+fn unicode_whitespace_is_character_data_not_formatting() {
+    // Between children: character data among a container's elements —
+    // the part does not parse, and stays an unmodeled copy.
+    let nbsp_between = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\u{a0}\
+         <DataRecordSet ID='1' NextRowID='2'/></DataRecordSets>"
+    );
+    assert!(
+        crate::parse::parse_data_recordsets_xml(&nbsp_between).is_err(),
+        "U+00A0 between elements is character data, not formatting"
+    );
+    // Inside an attribute-only element: not blank, so the element
+    // stays verbatim instead of modeling minus its text.
+    let nbsp_inside = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <RowMap RowID='1' PageID='0' ShapeID='2'>\u{a0}</RowMap>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&nbsp_inside);
+    assert_eq!(data.recordsets[0].row_maps.len(), 0, "not modeled by type");
+    assert_eq!(data.recordsets[0].raw[0].1.name, "RowMap");
+    let written = crate::write::data_recordsets_xml(&data);
+    assert!(
+        written.contains(">\u{a0}</RowMap>"),
+        "the NBSP text survives verbatim: {written}"
+    );
+}
