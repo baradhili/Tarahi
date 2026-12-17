@@ -12,10 +12,12 @@
 //! master/style inheritance resolution; [`env`] the instance evaluation
 //! environments; [`snap_glue`] the DocumentSettings snap & glue
 //! settings; [`legacy_colors`] the extracted Visio 2003–2010 colour
-//! sets behind `User.msvThemeColors`; and [`validation`] the
-//! diagram-validation part (rule sets, rules, issues).
+//! sets behind `User.msvThemeColors`; [`validation`] the
+//! diagram-validation part (rule sets, rules, issues); and [`data`]
+//! the data-linking parts (#32).
 
 mod cell;
+mod data;
 mod document;
 mod env;
 mod legacy_colors;
@@ -29,6 +31,10 @@ mod style;
 mod validation;
 
 pub use cell::{Cell, Row, Section};
+pub use data::{
+    AdoCache, CacheAttributeType, CacheRow, DataColumn, DataColumns, DataParts, DataRecordSet,
+    PrimaryKey, RowKeyValue, RowMap,
+};
 pub use document::{AuthoredDataParts, DocItem, Document, MediaRef, ThemeSchemeColors};
 pub use env::{instance_env, qualified_env};
 pub use legacy_colors::{

@@ -5,8 +5,9 @@
 //! the BINARY (the wave's stable driver): the fresh-package embed,
 //! the `--base` embed into an existing drawing, the `--key`
 //! override, and the refusal contracts. The round-trip half asserts
-//! W2.2's stance — the authored parts ride VERBATIM through parse →
-//! write → parse until W2.3 upgrades them to modeled equality.
+//! the W2.3 stance — from the first re-parse the authored parts are
+//! MODELED: re-serialized from the model and canonically equal to
+//! the dc-data-authored bytes, with the rels wiring staying verbatim.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -254,12 +255,14 @@ fn base_without_out_is_a_flag_error() {
     assert!(err.contains("--base only applies with -o"), "{err}");
 }
 
-/// W2.2's round-trip stance: the dc-authored linked file verifies
-/// under the standard contract with the data parts riding VERBATIM
-/// (unmodeled passthrough) — the upgrade to modeled equality for
-/// parts we author is W2.3's conscious step, not this wave's.
+/// The W2.3 round-trip stance: the dc-authored linked file's data
+/// parts are MODELED from the first re-parse — the round-trip
+/// verifies under the standard contract with the container and cache
+/// re-serialized from the model (canonical-XML equality against the
+/// dc-data-authored bytes), while the container's rels part stays a
+/// verbatim, unmodeled copy (no rels part is ever modeled).
 #[test]
-fn authored_file_round_trips_with_data_parts_verbatim() {
+fn authored_file_round_trips_with_data_parts_modeled() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("linked.vsdx");
     ok(&import(
@@ -272,34 +275,52 @@ fn authored_file_round_trips_with_data_parts_verbatim() {
         ],
     ));
     let doc = vsdx::parse::parse(&out).unwrap();
+    let data = doc
+        .data_parts
+        .as_ref()
+        .expect("the authored parts are modeled");
     let rt = tmp.path().join("roundtrip.vsdx");
     vsdx::write::save(&doc, &rt).unwrap();
     dc::roundtrip::verify_roundtrip(&doc, &out, &rt).expect("round-trip verifies");
 
-    // The authored parts byte-equal through the round-trip, and
-    // nothing models them yet.
     let written = vsdx::Package::open(&rt).unwrap();
     let modeled = vsdx::write::modeled_parts(&doc);
-    for part in [
-        "visio/data/recordsets.xml",
-        "visio/data/recordset1.xml",
-        "visio/data/_rels/recordsets.xml.rels",
-    ] {
-        let src = doc
-            .package
-            .as_ref()
-            .unwrap_or_else(|| panic!("source package attached"))
+    let src_pkg = doc.package.as_ref().expect("source package attached");
+    for part in ["visio/data/recordsets.xml", "visio/data/recordset1.xml"] {
+        assert!(
+            modeled.iter().any(|m| m == part),
+            "{part} must be modeled (W2.3)"
+        );
+        let src = src_pkg
             .part(part)
             .unwrap_or_else(|| panic!("authored file carries {part}"));
         let dst = written
             .part(part)
             .unwrap_or_else(|| panic!("round-trip keeps {part}"));
-        assert_eq!(src, dst, "{part} rides verbatim (W2.2 stance)");
-        assert!(
-            !modeled.iter().any(|m| m == part),
-            "{part} stays unmodeled until W2.3"
+        assert_ne!(
+            src, dst,
+            "{part} was copied verbatim, not re-serialized from the model"
+        );
+        assert_eq!(
+            vsdx::canonical_form(src),
+            vsdx::canonical_form(dst),
+            "{part}: the model's serialization differs canonically from the authored bytes"
         );
     }
+    // The wiring stays verbatim: the container's rels part is byte-
+    // equal and unclaimed by the modeled set.
+    let part = "visio/data/_rels/recordsets.xml.rels";
+    assert_eq!(
+        src_pkg.part(part).unwrap(),
+        written.part(part).unwrap(),
+        "{part} rides verbatim"
+    );
+    assert!(!modeled.iter().any(|m| m == part), "{part} stays unmodeled");
+    // The model's cache is the one the container's Rel points at.
+    assert_eq!(
+        data.recordsets[0].cache_part.as_deref(),
+        Some("visio/data/recordset1.xml")
+    );
 }
 
 /// `-o` may not name the base (or a hardlink to it): the embed

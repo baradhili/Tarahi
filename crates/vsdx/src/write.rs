@@ -22,8 +22,10 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::model::{
-    Attrs, AuthoredDataParts, Cell, Document, IndexChild, Issue, Master, Page, RawEl, Rule,
-    RuleSet, Section, Shape, ShapeFlow, Sheet, Validation, ValidationProperties,
+    AdoCache, Attrs, AuthoredDataParts, CacheAttributeType, CacheRow, Cell, DataColumn,
+    DataColumns, DataParts, DataRecordSet, Document, IndexChild, Issue, Master, Page, PrimaryKey,
+    RawEl, RowKeyValue, RowMap, Rule, RuleSet, Section, Shape, ShapeFlow, Sheet, Validation,
+    ValidationProperties,
 };
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -819,6 +821,280 @@ fn push_issue(out: &mut String, issue: &Issue) {
 }
 
 // ---------------------------------------------------------------------------
+// Data-linking parts (#32 W2.3)
+// ---------------------------------------------------------------------------
+
+/// One attribute VALUE in a data part: the five entity escapes plus
+/// NUMERIC character references for tab/newline/carriage-return.
+/// Unlike [`esc_attr`], literal control whitespace is never written:
+/// attribute-value normalization would flatten it to a space at any
+/// conformant reader — and dc-data authors cells that carry it as
+/// references precisely so the value survives ([`crate::parse`]'s
+/// attribute reader keeps a referenced character where it replaces a
+/// literal one). The canonical form both spellings decode to is the
+/// same either way; the stored bytes keep the value.
+fn esc_data_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// [`push_open`] with the data parts' attribute escaping (see
+/// [`esc_data_attr`]). Element and attribute NAMES are pushed as
+/// stored — they parsed out of XML, prefixes and all, so they are
+/// valid where they were.
+fn push_data_open(out: &mut String, name: &str, attrs: &[(String, String)], self_close: bool) {
+    out.push('<');
+    out.push_str(name);
+    for (k, v) in attrs {
+        out.push(' ');
+        out.push_str(k);
+        out.push_str("=\"");
+        out.push_str(&esc_data_attr(v));
+        out.push('"');
+    }
+    out.push_str(if self_close { "/>" } else { ">" });
+}
+
+fn push_data_close(out: &mut String, name: &str) {
+    out.push_str("</");
+    out.push_str(name);
+    out.push('>');
+}
+
+/// [`push_raw_el`] with the data parts' attribute escaping; the inner
+/// XML stays verbatim, exactly as read.
+fn push_data_raw_el(out: &mut String, raw: &RawEl) {
+    if raw.inner.is_empty() {
+        push_data_open(out, &raw.name, &raw.attrs, true);
+    } else {
+        push_data_open(out, &raw.name, &raw.attrs, false);
+        out.push_str(&raw.inner);
+        push_data_close(out, &raw.name);
+    }
+}
+
+/// [`push_raws_before`] over the data parts' raw pusher.
+fn push_data_raws_before(out: &mut String, raw: &[(usize, RawEl)], n: usize) {
+    for (after, el) in raw {
+        if *after == n {
+            push_data_raw_el(out, el);
+        }
+    }
+}
+
+/// [`push_trailing_raws`] over the data parts' raw pusher.
+fn push_data_trailing_raws(out: &mut String, raw: &[(usize, RawEl)], n: usize) {
+    for (after, el) in raw {
+        if *after >= n {
+            push_data_raw_el(out, el);
+        }
+    }
+}
+
+/// Serialize the data recordsets container (`visio/data/recordsets.xml`,
+/// #32 W2.3): known children replay in schema order, unknown ones where
+/// their recorded counts put them — the same contract as
+/// [`validation_xml`].
+pub fn data_recordsets_xml(data: &DataParts) -> String {
+    let mut out = String::from(decl());
+    push_data_open(&mut out, "DataRecordSets", &data.attrs, false);
+    let mut known = 0usize;
+    for recordset in &data.recordsets {
+        push_data_raws_before(&mut out, &data.raw, known);
+        push_data_record_set(&mut out, recordset);
+        known += 1;
+    }
+    push_data_trailing_raws(&mut out, &data.raw, known);
+    push_data_close(&mut out, "DataRecordSets");
+    out
+}
+
+fn push_data_record_set(out: &mut String, recordset: &DataRecordSet) {
+    let attrs = if recordset.attrs.is_empty() {
+        synth_attrs(&[
+            ("ID", Some(recordset.id.to_string())),
+            (
+                "ConnectionID",
+                recordset.connection_id.map(|v| v.to_string()),
+            ),
+            ("TimeRefreshed", recordset.time_refreshed.clone()),
+            ("Name", recordset.name.clone()),
+            ("NextRowID", recordset.next_row_id.map(|v| v.to_string())),
+            ("Checksum", recordset.checksum.clone()),
+        ])
+    } else {
+        recordset.attrs.clone()
+    };
+    push_data_open(out, "DataRecordSet", &attrs, false);
+    let mut known = 0usize;
+    if let Some(rid) = &recordset.rel {
+        push_data_raws_before(out, &recordset.raw, known);
+        push_data_open(out, "Rel", &[("r:id".to_string(), rid.clone())], true);
+        known += 1;
+    }
+    if let Some(columns) = &recordset.columns {
+        push_data_raws_before(out, &recordset.raw, known);
+        push_data_columns(out, columns);
+        known += 1;
+    }
+    if let Some(key) = &recordset.primary_key {
+        push_data_raws_before(out, &recordset.raw, known);
+        push_primary_key(out, key);
+        known += 1;
+    }
+    for map in &recordset.row_maps {
+        push_data_raws_before(out, &recordset.raw, known);
+        push_row_map(out, map);
+        known += 1;
+    }
+    push_data_trailing_raws(out, &recordset.raw, known);
+    push_data_close(out, "DataRecordSet");
+}
+
+fn push_data_columns(out: &mut String, columns: &DataColumns) {
+    let attrs = if columns.attrs.is_empty() {
+        synth_attrs(&[("SortColumn", columns.sort_column.clone())])
+    } else {
+        columns.attrs.clone()
+    };
+    push_data_open(out, "DataColumns", &attrs, false);
+    let mut known = 0usize;
+    for column in &columns.columns {
+        push_data_raws_before(out, &columns.raw, known);
+        push_data_column(out, column);
+        known += 1;
+    }
+    push_data_trailing_raws(out, &columns.raw, known);
+    push_data_close(out, "DataColumns");
+}
+
+fn push_data_column(out: &mut String, column: &DataColumn) {
+    let attrs = if column.attrs.is_empty() {
+        synth_attrs(&[
+            ("ColumnNameID", Some(column.column_name_id.clone())),
+            ("Name", column.name.clone()),
+            ("Label", column.label.clone()),
+            ("DataType", column.data_type.clone()),
+        ])
+    } else {
+        column.attrs.clone()
+    };
+    push_data_open(out, "DataColumn", &attrs, true);
+}
+
+fn push_primary_key(out: &mut String, key: &PrimaryKey) {
+    let attrs = if key.attrs.is_empty() {
+        synth_attrs(&[("ColumnNameID", key.column_name_id.clone())])
+    } else {
+        key.attrs.clone()
+    };
+    push_data_open(out, "PrimaryKey", &attrs, false);
+    let mut known = 0usize;
+    for value in &key.row_values {
+        push_data_raws_before(out, &key.raw, known);
+        push_row_key_value(out, value);
+        known += 1;
+    }
+    push_data_trailing_raws(out, &key.raw, known);
+    push_data_close(out, "PrimaryKey");
+}
+
+fn push_row_key_value(out: &mut String, value: &RowKeyValue) {
+    let attrs = if value.attrs.is_empty() {
+        synth_attrs(&[
+            ("RowID", Some(value.row_id.to_string())),
+            ("Value", Some(value.value.clone())),
+        ])
+    } else {
+        value.attrs.clone()
+    };
+    push_data_open(out, "RowKeyValue", &attrs, true);
+}
+
+fn push_row_map(out: &mut String, map: &RowMap) {
+    let attrs = if map.attrs.is_empty() {
+        synth_attrs(&[
+            ("RowID", Some(map.row_id.to_string())),
+            ("PageID", Some(map.page_id.to_string())),
+            ("ShapeID", Some(map.shape_id.to_string())),
+        ])
+    } else {
+        map.attrs.clone()
+    };
+    push_data_open(out, "RowMap", &attrs, true);
+}
+
+/// Serialize one ADO snapshot cache (`visio/data/recordset1.xml`). No
+/// XML declaration — the witness opens with its `<xml>` root directly,
+/// and dc-data's authoring writes none; a declaration here would be a
+/// spelling Visio has never been witnessed to accept on this part.
+pub fn ado_cache_xml(cache: &AdoCache) -> String {
+    let mut out = String::new();
+    push_data_open(&mut out, "xml", &cache.attrs, false);
+    // Root child 0: the schema block.
+    push_data_raws_before(&mut out, &cache.raw, 0);
+    push_data_open(&mut out, "s:Schema", &cache.schema_attrs, false);
+    push_data_raws_before(&mut out, &cache.schema_raw, 0);
+    push_data_open(&mut out, "s:ElementType", &cache.element_type_attrs, false);
+    let mut known = 0usize;
+    for attribute_type in &cache.attribute_types {
+        push_data_raws_before(&mut out, &cache.element_type_raw, known);
+        push_cache_attribute_type(&mut out, attribute_type);
+        known += 1;
+    }
+    if let Some(extends) = &cache.extends {
+        push_data_raws_before(&mut out, &cache.element_type_raw, known);
+        push_data_open(&mut out, "s:extends", extends, true);
+        known += 1;
+    }
+    push_data_trailing_raws(&mut out, &cache.element_type_raw, known);
+    push_data_close(&mut out, "s:ElementType");
+    push_data_trailing_raws(&mut out, &cache.schema_raw, 1);
+    push_data_close(&mut out, "s:Schema");
+    // Root child 1: the data block.
+    push_data_raws_before(&mut out, &cache.raw, 1);
+    push_data_open(&mut out, "rs:data", &cache.data_attrs, false);
+    let mut known = 0usize;
+    for row in &cache.rows {
+        push_data_raws_before(&mut out, &cache.data_raw, known);
+        push_cache_row(&mut out, row);
+        known += 1;
+    }
+    push_data_trailing_raws(&mut out, &cache.data_raw, known);
+    push_data_close(&mut out, "rs:data");
+    push_data_trailing_raws(&mut out, &cache.raw, 2);
+    push_data_close(&mut out, "xml");
+    out
+}
+
+fn push_cache_attribute_type(out: &mut String, attribute_type: &CacheAttributeType) {
+    push_data_open(out, "s:AttributeType", &attribute_type.attrs, false);
+    if let Some(datatype) = &attribute_type.datatype {
+        push_data_open(out, "s:datatype", datatype, true);
+    }
+    for raw in &attribute_type.raw {
+        push_data_raw_el(out, raw);
+    }
+    push_data_close(out, "s:AttributeType");
+}
+
+fn push_cache_row(out: &mut String, row: &CacheRow) {
+    push_data_open(out, "z:row", &row.attrs, true);
+}
+
+// ---------------------------------------------------------------------------
 // Package assembly
 // ---------------------------------------------------------------------------
 
@@ -844,6 +1120,20 @@ pub fn modeled_parts(doc: &Document) -> Vec<String> {
     if let (Some(validation), Some(pkg)) = (&doc.validation, &doc.package) {
         if !validation.part.is_empty() && pkg.part(&validation.part).is_some() {
             v.push(validation.part.clone());
+        }
+    }
+    // The data-linking parts (#32 W2.3): the container and every cache
+    // the model holds AND the package carries (an unparsed cache rides
+    // verbatim). A document built in code carries none — the fresh
+    // path writes data parts only through `authored_data` (W2.2).
+    if let (Some(data), Some(pkg)) = (&doc.data_parts, &doc.package) {
+        if !data.part.is_empty() && pkg.part(&data.part).is_some() {
+            v.push(data.part.clone());
+        }
+        for cache in &data.caches {
+            if !cache.part.is_empty() && pkg.part(&cache.part).is_some() {
+                v.push(cache.part.clone());
+            }
         }
     }
     v
@@ -1090,6 +1380,21 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
                     validation.part.clone(),
                     validation_xml(validation).into_bytes(),
                 );
+            }
+        }
+        // The data-linking parts (#32 W2.3): the container and every
+        // cache that parsed, re-serialized from the model — the
+        // canonical-XML equality the round-trip verifier upgrades to
+        // for them. A cache that did not parse stays the verbatim copy
+        // the package loop made (and out of `modeled_parts`).
+        if let Some(data) = &doc.data_parts {
+            if !data.part.is_empty() && pkg.part(&data.part).is_some() {
+                parts.insert(data.part.clone(), data_recordsets_xml(data).into_bytes());
+            }
+            for cache in &data.caches {
+                if !cache.part.is_empty() && pkg.part(&cache.part).is_some() {
+                    parts.insert(cache.part.clone(), ado_cache_xml(cache).into_bytes());
+                }
             }
         }
         // Editing (M4) may have added or removed pages relative to the
