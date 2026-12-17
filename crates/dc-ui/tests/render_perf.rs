@@ -16,28 +16,10 @@
 
 use dc_ui::app::App;
 use dc_ui::perf::{self, Stat};
-use egui_kittest::Harness;
 use std::time::Instant;
 
 mod common;
-use common::many_shape_fixture;
-
-fn mount(app: App) -> Harness<'static, App> {
-    // Sync rasters (fonts NOT pinned — the bench measures the
-    // production font path): stage attribution stays deterministic,
-    // and `idle_frames_skip_the_page_pipeline` never depends on
-    // worker timing (#92).
-    dc_ui::svgimg::force_sync_raster_for_tests();
-    common::kittest_harness_state()
-        .with_size(egui::vec2(1280.0, 800.0))
-        .build_ui_state(
-            |ui, app: &mut App| {
-                dc_ui::theme::install(ui.ctx());
-                app.draw(ui);
-            },
-            app,
-        )
-}
+use common::{many_shape_fixture, many_shape_fixture_lw, mount, press, pump_settled, release};
 
 /// Print one scenario's stage deltas as a fixed-width table row block.
 fn report(label: &str, d: &[Stat], wall: std::time::Duration) {
@@ -64,58 +46,6 @@ fn report(label: &str, d: &[Stat], wall: std::time::Duration) {
             s.ns as f64 / 1e6,
             per_call_us,
             per_frame_us
-        );
-    }
-}
-
-fn press(h: &mut Harness<'_, App>, pos: egui::Pos2) {
-    h.hover_at(pos);
-    h.event(egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-}
-
-fn release(h: &mut Harness<'_, App>, pos: egui::Pos2) {
-    h.event(egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    h.run();
-}
-
-/// Pump frames until the whole render pipeline goes quiet — six
-/// consecutive frames with zero work on ANY stage (page fills and
-/// re-buckets, thumbnails, icons; only the always-incrementing frame
-/// counter is ignored). A fixed frame count cannot serve as the
-/// warm-up: under the sync seam the per-frame post cap does not
-/// apply, but kittest's run() drains repaint requests into a varying
-/// number of draws, and at n=2000 the first-fill wave outlasts any
-/// small count. Six, not two, because of the #124 item 6.2 settle
-/// gate: a deferred re-bucket fires on the third stable frame, so a
-/// shorter quiet streak can exit while it is still pending. And the
-/// check spans every stage because page-quiet frames can still carry
-/// stencil-thumbnail landings whose layout shifts re-fit the zoom —
-/// a late fit nudge re-buckets the page and would bleed into the
-/// measured window.
-fn pump_settled(h: &mut Harness<'_, App>) {
-    const QUIET_FRAMES: usize = 6;
-    let mut quiet = 0;
-    let mut frames = 0;
-    while quiet < QUIET_FRAMES {
-        let before = perf::snapshot();
-        h.run();
-        frames += 1;
-        let d = perf::diff(&before, &perf::snapshot());
-        let busy = d.iter().any(|s| s.stage != "frame" && s.count > 0);
-        quiet = if busy { 0 } else { quiet + 1 };
-        assert!(
-            frames < 400,
-            "the fill/settle never went quiet ({frames} frames)"
         );
     }
 }
