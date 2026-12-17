@@ -13,9 +13,11 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 
 use crate::model::{
-    Attrs, Cell, DocItem, Document, IndexChild, Issue, IssueTarget, Issues, Master, Page, RawEl,
-    Row, Rule, RuleInfo, RuleSet, RuleSetFlags, RuleSets, Section, Shape, ShapeFlow, Sheet,
-    SheetChild, StyleSheet, Validation, ValidationProperties,
+    AdoCache, Attrs, CacheAttributeType, CacheRow, Cell, DataColumn, DataColumns, DataParts,
+    DataRecordSet, DocItem, Document, IndexChild, Issue, IssueTarget, Issues, Master, Page,
+    PrimaryKey, RawEl, RecordsetRel, Row, RowKeyValue, RowMap, Rule, RuleInfo, RuleSet,
+    RuleSetFlags, RuleSets, Section, Shape, ShapeFlow, Sheet, SheetChild, StyleSheet, Validation,
+    ValidationProperties,
 };
 use crate::opc::{unescape, Package};
 
@@ -246,6 +248,33 @@ fn parse_package(pkg: Package) -> Result<Document> {
                 }
                 Err(e) => eprintln!(
                     "vsdx::parse: validation part {vp} does not parse ({e:#}) — it opens unmodeled"
+                ),
+            }
+        }
+    }
+
+    // Data-linking parts (optional; #32 W2.3): the document part's
+    // `recordsets` relationship names the container, as the validation
+    // relationship names the validation part; the container's OWN rels
+    // part wires each recordset's `Rel` to its ADO snapshot cache. A
+    // part this reader cannot make sense of stays what it was before
+    // the model gained data linking — an unmodeled part, copied
+    // verbatim on write. `connections.xml` is never modeled here: its
+    // source definitions are W3.3's work.
+    if let Some(dp) = pkg.rel_target(&doc_part, "recordsets") {
+        let dp = pkg.resolve_part(&dp).map(str::to_owned).unwrap_or(dp);
+        if let Some(raw) = pkg.part(&dp) {
+            let parsed = std::str::from_utf8(raw)
+                .map_err(anyhow::Error::from)
+                .and_then(parse_data_recordsets_xml);
+            match parsed {
+                Ok(mut data) => {
+                    data.part = dp.clone();
+                    resolve_data_caches(&pkg, &dp, &mut data);
+                    doc.data_parts = Some(data);
+                }
+                Err(e) => eprintln!(
+                    "vsdx::parse: data recordsets part {dp} does not parse ({e:#}) — it opens unmodeled"
                 ),
             }
         }
@@ -1074,13 +1103,17 @@ struct ValChild {
 }
 
 impl ValChild {
-    /// Whether the element's content is empty or whitespace-only — all
-    /// that an element the schema declares childless may carry and still
-    /// be modeled by type (anything else stays verbatim).
+    /// Whether the element's content is empty or XML-whitespace-only —
+    /// all that an element the schema declares childless may carry and
+    /// still be modeled by type (anything else stays verbatim).
+    /// Whitespace is XML 1.0's four characters, NOT Rust's `trim`:
+    /// U+00A0 and the other Unicode whitespace are character data the
+    /// model has no place for, so an element carrying them stays
+    /// verbatim rather than being modeled minus its text.
     fn is_blank(&self) -> bool {
         self.inner
             .as_deref()
-            .is_none_or(|inner| inner.trim().is_empty())
+            .is_none_or(|inner| is_xml_whitespace(inner.as_bytes()))
     }
 
     /// Whether the element carries anything but character data — child
@@ -1117,13 +1150,24 @@ impl ValChild {
 }
 
 /// Whether an event that is neither a tag nor the end of input is
-/// formatting a model of elements may ignore: whitespace-only text, a
-/// comment, or a processing instruction. Any other character data
-/// between elements is content the model has no place for.
+/// formatting a model of elements may ignore: XML-whitespace-only
+/// text, a comment, or a processing instruction. Any other character
+/// data between elements is content the model has no place for.
 fn is_ignorable(ev: &quick_xml::events::Event<'_>) -> bool {
     use quick_xml::events::Event;
     matches!(ev, Event::Comment(_) | Event::PI(_))
-        || matches!(ev, Event::Text(t) if t.as_ref().trim().is_empty())
+        || matches!(ev, Event::Text(t) if is_xml_whitespace(t.as_ref().as_bytes()))
+}
+
+/// Whether text is XML 1.0 whitespace — space, tab, CR, LF — the only
+/// character data the containers' formatting rule discards. Deliberately
+/// NOT Rust's `trim` (U+00A0 and the other Unicode whitespace are
+/// character data to XML, and discarding them would drop them from a
+/// modeled save).
+fn is_xml_whitespace(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 /// The next child element of the container whose opening tag was just
@@ -1219,6 +1263,38 @@ fn check_attributes(xml: &str) -> Result<()> {
                 for attribute in e.attributes() {
                     attribute
                         .map_err(|e| anyhow::anyhow!("malformed attribute in <{tag}>: {e}"))?;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return Ok(()),
+            Ok(_) => {}
+        }
+    }
+}
+
+/// [`check_attributes`] plus decode validation, for the data parts
+/// (#32 W2.3): every attribute VALUE must also decode under the same
+/// reader [`attrs_of`] stores it with. `attrs_of` replaces a value
+/// that does not — an invalid character reference (`&#xZZ;`), an
+/// entity XML does not define — with `""`, so a modeled save would
+/// silently write the empty value in place of the source bytes; a
+/// part that fails this check stays unmodeled instead. Valid
+/// references (`&#9;`, `&amp;`, …) decode and pass.
+fn check_data_attributes(xml: &str) -> Result<()> {
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(xml);
+    loop {
+        let mut buf = Vec::new();
+        match r.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let tag = e.name().as_ref().to_string();
+                for attribute in e.attributes() {
+                    let attribute = attribute
+                        .map_err(|e| anyhow::anyhow!("malformed attribute in <{tag}>: {e}"))?;
+                    attribute
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .map_err(|e| {
+                            anyhow::anyhow!("an attribute value of <{tag}> does not decode: {e}")
+                        })?;
                 }
             }
             Ok(Event::Eof) | Err(_) => return Ok(()),
@@ -1511,4 +1587,411 @@ fn parse_issue(attrs: Attrs, inner: Option<String>) -> Result<Issue> {
         Ok(())
     })?;
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Data-linking parts (#32 W2.3)
+// ---------------------------------------------------------------------------
+
+/// Parse the data recordsets container (`visio/data/recordsets.xml`):
+/// its `<DataRecordSets>` root and everything under it. The part name
+/// and the ADO caches are the caller's to record (they live in the
+/// package wiring, not this part). A part that is not whole — no
+/// root, another root, one cut off before it closes, content after
+/// it, character data among its elements, an attribute the parser
+/// cannot read, or an attribute VALUE that does not decode
+/// ([`check_data_attributes`]) — is an error, which leaves the opener
+/// its unmodeled fallback ([`parse`]'s discovery block).
+pub(crate) fn parse_data_recordsets_xml(xml: &str) -> Result<DataParts> {
+    check_data_attributes(xml)?;
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(xml);
+    let mut out = DataParts::default();
+    let mut take_root = |e: &quick_xml::events::BytesStart<'_>| -> Result<()> {
+        let name = e.name().as_ref().to_string();
+        if name != "DataRecordSets" {
+            bail!("unexpected data recordsets root: {name}");
+        }
+        out.attrs = attrs_of(e);
+        Ok(())
+    };
+    let paired = loop {
+        let mut buf = Vec::new();
+        let ev = r
+            .read_event_into(&mut buf)
+            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+        match ev {
+            Event::Start(e) => {
+                take_root(&e)?;
+                break true;
+            }
+            Event::Empty(e) => {
+                take_root(&e)?;
+                break false;
+            }
+            Event::Eof => bail!("no DataRecordSets root"),
+            Event::Decl(_) => {}
+            e if is_ignorable(&e) => {}
+            e => bail!("data recordsets part carries content before its root: {e:?}"),
+        }
+    };
+    if !paired {
+        expect_bare_tail(&mut r)?;
+        return Ok(out);
+    }
+    let mut known = 0usize;
+    while let Some(child) = next_val_child(&mut r, false)? {
+        match child.name.as_str() {
+            // An element with NO attributes cannot model by type: the
+            // serializer's synth-from-typed path exists for elements
+            // BUILT IN CODE and would fabricate `ID="0"` the source
+            // never carried. It stays a verbatim unknown child.
+            "DataRecordSet" if !child.attrs.is_empty() => {
+                out.recordsets
+                    .push(parse_data_record_set(child.attrs, child.inner)?);
+                known += 1;
+            }
+            _ => out.raw.push((known, child.to_raw())),
+        }
+    }
+    expect_bare_tail(&mut r)?;
+    Ok(out)
+}
+
+/// One `<DataRecordSet>`: its attributes, its `Rel`, columns, key,
+/// and row maps. Known children replay in schema order (Rel,
+/// DataColumns, PrimaryKey, the RowMaps) — the sequence [MS-VSDX]
+/// defines and both witnesses carry; a part that orders them
+/// differently still parses, and the round-trip verifier flags the
+/// reordering.
+fn parse_data_record_set(attrs: Attrs, inner: Option<String>) -> Result<DataRecordSet> {
+    let mut out = DataRecordSet {
+        id: attr_i64(&attrs, "ID").unwrap_or(0),
+        connection_id: attr_i64(&attrs, "ConnectionID"),
+        time_refreshed: attr(&attrs, "TimeRefreshed").map(str::to_owned),
+        name: attr(&attrs, "Name").map(str::to_owned),
+        next_row_id: attr_i64(&attrs, "NextRowID"),
+        checksum: attr(&attrs, "Checksum").map(str::to_owned),
+        attrs,
+        ..Default::default()
+    };
+    let mut known = 0usize;
+    val_children(inner.as_deref().unwrap_or(""), |c| {
+        match c.name.as_str() {
+            // The Rel is modeled ONLY with a readable id AND its whole
+            // attribute list: the writer replays the list verbatim, so
+            // a source that binds `xmlns:r` on the element itself, or
+            // spells the id with another prefix, keeps its spelling.
+            // A Rel with nothing readable stays a verbatim unknown
+            // child — consuming it would drop it from the save.
+            "Rel" if c.is_blank() && out.rel.is_none() && rid_of(&c.attrs).is_some() => {
+                out.rel = Some(RecordsetRel {
+                    r_id: rid_of(&c.attrs),
+                    attrs: c.attrs,
+                });
+                known += 1;
+            }
+            "DataColumns" if out.columns.is_none() => {
+                out.columns = Some(parse_data_columns(c.attrs, c.inner)?);
+                known += 1;
+            }
+            "PrimaryKey" if out.primary_key.is_none() => {
+                out.primary_key = Some(parse_primary_key(c.attrs, c.inner)?);
+                known += 1;
+            }
+            // Same empty-attrs rule as the recordset (the synth
+            // would fabricate RowID/PageID/ShapeID="0").
+            "RowMap" if c.is_blank() && !c.attrs.is_empty() => {
+                out.row_maps.push(RowMap {
+                    row_id: attr_i64(&c.attrs, "RowID").unwrap_or(0),
+                    page_id: attr_i64(&c.attrs, "PageID").unwrap_or(0),
+                    shape_id: attr_i64(&c.attrs, "ShapeID").unwrap_or(0),
+                    attrs: c.attrs,
+                });
+                known += 1;
+            }
+            _ => out.raw.push((known, c.to_raw())),
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// `<DataColumns>`: the `SortColumn` attribute and the columns.
+fn parse_data_columns(attrs: Attrs, inner: Option<String>) -> Result<DataColumns> {
+    let mut out = DataColumns {
+        sort_column: attr(&attrs, "SortColumn").map(str::to_owned),
+        attrs,
+        ..Default::default()
+    };
+    val_children(inner.as_deref().unwrap_or(""), |c| {
+        match c.name.as_str() {
+            // Same empty-attrs rule as the recordset: no attributes,
+            // no typed modeling (the synth would fabricate
+            // ColumnNameID="").
+            "DataColumn" if c.is_blank() && !c.attrs.is_empty() => {
+                out.columns.push(DataColumn {
+                    column_name_id: attr(&c.attrs, "ColumnNameID")
+                        .unwrap_or_default()
+                        .to_owned(),
+                    name: attr(&c.attrs, "Name").map(str::to_owned),
+                    label: attr(&c.attrs, "Label").map(str::to_owned),
+                    data_type: attr(&c.attrs, "DataType").map(str::to_owned),
+                    attrs: c.attrs,
+                });
+            }
+            _ => out.raw.push((out.columns.len(), c.to_raw())),
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// `<PrimaryKey>`: the key column and its placed rows' key values.
+fn parse_primary_key(attrs: Attrs, inner: Option<String>) -> Result<PrimaryKey> {
+    let mut out = PrimaryKey {
+        column_name_id: attr(&attrs, "ColumnNameID").map(str::to_owned),
+        attrs,
+        ..Default::default()
+    };
+    val_children(inner.as_deref().unwrap_or(""), |c| {
+        match c.name.as_str() {
+            // Same empty-attrs rule as the recordset (the synth would
+            // fabricate RowID="0" Value="").
+            "RowKeyValue" if c.is_blank() && !c.attrs.is_empty() => {
+                out.row_values.push(RowKeyValue {
+                    row_id: attr_i64(&c.attrs, "RowID").unwrap_or(0),
+                    value: attr(&c.attrs, "Value").unwrap_or_default().to_owned(),
+                    attrs: c.attrs,
+                });
+            }
+            _ => out.raw.push((out.row_values.len(), c.to_raw())),
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Resolve every recordset's `Rel` through the container's own rels
+/// part to its ADO snapshot cache, parsing each distinct cache part
+/// AT MOST ONCE — successes and failures both: several recordsets
+/// pointing at one unparseable cache must not re-scan it per
+/// reference (the memo is the fix for exactly that). A `Rel` that
+/// names no relationship, or a cache part that is missing or does
+/// not parse, leaves THAT cache unmodeled — it rides the package
+/// verbatim — without giving up the container.
+pub(crate) fn resolve_data_caches(pkg: &Package, container: &str, data: &mut DataParts) {
+    let rels: Vec<(String, String)> = pkg
+        .relationships(container)
+        .into_iter()
+        .filter(|(_, _, _, external)| !external)
+        .map(|(id, _, target, _)| (id, target))
+        .collect();
+    // Every cache part already attempted, parsed or not — a repeat
+    // reference just re-points at the outcome.
+    let mut attempted: Vec<String> = Vec::new();
+    for recordset in &mut data.recordsets {
+        let Some(rid) = recordset.rel.as_ref().and_then(|rel| rel.r_id.as_deref()) else {
+            continue;
+        };
+        let Some((_, target)) = rels.iter().find(|(id, _)| id == rid) else {
+            continue;
+        };
+        let resolved = pkg
+            .resolve_part(target)
+            .map(str::to_owned)
+            .unwrap_or_else(|| target.clone());
+        if data.caches.iter().any(|c| c.part == resolved) {
+            recordset.cache_part = Some(resolved);
+            continue;
+        }
+        if attempted.contains(&resolved) {
+            continue;
+        }
+        if let Some(raw) = pkg.part(&resolved) {
+            match std::str::from_utf8(raw)
+                .map_err(anyhow::Error::from)
+                .and_then(parse_ado_cache_xml)
+            {
+                Ok(mut cache) => {
+                    cache.part = resolved.clone();
+                    recordset.cache_part = Some(resolved);
+                    data.caches.push(cache);
+                }
+                Err(e) => {
+                    eprintln!(
+                        "vsdx::parse: data cache part {resolved} does not parse ({e:#}) — it opens unmodeled"
+                    );
+                    attempted.push(resolved);
+                }
+            }
+        } else {
+            eprintln!(
+                "vsdx::parse: the recordsets rels point {rid:?} at {resolved}, which the package does not carry — it stays unmodeled"
+            );
+            attempted.push(resolved);
+        }
+    }
+}
+
+/// Parse one ADO snapshot cache part (`visio/data/recordset1.xml`):
+/// the `<xml>` root, its `s:Schema` block, and its `rs:data` rows.
+/// Same not-whole refusal contract as the container, plus a shape
+/// gate: the writer re-serializes THE witnessed blocks — an
+/// `s:Schema` with its `s:ElementType`, and an `rs:data` — so a
+/// cache that does not carry exactly that shape (other namespace
+/// prefixes, a missing block) does not parse and stays an unmodeled
+/// byte-identical copy rather than gaining containers it never had.
+/// Unknown children INSIDE the witnessed blocks are fine; they ride
+/// verbatim.
+pub(crate) fn parse_ado_cache_xml(xml: &str) -> Result<AdoCache> {
+    check_data_attributes(xml)?;
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(xml);
+    let mut out = AdoCache::default();
+    let mut take_root = |e: &quick_xml::events::BytesStart<'_>| -> Result<()> {
+        let name = e.name().as_ref().to_string();
+        if name != "xml" {
+            bail!("unexpected ADO cache root: {name}");
+        }
+        out.attrs = attrs_of(e);
+        Ok(())
+    };
+    let paired = loop {
+        let mut buf = Vec::new();
+        let ev = r
+            .read_event_into(&mut buf)
+            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+        match ev {
+            Event::Start(e) => {
+                take_root(&e)?;
+                break true;
+            }
+            Event::Empty(e) => {
+                take_root(&e)?;
+                break false;
+            }
+            Event::Eof => bail!("no xml root"),
+            Event::Decl(_) => {}
+            e if is_ignorable(&e) => {}
+            e => bail!("ADO cache part carries content before its root: {e:?}"),
+        }
+    };
+    if !paired {
+        expect_bare_tail(&mut r)?;
+        bail!("an empty <xml> root carries no witnessed blocks");
+    }
+    let mut known = 0usize;
+    // The schema allows each container once: a second one is an
+    // unknown child, kept verbatim where it was read. Presence is
+    // tracked by flag, not inferred from the parsed fields — a
+    // `<s:Schema>` or `<rs:data>` that carries no attributes of its
+    // own parses to empty lists and must not admit a twin.
+    let (mut seen_schema, mut seen_data) = (false, false);
+    while let Some(child) = next_val_child(&mut r, false)? {
+        match child.name.as_str() {
+            "s:Schema" if !seen_schema => {
+                parse_cache_schema(&child, &mut out)?;
+                seen_schema = true;
+                known += 1;
+            }
+            "rs:data" if !seen_data => {
+                parse_cache_data(&child, &mut out)?;
+                seen_data = true;
+                known += 1;
+            }
+            _ => out.raw.push((known, child.to_raw())),
+        }
+    }
+    expect_bare_tail(&mut r)?;
+    // The shape gate (see the doc comment): the writer always
+    // re-serializes the witnessed block pair, so a cache without
+    // both must not model.
+    if !seen_schema || !seen_data {
+        bail!(
+            "the ADO cache does not carry the witnessed s:Schema/rs:data \
+             blocks (other prefixes or absent blocks stay unmodeled)"
+        );
+    }
+    Ok(out)
+}
+
+/// The `<s:Schema>` block: its `s:ElementType` and, through that, the
+/// attribute types and the `s:extends` entry. A schema without its
+/// element type is a shape the writer would fabricate — refused.
+fn parse_cache_schema(child: &ValChild, out: &mut AdoCache) -> Result<()> {
+    out.schema_attrs = child.attrs.clone();
+    let Some(inner) = &child.inner else {
+        bail!("the s:Schema block carries no s:ElementType");
+    };
+    let mut element_type: Option<ValChild> = None;
+    val_children(inner, |c| {
+        if c.name == "s:ElementType" && element_type.is_none() {
+            element_type = Some(c);
+        } else {
+            out.schema_raw
+                .push((element_type.is_some() as usize, c.to_raw()));
+        }
+        Ok(())
+    })?;
+    // The element type is collected and parsed after the loop — the
+    // visitor closure holds the borrow until then.
+    let Some(element_type) = element_type else {
+        bail!("the s:Schema block carries no s:ElementType");
+    };
+    out.element_type_attrs = element_type.attrs;
+    val_children(element_type.inner.as_deref().unwrap_or(""), |c| {
+        match c.name.as_str() {
+            "s:AttributeType" => {
+                out.attribute_types.push(parse_cache_attribute_type(c)?);
+            }
+            "s:extends" if c.is_blank() && out.extends.is_none() => {
+                out.extends = Some(c.attrs.clone());
+            }
+            // The count includes a parsed `s:extends`: the writer
+            // counts it among the known children, so an unknown read
+            // past it must record the higher count to replay after it.
+            _ => out.element_type_raw.push((
+                out.attribute_types.len() + out.extends.is_some() as usize,
+                c.to_raw(),
+            )),
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// One `<s:AttributeType>` of the schema block: its attributes, its
+/// `<s:datatype>`, and anything else verbatim with its position
+/// around the datatype (0 = before it, 1 = after).
+fn parse_cache_attribute_type(c: ValChild) -> Result<CacheAttributeType> {
+    let mut out = CacheAttributeType {
+        attrs: c.attrs,
+        ..Default::default()
+    };
+    val_children(c.inner.as_deref().unwrap_or(""), |d| {
+        match d.name.as_str() {
+            "s:datatype" if d.is_blank() && out.datatype.is_none() => {
+                out.datatype = Some(d.attrs.clone());
+            }
+            _ => out.raw.push((out.datatype.is_some() as usize, d.to_raw())),
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// The `<rs:data>` block: its rows.
+fn parse_cache_data(child: &ValChild, out: &mut AdoCache) -> Result<()> {
+    out.data_attrs = child.attrs.clone();
+    val_children(child.inner.as_deref().unwrap_or(""), |c| {
+        match c.name.as_str() {
+            "z:row" if c.is_blank() => {
+                out.rows.push(CacheRow { attrs: c.attrs });
+            }
+            _ => out.data_raw.push((out.rows.len(), c.to_raw())),
+        }
+        Ok(())
+    })?;
+    Ok(())
 }

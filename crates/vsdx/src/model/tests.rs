@@ -2136,3 +2136,705 @@ fn validation_formulas_preserve_carriage_returns() {
     assert!(written.contains("<RuleFilter>lit &amp;#13; end</RuleFilter>"));
     assert!(written.contains("<RuleTest>&#13;</RuleTest>"));
 }
+
+// ---------------------------------------------------------------------------
+// Data-linking parts (#32 W2.3)
+// ---------------------------------------------------------------------------
+
+const DATA_XMLNS: &str = "xmlns='http://schemas.microsoft.com/office/visio/2012/main' \
+     xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' \
+     xml:space='preserve'";
+
+/// The round-trip contract for one data recordsets part (#32 W2.3):
+/// canonical equality of the re-serialization and model equality of
+/// its re-parse — the same twin gate [`round_trip_validation`] holds
+/// the validation part to.
+fn round_trip_data_container(xml: &str) -> DataParts {
+    let data = crate::parse::parse_data_recordsets_xml(xml).expect("the recordsets part parses");
+    let written = crate::write::data_recordsets_xml(&data);
+    assert_eq!(
+        crate::write::canonical_form(xml.as_bytes()),
+        crate::write::canonical_form(written.as_bytes()),
+        "the re-serialized recordsets part differs canonically"
+    );
+    assert_eq!(
+        crate::parse::parse_data_recordsets_xml(&written).unwrap(),
+        data,
+        "the re-serialized recordsets part reads back differently"
+    );
+    data
+}
+
+/// [`round_trip_data_container`] for one ADO snapshot cache part.
+fn round_trip_ado_cache(xml: &str) -> AdoCache {
+    let cache = crate::parse::parse_ado_cache_xml(xml).expect("the cache part parses");
+    let written = crate::write::ado_cache_xml(&cache);
+    assert_eq!(
+        crate::write::canonical_form(xml.as_bytes()),
+        crate::write::canonical_form(written.as_bytes()),
+        "the re-serialized cache part differs canonically"
+    );
+    assert_eq!(
+        crate::parse::parse_ado_cache_xml(&written).unwrap(),
+        cache,
+        "the re-serialized cache part reads back differently"
+    );
+    cache
+}
+
+/// The witnessed container anatomy (W0's note): root state attrs, a
+/// recordset with connection/checksum/state fields, its `Rel`, the
+/// columns with their per-column attrs, the key with placed-row
+/// values, and the `RowMap` bindings — every field the corpus
+/// fixture carries reads back typed, and the raw attribute lists
+/// keep what the typed fields do not name.
+#[test]
+fn data_container_round_trips_the_witnessed_anatomy() {
+    let xml = format!(
+        "<DataRecordSets NextID='2' ActiveRecordsetID='1' DataWindowOrder='1;' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' ConnectionID='1' TimeRefreshed='2026-12-05T11:39:43' \
+         Name='visio_basic_flowchart_test' NextRowID='9' Checksum='1914585158'>\
+         <Rel r:id='rId1'/>\
+         <DataColumns SortColumn='Shape_Name'>\
+         <DataColumn ColumnNameID='Step_ID' Name='_VisDM_Step_ID' Label='Step_ID' \
+         LangID='en-AU' DataType='2' Currency='13' DisplayWidth='51' DisplayOrder='0'/>\
+         <DataColumn ColumnNameID='Shape_Name' Name='_VisDM_Shape_Name' Label='Shape_Name' \
+         LangID='en-AU' Currency='13' DisplayWidth='81' DisplayOrder='1'/>\
+         </DataColumns>\
+         <PrimaryKey ColumnNameID='Step_ID'>\
+         <RowKeyValue RowID='1' Value='100'/>\
+         <RowKeyValue RowID='2' Value='200'/>\
+         </PrimaryKey>\
+         <RowMap RowID='1' PageID='0' ShapeID='31'/>\
+         <RowMap RowID='2' PageID='0' ShapeID='19'/>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    let recordset = &data.recordsets[0];
+    assert_eq!(recordset.id, 1);
+    assert_eq!(recordset.connection_id, Some(1));
+    assert_eq!(
+        recordset.time_refreshed.as_deref(),
+        Some("2026-12-05T11:39:43")
+    );
+    assert_eq!(
+        recordset.name.as_deref(),
+        Some("visio_basic_flowchart_test")
+    );
+    assert_eq!(recordset.next_row_id, Some(9));
+    assert_eq!(recordset.checksum.as_deref(), Some("1914585158"));
+    let rel = recordset.rel.as_ref().expect("the Rel is modeled");
+    assert_eq!(rel.r_id.as_deref(), Some("rId1"));
+    // The full attribute list replays — not a bare synthesized `r:id`.
+    assert_eq!(&rel.attrs, &[("r:id".to_string(), "rId1".to_string())]);
+    let columns = recordset.columns.as_ref().expect("DataColumns");
+    assert_eq!(columns.sort_column.as_deref(), Some("Shape_Name"));
+    assert_eq!(columns.columns[0].column_name_id, "Step_ID");
+    assert_eq!(columns.columns[0].name.as_deref(), Some("_VisDM_Step_ID"));
+    assert_eq!(columns.columns[0].data_type.as_deref(), Some("2"));
+    assert_eq!(columns.columns[1].data_type, None);
+    // The typed fields do not name LangID/Currency/DisplayWidth —
+    // the raw list keeps them, so a save writes them back.
+    assert!(columns.columns[0]
+        .attrs
+        .contains(&("DisplayWidth".to_string(), "51".to_string())));
+    let key = recordset.primary_key.as_ref().expect("PrimaryKey");
+    assert_eq!(key.column_name_id.as_deref(), Some("Step_ID"));
+    assert_eq!(
+        key.row_values
+            .iter()
+            .map(|v| (v.row_id, v.value.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(1, "100"), (2, "200")]
+    );
+    assert_eq!(
+        recordset
+            .row_maps
+            .iter()
+            .map(|m| (m.row_id, m.page_id, m.shape_id))
+            .collect::<Vec<_>>(),
+        vec![(1, 0, 31), (2, 0, 19)]
+    );
+}
+
+/// The dc-authored import shape (W2.2): no ConnectionID, no Checksum,
+/// a `PrimaryKey` with NO placed rows, no RowMap — and formatting
+/// independent of the witness (single quotes, tabs, newlines between
+/// elements all canonically equal).
+#[test]
+fn data_container_round_trips_the_authored_import_shape() {
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n\
+         <DataRecordSets NextID='2' ActiveRecordsetID='1' DataWindowOrder='1;' {DATA_XMLNS}>\n\
+         \t<DataRecordSet ID='1' TimeRefreshed='2026-12-05T11:39:43' Name='t' NextRowID='3'>\n\
+         \t\t<Rel r:id='rId1'/>\n\
+         \t\t<DataColumns SortColumn='id'>\
+         <DataColumn ColumnNameID='id' Name='_VisDM_id' Label='id' LangID='en-US' \
+         DataType='2' Currency='13' DisplayWidth='75' DisplayOrder='0'/>\
+         </DataColumns>\n\
+         \t\t<PrimaryKey ColumnNameID='id'/>\n\
+         \t</DataRecordSet>\n\
+         </DataRecordSets>\n"
+    );
+    let data = round_trip_data_container(&xml);
+    let recordset = &data.recordsets[0];
+    assert_eq!(recordset.connection_id, None);
+    assert_eq!(recordset.checksum, None);
+    let key = recordset.primary_key.as_ref().expect("PrimaryKey");
+    assert!(key.row_values.is_empty(), "nothing is placed at import");
+    assert!(recordset.row_maps.is_empty());
+    assert!(recordset.raw.is_empty());
+}
+
+/// Unknown children of every container replay verbatim where they
+/// were read — root, recordset, columns, and key.
+#[test]
+fn data_container_keeps_unknown_children_verbatim() {
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <VendorNote where='root'/>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <VendorNote where='before-columns'/>\
+         <DataColumns>\
+         <VendorNote where='among-columns'/>\
+         </DataColumns>\
+         <PrimaryKey ColumnNameID='id'>\
+         <VendorNote where='among-values'/>\
+         </PrimaryKey>\
+         <VendorNote where='after-key'/>\
+         </DataRecordSet>\
+         <VendorNote where='trailing-root'/>\
+         </DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    let recordset = &data.recordsets[0];
+    // The counts put each unknown child back where it was read: root
+    // before the recordset, and the trailing one after it.
+    assert_eq!(data.raw[0].0, 0);
+    assert_eq!(data.raw[1].0, 1);
+    assert_eq!(data.raw[0].1.name, "VendorNote");
+    // Inside the recordset: known children are DataColumns(0),
+    // PrimaryKey(1), RowMaps(2+) — this fixture carries no Rel — so
+    // the notes read before the columns and after the key carry
+    // counts 0 and 2.
+    assert_eq!(recordset.raw[0].0, 0);
+    assert_eq!(recordset.raw[1].0, 2);
+    assert_eq!(
+        recordset.columns.as_ref().unwrap().raw[0].1.name,
+        "VendorNote"
+    );
+    assert_eq!(
+        recordset.primary_key.as_ref().unwrap().raw[0].1.name,
+        "VendorNote"
+    );
+    // And the writer replays them: the serialized part carries every
+    // note (the canonical gate above already proved order survives).
+    let written = crate::write::data_recordsets_xml(&data);
+    for place in [
+        "where=\"root\"",
+        "where=\"before-columns\"",
+        "where=\"among-columns\"",
+        "where=\"among-values\"",
+        "where=\"after-key\"",
+        "where=\"trailing-root\"",
+    ] {
+        assert!(written.contains(place), "missing {place} in {written}");
+    }
+}
+
+/// The witnessed cache anatomy: the `c0` RowID attribute type
+/// leading, string/float datatypes, `s:extends`, rows with omitted
+/// attributes (the ADO null), and whitespace layout the canonical
+/// form is indifferent to.
+#[test]
+fn ado_cache_round_trips_the_witnessed_anatomy() {
+    let xml = "\
+<xml xmlns:s='uuid:BDC6E3F0-6DA3-11d1-A2A3-00AA00C14882' \
+xmlns:dt='uuid:C2F41010-65B3-11d1-A29F-00AA00C14882' \
+xmlns:rs='urn:schemas-microsoft-com:rowset' xmlns:z='#RowsetSchema'>\n\
+\t<s:Schema id='RowsetSchema'>\n\
+\t\t<s:ElementType name='row' content='eltOnly' rs:updatable='true'>\n\
+\t\t\t<s:AttributeType name='c0' rs:name='_Visio_RowID_' rs:number='1'>\n\
+\t\t\t\t<s:datatype dt:type='int' dt:maxLength='4'/>\n\
+\t\t\t</s:AttributeType>\n\
+\t\t\t<s:AttributeType name='Step_ID' rs:number='2'>\n\
+\t\t\t\t<s:datatype dt:type='float' dt:maxLength='8'/>\n\
+\t\t\t</s:AttributeType>\n\
+\t\t\t<s:AttributeType name='Name' rs:number='3'>\n\
+\t\t\t\t<s:datatype dt:type='string' dt:maxLength='255'/>\n\
+\t\t\t</s:AttributeType>\n\
+\t\t\t<s:extends type='rs:rowbase'/>\n\
+\t\t</s:ElementType>\n\
+\t</s:Schema>\n\
+\t<rs:data>\n\
+\t\t<z:row c0='1' Step_ID='100' Name='a'/>\n\
+\t\t<z:row c0='2' Name='b'/>\n\
+\t</rs:data>\n\
+</xml>\n";
+    let cache = round_trip_ado_cache(xml);
+    assert_eq!(cache.attribute_types.len(), 3);
+    assert!(cache.attribute_types[0]
+        .attrs
+        .contains(&("name".to_string(), "c0".to_string())));
+    assert!(cache.attribute_types[0]
+        .attrs
+        .contains(&("rs:name".to_string(), "_Visio_RowID_".to_string())));
+    assert_eq!(
+        cache.attribute_types[2].datatype.as_ref().unwrap(),
+        &vec![
+            ("dt:type".to_string(), "string".to_string()),
+            ("dt:maxLength".to_string(), "255".to_string())
+        ]
+    );
+    assert_eq!(
+        cache.extends.as_ref().unwrap(),
+        &vec![("type".to_string(), "rs:rowbase".to_string())]
+    );
+    assert_eq!(cache.rows.len(), 2);
+    // The second row's omitted Step_ID stays omitted — the ADO null.
+    assert!(!cache.rows[1].attrs.iter().any(|(k, _)| k == "Step_ID"));
+    // No declaration: the witness opens with the <xml> root, and so
+    // does the re-serialization.
+    let written = crate::write::ado_cache_xml(&cache);
+    assert!(written.starts_with("<xml "), "no declaration: {written}");
+}
+
+/// Unknown children of the cache's containers — the schema block, the
+/// element type, the data block, and the root between its two known
+/// children — replay verbatim, each inside the container it was read
+/// from.
+#[test]
+fn ado_cache_keeps_unknown_children_verbatim() {
+    let xml = "\
+<xml xmlns:s='uuid:s' xmlns:rs='urn:rs' xmlns:z='#RowsetSchema'>\
+<s:Schema id='RowsetSchema'>\
+<VendorNote where='schema'/>\
+<s:ElementType name='row'>\
+<s:AttributeType name='c0' rs:number='1'>\
+<s:datatype dt:type='int'/>\
+</s:AttributeType>\
+<VendorNote where='element-type'/>\
+<s:extends type='rs:rowbase'/>\
+</s:ElementType>\
+</s:Schema>\
+<VendorNote where='between'/>\
+<rs:data>\
+<z:row c0='1'/>\
+<VendorNote where='data'/>\
+</rs:data>\
+</xml>";
+    let cache = round_trip_ado_cache(xml);
+    assert_eq!(
+        cache.schema_raw[0].1.name, "VendorNote",
+        "the schema's own unknown child stays in the schema"
+    );
+    assert_eq!(
+        cache.element_type_raw[0].0, 1,
+        "read past the attribute type"
+    );
+    assert_eq!(cache.raw[0].0, 1, "read between the known root children");
+    assert_eq!(cache.data_raw[0].0, 1, "read past the first row");
+    let written = crate::write::ado_cache_xml(&cache);
+    for place in [
+        "where=\"schema\"",
+        "where=\"element-type\"",
+        "where=\"between\"",
+        "where=\"data\"",
+    ] {
+        assert!(written.contains(place), "missing {place} in {written}");
+    }
+}
+
+/// Cell values carrying tab/newline/carriage-return ride as numeric
+/// character references both ways: dc-data authors them so the value
+/// survives attribute-value normalization, and the model's
+/// re-serialization must not flatten them back to literal whitespace
+/// a conformant reader would normalize away.
+#[test]
+fn data_values_keep_control_whitespace_as_references() {
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <DataColumns>\
+         <DataColumn ColumnNameID='Note' Name='_VisDM_Note' Label='Note'/>\
+         </DataColumns>\
+         <PrimaryKey ColumnNameID='Note'>\
+         <RowKeyValue RowID='1' Value='tab&#9;newline&#10;cr&#13;end'/>\
+         </PrimaryKey>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    let value = &data.recordsets[0].primary_key.as_ref().unwrap().row_values[0];
+    assert_eq!(value.value, "tab\tnewline\ncr\rend");
+    let written = crate::write::data_recordsets_xml(&data);
+    assert!(
+        written.contains("Value=\"tab&#9;newline&#10;cr&#13;end\""),
+        "the writer must re-emit the references: {written}"
+    );
+}
+
+/// A part that is not whole does not parse — the opener's unmodeled
+/// fallback — whichever way it is broken: content before the root,
+/// content after it, or character data where a container's children
+/// belong.
+#[test]
+fn data_parts_refuse_non_whole_documents() {
+    let broken = [
+        // Character data among the root's children.
+        format!(
+            "<DataRecordSets NextID='2' {DATA_XMLNS}>text\
+             <DataRecordSet ID='1' NextRowID='2'/></DataRecordSets>"
+        ),
+        // Content after the root.
+        format!("<DataRecordSets NextID='2' {DATA_XMLNS}></DataRecordSets>trailing"),
+        // Another root.
+        format!("<Other {DATA_XMLNS}/>"),
+        // Cut off before the root closes.
+        format!("<DataRecordSets NextID='2' {DATA_XMLNS}>"),
+    ];
+    for xml in &broken {
+        assert!(
+            crate::parse::parse_data_recordsets_xml(xml).is_err(),
+            "{xml} must not parse"
+        );
+    }
+    let broken_caches = [
+        "<xml xmlns:s='uuid:s'></xml>tail".to_string(),
+        "<not-xml/>".to_string(),
+        "<xml xmlns:s='uuid:s'><rs:data>text</rs:data></xml>".to_string(),
+    ];
+    for xml in &broken_caches {
+        assert!(
+            crate::parse::parse_ado_cache_xml(xml).is_err(),
+            "{xml} must not parse"
+        );
+    }
+}
+
+/// Review round on PR #592 — the `Rel` keeps its WHOLE attribute
+/// list: a source that binds the `r` prefix on the element itself
+/// (or spells the id with another prefix, or carries extra
+/// attributes) re-serializes exactly as read, instead of a
+/// synthesized bare `r:id` that would strand the prefix. A `Rel`
+/// with nothing readable stays a verbatim unknown child — consuming
+/// it would drop it from the save.
+#[test]
+fn data_rel_keeps_its_whole_attribute_list() {
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <Rel xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' \
+         r:id='rId7' Vendor='kept'/>\
+         <DataColumns>\
+         <DataColumn ColumnNameID='id' Name='_VisDM_id' Label='id'/>\
+         </DataColumns>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    let rel = data.recordsets[0].rel.as_ref().expect("the Rel is modeled");
+    assert_eq!(rel.r_id.as_deref(), Some("rId7"));
+    assert!(rel.attrs.contains(&(
+        "xmlns:r".to_string(),
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships".to_string()
+    )));
+    assert!(rel
+        .attrs
+        .contains(&("Vendor".to_string(), "kept".to_string())));
+    let written = crate::write::data_recordsets_xml(&data);
+    assert!(
+        written.contains("<Rel xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId7\" Vendor=\"kept\"/>"),
+        "the Rel replays its whole attribute list: {written}"
+    );
+
+    // Another prefix spelling resolves the same way (rid_of reads any
+    // `*:id`), and still replays verbatim.
+    let xml = "<DataRecordSets NextID='2' xmlns:rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships' xmlns='http://schemas.microsoft.com/office/visio/2012/main'>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <Rel rel:id='rId2'/>\
+         </DataRecordSet></DataRecordSets>"
+        .to_string();
+    let data = round_trip_data_container(&xml);
+    assert_eq!(
+        data.recordsets[0].rel.as_ref().unwrap().r_id.as_deref(),
+        Some("rId2")
+    );
+
+    // A Rel with nothing readable is NOT consumed: it stays a verbatim
+    // unknown child instead of vanishing from the save.
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <Rel/>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    assert!(data.recordsets[0].rel.is_none(), "nothing to model");
+    assert_eq!(data.recordsets[0].raw[0].1.name, "Rel");
+}
+
+/// Review round on PR #592 — a cache whose blocks do not spell the
+/// witnessed `s:`/`rs:` prefixes, or that lacks one of them, does not
+/// parse: the writer always re-serializes THE witnessed blocks, and
+/// modeling such a cache would add containers the source never had
+/// (under prefixes it may not even declare). The part stays an
+/// unmodeled byte-identical copy instead.
+#[test]
+fn ado_caches_without_the_witnessed_blocks_do_not_parse() {
+    let rejected = [
+        // Another prefix for the schema namespace: nothing matches
+        // `s:Schema`, so the shape gate refuses.
+        "<xml xmlns:s='uuid:s' xmlns:x='uuid:s' xmlns:rs='urn:rs'>\
+         <x:Schema id='RowsetSchema'><x:ElementType name='row'/></x:Schema>\
+         <rs:data/></xml>",
+        // No rs:data block at all.
+        "<xml xmlns:s='uuid:s'>\
+         <s:Schema id='RowsetSchema'><s:ElementType name='row'/></s:Schema>\
+         </xml>",
+        // A schema without its element type — the writer would
+        // fabricate the ElementType.
+        "<xml xmlns:s='uuid:s' xmlns:rs='urn:rs'>\
+         <s:Schema id='RowsetSchema'/>\
+         <rs:data/></xml>",
+        // A self-closing root: no blocks of any kind.
+        "<xml xmlns:s='uuid:s'/>",
+    ];
+    for xml in rejected {
+        assert!(
+            crate::parse::parse_ado_cache_xml(xml).is_err(),
+            "{xml} must not parse — it stays an unmodeled copy"
+        );
+    }
+}
+
+/// Review round on PR #592 — unknown children keep their positions
+/// around the cache's `s:extends` and each attribute type's
+/// `s:datatype`: the counts include the extends entry, and the
+/// attribute-type raws carry a before/after position, so nothing
+/// moves to the other side of a known child on save.
+#[test]
+fn ado_cache_unknown_children_keep_positions_around_known_ones() {
+    let xml = "\
+<xml xmlns:s='uuid:s' xmlns:rs='urn:rs' xmlns:z='#RowsetSchema'>\
+<s:Schema id='RowsetSchema'>\
+<s:ElementType name='row'>\
+<s:AttributeType name='c0' rs:number='1'>\
+<VendorNote where='before-datatype'/>\
+<s:datatype dt:type='int'/>\
+<VendorNote where='after-datatype'/>\
+</s:AttributeType>\
+<s:extends type='rs:rowbase'/>\
+<VendorNote where='after-extends'/>\
+</s:ElementType>\
+</s:Schema>\
+<rs:data>\
+<z:row c0='1'/>\
+</rs:data>\
+</xml>";
+    let cache = round_trip_ado_cache(xml);
+    let attribute_type = &cache.attribute_types[0];
+    assert_eq!(attribute_type.raw[0].0, 0, "read before the datatype");
+    assert_eq!(attribute_type.raw[1].0, 1, "read after the datatype");
+    assert_eq!(
+        cache.element_type_raw[0].0, 2,
+        "read past the attribute type AND the extends entry"
+    );
+    // And the written order is the read order (the canonical gate
+    // above proves it; the substrings pin which side each note is on).
+    let written = crate::write::ado_cache_xml(&cache);
+    let before = written
+        .find("where=\"before-datatype\"")
+        .expect("the before note is written");
+    let datatype = written.find("<s:datatype").expect("the datatype");
+    let after = written
+        .find("where=\"after-datatype\"")
+        .expect("the after note is written");
+    let extends = written.find("<s:extends").expect("the extends entry");
+    let after_extends = written
+        .find("where=\"after-extends\"")
+        .expect("the post-extends note");
+    assert!(before < datatype && datatype < after, "{written}");
+    assert!(extends < after_extends, "{written}");
+}
+
+/// Review round on PR #592 — an attribute value that does not decode
+/// (an invalid character reference, an entity XML does not define) is
+/// refused at the data parsers' gates: `attrs_of` would silently
+/// store `""` for it, and a modeled save would write the empty value
+/// in place of the source bytes. Valid references still pass (the
+/// control-whitespace test covers `&#9;` and friends).
+#[test]
+fn data_parts_refuse_undecodable_attribute_values() {
+    // An invalid character reference in the container.
+    let container = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' Name='&#xZZ;' NextRowID='2'/></DataRecordSets>"
+    );
+    assert!(
+        crate::parse::parse_data_recordsets_xml(&container).is_err(),
+        "the container must refuse the invalid character reference"
+    );
+    // An entity XML does not define, in the cache's schema block.
+    let cache = "<xml xmlns:s='uuid:s' xmlns:rs='urn:rs'>\
+         <s:Schema id='RowsetSchema'>\
+         <s:ElementType name='row'>\
+         <s:AttributeType name='c0' rs:name='&nbsp;' rs:number='1'/>\
+         </s:ElementType>\
+         </s:Schema>\
+         <rs:data/></xml>";
+    assert!(
+        crate::parse::parse_ado_cache_xml(cache).is_err(),
+        "the cache must refuse the unknown entity"
+    );
+}
+
+/// Review round on PR #592 — cache discovery attempts each distinct
+/// cache part at most once: several recordsets pointing at one
+/// unparseable cache leave it unmodeled (and every `cache_part`
+/// unset) without re-scanning the part per reference.
+#[test]
+fn cache_discovery_attempts_each_part_once() {
+    // A container with three recordsets all pointing rId1, whose
+    // target is a cache that cannot parse (another prefix family).
+    let container = format!(
+        "<DataRecordSets NextID='4' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'><Rel r:id='rId1'/></DataRecordSet>\
+         <DataRecordSet ID='2' NextRowID='2'><Rel r:id='rId1'/></DataRecordSet>\
+         <DataRecordSet ID='3' NextRowID='2'><Rel r:id='rId1'/></DataRecordSet>\
+         </DataRecordSets>"
+    );
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"rId1\" \
+         Type=\"http://schemas.microsoft.com/visio/2010/relationships/recordset\" \
+         Target=\"recordset1.xml\"/></Relationships>";
+    let broken_cache = "<xml xmlns:x='uuid:s'><x:Schema/></xml>";
+    let manifest = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+         <Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>";
+
+    // The package: the manifest the opener requires plus the three
+    // parts discovery looks at.
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    {
+        let mut w = zip::ZipWriter::new(&mut bytes);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, data) in [
+            ("[Content_Types].xml", manifest),
+            ("visio/data/recordsets.xml", container.as_str()),
+            ("visio/data/_rels/recordsets.xml.rels", rels),
+            ("visio/data/recordset1.xml", broken_cache),
+        ] {
+            w.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+    }
+    bytes.set_position(0);
+    let pkg = crate::opc::Package::from_reader(bytes).expect("the package opens");
+
+    let mut data = crate::parse::parse_data_recordsets_xml(&container).unwrap();
+    crate::parse::resolve_data_caches(&pkg, "visio/data/recordsets.xml", &mut data);
+    assert!(
+        data.caches.is_empty(),
+        "the broken cache stays unmodeled for every reference"
+    );
+    assert!(
+        data.recordsets.iter().all(|rs| rs.cache_part.is_none()),
+        "no recordset claims the broken cache"
+    );
+}
+
+/// Local CodeRabbit round on PR #592 — an element with NO attributes
+/// cannot model by type: the serializer's synth-from-typed path
+/// exists for elements built in code and would fabricate `ID="0"`,
+/// `ColumnNameID=""`, `RowID="0" Value=""`, `RowID/PageID/ShapeID="0"`
+/// the source never carried. Such elements stay verbatim unknown
+/// children, byte-preserved through the round-trip.
+#[test]
+fn attributeless_elements_stay_verbatim_not_synthesized() {
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <DataColumns>\
+         <DataColumn/>\
+         </DataColumns>\
+         <PrimaryKey ColumnNameID='id'>\
+         <RowKeyValue/>\
+         </PrimaryKey>\
+         <RowMap/>\
+         </DataRecordSet>\
+         <DataRecordSet/>\
+         </DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    // The attributed recordset models; the attributeless one stays a
+    // verbatim root child (nothing fabricated into a typed slot).
+    assert_eq!(data.recordsets.len(), 1);
+    assert_eq!(data.raw[0].1.name, "DataRecordSet");
+    let recordset = &data.recordsets[0];
+    let columns = recordset.columns.as_ref().expect("DataColumns");
+    assert_eq!(
+        columns.columns.len(),
+        0,
+        "the attributeless DataColumn stays raw"
+    );
+    assert_eq!(columns.raw[0].1.name, "DataColumn");
+    let key = recordset.primary_key.as_ref().expect("PrimaryKey");
+    assert_eq!(
+        key.row_values.len(),
+        0,
+        "the attributeless RowKeyValue stays raw"
+    );
+    assert_eq!(key.raw[0].1.name, "RowKeyValue");
+    assert_eq!(
+        recordset.row_maps.len(),
+        0,
+        "the attributeless RowMap stays raw"
+    );
+    assert_eq!(recordset.raw[0].1.name, "RowMap");
+    // And every one of them survives the save (the canonical gate
+    // above proves it; the substrings pin it readably).
+    let written = crate::write::data_recordsets_xml(&data);
+    assert_eq!(written.matches("<DataRecordSet/>").count(), 1, "{written}");
+    assert_eq!(written.matches("<DataColumn/>").count(), 1, "{written}");
+    assert_eq!(written.matches("<RowKeyValue/>").count(), 1, "{written}");
+    assert_eq!(written.matches("<RowMap/>").count(), 1, "{written}");
+}
+
+/// Local CodeRabbit round on PR #592 — the blank/ignorable tests walk
+/// XML 1.0's four whitespace characters, not Rust's Unicode `trim`:
+/// U+00A0 between a container's children is character data the model
+/// has no place for, so the part refuses to model (byte-identical
+/// passthrough) instead of silently dropping it; inside an
+/// attribute-only element it keeps the element verbatim. Ordinary
+/// indentation (spaces, tabs, newlines) still parses — every other
+/// fixture in this file is indented with it.
+#[test]
+fn unicode_whitespace_is_character_data_not_formatting() {
+    // Between children: character data among a container's elements —
+    // the part does not parse, and stays an unmodeled copy.
+    let nbsp_between = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\u{a0}\
+         <DataRecordSet ID='1' NextRowID='2'/></DataRecordSets>"
+    );
+    assert!(
+        crate::parse::parse_data_recordsets_xml(&nbsp_between).is_err(),
+        "U+00A0 between elements is character data, not formatting"
+    );
+    // Inside an attribute-only element: not blank, so the element
+    // stays verbatim instead of modeling minus its text.
+    let nbsp_inside = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <RowMap RowID='1' PageID='0' ShapeID='2'>\u{a0}</RowMap>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&nbsp_inside);
+    assert_eq!(data.recordsets[0].row_maps.len(), 0, "not modeled by type");
+    assert_eq!(data.recordsets[0].raw[0].1.name, "RowMap");
+    let written = crate::write::data_recordsets_xml(&data);
+    assert!(
+        written.contains(">\u{a0}</RowMap>"),
+        "the NBSP text survives verbatim: {written}"
+    );
+}

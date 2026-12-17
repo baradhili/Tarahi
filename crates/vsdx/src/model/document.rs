@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use crate::opc::Package;
 
 use super::cell::{Cell, Row, Section};
+use super::data::DataParts;
 use super::master::Master;
 use super::page::Page;
 use super::raw::{Attrs, RawEl};
@@ -142,11 +143,20 @@ pub struct Document {
     /// validation the source package carried.
     pub validation: Option<Validation>,
     /// Data-linking parts authored this session (#32 W2.2), embedded
-    /// by the write path under `visio/data/` with content types and
-    /// the two-level rel wiring. `None` for parsed documents — a
-    /// source package's own data parts ride it verbatim until W2.3
-    /// models them.
+    /// by the write path under `visio/data/` with content types and the
+    /// two-level rel wiring. `None` for parsed documents — a source
+    /// package's own data parts are modeled as [`DataParts`] instead
+    /// (W2.3); a session embedding refuses a package that already
+    /// carries any of them.
     pub authored_data: Option<AuthoredDataParts>,
+    /// The data-linking parts a source package carried (#32 W2.3):
+    /// the `visio/data/recordsets.xml` container plus the ADO
+    /// snapshot caches its rels wire, parsed and re-serialized on
+    /// save (canonical-XML equality in the round-trip verifier).
+    /// `None` when the package carries none, or when a part this
+    /// reader cannot make sense of stays an unmodeled byte-identical
+    /// copy — `connections.xml` always does (W3.3's work).
+    pub data_parts: Option<DataParts>,
     /// The theme's variant colors, read once from `package` on first
     /// use: style resolution asks for them on every THEMEVAL cell, and
     /// re-reading the theme XML each time made big pages crawl.
@@ -311,6 +321,7 @@ impl Document {
             && self.masters_part == other.masters_part
             && self.main_content_type == other.main_content_type
             && self.validation == other.validation
+            && self.data_parts == other.data_parts
     }
 
     /// The master-side shape whose sheet an instance inherits from.
