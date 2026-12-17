@@ -798,9 +798,16 @@ fn perf_cmd(path: &Path, args: PerfArgs<'_>) -> Result<()> {
         Ok(())
     })?);
     // The export drivers the GUI's backstage shares (#35): raster at
-    // 96 dpi and the merged vector PDF.
+    // 96 dpi and the merged vector PDF. The PNG driver can reduce the
+    // density when a page exceeds the raster memory ceiling and says
+    // so in its notes — the last run's notes are kept and reported
+    // OUTSIDE the timed window, so a reduced-workload run never
+    // advertises itself as the full 96-dpi scenario (#594 review).
+    let mut png_notes: Vec<String> = Vec::new();
     samples.push(perf::bench("export-png", &bench, || {
-        export::write_document(&doc, &out_png, &indices, export::Format::Png, &opts)?;
+        let (_, notes) =
+            export::write_document(&doc, &out_png, &indices, export::Format::Png, &opts)?;
+        png_notes = notes;
         Ok(())
     })?);
     samples.push(perf::bench("export-pdf", &bench, || {
@@ -837,6 +844,7 @@ fn perf_cmd(path: &Path, args: PerfArgs<'_>) -> Result<()> {
             budget_list.as_deref(),
             args.strict,
             strict_failed,
+            &png_notes,
         );
     } else {
         print_perf_report(
@@ -848,6 +856,7 @@ fn perf_cmd(path: &Path, args: PerfArgs<'_>) -> Result<()> {
             &samples,
             budget_list.as_deref(),
             args.margin,
+            &png_notes,
         );
     }
     if let Some(p) = args.save_baseline {
@@ -902,6 +911,7 @@ fn print_perf_report(
     samples: &[perf::ScenarioResult],
     budget_list: Option<&[perf::Budget]>,
     margin: f64,
+    png_notes: &[String],
 ) {
     println!(
         "dc perf {} — {} page(s), {} shape(s), {} runs/scenario (+1 warm-up, untimed)",
@@ -970,6 +980,12 @@ fn print_perf_report(
         }
         println!("{row}");
     }
+    // A density the memory ceiling reduced is REPORTED, never silently
+    // applied (#218's rule; run_export prints the same notes) — the
+    // export-png medians measured a smaller workload than advertised.
+    for note in png_notes {
+        println!("note: export-png {note}");
+    }
 }
 
 /// The JSON report: one document, mirroring the text report's facts
@@ -987,6 +1003,7 @@ fn print_perf_json(
     budget_list: Option<&[perf::Budget]>,
     strict: bool,
     strict_failed: bool,
+    png_notes: &[String],
 ) {
     let scenarios: Vec<serde_json::Value> = samples
         .iter()
@@ -1018,6 +1035,7 @@ fn print_perf_json(
         "loadavg_available": samples.iter().any(|s| s.max_load1.is_some()),
         "cpus": perf::cpus(),
         "host": perf::hostname(),
+        "notes": png_notes,
         "scenarios": scenarios,
         "strict": strict,
         "strict_failed": strict_failed,

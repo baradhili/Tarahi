@@ -46,11 +46,27 @@ fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
 #[test]
 #[ignore = "wall-clock budget harness (#221); run with --release --ignored --nocapture; budgets via DC_PERF_BASELINE/DC_PERF_STRICT"]
 fn wall_clock_scenarios_median_of_k_with_noise_detection() {
-    let bench = perf::Bench {
-        runs: env_or("DC_PERF_RUNS", 5),
-        load_threshold: env_or("DC_PERF_LOAD_THRESHOLD", 1.0),
-    };
+    let runs = env_or("DC_PERF_RUNS", 5usize);
+    let load_threshold = env_or("DC_PERF_LOAD_THRESHOLD", 1.0f64);
     let margin = env_or("DC_PERF_MARGIN", 1.25f64);
+    // The CLI's perf_cmd rejects these; a deliberate harness run
+    // deserves the same refusal BEFORE minutes of measurement, not a
+    // silently invalidated one — runs=0 reports zero while measuring
+    // one, a NaN threshold disables noise detection entirely, and an
+    // infinite margin admits any regression.
+    assert!(runs >= 1, "DC_PERF_RUNS must be at least 1, got {runs}");
+    assert!(
+        load_threshold.is_finite() && load_threshold >= 0.0,
+        "DC_PERF_LOAD_THRESHOLD must be a finite non-negative number, got {load_threshold}"
+    );
+    assert!(
+        margin.is_finite() && margin > 0.0,
+        "DC_PERF_MARGIN must be a finite positive number, got {margin}"
+    );
+    let bench = perf::Bench {
+        runs,
+        load_threshold,
+    };
 
     let tmp = tempfile::tempdir().unwrap();
     // n=500, the flatness gate's default-suite leg size — per-frame
@@ -120,7 +136,11 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
     //     undone by the next shrink, so the shape oscillates between
     //     two bounded sizes — the measured work stays the same
     //     whatever DC_PERF_RUNS is, and the handle never leaves the
-    //     canvas. ---
+    //     canvas. Every sample asserts its commit through the stage
+    //     counters (the flatness gate's own signal — one layer
+    //     re-render per resize), so a sample that silently stopped
+    //     resizing fails the run instead of timing hover-only frames.
+    //     ---
     let mut resize_run_no = 0u32;
     samples.push(
         perf::bench("resize x4", &bench, || {
@@ -133,6 +153,7 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
                 .state()
                 .debug_sel_corners()
                 .expect("handles for selection");
+            let counters_before = dc_ui::perf::snapshot();
             press(&mut h, corners[1]);
             for k in 1..=4u32 {
                 h.hover_at(
@@ -141,6 +162,15 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
                 h.run();
             }
             release(&mut h, corners[1] + egui::vec2(32.0 * sign, -20.0 * sign));
+            let renders = dc_ui::perf::diff(&counters_before, &dc_ui::perf::snapshot())
+                .into_iter()
+                .find(|s| s.stage == "page/render")
+                .map(|s| s.count)
+                .unwrap_or(0);
+            assert_eq!(
+                renders, 1,
+                "every resize sample must commit its resize (one layer re-render)"
+            );
             Ok(())
         })
         .unwrap(),
