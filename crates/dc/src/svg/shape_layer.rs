@@ -23,13 +23,16 @@ pub fn render_shape_layer(
 }
 
 /// [`render_shape_layer`] with the canvas-only options (GitHub #22,
-/// #124): `skip_text_shape` suppresses one shape's text while the
-/// GUI's in-place editor is open on it, and `greek_ppi` turns on text
-/// greeking for layers rasterized at `ppi` — text blocks whose em
-/// height would fall under [`TEXT_GREEK_PX`] device pixels emit gray
-/// bars instead of glyphs. Returns the SVG plus every text size the
-/// walk met (inches), the cache's greek profile for deciding whether
-/// a ppi-bucket change re-renders or re-serializes.
+/// #124, #355): `skip_text_shape` suppresses one shape's text while
+/// the GUI's in-place editor is open on it, and `device_ppi` — the
+/// density the layer's texture really rasterizes at — turns on text
+/// greeking (text blocks whose em height would fall under
+/// [`TEXT_GREEK_PX`] device pixels emit gray bars instead of glyphs)
+/// and the canvas stroke floor ([`stroke_floor_in`]: every stroke at
+/// least one device pixel wide, like Visio on screen). Returns the
+/// SVG plus every text size the walk met (inches), the cache's greek
+/// profile for deciding whether a ppi-bucket change re-renders or
+/// re-serializes.
 ///
 /// `fields` shares one page walk's [`crate::fields::FieldsCtx`]
 /// across roots (its `Sheet.N!` layer caches per CONTEXT — a
@@ -44,11 +47,11 @@ pub fn render_shape_layer_opts(
     hidden: &[i64],
     bounds: (f64, f64, f64, f64),
     skip_text: Option<i64>,
-    greek_ppi: Option<f32>,
+    device_ppi: Option<f32>,
     fields: Option<&crate::fields::FieldsCtx<'_>>,
 ) -> anyhow::Result<(Vec<f64>, String)> {
     render_shape_layer_inner(
-        doc, page, shape_id, hidden, bounds, skip_text, greek_ppi, None, fields,
+        doc, page, shape_id, hidden, bounds, skip_text, device_ppi, None, fields,
     )
 }
 
@@ -60,7 +63,9 @@ pub fn render_shape_layer_opts(
 /// `layers::culled_patch_pixels_match_the_full_layer_render` pin
 /// holds the patch-vs-full byte comparison for the culled tree.
 /// `bounds` stays the FULL layer's viewBox: the patch renders through
-/// the same grid as the existing texture.
+/// the same grid as the existing texture. `device_ppi` must be the
+/// texture's own density so the patch floors and greeks exactly like
+/// the bytes around it (#355).
 #[allow(clippy::too_many_arguments)] // the layer's full identity + the cull rect (#236)
 pub fn render_shape_layer_opts_culled(
     doc: &Document,
@@ -69,7 +74,7 @@ pub fn render_shape_layer_opts_culled(
     hidden: &[i64],
     bounds: (f64, f64, f64, f64),
     skip_text: Option<i64>,
-    greek_ppi: Option<f32>,
+    device_ppi: Option<f32>,
     cull_rect: (f64, f64, f64, f64),
     fields: Option<&crate::fields::FieldsCtx<'_>>,
 ) -> anyhow::Result<(Vec<f64>, String)> {
@@ -86,7 +91,7 @@ pub fn render_shape_layer_opts_culled(
         hidden,
         bounds,
         skip_text,
-        greek_ppi,
+        device_ppi,
         Some(&cull),
         fields,
     )
@@ -126,7 +131,7 @@ fn render_shape_layer_inner(
     hidden: &[i64],
     bounds: (f64, f64, f64, f64),
     skip_text: Option<i64>,
-    greek_ppi: Option<f32>,
+    device_ppi: Option<f32>,
     cull: Option<&InkCull>,
     fields: Option<&crate::fields::FieldsCtx<'_>>,
 ) -> anyhow::Result<(Vec<f64>, String)> {
@@ -150,7 +155,11 @@ fn render_shape_layer_inner(
             .and_then(|c| c.numeric())
             .is_some_and(|m| hidden.contains(&(m as i64)))
     };
-    let greek = greek_ppi.map(GreekCtx::new);
+    let greek = device_ppi.map(GreekCtx::new);
+    // The canvas render (a device ppi is given) paints every stroke at
+    // least one device pixel wide, like Visio on screen (#355);
+    // exports pass no ppi and floor nothing.
+    let _floor = StrokeFloorGuard::set(device_ppi);
     let mut svg = String::new();
     let (bx, by, bw, bh) = bounds;
     let _ = writeln!(
@@ -555,12 +564,18 @@ fn mirror_master(
             tx = -bx,
             ty = -(by + bh),
         );
+        // The wrapper scales the roots' strokes with their geometry:
+        // the stroke floor divides by its width scale so a floored
+        // hairline is one device pixel wide in the FINAL space (#355
+        // review).
+        let _ws = WrapperScale::enter(kx.min(ky));
         for r in &m.shapes {
             // Master-canvas roots of a multi-root master: the union
             // bbox maps into the instance rect, which the node's own
             // ink box bounds — no cull of their own (#236).
             render_shape_local(doc, r, &[], mpart, None, greek, None, fields, out);
         }
+        drop(_ws);
         let _ = writeln!(out, "</g>");
     } else if let Some(root) = m.shapes.first() {
         let mw = root
@@ -580,13 +595,18 @@ fn mirror_master(
         let env = mirror_env(root, s, width, height);
         for sub in &root.sub_shapes {
             let wrapper = mirror_child_transform(sub, &env, (kx, ky));
-            if let Some(t) = &wrapper {
+            // A wrapper's width scale divides the stroke floor (#355
+            // review): the child's strokes shrink with its transform,
+            // so the floor must target the final space.
+            let _ws = wrapper.as_ref().map(|(_, k)| WrapperScale::enter(*k));
+            if let Some((t, _)) = &wrapper {
                 let _ = writeln!(out, r#"<g transform="{}">"#, escape_attr(t));
             }
             // Mirrored master children map into the instance's local
             // frame, bounded by the node's own ink box — no cull of
             // their own (#236).
             render_shape_local(doc, sub, chain, mpart, None, greek, None, fields, out);
+            drop(_ws);
             if wrapper.is_some() {
                 let _ = writeln!(out, "</g>");
             }
@@ -614,11 +634,15 @@ pub(crate) fn mirror_env(
 /// formulas, falling back to uniform `k`·master per axis). Result:
 /// `Some("identity-like scale")` / `Some(matrix)` / `None` when no
 /// correction is needed.
+/// Returns the wrapper plus its WIDTH scale (the factor it multiplies
+/// stroke widths by — the smaller singular value of the linear part,
+/// min(a,d) for the plain-scale case), the stroke floor's divisor
+/// inside the wrapper (#355 review).
 pub(crate) fn mirror_child_transform(
     sub: &Shape,
     root_env: &vsdx::formula::Env,
     (kx, ky): (f64, f64),
-) -> Option<String> {
+) -> Option<(String, f64)> {
     let num = |n: &str| sub.sheet.cell(n).and_then(|c| c.numeric());
     let m_w = num("Width").filter(|v| *v > 1e-9).unwrap_or(1.0);
     let m_h = num("Height").filter(|v| *v > 1e-9).unwrap_or(1.0);
@@ -678,15 +702,28 @@ pub(crate) fn mirror_child_transform(
         .mul(&Mat::scale(e_w / m_w, e_h / m_h));
     let w = wanted.mul(&placed.inv()?);
     const EPS: f64 = 1e-9;
+    // The width scale: how much the wrapper shrinks (or grows) a
+    // stroke — the smaller singular value of the linear part.
+    let width_scale = {
+        let (a, b, c, d) = (w.0[0], w.0[1], w.0[2], w.0[3]);
+        // Eigenvalues of MᵀM = [[a²+c², ab+cd], [ab+cd, b²+d²]].
+        let trace = a * a + b * b + c * c + d * d;
+        let det = (a * a + c * c) * (b * b + d * d) - (a * b + c * d).powi(2);
+        let disc = (trace * trace - 4.0 * det).max(0.0).sqrt();
+        ((trace - disc) / 2.0).max(0.0).sqrt()
+    };
     if w.near(&ident, EPS) {
         return None;
     }
     if w.0[1].abs() < EPS && w.0[2].abs() < EPS && w.0[4].abs() < EPS && w.0[5].abs() < EPS {
-        return Some(format!("scale({:.6},{:.6})", w.0[0], w.0[3]));
+        return Some((format!("scale({:.6},{:.6})", w.0[0], w.0[3]), width_scale));
     }
-    Some(format!(
-        "matrix({:.6},{:.6},{:.6},{:.6},{:.6},{:.6})",
-        w.0[0], w.0[1], w.0[2], w.0[3], w.0[4], w.0[5]
+    Some((
+        format!(
+            "matrix({:.6},{:.6},{:.6},{:.6},{:.6},{:.6})",
+            w.0[0], w.0[1], w.0[2], w.0[3], w.0[4], w.0[5]
+        ),
+        width_scale,
     ))
 }
 
@@ -1610,7 +1647,25 @@ fn render_geometry(
     let no_fill = no_fill || fill_alpha <= 0.0;
     let no_line = no_line || line_alpha <= 0.0;
     let fill = if no_fill { "none".to_string() } else { fill };
-    let dash = line_pattern.and_then(|p| line_dasharray(p, line_weight));
+    // The canvas stroke floor (#355) applies to the width AND the dash
+    // array together: a floored hairline whose dashes still scaled
+    // with the authored weight shrank below a pixel and merged into a
+    // solid line, while Visio keeps thin dashed connectors dashed at
+    // low zoom. `line_dasharray` multiplies its table (weight-relative
+    // throughout) by the weight it gets, so the floored weight scales
+    // run and gap by the same factor the width gained — the
+    // dash-to-gap ratio is unchanged and the dashes stay visible.
+    // A NoLine shape emits no stroke at all, so it floors nothing —
+    // the render's device-dependence witnesses must reflect EMITTED
+    // ink only (CodeRabbit on the #355 wave: a hidden default-thin
+    // line made fill-only shapes re-serialize at every class
+    // crossing).
+    let stroke_weight = if no_line {
+        line_weight
+    } else {
+        floored_stroke(line_weight)
+    };
+    let dash = line_pattern.and_then(|p| line_dasharray(p, stroke_weight));
     // #228: the section's own element is STROKE-only (fill
     // participation joins the shape's one even-odd path — Ellipse rows
     // included).
@@ -1641,7 +1696,7 @@ fn render_geometry(
     let stroke_a = stroke_attr(
         no_line,
         &stroke_paint,
-        line_weight,
+        stroke_weight,
         dash.as_deref(),
         line_alpha,
     ) + cap_attr(line_cap, dash.is_some()).as_str();
@@ -3163,7 +3218,14 @@ fn emit_arrow_head(
     };
     // The group scales unit-space geometry by `unit`; open strokes
     // divide the pen back out so the ink is `weight` wide on paper.
-    let pen = weight / unit;
+    // The canvas stroke floor applies to the PEN only (#355): the
+    // head's outline geometry keeps its authored size law
+    // (`LineWeight + C[size]`, #199/#185) while its stroke stays a
+    // visible ≥1-px line when zoomed out. The pen is computed per
+    // OPEN part — a filled-only head strokes nothing, so it must not
+    // touch the render's floor witnesses (CodeRabbit on the #355
+    // wave).
+    let pen = || format!("{:.5}", floored_stroke(weight) / unit);
     let color = escape_attr(color);
     let mut body = String::new();
     for part in parts {
@@ -3172,15 +3234,17 @@ fn emit_arrow_head(
                 format!(r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="{color}"/>"#)
             } else {
                 format!(
-                    r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{color}" stroke-width="{pen:.5}"/>"#
+                    r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{color}" stroke-width="{}"/>"#,
+                    pen()
                 )
             };
         } else if part.filled {
             body += &format!(r#"<path d="{}" fill="{color}"/>"#, part.d);
         } else {
             body += &format!(
-                r#"<path d="{}" fill="none" stroke="{color}" stroke-width="{pen:.5}" stroke-linecap="round" stroke-linejoin="round"/>"#,
-                part.d
+                r#"<path d="{}" fill="none" stroke="{color}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"#,
+                part.d,
+                pen()
             );
         }
     }
@@ -3351,9 +3415,157 @@ fn rel_adjust(t: &str, x: f64, y: f64, w: f64, h: f64) -> (f64, f64) {
     }
 }
 
+thread_local! {
+    /// The narrowest stroke (inches) the canvas layer render in
+    /// progress paints — see [`stroke_floor_in`]. Zero outside a
+    /// canvas layer render (export, print, thumbnails), where no
+    /// floor applies. A thread local because the floor must reach
+    /// every emission site (`stroke_attr`, the arrowhead pens, the
+    /// text decorations, the hatch patterns) deep under
+    /// `render_shape_layer_inner`, whose signature-threaded
+    /// alternative would widen a dozen walk signatures for one f64.
+    static STROKE_FLOOR_IN: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// The accumulated width scale of the transform wrappers the
+    /// render is currently inside (physical width = local width ×
+    /// this; [`WrapperScale`]). The floor is divided by it so a
+    /// floored stroke is one device pixel wide in the FINAL space —
+    /// a master child inside a `scale(0.25,…)` wrapper would
+    /// otherwise keep a sub-pixel physical width (CodeRabbit on the
+    /// #355 wave).
+    static FLOOR_SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+    /// Whether the render in progress has embedded the floor in any
+    /// stroke or hatch yet. `STROKE_FLOOR_IN` alone cannot tell the
+    /// cache what it needs: the serialized bytes carry widths in
+    /// several coordinate spaces (an arrowhead pen is divided by its
+    /// group's unit scale), so a width scan cannot reliably say which
+    /// strokes embed the floor (CodeRabbit on the #355 wave).
+    static FLOOR_APPLIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The narrowest PHYSICAL (page-inch) width the render in
+    /// progress has stroked, post-floor — tracked at the emission
+    /// sites (every stroked width routes through [`floored_stroke`]),
+    /// so coordinate-space mixing cannot fool it. Infinite when
+    /// nothing stroked.
+    static PHYS_MIN_IN: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::INFINITY) };
+    /// [`FLOOR_APPLIED`] and [`PHYS_MIN_IN`] of the most recent
+    /// COMPLETED layer render — the guard's Drop hands them over
+    /// before clearing them for the next render.
+    static LAST_FLOOR_APPLIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LAST_PHYS_MIN_IN: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::INFINITY) };
+}
+
+/// The narrowest stroke the canvas paints at `ppi` device pixels per
+/// inch: one device pixel, quantized to `ppi`'s half-octave so the
+/// serialized layer SVG changes only when the zoom moves far enough
+/// (√2) to change a floored stroke (#355) — within a class a floored
+/// line is 1 to 1.41 device px wide. Visio draws every line at least
+/// one pixel wide on screen, so hairlines stay solid when zoomed out;
+/// tiny-skia instead paints a sub-pixel stroke as faint partial
+/// coverage — container borders and connector grids faded to gray
+/// ghosts. Exports pass no ppi and floor nothing.
+pub fn stroke_floor_in(ppi: f32) -> f64 {
+    if !ppi.is_finite() || ppi <= 0.0 {
+        return 0.0;
+    }
+    let class = (2.0 * (ppi as f64).log2()).floor();
+    1.0 / 2f64.powf(class / 2.0)
+}
+
+/// Whether the most recent canvas layer render embedded the floor in
+/// any stroke or hatch — the cache's device-dependence flag: such an
+/// SVG encodes the floor class it was serialized for and may only be
+/// reused inside that class. Read right after the
+/// `render_shape_layer_opts[_culled]` call it describes.
+pub fn layer_render_floored_a_stroke() -> bool {
+    LAST_FLOOR_APPLIED.with(|f| f.get())
+}
+
+/// The narrowest PHYSICAL stroke width the most recent canvas layer
+/// render painted, post-floor — the cache's all-thick reuse input
+/// (#355): a class crossing reuses the bytes only while the new floor
+/// stays below it. Infinite when the layer strokes nothing. Read
+/// right after the `render_shape_layer_opts[_culled]` call it
+/// describes.
+pub fn layer_render_min_stroke_in() -> f64 {
+    LAST_PHYS_MIN_IN.with(|f| f.get())
+}
+
+/// `w` (in the CURRENT emission space) raised to the canvas stroke
+/// floor expressed in that space (the floor divided by the wrappers'
+/// width scale); an explicit zero stays zero (#235: Visio paints
+/// nothing at LineWeight 0).
+pub(crate) fn floored_stroke(w: f64) -> f64 {
+    if w > 0.0 {
+        let floor = STROKE_FLOOR_IN.with(|f| f.get()) / FLOOR_SCALE.with(|s| s.get());
+        if floor > w {
+            FLOOR_APPLIED.with(|f| f.set(true));
+        }
+        let out = w.max(floor);
+        let phys = out * FLOOR_SCALE.with(|s| s.get());
+        PHYS_MIN_IN.with(|m| m.set(m.get().min(phys)));
+        out
+    } else {
+        w
+    }
+}
+
+/// Sets the canvas stroke floor for the rest of a layer render and
+/// clears it on drop — [`stroke_floor_in`] of the render's device
+/// ppi, or zero when the render is not a canvas layer (no ppi given).
+struct StrokeFloorGuard;
+
+impl StrokeFloorGuard {
+    fn set(ppi: Option<f32>) -> StrokeFloorGuard {
+        STROKE_FLOOR_IN.with(|f| f.set(ppi.map_or(0.0, stroke_floor_in)));
+        FLOOR_SCALE.with(|s| s.set(1.0));
+        FLOOR_APPLIED.with(|f| f.set(false));
+        PHYS_MIN_IN.with(|m| m.set(f64::INFINITY));
+        StrokeFloorGuard
+    }
+}
+
+impl Drop for StrokeFloorGuard {
+    fn drop(&mut self) {
+        STROKE_FLOOR_IN.with(|f| f.set(0.0));
+        FLOOR_SCALE.with(|s| s.set(1.0));
+        LAST_FLOOR_APPLIED.with(|l| {
+            FLOOR_APPLIED.with(|f| l.set(f.get()));
+        });
+        LAST_PHYS_MIN_IN.with(|l| {
+            PHYS_MIN_IN.with(|m| l.set(m.get()));
+        });
+    }
+}
+
+/// Enters a transform wrapper whose width scale is `k` (physical =
+/// local × k) for the enclosed emission — the floor divides by it so
+/// floored strokes land one device pixel wide in the final space,
+/// whatever the wrapper shrinks them to. Restores the previous scale
+/// on drop.
+struct WrapperScale(f64);
+
+impl WrapperScale {
+    fn enter(k: f64) -> WrapperScale {
+        let prev = FLOOR_SCALE.with(|s| {
+            let p = s.get();
+            s.set(p * k.max(1e-9));
+            p
+        });
+        WrapperScale(prev)
+    }
+}
+
+impl Drop for WrapperScale {
+    fn drop(&mut self) {
+        FLOOR_SCALE.with(|s| s.set(self.0));
+    }
+}
+
 /// The stroke half of a style attribute (#228 split): dashed strokes
 /// carry `stroke-linecap="round"` — the cap the dash table's
-/// ink→geometry conversion assumes (#235).
+/// ink→geometry conversion assumes (#235). `line_weight` arrives
+/// already raised to the canvas stroke floor when one is active
+/// (#355) — the caller floors it once so the stroke and its dash
+/// array scale together.
 fn stroke_attr(
     no_line: bool,
     line_color: &str,
@@ -3395,7 +3607,8 @@ enum GradientPaint {
 /// FillForegnd over FillBkgnd (Visio 2021 witness t12). The line
 /// patterns become clipped strokes; the dot/dither patterns a mixed
 /// color (8 ≈ ¾ foreground, the rest ≈ ½ — their bitmaps are not
-/// modeled).
+/// modeled). A canvas layer render (a device ppi given) scales period
+/// and pen to device pixels first (#355) — see the body.
 enum Hatch {
     Lines(String),
     Mixed(String),
@@ -3419,6 +3632,36 @@ fn hatch_fill(pattern: f64, fg: &str, bg: &str, (w, h): (f64, f64)) -> Option<Ha
     }
     let period = 1.0 / 12.0;
     let pen = 1.0 / 96.0;
+    // On the canvas the hatch is DEVICE-PIXEL geometry like Visio's
+    // GDI brush (#355): measured live, Visio's exports keep an 8-px
+    // period and 1-px lines at 25–200 dpi — at EVERY density, so the
+    // canvas values DERIVE from the floor both ways (thinner than
+    // authored above 96 dpi, thicker below), quantized with it so a
+    // re-serialize still happens only at half-octave boundaries.
+    // Exports (no floor active) keep the authored 96-dpi values.
+    // The floor is divided by the wrapper's MINIMUM axis scale (a
+    // mirrored child's hatch shrinks with its group). Under a
+    // deliberately NON-UNIFORM instance scale the hatch therefore
+    // stretches anisotropically — scale(2,4) doubles the period and
+    // line width along one axis — while every line keeps at least one
+    // device pixel on BOTH axes (the minimum is the denominator): an
+    // INTENDED pattern exception (PR #591 review) that matches how
+    // pattern fills stretch with their shape; holding both axes at
+    // the device-pixel target would need the wrapper to carry both
+    // scales and re-space the lines per axis.
+    let (period, pen) = {
+        let scale = FLOOR_SCALE.with(|s| s.get());
+        match STROKE_FLOOR_IN.with(|f| f.get()) {
+            floor if floor > 0.0 => {
+                FLOOR_APPLIED.with(|f| f.set(true));
+                let pen = floor / scale;
+                let phys = pen * scale;
+                PHYS_MIN_IN.with(|m| m.set(m.get().min(phys)));
+                (8.0 * pen, pen)
+            }
+            _ => (period, pen),
+        }
+    };
     // The local box spans x 0…|w|, y −|h|…0 (y down); lines cover it
     // generously and the fill path clips them.
     let (w, h) = (w.abs(), h.abs());

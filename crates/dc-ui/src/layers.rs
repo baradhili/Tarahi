@@ -38,6 +38,14 @@
 //!   zoom — and each entry remembers which blocks greeked so a bucket
 //!   change knows whether it can reuse the retained parse or must
 //!   re-serialize;
+//! - **stroke floor** (#355): a layer serialized for the canvas
+//!   paints every stroke at least one device pixel wide (like Visio
+//!   on screen — tiny-skia fades sub-pixel strokes to gray ghosts),
+//!   with the floor quantized to the ppi's half-octave; each entry
+//!   remembers its floor and narrowest stroke so a bucket change
+//!   within the same floor class still reuses the retained parse,
+//!   and only a class crossing (a √2 zoom step) that would floor a
+//!   stroke differently re-serializes;
 //! - **culling**: only shapes whose bounds intersect the viewport are
 //!   rasterized, so texture memory is bounded by what is on screen,
 //!   not by page size (a 2000-shape page at 800% zoom keeps ~a screen
@@ -169,6 +177,19 @@ struct Entry {
     /// counts mean equal sets).
     greek_sizes: Option<Arc<[f64]>>,
     greek_count: usize,
+    /// The canvas stroke floor the retained SVG serialized with
+    /// (`dc::svg::stroke_floor_in` of the effective bucket ppi), its
+    /// narrowest stroke, and whether the serialization raised
+    /// anything to that floor (#355): another bucket reuses the bytes
+    /// only while no stroke would floor differently there — the same
+    /// reuse discipline the greek profile applies, mirrored for the
+    /// device-pixel hairline floor. `floored` is authoritative when
+    /// set (the bytes embed the class); `min_stroke` covers the
+    /// all-thick case, conservatively (a scanned width can read above
+    /// its physical size in a scaled group).
+    stroke_floor: f64,
+    min_stroke: f64,
+    floored: bool,
     /// RGBA bytes of the landed texture (LRU accounting, #124 item 4).
     bytes: u64,
     /// Monotonic visibility stamp — the store's LRU clock (item 4).
@@ -883,8 +904,18 @@ impl ShapeLayers {
                         entry.version = v;
                         entry.bucket = bucket;
                         let b = self.bboxes.get(&id).copied();
-                        if b.is_some() {
-                            entry.tex_bounds = b;
+                        if let Some(b) = b {
+                            // The grid the texture really renders
+                            // through: the model bounds widened by the
+                            // floor bleed at THIS job's density — the
+                            // same derivation the posting frame used
+                            // (`floor_padded_bounds`), so a queued full
+                            // lands on the grid its serialization
+                            // carried (#355 PR review).
+                            let cap = (crate::svgimg::max_texture_dimension() as f32)
+                                / (b.2.max(b.3).max(1e-6) as f32);
+                            entry.tex_bounds =
+                                Some(floor_padded_bounds(b, (bucket as f32 / 4.0).min(cap)));
                         }
                         (old, entry.bytes, None, false)
                     }
@@ -1235,6 +1266,24 @@ impl ShapeLayers {
         // width) keys on the degraded ppi, so a density change rides
         // the same settle/re-render path a zoom step always has.
         for (shape_id, bbox) in vis {
+            // The device density THIS layer's texture really gets
+            // (#355): the raster clamps at the texture ceiling on BOTH
+            // axes (svgimg's `render_tree` caps width and height), so
+            // a layer whose LARGER side exceeds ceiling/ppi rasterizes
+            // coarser than the zoom asks — a tall layer's vertical
+            // density is ceiling/height, width alone never sees it
+            // (PR #591 review: horizontal hairlines on a 1×100-in
+            // layer stayed faint while the floor keyed on the unclamped
+            // axis). Greeking and the stroke floor both key on the
+            // effective density — the floor must match the device
+            // pixels the texture really has, and the greeked text
+            // tracks the size it really renders at. The CANONICAL form
+            // is the quarter-bucket twin (`bucket_ppi_eff`):
+            // serialization, damage patches, and the reuse profiles
+            // all read the same number.
+            let cap_ppi = (crate::svgimg::max_texture_dimension() as f32)
+                / (bbox.2.max(bbox.3).max(1e-6) as f32);
+            let bucket_ppi_eff = bucket_ppi.min(cap_ppi);
             let version = self
                 .versions
                 .get(&shape_id)
@@ -1260,6 +1309,9 @@ impl ShapeLayers {
                 tree_version: u64::MAX,
                 greek_sizes: None,
                 greek_count: 0,
+                stroke_floor: 0.0,
+                min_stroke: f64::INFINITY,
+                floored: false,
                 bytes: 0,
                 last_used: 0,
             });
@@ -1308,7 +1360,34 @@ impl ShapeLayers {
                     self.deferred = true;
                     continue;
                 } else {
-                    let patch_plan = pending_damage
+                    // The texture's own density and raster grid: the
+                    // patch must floor, greek, and map damage exactly
+                    // like the pixels it lands among (#219/#355), so
+                    // both derive from the entry's landed bucket through
+                    // the same formulas the full render used — the grid
+                    // is the model bounds widened by the floor bleed
+                    // (`floor_padded_bounds`), which `plan_patch` checks
+                    // against the texture's recorded anchor.
+                    let ppi_patch = (entry.bucket as f32 / 4.0).min(cap_ppi);
+                    let grid = floor_padded_bounds(bbox, ppi_patch);
+                    // The damage covers the floored ink's FULL extent:
+                    // below ~16 ppi the class floor outgrows the 0.08 in
+                    // bleed pad the rect was harvested with, and a
+                    // patch that stops short of the overhang leaves it
+                    // behind as ghost ink (PR #591 review). The texture's
+                    // own recorded floor — the widest stroke class its
+                    // serialization raised to — is the widest overhang
+                    // it can leave.
+                    let floor = entry.stroke_floor;
+                    let damage_widened = pending_damage.map(|d| {
+                        (
+                            d.0 - floor,
+                            d.1 - floor,
+                            d.2 + 2.0 * floor,
+                            d.3 + 2.0 * floor,
+                        )
+                    });
+                    let patch_plan = damage_widened
                         .filter(|_| !damage_unbounded)
                         // A superseded in-flight job is discarded on
                         // landing, and its damage left `pending_damage`
@@ -1319,32 +1398,35 @@ impl ShapeLayers {
                         // (#185 review).
                         .filter(|_| entry.inflight.is_none())
                         .filter(|_| entry.tex.is_some() && entry.tex_bounds.is_some())
-                        .and_then(|damage| plan_patch(entry, bbox, damage));
+                        .and_then(|damage| plan_patch(entry, grid, damage));
                     if let Some(plan) = patch_plan {
                         // #219 damage-region patch: a localized content
                         // edit re-renders just the damaged rect of the
                         // EXISTING texture and composites it with
-                        // set_partial. The patch greeks at the
-                        // TEXTURE's own ppi — the patch must match the
-                        // pixels around it, not the current zoom's intent.
-                        let ppi_patch = entry.bucket as f32 / 4.0;
+                        // set_partial. The patch greeks and floors at
+                        // the TEXTURE's own (ceiling-capped, #355) ppi —
+                        // the patch must match the pixels around it,
+                        // not the current zoom's intent.
                         // #236: the serialization culls to the shapes
                         // whose ink can reach the patch rect — the
                         // serialize + usvg-parse cost drops from
                         // O(subtree) to O(culled set). The rect pads
                         // the damage by the max stroke half-width plus
-                        // 4 device px of anti-aliasing reach at the
-                        // texture's own scale, so a shape whose ink
-                        // only grazes the damage is kept; omitted
-                        // shapes lie entirely outside and change no
-                        // pixel the patch shows (the full render's own
-                        // viewBox clips anything beyond the ink boxes).
+                        // the floor bleed (a neighbor's floored ink
+                        // reaches floor/2 past its ink box, #355
+                        // review) plus 4 device px of anti-aliasing
+                        // reach at the texture's own scale, so a shape
+                        // whose ink only grazes the damage is kept;
+                        // omitted shapes lie entirely outside and
+                        // change no pixel the patch shows (the full
+                        // render's own viewBox clips anything beyond
+                        // the ink boxes).
                         let [tex_w, tex_h] =
                             entry.tex.as_ref().expect("checked above").resolution();
                         let ppi_tex =
-                            (tex_w as f64 / bbox.2.max(1e-9)).min(tex_h as f64 / bbox.3.max(1e-9));
-                        let bleed = 0.08 + 4.0 / ppi_tex.max(1e-9);
-                        let damage = pending_damage.expect("plan implies damage");
+                            (tex_w as f64 / grid.2.max(1e-9)).min(tex_h as f64 / grid.3.max(1e-9));
+                        let bleed = 0.08 + floor + 4.0 / ppi_tex.max(1e-9);
+                        let damage = damage_widened.expect("plan implies damage");
                         let cull_rect = (
                             damage.0 - bleed,
                             damage.1 - bleed,
@@ -1358,7 +1440,7 @@ impl ShapeLayers {
                             page,
                             shape_id,
                             hidden,
-                            bbox,
+                            grid,
                             skip_text,
                             Some(ppi_patch),
                             cull_rect,
@@ -1458,13 +1540,26 @@ impl ShapeLayers {
                         self.pending_damage.remove(&shape_id);
                         self.pending_full.remove(&shape_id);
                         self.full_posts += 1;
+                        // The raster grid: the model bounds, widened by
+                        // the floor bleed when the class floor outgrows
+                        // the 0.08 in pad the ink-bounds walk adds
+                        // (#355 PR review) — below ~16 ppi a floored
+                        // stroke's ink reaches past that pad, and the
+                        // viewBox must cover it or the layer edge clips
+                        // it. Above that density the pad already absorbs
+                        // the floor and this is the model bounds
+                        // verbatim, so sane zooms rasterize exactly as
+                        // before.
+                        let vb = floor_padded_bounds(bbox, bucket_ppi_eff);
                         // Tree reuse (#124 item 6.3): a bucket change with
                         // a live tree for THIS content version and an
                         // unchanged greek profile re-renders the tree — no
                         // re-serialize, no re-parse. Otherwise serialize
                         // (also when the new bucket would greek different
-                        // text blocks, #124 item 2).
-                        let profile_ok = entry.greek_profile_matches(bucket_ppi);
+                        // text blocks, #124 item 2, or floor a stroke
+                        // differently, #355).
+                        let profile_ok = entry.greek_profile_matches(bucket_ppi_eff)
+                            && entry.stroke_profile_matches(bucket_ppi_eff);
                         let use_tree =
                             entry.tree.is_some() && entry.tree_version == version && profile_ok;
                         if !use_tree
@@ -1472,25 +1567,49 @@ impl ShapeLayers {
                         {
                             let _s =
                                 crate::perf::span(crate::perf::Stage::Svg(crate::perf::Kind::Page));
+                            // The serialization density is the CANONICAL
+                            // one — the effective BUCKET ppi, not the raw
+                            // frame ppi — so a full render, a later damage
+                            // patch at the same bucket, and the profile
+                            // checks all derive the same floor and greek
+                            // set from the same number (CodeRabbit on the
+                            // #355 wave: a raw 90.52 ppi vs its 90.5
+                            // bucket straddling a class boundary made
+                            // patches floor a class wider than the texture
+                            // they landed into).
                             match dc::svg::render_shape_layer_opts(
                                 doc,
                                 page,
                                 shape_id,
                                 hidden,
-                                bbox,
+                                vb,
                                 skip_text,
-                                Some(ppi),
+                                Some(bucket_ppi_eff),
                                 Some(&fields),
                             ) {
                                 Ok((sizes, svg)) => {
+                                    entry.stroke_floor = dc::svg::stroke_floor_in(bucket_ppi_eff);
+                                    entry.min_stroke = dc::svg::layer_render_min_stroke_in();
+                                    entry.floored = dc::svg::layer_render_floored_a_stroke();
                                     entry.svg = Some(svg);
                                     entry.svg_version = version;
-                                    entry.greek_count = dc::svg::greeked_count(&sizes, bucket_ppi);
+                                    entry.greek_count =
+                                        dc::svg::greeked_count(&sizes, bucket_ppi_eff);
                                     entry.greek_sizes = if sizes.is_empty() {
                                         None
                                     } else {
                                         Some(sizes.into())
                                     };
+                                    // The replaced serialization's retained
+                                    // tree is stale — its bytes carry the
+                                    // old floor/greek profile. Drop it so a
+                                    // bucket settling in the new class
+                                    // before the fresh parse completes
+                                    // cannot re-render the old tree over
+                                    // the correct parse (CodeRabbit on the
+                                    // #355 wave; the parse re-establishes
+                                    // it on landing).
+                                    entry.tree = None;
                                 }
                                 Err(e) => {
                                     entry.failed = Some((version, format!("{e:#}")));
@@ -1502,7 +1621,16 @@ impl ShapeLayers {
                                 }
                             }
                         }
-                        let width = (bbox.2 as f32 * ppi)
+                        // The raster width derives from the SAME
+                        // effective density the serialization floored
+                        // at (`ppi` clamped by the both-axis ceiling):
+                        // an uncapped request keeps today's raw-ppi
+                        // width bit for bit, while a capped layer —
+                        // tall ones now included (PR #591 review) —
+                        // rasterizes uniformly at the density its
+                        // floor was computed for instead of letting
+                        // `render_tree` clamp one axis and stretch.
+                        let width = (vb.2 as f32 * ppi.min(cap_ppi))
                             .clamp(1.0, crate::svgimg::max_texture_dimension() as f32);
                         let job = if use_tree {
                             RasterJob::Render {
@@ -1548,7 +1676,7 @@ impl ShapeLayers {
                                         self.tex_bytes = self.tex_bytes + new_bytes - entry.bytes;
                                         entry.bytes = new_bytes;
                                         entry.tex = Some(tex);
-                                        entry.tex_bounds = Some(bbox);
+                                        entry.tex_bounds = Some(vb);
                                         entry.version = version;
                                         entry.bucket = bucket;
                                         self.stamp += 1;
@@ -1652,6 +1780,23 @@ pub(crate) fn degrade_to_budget(ppi: f32, vis: &[(i64, Rect)], budget: u64) -> f
     ((lo * 4.0).floor() / 4.0).max(1.0)
 }
 
+/// The layer's raster grid at one effective density: the model ink
+/// bounds, widened past their fixed 0.08 in bleed pad when the class
+/// floor outgrows it (#355 PR review — below ~16 ppi, from budget
+/// degradation or an extreme zoom-out, a floored stroke's ink reaches
+/// past the pad, so the viewBox anchoring the texture must grow with
+/// it or the layer edge clips it). Above that density the pad already
+/// covers the floor and this returns the bounds verbatim.
+fn floor_padded_bounds(bbox: Rect, ppi_eff: f32) -> Rect {
+    let pad = (dc::svg::stroke_floor_in(ppi_eff) - 0.08).max(0.0);
+    (
+        bbox.0 - pad,
+        bbox.1 - pad,
+        bbox.2 + 2.0 * pad,
+        bbox.3 + 2.0 * pad,
+    )
+}
+
 /// The #219 patch plan for a localized edit against an entry's
 /// existing texture, or `None` when the edit must fall back to a full
 /// layer re-render: the damage is unknown/unbounded, the model's ink
@@ -1660,18 +1805,21 @@ pub(crate) fn degrade_to_budget(ppi: f32, vis: &[(i64, Rect)], budget: u64) -> f
 /// the damage does not fit the texture, or it exceeds half the texture
 /// area (DesignCraft's rule — beyond that the full re-render is the
 /// cheaper path). The rect is snapped OUTWARD to whole texture pixels
-/// so it always covers the damage.
-fn plan_patch(entry: &Entry, bbox: Rect, damage: Rect) -> Option<PatchPlan> {
+/// so it always covers the damage. `grid` is the expected raster
+/// anchor — the caller's `floor_padded_bounds` reconstruction of what
+/// the texture rendered through — so a grid drift (bounds or floor
+/// class moved since landing) falls back to the full render.
+fn plan_patch(entry: &Entry, grid: Rect, damage: Rect) -> Option<PatchPlan> {
     let tex = entry.tex.as_ref()?;
     let tb = entry.tex_bounds?;
     // The model bounds must equal the texture's grid: the patch maps
     // model space onto the texture's pixels, which only holds when
     // both describe the same rect.
     const EPS: f64 = 1e-9;
-    let same = (bbox.0 - tb.0).abs() < EPS
-        && (bbox.1 - tb.1).abs() < EPS
-        && (bbox.2 - tb.2).abs() < EPS
-        && (bbox.3 - tb.3).abs() < EPS;
+    let same = (grid.0 - tb.0).abs() < EPS
+        && (grid.1 - tb.1).abs() < EPS
+        && (grid.2 - tb.2).abs() < EPS
+        && (grid.3 - tb.3).abs() < EPS;
     if !same {
         return None;
     }
@@ -1710,6 +1858,35 @@ impl Entry {
             None => true,
             Some(sizes) => dc::svg::greeked_count(sizes, bucket_ppi) == self.greek_count,
         }
+    }
+
+    /// Whether the retained SVG still paints this bucket's strokes
+    /// (#355): the same canvas stroke floor — or, when the
+    /// serialization raised nothing to its floor, a floor below every
+    /// stroke at both buckets (a layer of thick strokes stays
+    /// device-independent). A floored hairline otherwise stays one
+    /// device pixel wide only at the zoom class it was serialized
+    /// for, so a class crossing re-serializes; `floored` is the
+    /// authoritative witness (the serialized widths alone cannot say
+    /// — an arrowhead pen sits in its group's unit space).
+    fn stroke_profile_matches(&self, bucket_ppi: f32) -> bool {
+        let floor = dc::svg::stroke_floor_in(bucket_ppi);
+        // The viewBox widens with the floor below ~16 ppi (the raster
+        // grid's floor bleed, #355 PR review): even a thick-stroke
+        // layer's bytes carry that widened viewBox, so a crossing that
+        // moves the floor past the 0.08 in pad re-serializes however
+        // thick the strokes are — a reused tree would otherwise render
+        // its old viewBox onto the new grid.
+        if ((self.stroke_floor - 0.08).max(0.0) - (floor - 0.08).max(0.0)).abs() >= 1e-12 {
+            return false;
+        }
+        if self.floored {
+            return (floor - self.stroke_floor).abs() < 1e-12;
+        }
+        // Nothing was raised: reuse while the new floor also stays
+        // below every stroke (conservative — a scanned width can read
+        // above its physical size in a scaled group).
+        (floor - self.stroke_floor).abs() < 1e-12 || floor < self.min_stroke
     }
 }
 
@@ -2018,6 +2195,9 @@ mod tests {
             tree_version: u64::MAX,
             greek_sizes: None,
             greek_count: 0,
+            stroke_floor: 0.0,
+            min_stroke: f64::INFINITY,
+            floored: false,
             bytes: 0,
             last_used: 0,
         }
@@ -2104,6 +2284,430 @@ mod tests {
         layers.on_shape_done(&ctx, 1, 7, re_base, 384, Ok(image()), None);
         assert!(layers.entries[&7].tex.is_some());
         assert_eq!(layers.entries[&7].version, re_base);
+    }
+
+    // ---- #355: the canvas stroke floor's reuse profile ----
+
+    /// A plain-group entry with an explicit reuse profile, the state
+    /// a real serialization leaves behind.
+    fn entry_profile(stroke_floor: f64, min_stroke: f64, floored: bool) -> Entry {
+        Entry {
+            stroke_floor,
+            min_stroke,
+            floored,
+            ..entry_inflight(1, 384)
+        }
+    }
+
+    /// #355: a bucket change reuses the retained bytes only while no
+    /// stroke would floor differently at the new ppi — the same floor
+    /// class always, and across classes only when the serialization
+    /// raised nothing AND the new floor stays below every stroke (a
+    /// layer of thick strokes is device-independent).
+    #[test]
+    fn stroke_profile_reuses_bytes_only_when_no_stroke_floors_differently() {
+        // A thin-stroke layer (the Visio default weight, floored to
+        // the class-13 floor) serialized at 96 ppi.
+        let f96 = dc::svg::stroke_floor_in(96.0);
+        let thin = entry_profile(f96, f96, true);
+        assert!(thin.stroke_profile_matches(115.2), "same class reuses");
+        assert!(
+            !thin.stroke_profile_matches(181.0),
+            "a class crossing with a floored stroke re-serializes"
+        );
+        assert!(
+            !thin.stroke_profile_matches(64.0),
+            "zooming out across a class re-serializes too"
+        );
+        // A hatch-bearing layer is device-dependent in every class it
+        // crosses (the hatch pen is exactly the floor).
+        let hatch = entry_profile(f96, f96, true);
+        assert!(hatch.stroke_profile_matches(120.0));
+        assert!(!hatch.stroke_profile_matches(200.0));
+        // A thick-stroke layer (0.05 in, nothing raised): above every
+        // floor both sides of the crossing — bytes identical, reuse.
+        let thick = entry_profile(f96, 0.05, false);
+        assert!(thick.stroke_profile_matches(115.2));
+        assert!(
+            thick.stroke_profile_matches(181.0),
+            "no sub-floor stroke: the class crossing changes no byte"
+        );
+        // Only far enough below every stroke does a coarse floor
+        // still leave the bytes alone (64 ppi floors at 0.0156 < 0.05;
+        // 32 ppi's 0.03125 is still under it). Below 2^4.5 ppi the
+        // floor rises past the stroke and the crossing re-serializes.
+        assert!(thick.stroke_profile_matches(64.0));
+        assert!(thick.stroke_profile_matches(32.0));
+        assert!(
+            !thick.stroke_profile_matches(20.0),
+            "a floor above the stroke re-serializes (20 ppi floors 0.0625)"
+        );
+    }
+
+    /// #355 end-to-end through `composite`: a layer's SVG carries the
+    /// one-device-pixel floor of the ppi it serialized at — thin
+    /// strokes raised, and the bytes re-serialized only when a
+    /// half-octave crossing actually changes them.
+    #[test]
+    fn canvas_layers_floor_hairlines_to_a_pixel() {
+        // One rectangle with real Geometry rows, default LineWeight
+        // (0.0104 in — below every canvas floor above 92 ppi).
+        let mut s = vsdx::model::Shape {
+            id: 1,
+            type_: Some("Shape".into()),
+            ..vsdx::model::Shape::default()
+        };
+        s.sheet.set_cell("PinX", vsdx::model::Cell::value("4"));
+        s.sheet.set_cell("PinY", vsdx::model::Cell::value("5"));
+        s.sheet.set_cell("Width", vsdx::model::Cell::value("1"));
+        s.sheet.set_cell("Height", vsdx::model::Cell::value("0.6"));
+        s.sheet.set_cell("LocPinX", vsdx::model::Cell::value("0.5"));
+        s.sheet.set_cell("LocPinY", vsdx::model::Cell::value("0.3"));
+        let row = |t: &str, x: f64, y: f64| vsdx::model::Row {
+            t: Some(t.into()),
+            ix: 0,
+            cells: vec![
+                ("X".into(), vsdx::model::Cell::value(format!("{x}"))),
+                ("Y".into(), vsdx::model::Cell::value(format!("{y}"))),
+            ],
+            ..vsdx::model::Row::default()
+        };
+        let geo = vsdx::model::Section {
+            name: "Geometry".into(),
+            ix: 0,
+            rows: vec![
+                row("MoveTo", 0.0, 0.0),
+                row("LineTo", 1.0, 0.0),
+                row("LineTo", 1.0, 0.6),
+                row("LineTo", 0.0, 0.6),
+                row("LineTo", 0.0, 0.0),
+            ],
+            ..vsdx::model::Section::default()
+        };
+        s.sheet.children.push(vsdx::model::SheetChild::Section(geo));
+        let doc = vsdx::Document {
+            pages: vec![vsdx::model::Page {
+                id: 0,
+                name: "P".into(),
+                shapes: vec![s],
+                ..vsdx::model::Page::default()
+            }],
+            ..vsdx::Document::default()
+        };
+        let ctx = egui::Context::default();
+        let mut layers = ShapeLayers::default();
+        layers.set_page(0);
+        let settle = |layers: &mut ShapeLayers, ppi: f32| {
+            for _ in 0..(SETTLE_FRAMES + 2) {
+                fill_ppi(&doc, layers, &ctx, ppi);
+            }
+        };
+        // 96 ppi: the members' default 0.0104-in weight is below the
+        // 0.01105-in class-13 floor, so the serialized SVG carries
+        // the floored width and the entry records the profile.
+        settle(&mut layers, 96.0);
+        let entry = &layers.entries[&1];
+        let svg96 = entry.svg.clone().expect("serialized");
+        assert!(
+            (entry.stroke_floor - dc::svg::stroke_floor_in(96.0)).abs() < 1e-12,
+            "the floor is recorded"
+        );
+        assert!(
+            entry.floored,
+            "the device-dependence flag witnesses the raised stroke"
+        );
+        assert!(
+            (entry.min_stroke - dc::svg::stroke_floor_in(96.0)).abs() < 1e-5,
+            "the thin stroke was floored: {}",
+            entry.min_stroke
+        );
+        assert!(svg96.contains(&format!(
+            r#"stroke-width="{:.5}""#,
+            dc::svg::stroke_floor_in(96.0)
+        )));
+        // Same half-octave (115.2 ppi, a new bucket): the retained
+        // SVG is reused verbatim.
+        settle(&mut layers, 115.2);
+        assert_eq!(
+            layers.entries[&1].svg.as_deref(),
+            Some(svg96.as_str()),
+            "a same-class bucket change reuses the floored bytes"
+        );
+        // A class crossing (181.0 ppi, class 14): the floor drops
+        // below the authored weight, so the crossing re-serializes
+        // and the hairline returns to its authored width — zooming
+        // in un-floors it exactly as zooming out floored it.
+        settle(&mut layers, 181.0);
+        let svg181 = layers.entries[&1].svg.clone().expect("re-serialized");
+        assert_ne!(svg96, svg181, "the crossing re-floors the hairline");
+        assert!(
+            svg181.contains(r#"stroke-width="0.01042""#),
+            "the authored width is back (floor 0.0078 is below it): {svg181}"
+        );
+        assert!((layers.entries[&1].stroke_floor - dc::svg::stroke_floor_in(181.0)).abs() < 1e-12);
+        assert!(
+            (layers.entries[&1].min_stroke - 1.0 / 96.0).abs() < 1e-5,
+            "the stroke is no longer floored: {}",
+            layers.entries[&1].min_stroke
+        );
+        assert!(
+            !layers.entries[&1].floored,
+            "nothing raised at the thinner class — the layer is device-independent again"
+        );
+        // Below ~16 ppi the raster grid itself widens with the floor
+        // (the floor outgrows the 0.08 in bleed pad), so even a
+        // thick-stroke layer's bytes — the widened viewBox — change
+        // across a class boundary there: reuse stops (PR #591 review).
+        let f4 = dc::svg::stroke_floor_in(4.0); // class 4 → 0.25 in
+        let thick_low = entry_profile(f4, 0.5, false);
+        assert!(
+            thick_low.stroke_profile_matches(5.0),
+            "5 ppi is the same class 4 — reuse"
+        );
+        assert!(
+            !thick_low.stroke_profile_matches(3.0),
+            "3 ppi is class 3 (floor 0.354): the widened viewBox re-serializes"
+        );
+        // Above the bleed threshold the widening is zero and the old
+        // thick-stroke freedom (asserted above at 181 ppi) survives
+        // verbatim.
+    }
+
+    /// #355 (PR #591 review): the texture ceiling caps BOTH raster
+    /// axes, so the effective density a layer floors at derives from
+    /// its LARGER side — a tall layer's vertical density is
+    /// ceiling/height, which a width-only cap never saw (horizontal
+    /// hairlines on tall layers stayed faint, and the hatch density
+    /// keyed on the wrong axis).
+    #[test]
+    fn tall_layers_floor_at_the_both_axis_texture_cap() {
+        // A 1×20-in hairline rectangle (0.001-in weight, floored in
+        // every class) on a 24-in page: at 512 ppi the height axis
+        // saturates every device's texture ceiling (2048–8192 px →
+        // 102.4–409.6 ppi), while the width axis alone would keep all
+        // 512.
+        let mut s = vsdx::model::Shape {
+            id: 1,
+            type_: Some("Shape".into()),
+            ..vsdx::model::Shape::default()
+        };
+        s.sheet.set_cell("PinX", vsdx::model::Cell::value("4"));
+        s.sheet.set_cell("PinY", vsdx::model::Cell::value("12"));
+        s.sheet.set_cell("Width", vsdx::model::Cell::value("1"));
+        s.sheet.set_cell("Height", vsdx::model::Cell::value("20"));
+        s.sheet.set_cell("LocPinX", vsdx::model::Cell::value("0.5"));
+        s.sheet.set_cell("LocPinY", vsdx::model::Cell::value("10"));
+        s.sheet
+            .set_cell("LineWeight", vsdx::model::Cell::value("0.001"));
+        let row = |t: &str, x: f64, y: f64| vsdx::model::Row {
+            t: Some(t.into()),
+            ix: 0,
+            cells: vec![
+                ("X".into(), vsdx::model::Cell::value(format!("{x}"))),
+                ("Y".into(), vsdx::model::Cell::value(format!("{y}"))),
+            ],
+            ..vsdx::model::Row::default()
+        };
+        s.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Geometry".into(),
+                ix: 0,
+                rows: vec![
+                    row("MoveTo", 0.0, 0.0),
+                    row("LineTo", 1.0, 0.0),
+                    row("LineTo", 1.0, 20.0),
+                    row("LineTo", 0.0, 20.0),
+                    row("LineTo", 0.0, 0.0),
+                ],
+                ..vsdx::model::Section::default()
+            }));
+        let mut sheet = vsdx::model::Sheet::default();
+        sheet.set_cell("PageWidth", vsdx::model::Cell::value("8.5"));
+        sheet.set_cell("PageHeight", vsdx::model::Cell::value("24"));
+        let doc = vsdx::Document {
+            pages: vec![vsdx::model::Page {
+                id: 0,
+                name: "P".into(),
+                children: vec![vsdx::model::IndexChild::Sheet {
+                    tag: "PageSheet".into(),
+                    sheet,
+                }],
+                shapes: vec![s],
+                ..vsdx::model::Page::default()
+            }],
+            ..vsdx::Document::default()
+        };
+        let ctx = egui::Context::default();
+        let mut layers = ShapeLayers::default();
+        layers.set_page(0);
+        for _ in 0..(SETTLE_FRAMES + 2) {
+            fill_ppi(&doc, &mut layers, &ctx, 512.0);
+        }
+        // The effective density comes from the layer's own ink bounds
+        // (the store's numbers, not a re-derived twin) clamped by the
+        // both-axis ceiling.
+        let b = dc::svg::shape_ink_bounds(&doc, &doc.pages[0], 1).unwrap();
+        let max_tex = crate::svgimg::max_texture_dimension() as f32;
+        let eff = 512.0f32.min(max_tex / b.2.max(b.3) as f32);
+        let expected = dc::svg::stroke_floor_in(eff);
+        assert_ne!(
+            expected,
+            dc::svg::stroke_floor_in(512.0),
+            "the fixture must actually engage the cap on every device"
+        );
+        let entry = &layers.entries[&1];
+        assert!(
+            (entry.stroke_floor - expected).abs() < 1e-12,
+            "the floor keys on the both-axis cap: {} vs {expected}",
+            entry.stroke_floor
+        );
+        assert!(
+            entry
+                .svg
+                .as_deref()
+                .is_some_and(|svg| { svg.contains(&format!(r#"stroke-width="{:.5}""#, expected)) }),
+            "the serialized hairline carries the capped floor"
+        );
+        // The texture really rasterizes uniformly at that density:
+        // both axes within a hair of `eff` (the rounded svg
+        // width/height attrs can shave fractions of a percent), and
+        // neither side over the ceiling.
+        let [tw, th] = entry.tex.as_ref().expect("landed").resolution();
+        assert!(tw <= max_tex as usize && th <= max_tex as usize);
+        let grid = entry.tex_bounds.expect("grid");
+        let (dx, dy) = (tw as f64 / grid.2, th as f64 / grid.3);
+        assert!(
+            (dx - dy).abs() / dx.max(dy) < 0.01,
+            "the capped raster stays uniform: {dx} vs {dy} px/in"
+        );
+    }
+
+    /// #355 (PR #591 review): below ~16 ppi the class floor outgrows
+    /// the 0.08 in bleed pad, so the raster grid (the viewBox
+    /// anchoring the texture) widens with the floor — and the #219
+    /// patch planner reconstructs that SAME widened grid, keeping a
+    /// localized edit on the patch path instead of silently falling
+    /// back to full re-renders.
+    #[test]
+    fn low_density_grids_widen_with_the_floor_and_patches_still_plan() {
+        // plain_group_doc's members are too small for this: at 4 ppi
+        // the widened damage would exceed half the tiny texture and
+        // the planner's own rule picks the full render. A 4×3-in group
+        // with 1.5×1-in members keeps the member's widened region
+        // under half the (still small) 6-ppi texture.
+        let member = |id: i64, px: f64| {
+            let mut m = vsdx::model::Shape {
+                id,
+                type_: Some("Shape".into()),
+                ..vsdx::model::Shape::default()
+            };
+            m.sheet
+                .set_cell("PinX", vsdx::model::Cell::value(format!("{px}")));
+            m.sheet.set_cell("PinY", vsdx::model::Cell::value("1.5"));
+            m.sheet.set_cell("Width", vsdx::model::Cell::value("1.5"));
+            m.sheet.set_cell("Height", vsdx::model::Cell::value("1"));
+            m.sheet
+                .set_cell("LocPinX", vsdx::model::Cell::value("0.75"));
+            m.sheet.set_cell("LocPinY", vsdx::model::Cell::value("0.5"));
+            m
+        };
+        let mut group = vsdx::model::Shape {
+            id: 1,
+            type_: Some("Group".into()),
+            ..vsdx::model::Shape::default()
+        };
+        group.sheet.set_cell("PinX", vsdx::model::Cell::value("3"));
+        group.sheet.set_cell("PinY", vsdx::model::Cell::value("5"));
+        group.sheet.set_cell("Width", vsdx::model::Cell::value("4"));
+        group
+            .sheet
+            .set_cell("Height", vsdx::model::Cell::value("3"));
+        group
+            .sheet
+            .set_cell("LocPinX", vsdx::model::Cell::value("2"));
+        group
+            .sheet
+            .set_cell("LocPinY", vsdx::model::Cell::value("1.5"));
+        group.sub_shapes = vec![member(2, 0.75), member(3, 2.75)];
+        let doc = vsdx::Document {
+            pages: vec![vsdx::model::Page {
+                id: 0,
+                name: "P".into(),
+                shapes: vec![group],
+                ..vsdx::model::Page::default()
+            }],
+            ..vsdx::Document::default()
+        };
+        let mut ed = dc_core::Editor::new(doc);
+        let mut layers = ShapeLayers::default();
+        layers.set_page(0);
+        let ctx = egui::Context::default();
+        fill_ppi(&ed.doc, &mut layers, &ctx, 6.0);
+        let bbox = layers.bboxes[&1];
+        let pad = (dc::svg::stroke_floor_in(6.0) - 0.08).max(0.0);
+        assert!(pad > 0.0, "6 ppi (class 5) floors past the bleed pad");
+        let tb = layers.entries[&1].tex_bounds.unwrap();
+        assert!(
+            (tb.0 - (bbox.0 - pad)).abs() < 1e-9
+                && (tb.1 - (bbox.1 - pad)).abs() < 1e-9
+                && (tb.2 - (bbox.2 + 2.0 * pad)).abs() < 1e-9
+                && (tb.3 - (bbox.3 + 2.0 * pad)).abs() < 1e-9,
+            "the landed grid is the floor-widened bounds: {tb:?} vs {bbox:?} + {pad}"
+        );
+        // The quad draws the widened grid, covering floored ink at
+        // the layer edge.
+        let (quads, _) = {
+            let mut pool = RasterPool::new(0);
+            layers.composite(
+                &ctx,
+                &mut pool,
+                &ed.doc,
+                &ed.doc.pages[0],
+                6.0,
+                (0.0, 0.0, 8.5, 11.0),
+                None,
+                &[],
+                None,
+            )
+        };
+        assert!(
+            quads
+                .iter()
+                .any(|q| q.id == 1 && (q.bbox.0 - tb.0).abs() < 1e-9),
+            "the layer's quad covers the widened grid"
+        );
+        // A localized member edit patches against the widened grid —
+        // the planner's reconstruction matches what landed.
+        apply_setcell(&mut ed, &mut layers, 0, 3, "PinX", "2.4");
+        fill_ppi(&ed.doc, &mut layers, &ctx, 6.0);
+        assert_eq!(
+            layers.patch_posts_for_test(),
+            1,
+            "the widened grid keeps localized edits on the patch path"
+        );
+    }
+
+    /// #355 (PR #591 review): the raster grid's floor bleed is zero
+    /// until the class floor outgrows the ink-bounds pad, then grows
+    /// with it — the boundary sits between class 8 (16 ppi, floor
+    /// 0.0625) and class 7 (11.31 ppi, floor 0.0884).
+    #[test]
+    fn floor_padded_bounds_grow_only_past_the_bleed_pad() {
+        let b = (1.0, 2.0, 3.0, 4.0);
+        assert_eq!(
+            floor_padded_bounds(b, 96.0),
+            b,
+            "sane densities keep the model bounds verbatim"
+        );
+        assert_eq!(
+            floor_padded_bounds(b, 16.0),
+            b,
+            "class 8 (floor 0.0625) still fits the 0.08 pad"
+        );
+        let pad = dc::svg::stroke_floor_in(11.5) - 0.08; // class 7 → 0.0884
+        let w = floor_padded_bounds(b, 11.5);
+        assert!((w.0 - (b.0 - pad)).abs() < 1e-12 && (w.3 - (b.3 + 2.0 * pad)).abs() < 1e-12);
     }
 
     // ---- #219: sub-shape damage-region patching ----

@@ -11,8 +11,12 @@ fn mirrored_proportional_child_keeps_uniform_scale() {
     let env = mirror_env(&root, &inst, iw, ih);
     // Container (Sheet.5!Width*1 …): exactly the historical uniform
     // scale — no regression for proportional children.
-    let t = mirror_child_transform(&root.sub_shapes[0], &env, (kx, ky)).unwrap();
+    let (t, k) = mirror_child_transform(&root.sub_shapes[0], &env, (kx, ky)).unwrap();
     assert_eq!(t, "scale(2.250000,7.020943)", "got {t}");
+    assert!(
+        (k - 2.25f64.min(7.020943)).abs() < 1e-6,
+        "the width scale is the smaller axis: {k}"
+    );
 }
 
 #[test]
@@ -22,7 +26,7 @@ fn mirrored_guarded_child_keeps_absolute_size() {
     let env = mirror_env(&root, &inst, iw, ih);
     // Icon: 4×4.3 mm stays absolute; its pin re-evaluates against the
     // instance Height (User.IconY = H − InfoPanelHeight/2).
-    let t = mirror_child_transform(&root.sub_shapes[1], &env, (2.25, 7.02)).unwrap();
+    let (t, _) = mirror_child_transform(&root.sub_shapes[1], &env, (2.25, 7.02)).unwrap();
     let m = parse_tf(&t);
     let e_py = ih - 0.2362204724409449 / 2.0; // 5.410191487…
     let m_py = 0.6692913385826771;
@@ -46,7 +50,7 @@ fn mirrored_literal_child_falls_back_to_uniform_scale() {
     let env = mirror_env(&root, &inst, 2.657480296178819, 5.528301723437821);
     // No formulas anywhere: behavior is byte-identical to the old
     // uniform wrapper.
-    let t = mirror_child_transform(&root.sub_shapes[2], &env, (2.25, 7.020943)).unwrap();
+    let (t, _) = mirror_child_transform(&root.sub_shapes[2], &env, (2.25, 7.020943)).unwrap();
     assert_eq!(t, "scale(2.250000,7.020943)", "got {t}");
 }
 
@@ -1539,6 +1543,293 @@ fn culled_serialization_omits_shapes_outside_the_cull_rect() {
     // The full serialization keeps both.
     let (_, full) = render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
     assert!(full.contains("#ff2200") && full.contains("#22cc00"));
+}
+
+/// #355: the canvas stroke floor is one device pixel quantized to
+/// half-octaves — constant across a √2 zoom span (so a layer's SVG
+/// changes only at a class boundary) and exactly 1 px wide at each
+/// class's bottom ppi.
+#[test]
+fn stroke_floor_quantizes_to_half_octaves() {
+    let floor_px = |ppi: f64| stroke_floor_in(ppi as f32) * ppi;
+    // One device pixel at each class bottom (2^(k/2) ppi) — probed
+    // just inside the boundary, where 2·log2 lands solidly on the
+    // class (exactly AT an odd-k bottom it can round a hair under
+    // and take the coarser class: a measure-zero ppi whose floor is
+    // then 1.41 px instead of 1.0 — harmless and stable).
+    for k in 8..=18 {
+        let bottom = 2f64.powf(k as f64 / 2.0) * 1.0001;
+        assert!(
+            (floor_px(bottom) - 1.0).abs() < 1e-3,
+            "2^({k}/2) ppi: {} px",
+            floor_px(bottom)
+        );
+        // Constant in INCHES through the class interior (the SVG
+        // bytes only change at a class boundary), and a fresh class
+        // one half-octave up floors thinner — in pixels a floored
+        // line runs 1 to 1.41 px through the class.
+        assert_eq!(
+            stroke_floor_in((bottom * 1.2) as f32),
+            stroke_floor_in(bottom as f32),
+            "the floor is class-constant"
+        );
+        assert!(
+            stroke_floor_in((bottom * 1.5) as f32) < stroke_floor_in(bottom as f32),
+            "the next class floors thinner (zooming in widens nothing)"
+        );
+    }
+    // Degenerate densities floor nothing.
+    assert_eq!(stroke_floor_in(0.0), 0.0);
+    assert_eq!(stroke_floor_in(-96.0), 0.0);
+    assert_eq!(stroke_floor_in(f32::NAN), 0.0);
+}
+
+/// The canvas stroke floor (#355): a layer rendered with a device
+/// ppi raises a sub-pixel stroke to one device pixel (Visio keeps
+/// hairlines visible on screen; tiny-skia fades them to gray
+/// coverage), while an export (no ppi), an explicit zero weight
+/// (#235), and a stroke already above the floor keep their authored
+/// bytes.
+#[test]
+fn canvas_layer_floors_hairlines_to_one_device_pixel() {
+    let stroke_w = |svg: &str| -> f64 {
+        svg.split("stroke-width=\"")
+            .nth(1)
+            .and_then(|t| t.split('"').next())
+            .and_then(|t| t.parse().ok())
+            .unwrap()
+    };
+    // Thin authored weight (also the fixture default 0.0104): floored
+    // on the canvas, authored in an export.
+    let ppi = 96.0f32;
+    let floor = stroke_floor_in(ppi);
+    let thin = || {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        push_geo(
+            &mut s,
+            vec![
+                geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+                geo_row(2, "LineTo", &[("X", 2.0), ("Y", 0.0)]),
+                geo_row(3, "LineTo", &[("X", 2.0), ("Y", 1.0)]),
+                geo_row(4, "LineTo", &[("X", 0.0), ("Y", 1.0)]),
+                geo_row(5, "LineTo", &[("X", 0.0), ("Y", 0.0)]),
+            ],
+        );
+        s
+    };
+    let rect_doc = |weight: &str| {
+        let mut s = thin();
+        s.sheet.set_cell("LineWeight", Cell::value(weight));
+        page_fixture(vec![s])
+    };
+    let (doc, page) = rect_doc("0.0104");
+    let bounds = (3.0, 4.0, 4.0, 3.0);
+    let (_, export) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
+    assert!((stroke_w(&export) - 0.0104).abs() < 1e-5, "{export}");
+    let (_, canvas) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi), None).unwrap();
+    assert!(
+        (stroke_w(&canvas) - floor).abs() < 1e-5,
+        "thin stroke floored to {floor}: {canvas}"
+    );
+    // The render's witnesses: the floored physical width, and the
+    // device-dependence flag (the cache's reuse inputs).
+    assert!(
+        (layer_render_min_stroke_in() - floor).abs() < 1e-9,
+        "physical min sees the floored value"
+    );
+    assert!(layer_render_floored_a_stroke());
+    // Two ppis in the SAME half-octave serialize identically (the
+    // cache's reuse contract), one class apart differs.
+    let (_, same_class) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi * 1.2), None).unwrap();
+    assert_eq!(canvas, same_class, "class-constant floor");
+    let (_, next_class) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi * 1.5), None).unwrap();
+    assert_ne!(canvas, next_class, "a class crossing re-floors");
+    // An explicit zero stays zero on the canvas (#235).
+    let (doc, page) = rect_doc("0");
+    let (_, svg) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi), None).unwrap();
+    assert_eq!(stroke_w(&svg), 0.0, "explicit zero stays zero: {svg}");
+    // A stroke above the floor keeps its authored width.
+    let (doc, page) = rect_doc("0.05");
+    let (_, svg) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi), None).unwrap();
+    assert!((stroke_w(&svg) - 0.05).abs() < 1e-5, "{svg}");
+    // The thick render records its authored physical width and floors
+    // nothing.
+    assert!((layer_render_min_stroke_in() - 0.05).abs() < 1e-9);
+    assert!(!layer_render_floored_a_stroke());
+    // A NoLine shape emits no stroke at all, so the witnesses stay
+    // clean — a hidden default-thin line must not make fill-only
+    // shapes device-dependent (CodeRabbit on the #355 wave).
+    let mut nl = thin();
+    if let Some(SheetChild::Section(sec)) = nl.sheet.children.last_mut() {
+        sec.cells.push(("NoLine".into(), Cell::value("1")));
+    }
+    let (doc, page) = page_fixture(vec![nl]);
+    let (_, svg) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi), None).unwrap();
+    assert!(!svg.contains("stroke-width"), "{svg}");
+    assert!(!layer_render_floored_a_stroke());
+    assert_eq!(layer_render_min_stroke_in(), f64::INFINITY);
+}
+
+/// #355 follow-up: a floored dashed hairline scales its dash array by
+/// the same factor as the width — dashes stay visible when zoomed out
+/// instead of merging into a solid line (Visio keeps thin dashed
+/// connectors dashed). The export keeps the authored scaling.
+#[test]
+fn canvas_layer_scales_dashes_with_the_floor() {
+    let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+    push_geo(
+        &mut s,
+        vec![
+            geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(2, "LineTo", &[("X", 2.0), ("Y", 0.0)]),
+        ],
+    );
+    s.sheet.set_cell("LineWeight", Cell::value("0.0104"));
+    s.sheet.set_cell("LinePattern", Cell::value("2"));
+    let (doc, page) = page_fixture(vec![s]);
+    let bounds = (3.0, 4.0, 4.0, 3.0);
+    let dasharray = |svg: &str| -> String {
+        svg.split("stroke-dasharray=\"")
+            .nth(1)
+            .and_then(|t| t.split('"').next())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let ppi = 96.0f32;
+    let (_, export) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
+    assert_eq!(
+        dasharray(&export),
+        line_dasharray(2.0, 0.0104).unwrap(),
+        "export dashes scale with the authored weight"
+    );
+    let (_, canvas) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(ppi), None).unwrap();
+    assert_eq!(
+        dasharray(&canvas),
+        line_dasharray(2.0, stroke_floor_in(ppi)).unwrap(),
+        "canvas dashes scale with the floored weight"
+    );
+}
+
+/// #355: an open arrowhead's pen floors with the shaft (the head
+/// outline stays a visible line zoomed out) while its geometry keeps
+/// the authored `LineWeight + C[size]` unit law (#199/#185).
+#[test]
+fn canvas_layer_floors_arrowhead_pens() {
+    let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+    push_geo(
+        &mut s,
+        vec![
+            geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(2, "LineTo", &[("X", 2.0), ("Y", 0.0)]),
+        ],
+    );
+    s.sheet.set_cell("LineWeight", Cell::value("0.0104"));
+    s.sheet.set_cell("EndArrow", Cell::value("15")); // an open, stroked head
+    s.sheet.set_cell("EndArrowSize", Cell::value("2"));
+    let (doc, page) = page_fixture(vec![s]);
+    let bounds = (3.0, 4.0, 4.0, 3.0);
+    // The head's pen inside the scaled group, times the group scale
+    // (unit), is the ink width on paper.
+    let head_ink = |svg: &str| -> f64 {
+        let g = svg.split(r#"class="dc-ah""#).nth(1).expect("head group");
+        let scale: f64 = g
+            .split("scale(")
+            .nth(1)
+            .and_then(|t| t.split(')').next())
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap();
+        let pen: f64 = g
+            .split("stroke-width=\"")
+            .nth(1)
+            .and_then(|t| t.split('"').next())
+            .and_then(|t| t.parse().ok())
+            .unwrap();
+        pen * scale
+    };
+    let (_, export) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
+    assert!((head_ink(&export) - 0.0104).abs() < 2e-5, "{export}");
+    let (_, canvas) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(96.0), None).unwrap();
+    assert!(
+        (head_ink(&canvas) - stroke_floor_in(96.0)).abs() < 2e-5,
+        "the head pen floors with the shaft: {canvas}"
+    );
+}
+
+/// #355 second case: legacy fill-pattern hatches are device-pixel
+/// geometry — measured live, Visio keeps an 8-px period and 1-px
+/// lines at every export dpi. On the canvas both scale by the stroke
+/// floor's factor (the pen floors; the period keeps 8 device px);
+/// an export keeps the authored 96-dpi values.
+#[test]
+fn canvas_layer_scales_hatch_pattern_to_device_pixels() {
+    let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+    push_geo(
+        &mut s,
+        vec![
+            geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(2, "LineTo", &[("X", 2.0), ("Y", 0.0)]),
+            geo_row(3, "LineTo", &[("X", 2.0), ("Y", 1.0)]),
+            geo_row(4, "LineTo", &[("X", 0.0), ("Y", 1.0)]),
+            geo_row(5, "LineTo", &[("X", 0.0), ("Y", 0.0)]),
+        ],
+    );
+    s.sheet.set_cell("FillPattern", Cell::value("4")); // cross-hatch
+    s.sheet.set_cell("FillForegnd", Cell::value("#c0504d"));
+    s.sheet.set_cell("FillBkgnd", Cell::value("#f2f2f2"));
+    let (doc, page) = page_fixture(vec![s]);
+    let bounds = (3.0, 4.0, 4.0, 3.0);
+    let hatch_pen = |svg: &str| -> f64 {
+        svg.split("stroke-width=\"")
+            .nth(1)
+            .and_then(|t| t.split('"').next())
+            .and_then(|t| t.parse().ok())
+            .unwrap()
+    };
+    let (_, export) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, None, None).unwrap();
+    assert!((hatch_pen(&export) - 1.0 / 96.0).abs() < 1e-5, "{export}");
+    let (_, canvas) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(64.0), None).unwrap();
+    let floor = stroke_floor_in(64.0);
+    assert!(
+        (hatch_pen(&canvas) - floor).abs() < 1e-5,
+        "hatch pen floors: {canvas}"
+    );
+    // The period keeps ~8 device px: the hatch line count over the
+    // 2×1 in box drops against the export's 1/12-in grid (at 64 ppi
+    // the export grid would be 5.33 px — moiré; the floored one is
+    // 8×(64·floor) device px ≈ 8–11).
+    let lines = |svg: &str| svg.matches("L ").count();
+    assert!(
+        lines(&canvas) < lines(&export),
+        "device-scaled period thins the grid: {} vs {}",
+        lines(&canvas),
+        lines(&export)
+    );
+    // High density scales DOWN too (CodeRabbit on the #355 wave):
+    // Visio's 8-px/1-px brush holds at EVERY dpi, so at 192 ppi the
+    // pen derives from the floor (class 15: ~1.06 px) instead of the
+    // authored 1/96-in 2-px pen, and the render is device-dependent
+    // there as well.
+    let (_, hi) =
+        render_shape_layer_opts(&doc, &page, 1, &[], bounds, None, Some(192.0), None).unwrap();
+    assert!(
+        (hatch_pen(&hi) - stroke_floor_in(192.0)).abs() < 1e-5,
+        "high density derives the pen from the floor: {hi}"
+    );
+    assert!(layer_render_floored_a_stroke());
+    assert!(lines(&hi) > lines(&export));
 }
 
 /// 1-D shapes (BeginX/EndX) fill their CLOSED sections — the

@@ -361,10 +361,16 @@ fn idle_frames_are_free_and_commits_scale_with_the_shape() {
     //     frame one's first fills parse at the pre-fit bucket, and the
     //     settled re-bucket re-renders the retained trees instead of
     //     re-parsing (the #93-era behavior re-parsed the visible set
-    //     at every bucket the fit hysteresis crossed) ---
+    //     at every bucket the fit hysteresis crossed). The fixture is
+    //     the THICK-line variant (0.04 in, above every stroke floor
+    //     these zooms reach): its layers are device-INDEPENDENT, so
+    //     this gate measures bucket-change reuse alone. The thin
+    //     default's fit-settle legitimately re-parses once per floor
+    //     class it crosses (#355) — that cost is pinned by the
+    //     hairline-class gate below. ---
     {
         let tmp = tempfile::tempdir().unwrap();
-        let path = many_shape_fixture(tmp.path(), 40, 4);
+        let path = common::many_shape_fixture_lw(tmp.path(), 40, 4, Some(0.04));
         perf::reset();
         let mut h = mount(App::with_doc(&path));
         pump_settled(&mut h); // first fills + the whole fit-settle
@@ -394,12 +400,15 @@ fn idle_frames_are_free_and_commits_scale_with_the_shape() {
     // --- #124 item 6.3: a zoom sweep across 4 buckets NEVER
     //     re-parses — every crossing re-renders the retained parse.
     //     A change that silently reverts bucket changes to re-serializing
-    //     fails here with page/parse > 0. (Render counts are not pinned:
+    //     fails here with page/parse > 0. Thick-line fixture for the
+    //     same #355 reason as the fit-settle gate above (the sweep
+    //     crosses floor classes 13→14→15, where thin strokes would
+    //     rightly re-parse). (Render counts are not pinned:
     //     higher zooms cull off-viewport shapes, so exact counts vary
     //     with the pan — the parse-zero property is the invariant.) ---
     {
         let tmp = tempfile::tempdir().unwrap();
-        let path = many_shape_fixture(tmp.path(), 40, 4);
+        let path = common::many_shape_fixture_lw(tmp.path(), 40, 4, Some(0.04));
         perf::reset();
         let mut h = mount(App::with_doc(&path));
         pump_settled(&mut h); // settle the fit bucket's cache
@@ -427,6 +436,76 @@ fn idle_frames_are_free_and_commits_scale_with_the_shape() {
         let (renders, uploads) = (count("page/render"), count("page/upload"));
         assert!(renders > 0, "the sweep re-renders at each settled bucket");
         assert_eq!(renders, uploads, "every sweep render lands as a texture");
+    }
+
+    // --- #355: the canvas stroke floor's re-parse cost is bounded by
+    //     the half-octave classes. On the THIN default fixture (the
+    //     1/96-in hairline every real diagram carries): a settled
+    //     zoom step that stays inside one floor class re-parses
+    //     NOTHING (bucket change, tree reuse), and a step that
+    //     crosses a class boundary re-serializes and re-parses each
+    //     visible layer exactly ONCE — every parse lands as a render
+    //     and a texture. A regression to re-parsing per BUCKET (not
+    //     per class) fails the same-class window; a regression that
+    //     never refreshes the floor fails the crossing window. ---
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = many_shape_fixture(tmp.path(), 40, 4);
+        let mut h = mount(App::with_doc(&path));
+        // Park at a known class: zoom 1.0 → 96 ppi, class 13
+        // (floor 0.01105 in, above the 0.01042 hairline).
+        h.state_mut().set_zoom_for_test(1.0);
+        pump_settled(&mut h);
+        // Same class (1.2 → 115.2 ppi, still class 13): bucket change
+        // alone — renders from the retained trees, zero parses.
+        let base = perf::snapshot();
+        h.state_mut().set_zoom_for_test(1.2);
+        for _ in 0..6 {
+            h.run();
+        }
+        let d = perf::diff(&base, &perf::snapshot());
+        let count = |d: &[perf::Stat], stage: &str| {
+            d.iter()
+                .find(|s| s.stage == stage)
+                .map(|s| s.count)
+                .unwrap_or(0)
+        };
+        assert_eq!(
+            count(&d, "page/parse"),
+            0,
+            "a same-class zoom step re-renders trees, never re-parses"
+        );
+        let (renders, uploads) = (count(&d, "page/render"), count(&d, "page/upload"));
+        assert!(
+            renders > 0,
+            "the same-class step is a real bucket change — it must re-render"
+        );
+        assert_eq!(
+            renders, uploads,
+            "the same-class step re-renders every visible layer from its tree"
+        );
+        // Class crossing (1.5 → 144 ppi, class 14): the floor changes,
+        // so each visible layer re-serializes and re-parses once.
+        let base = perf::snapshot();
+        h.state_mut().set_zoom_for_test(1.5);
+        for _ in 0..6 {
+            h.run();
+        }
+        let d = perf::diff(&base, &perf::snapshot());
+        let (parses, renders, uploads) = (
+            count(&d, "page/parse"),
+            count(&d, "page/render"),
+            count(&d, "page/upload"),
+        );
+        assert!(
+            parses > 0,
+            "a floor-class crossing must re-serialize (the floor changed)"
+        );
+        assert_eq!(
+            parses, renders,
+            "the crossing re-renders every re-parsed layer once"
+        );
+        assert_eq!(renders, uploads, "every crossing render lands");
     }
 
     let tmp = tempfile::tempdir().unwrap();

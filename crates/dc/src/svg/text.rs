@@ -1807,11 +1807,18 @@ pub(crate) fn emit_text(
                     if on && !seg.blank {
                         let _ = write!(
                             deco,
-                            r#"<line x1="{x:.4}" y1="{yy:.4}" x2="{x2:.4}" y2="{yy:.4}" stroke="{c}" stroke-width="{w:.4}"/>"#,
+                            r#"<line x1="{x:.4}" y1="{yy:.4}" x2="{x2:.4}" y2="{yy:.4}" stroke="{c}" stroke-width="{w:.5}"/>"#,
                             yy = y + dy * fs,
                             x2 = x + seg_w,
                             c = escape_attr(ink),
-                            w = fs * 0.06,
+                            // The canvas stroke floor applies (#355):
+                            // a rule on small text fades like any
+                            // other hairline when zoomed out. Five
+                            // decimals, the precision every other
+                            // stroked width writes and the cache's
+                            // reuse tolerance assumes (CodeRabbit on
+                            // the #355 wave).
+                            w = floored_stroke(fs * 0.06),
                         );
                     }
                 }
