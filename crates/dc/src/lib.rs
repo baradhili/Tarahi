@@ -15,6 +15,11 @@ pub mod export;
 pub mod fields;
 pub mod geom;
 pub mod pdf;
+// Wall-clock perf harness core (#221): median-of-K scenario timing,
+// load-average noise detection, relative budgets. Native-only like
+// `data` — file I/O and /proc.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod perf;
 pub mod raster;
 pub mod spellcheck;
 pub mod svg;

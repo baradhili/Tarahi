@@ -68,6 +68,10 @@ same-file = "1"
 # target instead of writing through it, and a crash mid-write never
 # truncates the target.
 tempfile = "3"
+# The perf harness baseline files (#221): parse the recorded-medians
+# JSON (`dc perf --baseline`) and serialize new ones
+# (`--save-baseline`). Native-only with the perf module.
+serde_json = "1"
 
 [dev-dependencies]
 serde_json = "1"
