@@ -119,7 +119,9 @@ fn wall_clock_scenarios_median_of_k_with_noise_detection() {
     //     shape only grows, so the handle stays findable. ---
     samples.push(
         perf::bench("resize x4", &bench, || {
-            h.state().debug_sel().expect("shape selected after the drag");
+            h.state()
+                .debug_sel()
+                .expect("shape selected after the drag");
             let corners = h
                 .state()
                 .debug_sel_corners()

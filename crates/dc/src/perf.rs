@@ -234,16 +234,22 @@ pub fn load_baseline(path: &Path) -> Result<Baseline> {
             value["schema"].as_str().unwrap_or("(absent)")
         );
     }
-    let scenarios = value["scenarios"].as_object().with_context(|| {
-        format!("baseline {} has no scenarios object", path.display())
-    })?;
+    let scenarios = value["scenarios"]
+        .as_object()
+        .with_context(|| format!("baseline {} has no scenarios object", path.display()))?;
     let mut map = BTreeMap::new();
     for (name, ms) in scenarios {
         let ms = ms.as_f64().with_context(|| {
-            format!("baseline {}: scenario {name:?} is not a number", path.display())
+            format!(
+                "baseline {}: scenario {name:?} is not a number",
+                path.display()
+            )
         })?;
         if !ms.is_finite() || ms < 0.0 {
-            bail!("baseline {}: scenario {name:?} median {ms} is not a usable time", path.display());
+            bail!(
+                "baseline {}: scenario {name:?} median {ms} is not a usable time",
+                path.display()
+            );
         }
         map.insert(name.clone(), ms);
     }
@@ -252,10 +258,7 @@ pub fn load_baseline(path: &Path) -> Result<Baseline> {
     }
     Ok(Baseline {
         scenarios: map,
-        host: value["host"]
-            .as_str()
-            .unwrap_or("unknown")
-            .to_string(),
+        host: value["host"].as_str().unwrap_or("unknown").to_string(),
         recorded_unix: value["recorded"].as_u64().unwrap_or(0),
     })
 }
@@ -477,7 +480,10 @@ mod tests {
             }
         })
         .unwrap_err();
-        assert!(err.to_string().contains("run 1 of scenario \"failing\""), "{err}");
+        assert!(
+            err.to_string().contains("run 1 of scenario \"failing\""),
+            "{err}"
+        );
     }
 
     #[test]
@@ -486,8 +492,15 @@ mod tests {
         // (cpus() floors at 1), so a threshold of 0.0 fires on ANY
         // positive load observation — and on /proc/loadavg-less hosts
         // max_load1 is None, which never flags (documented behavior).
-        let r = bench("always-noisy", &Bench { runs: 1, load_threshold: 0.0 }, || Ok(()))
-            .unwrap();
+        let r = bench(
+            "always-noisy",
+            &Bench {
+                runs: 1,
+                load_threshold: 0.0,
+            },
+            || Ok(()),
+        )
+        .unwrap();
         match r.max_load1 {
             Some(l) => {
                 assert!(r.noisy, "load {l} over threshold 0.0 must flag");
@@ -581,10 +594,7 @@ mod tests {
 
     fn baseline(entries: &[(&str, f64)]) -> Baseline {
         Baseline {
-            scenarios: entries
-                .iter()
-                .map(|(n, ms)| (n.to_string(), *ms))
-                .collect(),
+            scenarios: entries.iter().map(|(n, ms)| (n.to_string(), *ms)).collect(),
             host: "test".into(),
             recorded_unix: 0,
         }
@@ -605,17 +615,21 @@ mod tests {
         let base = baseline(&[("open", 100.0), ("render-svg", 8.0)]);
         let bs = budgets(
             &[
-                result("open", 200.0, false),      // over the 125 ms budget
-                result("render-svg", 10.0, true),  // within budget, noisy machine
-                result("export-png", 5.0, false),  // no baseline entry
+                result("open", 200.0, false),     // over the 125 ms budget
+                result("render-svg", 10.0, true), // within budget, noisy machine
+                result("export-png", 5.0, false), // no baseline entry
             ],
             &base,
             1.25,
         );
         let failures = strict_failures(&bs);
         assert_eq!(failures.len(), 3, "{failures:?}");
-        assert!(failures.iter().any(|f| f.contains("open") && f.contains("200.0 ms")));
-        assert!(failures.iter().any(|f| f.contains("render-svg") && f.contains("loaded")));
+        assert!(failures
+            .iter()
+            .any(|f| f.contains("open") && f.contains("200.0 ms")));
+        assert!(failures
+            .iter()
+            .any(|f| f.contains("render-svg") && f.contains("loaded")));
         assert!(failures
             .iter()
             .any(|f| f.contains("export-png") && f.contains("no baseline entry")));

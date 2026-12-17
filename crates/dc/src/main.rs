@@ -11,9 +11,9 @@
 //!                                    median-of-K runs, loadavg noise
 //!                                    detection, --strict relative budgets
 
-use dc::{edit, export, roundtrip, svg};
 #[cfg(not(target_arch = "wasm32"))]
 use dc::{data, perf};
+use dc::{edit, export, roundtrip, svg};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -749,7 +749,10 @@ fn perf_cmd(path: &Path, args: PerfArgs<'_>) -> Result<()> {
         );
     }
     if !args.margin.is_finite() || args.margin <= 0.0 {
-        bail!("--margin must be a positive finite number, got {}", args.margin);
+        bail!(
+            "--margin must be a positive finite number, got {}",
+            args.margin
+        );
     }
     // Parsed once upfront for scenario setup and the report header;
     // the `open` scenario alone re-parses fresh on every run.
@@ -905,7 +908,10 @@ fn print_perf_report(
     );
     let observed = samples.iter().any(|s| s.max_load1.is_some());
     let noise_note = if observed {
-        let max_load = samples.iter().filter_map(|s| s.max_load1).fold(0.0, f64::max);
+        let max_load = samples
+            .iter()
+            .filter_map(|s| s.max_load1)
+            .fold(0.0, f64::max);
         let noisy = samples.iter().filter(|s| s.noisy).count();
         let verdict = if noisy == 0 {
             "quiet".to_string()
@@ -925,7 +931,10 @@ fn print_perf_report(
         println!("budgets: medians must stay within baseline × {margin}");
     }
     println!();
-    let mut header = format!("{:<12}{:>10}{:>10}{:>10}{:>8}", "scenario", "median", "min", "max", "noise");
+    let mut header = format!(
+        "{:<12}{:>10}{:>10}{:>10}{:>8}",
+        "scenario", "median", "min", "max", "noise"
+    );
     if budget_list.is_some() {
         header += &format!("{:>16}", "baseline");
         header += &format!("{:>22}", "budget");
