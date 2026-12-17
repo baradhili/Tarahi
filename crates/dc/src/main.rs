@@ -7,8 +7,13 @@
 //!   dc roundtrip <file> -o out.vsdx  re-write the package from the model
 //!   dc edit      <file> -o out.vsdx  apply undoable edits, save (M4)
 //!   dc data      import <source>     data linking (#32): recordsets
+//!   dc perf      <file>              wall-clock perf scenarios (#221):
+//!                                    median-of-K runs, loadavg noise
+//!                                    detection, --strict relative budgets
 
-use dc::{data, edit, export, roundtrip, svg};
+#[cfg(not(target_arch = "wasm32"))]
+use dc::{data, perf};
+use dc::{edit, export, roundtrip, svg};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -150,6 +155,42 @@ enum Cmd {
     Data {
         #[command(subcommand)]
         cmd: DataCmd,
+    },
+    /// Wall-clock perf harness (#221): the document pipeline's
+    /// scenarios (open, render, exports, save) timed median-of-K with
+    /// load-average noise detection, and opt-in RELATIVE budgets
+    /// against a recorded baseline run. The counter-based regression
+    /// gates stay the CI contract; this reports milliseconds, not
+    /// behavior, and numbers are host-specific.
+    #[cfg(not(target_arch = "wasm32"))]
+    Perf {
+        file: PathBuf,
+        /// Timed runs per scenario (the median is the headline
+        /// number); one further untimed warm-up runs first
+        #[arg(long, default_value_t = 5, value_name = "K")]
+        runs: usize,
+        /// The normalized 1-minute load average (loadavg / cpu count)
+        /// above which a scenario is flagged noisy
+        #[arg(long, default_value_t = 1.0, value_name = "LOAD")]
+        load_threshold: f64,
+        /// Write this run's medians as a baseline JSON file
+        #[arg(long, value_name = "PATH")]
+        save_baseline: Option<PathBuf>,
+        /// Load a recorded baseline and report per-scenario drift
+        #[arg(long, value_name = "PATH")]
+        baseline: Option<PathBuf>,
+        /// Enforce the budgets: exit 1 when a median exceeds its
+        /// baseline × margin or the machine was loaded (requires
+        /// --baseline)
+        #[arg(long, requires = "baseline")]
+        strict: bool,
+        /// Budget margin: a median fails strict when it exceeds
+        /// baseline × margin
+        #[arg(long, default_value_t = 1.25, value_name = "M")]
+        margin: f64,
+        /// Emit one JSON document instead of the text report
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -303,6 +344,28 @@ fn main() -> Result<()> {
                 key.as_deref(),
             ),
         },
+        #[cfg(not(target_arch = "wasm32"))]
+        Cmd::Perf {
+            file,
+            runs,
+            load_threshold,
+            save_baseline,
+            baseline,
+            strict,
+            margin,
+            json,
+        } => perf_cmd(
+            &file,
+            PerfArgs {
+                runs,
+                load_threshold,
+                save_baseline: save_baseline.as_deref(),
+                baseline: baseline.as_deref(),
+                strict,
+                margin,
+                json,
+            },
+        ),
     }
 }
 
@@ -653,6 +716,336 @@ fn json_escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// The parsed `dc perf` flags (kept off the argument list — the
+/// handler already takes the document path).
+#[cfg(not(target_arch = "wasm32"))]
+struct PerfArgs<'a> {
+    runs: usize,
+    load_threshold: f64,
+    save_baseline: Option<&'a Path>,
+    baseline: Option<&'a Path>,
+    strict: bool,
+    margin: f64,
+    json: bool,
+}
+
+/// The #221 wall-clock harness as a CLI: the document pipeline's
+/// scenarios timed median-of-K with `/proc/loadavg` noise detection,
+/// so the harness runs outside `cargo test` and reuses dc's document
+/// loading without the GUI shell. Budgets are RELATIVE (a recorded
+/// baseline run × a margin), never absolute — numbers are
+/// host-specific by nature.
+#[cfg(not(target_arch = "wasm32"))]
+fn perf_cmd(path: &Path, args: PerfArgs<'_>) -> Result<()> {
+    if args.runs == 0 {
+        bail!("--runs must be at least 1, got 0");
+    }
+    if !args.load_threshold.is_finite() || args.load_threshold < 0.0 {
+        bail!(
+            "--load-threshold must be a finite non-negative number, got {}",
+            args.load_threshold
+        );
+    }
+    if !args.margin.is_finite() || args.margin <= 0.0 {
+        bail!(
+            "--margin must be a positive finite number, got {}",
+            args.margin
+        );
+    }
+    // Parsed once upfront for scenario setup and the report header;
+    // the `open` scenario alone re-parses fresh on every run.
+    let doc = vsdx::parse::parse(path).with_context(|| format!("opening {}", path.display()))?;
+    if doc.pages.is_empty() {
+        bail!("document has no pages");
+    }
+    // Visio page order (#435): foregrounds first, like every surface.
+    let order = doc.visio_page_order();
+    let shapes = order
+        .iter()
+        .map(|&i| count_shapes(&doc.pages[i].shapes))
+        .sum::<usize>();
+
+    let bench = perf::Bench {
+        runs: args.runs,
+        load_threshold: args.load_threshold,
+    };
+    // Exports and saves land in a scratch dir that goes away with the
+    // run — the timing is the artifact, not the files.
+    let scratch = tempfile::tempdir().context("creating the perf scratch directory")?;
+    let out_png = scratch.path().join("perf.png");
+    let out_pdf = scratch.path().join("perf.pdf");
+    let out_vsdx = scratch.path().join("perf.vsdx");
+    let opts = export::Options {
+        transparent: false,
+        png_dpi: 96.0,
+    };
+    let indices: Vec<usize> = (0..doc.pages.len()).collect();
+    let pages: Vec<&vsdx::Page> = order.iter().map(|&i| &doc.pages[i]).collect();
+
+    let mut samples = Vec::new();
+    // Package → model, cold each run (the full `open` a surface pays).
+    samples.push(perf::bench("open", &bench, || {
+        vsdx::parse::parse(path)?;
+        Ok(())
+    })?);
+    // The renderer's own output, every page (what `dc render` pays).
+    samples.push(perf::bench("render-svg", &bench, || {
+        for page in &pages {
+            svg::render_page(&doc, page)?;
+        }
+        Ok(())
+    })?);
+    // The export drivers the GUI's backstage shares (#35): raster at
+    // 96 dpi and the merged vector PDF. The PNG driver can reduce the
+    // density when a page exceeds the raster memory ceiling and says
+    // so in its notes — the last run's notes are kept and reported
+    // OUTSIDE the timed window, so a reduced-workload run never
+    // advertises itself as the full 96-dpi scenario (#594 review).
+    let mut png_notes: Vec<String> = Vec::new();
+    samples.push(perf::bench("export-png", &bench, || {
+        let (_, notes) =
+            export::write_document(&doc, &out_png, &indices, export::Format::Png, &opts)?;
+        png_notes = notes;
+        Ok(())
+    })?);
+    samples.push(perf::bench("export-pdf", &bench, || {
+        export::write_document(&doc, &out_pdf, &indices, export::Format::Pdf, &opts)?;
+        Ok(())
+    })?);
+    // The v0.2 write path `dc roundtrip` pays.
+    samples.push(perf::bench("save", &bench, || {
+        vsdx::write::save(&doc, &out_vsdx)?;
+        Ok(())
+    })?);
+
+    let baseline = match args.baseline {
+        Some(p) => Some(perf::load_baseline(p)?),
+        None => None,
+    };
+    let budget_list = baseline
+        .as_ref()
+        .map(|b| perf::budgets(&samples, b, args.margin));
+    let failures = budget_list
+        .as_ref()
+        .map(|l| perf::strict_failures(l))
+        .unwrap_or_default();
+    let strict_failed = args.strict && !failures.is_empty();
+
+    if args.json {
+        print_perf_json(
+            path,
+            order.len(),
+            shapes,
+            args.runs,
+            args.load_threshold,
+            &samples,
+            budget_list.as_deref(),
+            args.strict,
+            strict_failed,
+            &png_notes,
+        );
+    } else {
+        print_perf_report(
+            path,
+            order.len(),
+            shapes,
+            args.runs,
+            args.load_threshold,
+            &samples,
+            budget_list.as_deref(),
+            args.margin,
+            &png_notes,
+        );
+    }
+    if let Some(p) = args.save_baseline {
+        perf::save_baseline(p, &samples)?;
+        let note = format!(
+            "baseline written to {} ({} scenarios)",
+            p.display(),
+            samples.len()
+        );
+        if args.json {
+            eprintln!("{note}"); // stdout stays ONE JSON document
+        } else {
+            println!("{note}");
+        }
+    }
+    if args.strict {
+        if strict_failed {
+            eprintln!(
+                "strict budgets FAILED ({} of {} scenarios):",
+                failures.len(),
+                samples.len()
+            );
+            for line in &failures {
+                eprintln!("  {line}");
+            }
+            // exit() runs no destructors — drop the scratch dir by
+            // hand so a failed run leaves no perf.png/pdf/vsdx behind
+            // in /tmp (the Ok path drops it on return).
+            drop(scratch);
+            std::process::exit(1);
+        }
+        let note = "strict budgets: all scenarios within the margin on a quiet machine";
+        if args.json {
+            eprintln!("{note}");
+        } else {
+            println!("{note}");
+        }
+    }
+    Ok(())
+}
+
+/// The text report: a header with the noise observation, one row per
+/// scenario, and — against a baseline — the drift and the verdicts.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn print_perf_report(
+    path: &Path,
+    pages: usize,
+    shapes: usize,
+    runs: usize,
+    load_threshold: f64,
+    samples: &[perf::ScenarioResult],
+    budget_list: Option<&[perf::Budget]>,
+    margin: f64,
+    png_notes: &[String],
+) {
+    println!(
+        "dc perf {} — {} page(s), {} shape(s), {} runs/scenario (+1 warm-up, untimed)",
+        path.display(),
+        pages,
+        shapes,
+        runs
+    );
+    let observed = samples.iter().any(|s| s.max_load1.is_some());
+    let noise_note = if observed {
+        let max_load = samples
+            .iter()
+            .filter_map(|s| s.max_load1)
+            .fold(0.0, f64::max);
+        let noisy = samples.iter().filter(|s| s.noisy).count();
+        let verdict = if noisy == 0 {
+            "quiet".to_string()
+        } else {
+            format!("{noisy} scenario(s) NOISY — medians suspect")
+        };
+        format!("max 1-min load {max_load:.2} — {verdict}")
+    } else {
+        "loadavg unavailable — noise detection off".to_string()
+    };
+    println!(
+        "noise gate: 1-min loadavg / {} cpus above {} flags a scenario — {noise_note}",
+        perf::cpus(),
+        load_threshold
+    );
+    if budget_list.is_some() {
+        println!("budgets: medians must stay within baseline × {margin}");
+    }
+    println!();
+    let mut header = format!(
+        "{:<12}{:>10}{:>10}{:>10}{:>8}",
+        "scenario", "median", "min", "max", "noise"
+    );
+    if budget_list.is_some() {
+        header += &format!("{:>16}", "baseline");
+        header += &format!("{:>22}", "budget");
+    }
+    println!("{header}");
+    for s in samples {
+        let noise = if s.noisy { "NOISY" } else { "" };
+        let mut row = format!(
+            "{:<12}{:>8.1} ms{:>8.1} ms{:>8.1} ms{:>8}",
+            s.name, s.median_ms, s.min_ms, s.max_ms, noise
+        );
+        if let Some(list) = budget_list {
+            let budget = list.iter().find(|b| b.name == s.name);
+            match budget.and_then(|b| b.baseline_ms) {
+                Some(base) => {
+                    let verdict = match budget.and_then(perf::Budget::over_pct) {
+                        Some(pct) => format!("{pct:+.1}% over"),
+                        None => "within".to_string(),
+                    };
+                    let verdict = if s.noisy {
+                        format!("{verdict} (NOISY)")
+                    } else {
+                        verdict
+                    };
+                    row += &format!("{:>12.1} ms{:>22}", base, verdict);
+                }
+                None => row += &format!("{:>16}{:>22}", "—", "no entry"),
+            }
+        }
+        println!("{row}");
+    }
+    // A density the memory ceiling reduced is REPORTED, never silently
+    // applied (#218's rule; run_export prints the same notes) — the
+    // export-png medians measured a smaller workload than advertised.
+    for note in png_notes {
+        println!("note: export-png {note}");
+    }
+}
+
+/// The JSON report: one document, mirroring the text report's facts
+/// (the `validate --json` contract — machine-readable callers parse
+/// stdout without sharing it with chatter).
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn print_perf_json(
+    path: &Path,
+    pages: usize,
+    shapes: usize,
+    runs: usize,
+    load_threshold: f64,
+    samples: &[perf::ScenarioResult],
+    budget_list: Option<&[perf::Budget]>,
+    strict: bool,
+    strict_failed: bool,
+    png_notes: &[String],
+) {
+    let scenarios: Vec<serde_json::Value> = samples
+        .iter()
+        .map(|s| {
+            let budget = budget_list.and_then(|l| l.iter().find(|b| b.name == s.name));
+            let mut v = serde_json::json!({
+                "name": s.name,
+                "median_ms": s.median_ms,
+                "min_ms": s.min_ms,
+                "max_ms": s.max_ms,
+                "runs": s.runs_ms,
+                "max_load1": s.max_load1,
+                "noisy": s.noisy,
+            });
+            if let Some(b) = budget {
+                v["baseline_ms"] = serde_json::json!(b.baseline_ms);
+                v["within_budget"] = serde_json::json!(b.within);
+                v["over_pct"] = serde_json::json!(b.over_pct());
+            }
+            v
+        })
+        .collect();
+    let report = serde_json::json!({
+        "file": path.display().to_string(),
+        "pages": pages,
+        "shapes": shapes,
+        "runs": runs,
+        "load_threshold": load_threshold,
+        "loadavg_available": samples.iter().any(|s| s.max_load1.is_some()),
+        "cpus": perf::cpus(),
+        "host": perf::hostname(),
+        "notes": png_notes,
+        "scenarios": scenarios,
+        "strict": strict,
+        "strict_failed": strict_failed,
+    });
+    println!("{report}");
+}
+
+/// Recursive shape count, the report header's workload size.
+fn count_shapes(shapes: &[vsdx::Shape]) -> usize {
+    shapes.iter().map(|s| 1 + count_shapes(&s.sub_shapes)).sum()
 }
 
 fn print_shape(doc: &vsdx::Document, s: &vsdx::Shape, chain: &[&vsdx::Shape], indent: usize) {

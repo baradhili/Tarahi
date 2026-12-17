@@ -288,6 +288,82 @@ pub fn many_shape_fixture_lw(
     path
 }
 
+// --- render-perf harness helpers (#89; shared with the #221
+// wall-clock budget twin `tests/perf_budget.rs` since it drives the
+// same scenarios) ---
+
+/// Mount an [`dc_ui::app::App`] the way the perf benches do: sync
+/// rasters (fonts NOT pinned — the benches measure the production
+/// font path): stage attribution stays deterministic, and
+/// `idle_frames_skip_the_page_pipeline` never depends on worker
+/// timing (#92).
+pub fn mount(app: dc_ui::app::App) -> egui_kittest::Harness<'static, dc_ui::app::App> {
+    dc_ui::svgimg::force_sync_raster_for_tests();
+    kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui_state(
+            |ui, app: &mut dc_ui::app::App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            app,
+        )
+}
+
+/// Press the primary button at `pos` (arms a drag / selects).
+pub fn press(h: &mut egui_kittest::Harness<'_, dc_ui::app::App>, pos: egui::Pos2) {
+    h.hover_at(pos);
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+/// Release the primary button at `pos` and pump the commit frame.
+pub fn release(h: &mut egui_kittest::Harness<'_, dc_ui::app::App>, pos: egui::Pos2) {
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+}
+
+/// Pump frames until the whole render pipeline goes quiet — six
+/// consecutive frames with zero work on ANY stage (page fills and
+/// re-buckets, thumbnails, icons; only the always-incrementing frame
+/// counter is ignored). A fixed frame count cannot serve as the
+/// warm-up: under the sync seam the per-frame post cap does not
+/// apply, but kittest's run() drains repaint requests into a varying
+/// number of draws, and at n=2000 the first-fill wave outlasts any
+/// small count. Six, not two, because of the #124 item 6.2 settle
+/// gate: a deferred re-bucket fires on the third stable frame, so a
+/// shorter quiet streak can exit while it is still pending. And the
+/// check spans every stage because page-quiet frames can still carry
+/// stencil-thumbnail landings whose layout shifts re-fit the zoom —
+/// a late fit nudge re-buckets the page and would bleed into the
+/// measured window.
+pub fn pump_settled(h: &mut egui_kittest::Harness<'_, dc_ui::app::App>) {
+    const QUIET_FRAMES: usize = 6;
+    let mut quiet = 0;
+    let mut frames = 0;
+    while quiet < QUIET_FRAMES {
+        let before = dc_ui::perf::snapshot();
+        h.run();
+        frames += 1;
+        let d = dc_ui::perf::diff(&before, &dc_ui::perf::snapshot());
+        let busy = d.iter().any(|s| s.stage != "frame" && s.count > 0);
+        quiet = if busy { 0 } else { quiet + 1 };
+        assert!(
+            frames < 400,
+            "the fill/settle never went quiet ({frames} frames)"
+        );
+    }
+}
+
 // The shell fixture (#184 keytests share it with shell.rs): a one-page
 // (or N-page) synthetic .vsdx with one text rectangle and one master.
 pub fn shell_fixture(dir: &std::path::Path) -> std::path::PathBuf {
