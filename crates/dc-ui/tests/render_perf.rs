@@ -19,7 +19,7 @@ use dc_ui::perf::{self, Stat};
 use std::time::Instant;
 
 mod common;
-use common::{many_shape_fixture, many_shape_fixture_lw, mount, press, pump_settled, release};
+use common::{many_shape_fixture, mount, press, pump_settled, release};
 
 /// Print one scenario's stage deltas as a fixed-width table row block.
 fn report(label: &str, d: &[Stat], wall: std::time::Duration) {

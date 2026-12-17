@@ -660,3 +660,100 @@ fn validate_repair_publishes_owner_bits_only() {
         assert_eq!(got, published, "mode {mode:o} publishes {published:o}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// perf (#221): the wall-clock harness's observable contract — the
+// scenario report, baseline recording, the one-document JSON mode,
+// and the --strict exit semantics. Medians are machine-dependent, so
+// strict verdicts are driven by margins (an unloseable margin must
+// pass, an unmeetable one must fail), never by actual timing.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn perf_reports_scenarios_and_records_a_baseline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = blank_doc(tmp.path(), "blank.vsdx");
+    let out = run(
+        tmp.path(),
+        &["perf", arg(&doc), "--runs", "2", "--save-baseline", "b.json"],
+    );
+    let stdout = ok(&out);
+    for scenario in ["open", "render-svg", "export-png", "export-pdf", "save"] {
+        assert!(stdout.contains(scenario), "scenario {scenario} reported: {stdout}");
+    }
+    let baseline: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(tmp.path().join("b.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(baseline["schema"], "tarahi-perf-baseline/1");
+    for scenario in ["open", "render-svg", "export-png", "export-pdf", "save"] {
+        assert!(
+            baseline["scenarios"][scenario].is_number(),
+            "baseline records {scenario}: {baseline}"
+        );
+    }
+}
+
+#[test]
+fn perf_strict_passes_a_loose_margin_and_fails_a_tight_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = blank_doc(tmp.path(), "blank.vsdx");
+    let base = tmp.path().join("b.json");
+    ok(&run(
+        tmp.path(),
+        &["perf", arg(&doc), "--runs", "2", "--save-baseline", arg(&base)],
+    ));
+    // Noise detection cannot fire at that threshold and no run loses
+    // that margin: strict passes regardless of machine speed.
+    ok(&run(
+        tmp.path(),
+        &[
+            "perf", arg(&doc), "--runs", "2", "--baseline", arg(&base), "--strict",
+            "--margin", "1000000", "--load-threshold", "1000000",
+        ],
+    ));
+    // The unmeetable budget fails every scenario — exit 1 without
+    // depending on how fast this machine is.
+    let out = run(
+        tmp.path(),
+        &[
+            "perf", arg(&doc), "--runs", "2", "--baseline", arg(&base), "--strict",
+            "--margin", "0.0001", "--load-threshold", "1000000",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "over-budget strict exits 1");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("strict budgets FAILED") && stderr.contains("exceeds the budget"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn perf_strict_requires_a_baseline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = blank_doc(tmp.path(), "blank.vsdx");
+    let out = run(tmp.path(), &["perf", arg(&doc), "--strict"]);
+    assert!(!out.status.success(), "--strict without --baseline is a usage error");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--baseline"), "stderr names the requirement: {stderr}");
+}
+
+#[test]
+fn perf_json_is_one_parseable_document() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = blank_doc(tmp.path(), "blank.vsdx");
+    let out = run(tmp.path(), &["perf", arg(&doc), "--runs", "2", "--json"]);
+    let stdout = ok(&out);
+    let report: serde_json::Value =
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("one JSON document: {e}: {stdout}"));
+    let scenarios = report["scenarios"].as_array().expect("scenarios array");
+    assert_eq!(scenarios.len(), 5, "the pipeline's five scenarios: {report}");
+    assert_eq!(report["strict"], false);
+    for s in scenarios {
+        assert!(
+            s["name"].is_string() && s["median_ms"].is_number() && s["noisy"].is_boolean(),
+            "scenario record shape: {s}"
+        );
+    }
+}
