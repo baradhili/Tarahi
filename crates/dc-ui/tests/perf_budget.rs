@@ -19,10 +19,12 @@
 //! enforce: DC_PERF_BASELINE=perf-gui.json DC_PERF_STRICT=1   (same command — asserts)
 //! ```
 //!
-//! `DC_PERF_RUNS` (default 5) tunes the runs per median;
-//! `DC_PERF_MARGIN` (default 1.25) the budget multiplier. Record and
-//! enforce at the same fixture size (500 shapes below) — a baseline
-//! is only comparable to a run of the same scenario set.
+//! `DC_PERF_RUNS` (default 5) tunes the runs per median,
+//! `DC_PERF_MARGIN` (default 1.25) the budget multiplier, and
+//! `DC_PERF_LOAD_THRESHOLD` (default 1.0, normalized by cpu count)
+//! the noise gate. Record and enforce at the same fixture size (500
+//! shapes below) — a baseline is only comparable to a run of the same
+//! scenario set.
 
 use dc::perf;
 use dc_ui::app::App;
@@ -46,7 +48,7 @@ fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
 fn wall_clock_scenarios_median_of_k_with_noise_detection() {
     let bench = perf::Bench {
         runs: env_or("DC_PERF_RUNS", 5),
-        load_threshold: 1.0,
+        load_threshold: env_or("DC_PERF_LOAD_THRESHOLD", 1.0),
     };
     let margin = env_or("DC_PERF_MARGIN", 1.25f64);
 
