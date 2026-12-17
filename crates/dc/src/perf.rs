@@ -200,16 +200,30 @@ impl Baseline {
     }
 }
 
-/// Write one harness pass's medians as a baseline JSON file.
+/// Write one harness pass's medians as a baseline JSON file. The file
+/// is the HOST's scenario→median map, shared by every suite that
+/// records into it (#593: perf_budget's default and scale suites save
+/// into the same path), so a save MERGES: entries whose names this
+/// pass does not measure are retained verbatim from any existing
+/// valid baseline, this pass's medians replace same-named entries,
+/// and a missing, foreign, or malformed file starts fresh.
 pub fn save_baseline(path: &Path, results: &[ScenarioResult]) -> Result<()> {
     if results.is_empty() {
         bail!("refusing to record a baseline with no scenarios");
     }
+    let mut scenarios: BTreeMap<String, f64> = load_baseline(path)
+        .map(|prev| {
+            prev.scenarios
+                .into_iter()
+                .filter(|(name, _)| !results.iter().any(|r| &r.name == name))
+                .collect()
+        })
+        .unwrap_or_default();
+    for r in results {
+        scenarios.insert(r.name.clone(), r.median_ms);
+    }
     let baseline = Baseline {
-        scenarios: results
-            .iter()
-            .map(|r| (r.name.clone(), r.median_ms))
-            .collect(),
+        scenarios,
         host: hostname(),
         recorded_unix: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -583,6 +597,49 @@ mod tests {
         )
         .unwrap();
         assert!(load_baseline(&negative).is_err());
+    }
+
+    // --- save merges: one baseline file is the host's map across
+    //     suites (#593's scale suite and #221's default suite share a
+    //     path; a replacing save would silently drop the first suite's
+    //     entries and fail the next strict run) ---
+
+    #[test]
+    fn save_baseline_merges_suites_into_one_host_map() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.json");
+        save_baseline(&path, &[result("open", 10.0, false)]).unwrap();
+        save_baseline(
+            &path,
+            &[result("zoom-out sweep x19 [n2000]", 8000.0, false)],
+        )
+        .unwrap();
+        let loaded = load_baseline(&path).unwrap();
+        assert_eq!(loaded.scenarios.get("open"), Some(&10.0));
+        assert_eq!(
+            loaded.scenarios.get("zoom-out sweep x19 [n2000]"),
+            Some(&8000.0)
+        );
+
+        // A re-record replaces same-named entries and keeps foreign ones.
+        save_baseline(&path, &[result("open", 12.0, false)]).unwrap();
+        let loaded = load_baseline(&path).unwrap();
+        assert_eq!(loaded.scenarios.get("open"), Some(&12.0));
+        assert_eq!(
+            loaded.scenarios.get("zoom-out sweep x19 [n2000]"),
+            Some(&8000.0)
+        );
+    }
+
+    #[test]
+    fn save_baseline_starts_fresh_over_a_foreign_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.json");
+        std::fs::write(&path, "not json").unwrap();
+        save_baseline(&path, &[result("open", 10.0, false)]).unwrap();
+        let loaded = load_baseline(&path).unwrap();
+        assert_eq!(loaded.scenarios.len(), 1);
+        assert_eq!(loaded.scenarios.get("open"), Some(&10.0));
     }
 
     // --- budgets / strict ---

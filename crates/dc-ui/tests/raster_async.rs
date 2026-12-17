@@ -297,14 +297,19 @@ fn paced_frame(h: &mut Harness<'_, App>) -> Duration {
 /// pipeline goes quiet — `common::pump_settled`'s contract (six
 /// consecutive zero-work frames on any stage) at real-time pacing,
 /// where the pool's workers grind between frames and completions
-/// land only at a frame's drain.
+/// land only at a frame's drain. Quiet ALSO requires zero outstanding
+/// layer jobs: spans end before they show in the counters, so a
+/// counter-quiet streak alone could close the window while a slow
+/// worker is still mid-job.
 struct CrossingWindow {
     /// Frames pumped until quiet (the six quiet frames included).
     frames: usize,
     /// 1-based frame index of the LAST texture landing — the texture
     /// age: how long the old scaled texture stayed up while the
-    /// crossing's re-serializes and re-parses were in flight.
-    last_landing: Option<usize>,
+    /// crossing's re-serializes and re-parses were in flight. Always
+    /// set: a window that rendered but never landed fails validation
+    /// in [`pump_crossing_window`] instead of producing this.
+    last_landing: usize,
     /// Wall time of the whole pump, ms.
     wall_ms: f64,
     /// Per-frame UI-thread (draw) time, ms — the frame-budget check.
@@ -353,7 +358,15 @@ fn pump_crossing_window(h: &mut Harness<'_, App>) -> CrossingWindow {
                 .map(|s| s.count)
                 .unwrap_or(0),
         );
-        let busy = d.iter().any(|s| s.stage != "frame" && s.count > 0);
+        // Quiet needs BOTH signals: stage counters advance only when a
+        // span ENDS, so a frame can show no counter work while a slow
+        // worker is still mid-job on a layer that spends more than the
+        // whole streak parsing — its landing would then spill into the
+        // next measured window unseen. The inflight count closes that
+        // hole: a posted-but-not-landed layer job keeps the window
+        // open.
+        let busy = d.iter().any(|s| s.stage != "frame" && s.count > 0)
+            || h.state().debug_layer_inflight_count_for_test() > 0;
         quiet = if busy { 0 } else { quiet + 1 };
         assert!(
             frames < 4_000,
@@ -373,9 +386,24 @@ fn pump_crossing_window(h: &mut Harness<'_, App>) -> CrossingWindow {
     let (parses, parse_ms) = get("page/parse");
     let (renders, render_ms) = get("page/render");
     let (uploads, _) = get("page/upload");
+    // Validate the workload before it becomes a number (PR #595
+    // review): a zoom step must re-render its visible layers — a
+    // window that measured nothing (an empty page, a doc that never
+    // opened past the start screen) fails here instead of reporting
+    // an impressively fast crossing. And renders without a single
+    // landing mean every raster FAILED — failed parses produce no
+    // texture, so a "texture age" would be a lie.
+    assert!(
+        renders > 0,
+        "the window re-rendered nothing — the zoom step changed no visible layer"
+    );
+    assert!(
+        uploads > 0,
+        "the window rendered {renders} layers but nothing landed — every raster failed"
+    );
     CrossingWindow {
         frames,
-        last_landing,
+        last_landing: last_landing.expect("uploads > 0 implies a landing frame"),
         wall_ms,
         ui_ms,
         serializes,
@@ -394,7 +422,7 @@ fn report_window(name: &str, w: &CrossingWindow) {
     sorted.sort_by(f64::total_cmp);
     let pct = |q: f64| sorted[(((sorted.len() as f64) - 1.0) * q) as usize];
     println!(
-        "{name}: {} frames, last texture landing at frame {:>4?}, wall {:>7.1} ms — \
+        "{name}: {} frames, last texture landing at frame {:>4}, wall {:>7.1} ms — \
          UI p50 {:>5.1} / p95 {:>5.1} / max {:>6.1} ms; {} serializes ({:.0} ms), \
          {} parses ({:.0} ms), {} renders ({:.0} ms), {} uploads, max {}/frame",
         w.frames,
@@ -443,6 +471,14 @@ fn crossing_window_texture_age_and_frame_budget() {
     );
 
     let mut h = mount(App::with_doc(&path));
+    // First validation (PR #595 review): a `DC_PERF_DOC` that exists
+    // but fails to parse leaves the app on the start screen — refuse
+    // to measure that as a scenario.
+    assert!(
+        h.state().debug_doc_open(),
+        "DC_PERF_DOC={:?} did not open — the profile refuses to measure the start screen",
+        path
+    );
     // Park at 100 % (itself a crossing from the mount's fit zoom) and
     // settle: every measured window then starts from a settled,
     // fully-textured page at a known floor class.
@@ -491,12 +527,22 @@ fn crossing_window_texture_age_and_frame_budget() {
     for (i, w) in back.iter().enumerate() {
         report_window(&format!("back  0.89→1.00 #{i}"), w);
     }
+    // Honesty note (PR #595 review): a document whose layers are all
+    // device-independent (strokes above every floor) or whose textures
+    // clamp to the same effective density at both zooms crosses NO
+    // floor class — its "crossing" windows then measure bucket-spread
+    // alone, exactly like the control. That is the true profile for
+    // such a document, but it must not read as a re-parse cost.
+    if down.iter().all(|w| w.parses == 0) {
+        println!(
+            "  NOTE: no floor-class crossing occurred for this document (parses == 0 on every \
+             crossing window — device-independent strokes or density-clamped layers); these \
+             windows measured bucket-spread only"
+        );
+    }
     println!("\n-- medians over {} down windows --", down.len());
     report_window("same  1.00→0.95 (no crossing)", &same_class);
-    let age: Vec<f64> = down
-        .iter()
-        .map(|w| w.last_landing.unwrap_or(w.frames) as f64)
-        .collect();
+    let age: Vec<f64> = down.iter().map(|w| w.last_landing as f64).collect();
     let wall: Vec<f64> = down.iter().map(|w| w.wall_ms).collect();
     let parses: Vec<f64> = down.iter().map(|w| w.parses as f64).collect();
     let worst_ui: Vec<f64> = down

@@ -11,13 +11,22 @@
 //! Under the sync seam like the counter bench (the shared `mount`
 //! pins it): the same pipeline, and medians comparable across runs of
 //! this harness. Informational by default; run with
-//! `cargo test -p dc-ui --release --test perf_budget -- --ignored --nocapture`.
+//! `cargo test -p dc-ui --release --test perf_budget -- --ignored --test-threads=1 --nocapture`.
 //!
 //! ```text
-//! record:  DC_PERF_SAVE_BASELINE=perf-gui.json cargo test -p dc-ui --release --test perf_budget -- --ignored --nocapture
+//! record:  DC_PERF_SAVE_BASELINE=perf-gui.json cargo test -p dc-ui --release --test perf_budget -- --ignored --test-threads=1 --nocapture
 //! drift:   DC_PERF_BASELINE=perf-gui.json      (same command — reports per-scenario deltas)
 //! enforce: DC_PERF_BASELINE=perf-gui.json DC_PERF_STRICT=1   (same command — asserts)
 //! ```
+//!
+//! `--test-threads=1` because this binary now carries TWO ignored
+//! suites (#221's default set and #593's scale set) and libtest runs
+//! them in parallel by default: the stage counters are process-global
+//! (the resize sample asserts an exact `renders == 1`), and two
+//! wall-clock suites measuring at once load each other's timings —
+//! the same class as #590's render_perf recipe. The suites also take
+//! a lock below, so a stray parallel invocation serializes instead of
+//! corrupting either measurement.
 //!
 //! `DC_PERF_RUNS` (default 5) tunes the runs per median,
 //! `DC_PERF_MARGIN` (default 1.25) the budget multiplier, and
@@ -32,13 +41,23 @@
 //! crossing cost in wall clock; the raster_async binary carries the
 //! same issue's async crossing-window profile (the real pool, real
 //! pacing). Both ride the same env and baseline contract as this
-//! file's default suite.
+//! file's default suite — one baseline file per host, merged by
+//! scenario name on save (`dc::perf::save_baseline`).
 
 use dc::perf;
 use dc_ui::app::App;
 
 mod common;
 use common::{env_or, many_shape_fixture, mount, perf_doc, press, pump_settled, release};
+
+/// Serializes this binary's two wall-clock suites: the stage counters
+/// are process-global and the default suite asserts exact per-commit
+/// counts (the resize sample's `renders == 1`), so overlapping the two
+/// — libtest runs `--ignored` tests in parallel by default — would
+/// both smear those asserts and load each other's timings. The
+/// documented recipe passes `--test-threads=1` (#590's class); this
+/// lock makes the ordering a guarantee rather than a convention.
+static SUITE_ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The harness env (`DC_PERF_RUNS` / `DC_PERF_LOAD_THRESHOLD` /
 /// `DC_PERF_MARGIN`), validated — the CLI's perf_cmd rejects these; a
@@ -63,8 +82,13 @@ fn validated_env() -> (usize, f64, f64) {
 }
 
 #[test]
-#[ignore = "wall-clock budget harness (#221); run with --release --ignored --nocapture; budgets via DC_PERF_BASELINE/DC_PERF_STRICT"]
+#[ignore = "wall-clock budget harness (#221); run with --release --ignored --test-threads=1 --nocapture; budgets via DC_PERF_BASELINE/DC_PERF_STRICT"]
 fn wall_clock_scenarios_median_of_k_with_noise_detection() {
+    // Hold the suite-order lock for the whole measurement (see
+    // SUITE_ORDER): a parallel `--ignored` run of the scale test below
+    // would share these process-global counters and this machine's
+    // load. Poisoned just means the other suite panicked — measure on.
+    let _suite = SUITE_ORDER.lock().unwrap_or_else(|p| p.into_inner());
     let (runs, load_threshold, margin) = validated_env();
     let bench = perf::Bench {
         runs,
@@ -346,12 +370,16 @@ fn print_counter_context(name: &str, before: &[dc_ui::perf::Stat], runs_incl_war
 /// points these scenarios at a local drawing instead — the real
 /// network drawings behind #593's numbers are unshareable, so the
 /// harness measures them by path. Scenario names carry the document
-/// label, so a baseline recorded over one document never silently
-/// budgets another. This test is minutes at the default runs, not
-/// seconds — that is the point of a real-size leg.
+/// label (file stem plus a content fingerprint), so a baseline
+/// recorded over one document never silently budgets another. This
+/// test is minutes at the default runs, not seconds — that is the
+/// point of a real-size leg.
 #[test]
-#[ignore = "wall-clock budget harness (#593); run with --release --ignored --nocapture; the scale scenarios are minutes at default runs"]
+#[ignore = "wall-clock budget harness (#593); run with --release --ignored --test-threads=1 --nocapture; the scale scenarios are minutes at default runs"]
 fn zoom_out_sweep_and_idle_at_scale() {
+    // Same suite-order lock as the default suite above (see
+    // SUITE_ORDER).
+    let _suite = SUITE_ORDER.lock().unwrap_or_else(|p| p.into_inner());
     let (runs, load_threshold, margin) = validated_env();
     let bench = perf::Bench {
         runs,
@@ -369,6 +397,14 @@ fn zoom_out_sweep_and_idle_at_scale() {
     );
 
     let mut h = mount(App::with_doc(&path));
+    // First validation (PR #595 review): a `DC_PERF_DOC` that exists
+    // but fails to parse leaves the app on the start screen — refuse
+    // to measure that as a scenario.
+    assert!(
+        h.state().debug_doc_open(),
+        "DC_PERF_DOC={:?} did not open — the scenarios refuse to measure the start screen",
+        path
+    );
     pump_settled(&mut h);
 
     let mut samples = Vec::new();

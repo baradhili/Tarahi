@@ -1062,6 +1062,19 @@ impl ShapeLayers {
     pub fn landed_count_for_test(&self) -> usize {
         self.entries.values().filter(|e| e.tex.is_some()).count()
     }
+    /// kittest (#593): how many shape-layer raster jobs are
+    /// outstanding — posted, not yet landed. The crossing-window
+    /// profile's quiet gate: stage counters advance only when a span
+    /// ENDS, so a counter-quiet streak can begin while a slow worker
+    /// is still mid-job; "settled" there also requires this to be
+    /// zero.
+    #[doc(hidden)]
+    pub fn inflight_count_for_test(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|e| e.inflight.is_some())
+            .count()
+    }
     /// kittest (#219): damage-region patch jobs posted. Consumed by
     /// the in-module decision tests only.
     #[doc(hidden)]

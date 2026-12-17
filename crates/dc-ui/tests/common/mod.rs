@@ -7,6 +7,7 @@
 // different subset — dead-code is structural, not drift.
 #![allow(dead_code)]
 
+use sha2::Digest as _;
 use std::sync::OnceLock;
 
 /// Build a kittest [`egui_kittest::Harness`] the way every suite in
@@ -383,8 +384,12 @@ pub fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
 /// behind #593's numbers are unshareable, so the harness measures
 /// them by path, never as a committed fixture — else the many-shape
 /// synthetic page at `default_n` shapes (a dense real-size stand-in).
-/// Returns the scenario-name label and the path, so a baseline
-/// recorded over one document never silently budgets another.
+/// Returns the scenario-name label and the path. The label carries a
+/// content fingerprint (8 hex of the file's SHA-256), not just the
+/// file stem: baseline comparison matches by scenario name alone, so
+/// two different drawings that happen to share a stem must not land
+/// on one label — a baseline recorded over one document never
+/// silently budgets another.
 pub fn perf_doc(dir: &std::path::Path, default_n: usize) -> (String, std::path::PathBuf) {
     match std::env::var("DC_PERF_DOC") {
         Ok(raw) => {
@@ -393,12 +398,15 @@ pub fn perf_doc(dir: &std::path::Path, default_n: usize) -> (String, std::path::
                 path.is_file(),
                 "DC_PERF_DOC={raw:?} is not a readable file — refusing to measure a missing document"
             );
-            let label = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("doc")
-                .to_string();
-            (label, path)
+            let bytes = std::fs::read(&path)
+                .unwrap_or_else(|e| panic!("DC_PERF_DOC={raw:?} does not read: {e}"));
+            let digest: String = sha2::Sha256::digest(&bytes)
+                .iter()
+                .take(4)
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("doc");
+            (format!("{stem}-{digest}"), path)
         }
         Err(_) => {
             let path = many_shape_fixture(dir, default_n, 4);
