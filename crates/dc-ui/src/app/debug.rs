@@ -1339,6 +1339,13 @@ impl App {
     pub fn debug_layer_count_for_test(&self) -> usize {
         self.layers.landed_count_for_test()
     }
+    /// kittest (#593): how many shape-layer raster jobs are
+    /// outstanding (posted, not yet landed) — the async quiet gate's
+    /// other half, beside the counter streak.
+    #[doc(hidden)]
+    pub fn debug_layer_inflight_count_for_test(&self) -> usize {
+        self.layers.inflight_count_for_test()
+    }
 
     /// kittest: how many stencil master thumbnails have landed (#92).
     #[doc(hidden)]
