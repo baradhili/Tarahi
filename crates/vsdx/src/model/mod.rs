@@ -33,7 +33,7 @@ mod validation;
 pub use cell::{Cell, Row, Section};
 pub use data::{
     AdoCache, CacheAttributeType, CacheRow, DataColumn, DataColumns, DataParts, DataRecordSet,
-    PrimaryKey, RowKeyValue, RowMap,
+    PrimaryKey, RecordsetRel, RowKeyValue, RowMap,
 };
 pub use document::{AuthoredDataParts, DocItem, Document, MediaRef, ThemeSchemeColors};
 pub use env::{instance_env, qualified_env};

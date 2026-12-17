@@ -885,20 +885,39 @@ fn push_data_raw_el(out: &mut String, raw: &RawEl) {
     }
 }
 
-/// [`push_raws_before`] over the data parts' raw pusher.
-fn push_data_raws_before(out: &mut String, raw: &[(usize, RawEl)], n: usize) {
-    for (after, el) in raw {
-        if *after == n {
-            push_data_raw_el(out, el);
-        }
-    }
+/// The unknown children of one data container, replayed by a forward
+/// cursor ([`push_raws_before`]'s per-child rescan is quadratic on
+/// row-sized lists — a 50,000-row cache with interleaved unknowns
+/// would rescan the raw list once per row). The counts are
+/// non-decreasing by construction (children are recorded in document
+/// order and each count is the known-children total at read time), so
+/// one pass visits every entry exactly once, equal counts in their
+/// recorded order.
+struct DataRawCursor<'a> {
+    raw: &'a [(usize, RawEl)],
+    pos: usize,
 }
 
-/// [`push_trailing_raws`] over the data parts' raw pusher.
-fn push_data_trailing_raws(out: &mut String, raw: &[(usize, RawEl)], n: usize) {
-    for (after, el) in raw {
-        if *after >= n {
-            push_data_raw_el(out, el);
+impl<'a> DataRawCursor<'a> {
+    fn new(raw: &'a [(usize, RawEl)]) -> Self {
+        Self { raw, pos: 0 }
+    }
+
+    /// The unknown children recorded past exactly `n` of the
+    /// container's known children — call before emitting known child
+    /// `n`.
+    fn emit_before(&mut self, out: &mut String, n: usize) {
+        while self.pos < self.raw.len() && self.raw[self.pos].0 == n {
+            push_data_raw_el(out, &self.raw[self.pos].1);
+            self.pos += 1;
+        }
+    }
+
+    /// Every remaining unknown child — call after the last known one.
+    fn emit_trailing(&mut self, out: &mut String, n: usize) {
+        while self.pos < self.raw.len() && self.raw[self.pos].0 >= n {
+            push_data_raw_el(out, &self.raw[self.pos].1);
+            self.pos += 1;
         }
     }
 }
@@ -911,12 +930,13 @@ pub fn data_recordsets_xml(data: &DataParts) -> String {
     let mut out = String::from(decl());
     push_data_open(&mut out, "DataRecordSets", &data.attrs, false);
     let mut known = 0usize;
+    let mut raws = DataRawCursor::new(&data.raw);
     for recordset in &data.recordsets {
-        push_data_raws_before(&mut out, &data.raw, known);
+        raws.emit_before(&mut out, known);
         push_data_record_set(&mut out, recordset);
         known += 1;
     }
-    push_data_trailing_raws(&mut out, &data.raw, known);
+    raws.emit_trailing(&mut out, known);
     push_data_close(&mut out, "DataRecordSets");
     out
 }
@@ -939,27 +959,37 @@ fn push_data_record_set(out: &mut String, recordset: &DataRecordSet) {
     };
     push_data_open(out, "DataRecordSet", &attrs, false);
     let mut known = 0usize;
-    if let Some(rid) = &recordset.rel {
-        push_data_raws_before(out, &recordset.raw, known);
-        push_data_open(out, "Rel", &[("r:id".to_string(), rid.clone())], true);
+    let mut raws = DataRawCursor::new(&recordset.raw);
+    if let Some(rel) = &recordset.rel {
+        raws.emit_before(out, known);
+        // The parsed attribute list replays whole — a source that
+        // binds the `r` prefix on the element itself, or spells the
+        // id with another prefix, keeps its spelling; the bare
+        // `r:id` synth is for a Rel built in code.
+        let attrs = if rel.attrs.is_empty() {
+            synth_attrs(&[("r:id", rel.r_id.clone())])
+        } else {
+            rel.attrs.clone()
+        };
+        push_data_open(out, "Rel", &attrs, true);
         known += 1;
     }
     if let Some(columns) = &recordset.columns {
-        push_data_raws_before(out, &recordset.raw, known);
+        raws.emit_before(out, known);
         push_data_columns(out, columns);
         known += 1;
     }
     if let Some(key) = &recordset.primary_key {
-        push_data_raws_before(out, &recordset.raw, known);
+        raws.emit_before(out, known);
         push_primary_key(out, key);
         known += 1;
     }
     for map in &recordset.row_maps {
-        push_data_raws_before(out, &recordset.raw, known);
+        raws.emit_before(out, known);
         push_row_map(out, map);
         known += 1;
     }
-    push_data_trailing_raws(out, &recordset.raw, known);
+    raws.emit_trailing(out, known);
     push_data_close(out, "DataRecordSet");
 }
 
@@ -971,12 +1001,13 @@ fn push_data_columns(out: &mut String, columns: &DataColumns) {
     };
     push_data_open(out, "DataColumns", &attrs, false);
     let mut known = 0usize;
+    let mut raws = DataRawCursor::new(&columns.raw);
     for column in &columns.columns {
-        push_data_raws_before(out, &columns.raw, known);
+        raws.emit_before(out, known);
         push_data_column(out, column);
         known += 1;
     }
-    push_data_trailing_raws(out, &columns.raw, known);
+    raws.emit_trailing(out, known);
     push_data_close(out, "DataColumns");
 }
 
@@ -1002,12 +1033,13 @@ fn push_primary_key(out: &mut String, key: &PrimaryKey) {
     };
     push_data_open(out, "PrimaryKey", &attrs, false);
     let mut known = 0usize;
+    let mut raws = DataRawCursor::new(&key.raw);
     for value in &key.row_values {
-        push_data_raws_before(out, &key.raw, known);
+        raws.emit_before(out, known);
         push_row_key_value(out, value);
         known += 1;
     }
-    push_data_trailing_raws(out, &key.raw, known);
+    raws.emit_trailing(out, known);
     push_data_close(out, "PrimaryKey");
 }
 
@@ -1043,50 +1075,56 @@ fn push_row_map(out: &mut String, map: &RowMap) {
 pub fn ado_cache_xml(cache: &AdoCache) -> String {
     let mut out = String::new();
     push_data_open(&mut out, "xml", &cache.attrs, false);
+    let mut root_raws = DataRawCursor::new(&cache.raw);
+    let mut schema_raws = DataRawCursor::new(&cache.schema_raw);
     // Root child 0: the schema block.
-    push_data_raws_before(&mut out, &cache.raw, 0);
+    root_raws.emit_before(&mut out, 0);
     push_data_open(&mut out, "s:Schema", &cache.schema_attrs, false);
-    push_data_raws_before(&mut out, &cache.schema_raw, 0);
+    schema_raws.emit_before(&mut out, 0);
     push_data_open(&mut out, "s:ElementType", &cache.element_type_attrs, false);
     let mut known = 0usize;
+    let mut raws = DataRawCursor::new(&cache.element_type_raw);
     for attribute_type in &cache.attribute_types {
-        push_data_raws_before(&mut out, &cache.element_type_raw, known);
+        raws.emit_before(&mut out, known);
         push_cache_attribute_type(&mut out, attribute_type);
         known += 1;
     }
     if let Some(extends) = &cache.extends {
-        push_data_raws_before(&mut out, &cache.element_type_raw, known);
+        raws.emit_before(&mut out, known);
         push_data_open(&mut out, "s:extends", extends, true);
         known += 1;
     }
-    push_data_trailing_raws(&mut out, &cache.element_type_raw, known);
+    raws.emit_trailing(&mut out, known);
     push_data_close(&mut out, "s:ElementType");
-    push_data_trailing_raws(&mut out, &cache.schema_raw, 1);
+    schema_raws.emit_trailing(&mut out, 1);
     push_data_close(&mut out, "s:Schema");
     // Root child 1: the data block.
-    push_data_raws_before(&mut out, &cache.raw, 1);
+    root_raws.emit_before(&mut out, 1);
     push_data_open(&mut out, "rs:data", &cache.data_attrs, false);
     let mut known = 0usize;
+    let mut raws = DataRawCursor::new(&cache.data_raw);
     for row in &cache.rows {
-        push_data_raws_before(&mut out, &cache.data_raw, known);
+        raws.emit_before(&mut out, known);
         push_cache_row(&mut out, row);
         known += 1;
     }
-    push_data_trailing_raws(&mut out, &cache.data_raw, known);
+    raws.emit_trailing(&mut out, known);
     push_data_close(&mut out, "rs:data");
-    push_data_trailing_raws(&mut out, &cache.raw, 2);
+    root_raws.emit_trailing(&mut out, 2);
     push_data_close(&mut out, "xml");
     out
 }
 
 fn push_cache_attribute_type(out: &mut String, attribute_type: &CacheAttributeType) {
     push_data_open(out, "s:AttributeType", &attribute_type.attrs, false);
+    // The unknown children replay on both sides of the datatype, by
+    // the count each recorded (0 before it, 1 after).
+    let mut raws = DataRawCursor::new(&attribute_type.raw);
+    raws.emit_before(out, 0);
     if let Some(datatype) = &attribute_type.datatype {
         push_data_open(out, "s:datatype", datatype, true);
     }
-    for raw in &attribute_type.raw {
-        push_data_raw_el(out, raw);
-    }
+    raws.emit_trailing(out, 1);
     push_data_close(out, "s:AttributeType");
 }
 

@@ -45,6 +45,21 @@ pub struct DataParts {
     pub caches: Vec<AdoCache>,
 }
 
+/// `<Rel>` — the pointer a recordset's container rels resolve to its
+/// snapshot-cache part. The attribute list is kept whole: `r:id` is
+/// the witnessed spelling, but a valid source may bind another
+/// prefix, declare namespaces on the element itself, or carry extra
+/// attributes — all of which a save must write back exactly (a
+/// synthesized `r:id` alone would strand the prefix).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RecordsetRel {
+    /// The relationship id (`r:id`, or another `*:id` spelling), when
+    /// the element carries a readable one.
+    pub r_id: Option<String>,
+    /// Full original attribute list, in order.
+    pub attrs: Attrs,
+}
+
 /// One `<DataRecordSet>`: a snapshot recordset's columns, its
 /// author-chosen key, and the row bindings placed on pages.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -65,10 +80,11 @@ pub struct DataRecordSet {
     pub checksum: Option<String>,
     /// Full original attribute list, in order.
     pub attrs: Attrs,
-    /// `<Rel r:id>` — the pointer the container's rels resolve to
-    /// this recordset's snapshot-cache part; `None` when the element
-    /// is absent.
-    pub rel: Option<String>,
+    /// `<Rel>` — the pointer the container's rels resolve to this
+    /// recordset's snapshot-cache part ([`RecordsetRel`]); `None`
+    /// when the element is absent or carries nothing readable (an
+    /// id-less `Rel` stays a verbatim unknown child instead).
+    pub rel: Option<RecordsetRel>,
     /// The cache part `rel` resolved to at parse time (the STORED
     /// spelling), when it resolved and the part parsed — model
     /// metadata the container XML does not carry; not serialized.
@@ -211,8 +227,9 @@ pub struct CacheAttributeType {
     /// `<s:datatype>` attributes (`dt:type`, `dt:maxLength`, …),
     /// when present.
     pub datatype: Option<Attrs>,
-    /// Unknown children, verbatim.
-    pub raw: Vec<RawEl>,
+    /// Unknown children, verbatim, each with the number of known
+    /// children (0 = `s:datatype`) that preceded it.
+    pub raw: Vec<(usize, RawEl)>,
 }
 
 /// One `<z:row>` of the cache data block: every attribute (the

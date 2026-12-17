@@ -2223,7 +2223,10 @@ fn data_container_round_trips_the_witnessed_anatomy() {
     );
     assert_eq!(recordset.next_row_id, Some(9));
     assert_eq!(recordset.checksum.as_deref(), Some("1914585158"));
-    assert_eq!(recordset.rel.as_deref(), Some("rId1"));
+    let rel = recordset.rel.as_ref().expect("the Rel is modeled");
+    assert_eq!(rel.r_id.as_deref(), Some("rId1"));
+    // The full attribute list replays — not a bare synthesized `r:id`.
+    assert_eq!(&rel.attrs, &[("r:id".to_string(), "rId1".to_string())]);
     let columns = recordset.columns.as_ref().expect("DataColumns");
     assert_eq!(columns.sort_column.as_deref(), Some("Shape_Name"));
     assert_eq!(columns.columns[0].column_name_id, "Step_ID");
@@ -2506,4 +2509,237 @@ fn data_parts_refuse_non_whole_documents() {
             "{xml} must not parse"
         );
     }
+}
+
+/// Review round on PR #592 — the `Rel` keeps its WHOLE attribute
+/// list: a source that binds the `r` prefix on the element itself
+/// (or spells the id with another prefix, or carries extra
+/// attributes) re-serializes exactly as read, instead of a
+/// synthesized bare `r:id` that would strand the prefix. A `Rel`
+/// with nothing readable stays a verbatim unknown child — consuming
+/// it would drop it from the save.
+#[test]
+fn data_rel_keeps_its_whole_attribute_list() {
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <Rel xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' \
+         r:id='rId7' Vendor='kept'/>\
+         <DataColumns>\
+         <DataColumn ColumnNameID='id' Name='_VisDM_id' Label='id'/>\
+         </DataColumns>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    let rel = data.recordsets[0].rel.as_ref().expect("the Rel is modeled");
+    assert_eq!(rel.r_id.as_deref(), Some("rId7"));
+    assert!(rel.attrs.contains(&(
+        "xmlns:r".to_string(),
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships".to_string()
+    )));
+    assert!(rel
+        .attrs
+        .contains(&("Vendor".to_string(), "kept".to_string())));
+    let written = crate::write::data_recordsets_xml(&data);
+    assert!(
+        written.contains("<Rel xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId7\" Vendor=\"kept\"/>"),
+        "the Rel replays its whole attribute list: {written}"
+    );
+
+    // Another prefix spelling resolves the same way (rid_of reads any
+    // `*:id`), and still replays verbatim.
+    let xml = "<DataRecordSets NextID='2' xmlns:rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships' xmlns='http://schemas.microsoft.com/office/visio/2012/main'>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <Rel rel:id='rId2'/>\
+         </DataRecordSet></DataRecordSets>"
+        .to_string();
+    let data = round_trip_data_container(&xml);
+    assert_eq!(
+        data.recordsets[0].rel.as_ref().unwrap().r_id.as_deref(),
+        Some("rId2")
+    );
+
+    // A Rel with nothing readable is NOT consumed: it stays a verbatim
+    // unknown child instead of vanishing from the save.
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'>\
+         <Rel/>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    assert!(data.recordsets[0].rel.is_none(), "nothing to model");
+    assert_eq!(data.recordsets[0].raw[0].1.name, "Rel");
+}
+
+/// Review round on PR #592 — a cache whose blocks do not spell the
+/// witnessed `s:`/`rs:` prefixes, or that lacks one of them, does not
+/// parse: the writer always re-serializes THE witnessed blocks, and
+/// modeling such a cache would add containers the source never had
+/// (under prefixes it may not even declare). The part stays an
+/// unmodeled byte-identical copy instead.
+#[test]
+fn ado_caches_without_the_witnessed_blocks_do_not_parse() {
+    let rejected = [
+        // Another prefix for the schema namespace: nothing matches
+        // `s:Schema`, so the shape gate refuses.
+        "<xml xmlns:s='uuid:s' xmlns:x='uuid:s' xmlns:rs='urn:rs'>\
+         <x:Schema id='RowsetSchema'><x:ElementType name='row'/></x:Schema>\
+         <rs:data/></xml>",
+        // No rs:data block at all.
+        "<xml xmlns:s='uuid:s'>\
+         <s:Schema id='RowsetSchema'><s:ElementType name='row'/></s:Schema>\
+         </xml>",
+        // A schema without its element type — the writer would
+        // fabricate the ElementType.
+        "<xml xmlns:s='uuid:s' xmlns:rs='urn:rs'>\
+         <s:Schema id='RowsetSchema'/>\
+         <rs:data/></xml>",
+        // A self-closing root: no blocks of any kind.
+        "<xml xmlns:s='uuid:s'/>",
+    ];
+    for xml in rejected {
+        assert!(
+            crate::parse::parse_ado_cache_xml(xml).is_err(),
+            "{xml} must not parse — it stays an unmodeled copy"
+        );
+    }
+}
+
+/// Review round on PR #592 — unknown children keep their positions
+/// around the cache's `s:extends` and each attribute type's
+/// `s:datatype`: the counts include the extends entry, and the
+/// attribute-type raws carry a before/after position, so nothing
+/// moves to the other side of a known child on save.
+#[test]
+fn ado_cache_unknown_children_keep_positions_around_known_ones() {
+    let xml = "\
+<xml xmlns:s='uuid:s' xmlns:rs='urn:rs' xmlns:z='#RowsetSchema'>\
+<s:Schema id='RowsetSchema'>\
+<s:ElementType name='row'>\
+<s:AttributeType name='c0' rs:number='1'>\
+<VendorNote where='before-datatype'/>\
+<s:datatype dt:type='int'/>\
+<VendorNote where='after-datatype'/>\
+</s:AttributeType>\
+<s:extends type='rs:rowbase'/>\
+<VendorNote where='after-extends'/>\
+</s:ElementType>\
+</s:Schema>\
+<rs:data>\
+<z:row c0='1'/>\
+</rs:data>\
+</xml>";
+    let cache = round_trip_ado_cache(xml);
+    let attribute_type = &cache.attribute_types[0];
+    assert_eq!(attribute_type.raw[0].0, 0, "read before the datatype");
+    assert_eq!(attribute_type.raw[1].0, 1, "read after the datatype");
+    assert_eq!(
+        cache.element_type_raw[0].0, 2,
+        "read past the attribute type AND the extends entry"
+    );
+    // And the written order is the read order (the canonical gate
+    // above proves it; the substrings pin which side each note is on).
+    let written = crate::write::ado_cache_xml(&cache);
+    let before = written
+        .find("where=\"before-datatype\"")
+        .expect("the before note is written");
+    let datatype = written.find("<s:datatype").expect("the datatype");
+    let after = written
+        .find("where=\"after-datatype\"")
+        .expect("the after note is written");
+    let extends = written.find("<s:extends").expect("the extends entry");
+    let after_extends = written
+        .find("where=\"after-extends\"")
+        .expect("the post-extends note");
+    assert!(before < datatype && datatype < after, "{written}");
+    assert!(extends < after_extends, "{written}");
+}
+
+/// Review round on PR #592 — an attribute value that does not decode
+/// (an invalid character reference, an entity XML does not define) is
+/// refused at the data parsers' gates: `attrs_of` would silently
+/// store `""` for it, and a modeled save would write the empty value
+/// in place of the source bytes. Valid references still pass (the
+/// control-whitespace test covers `&#9;` and friends).
+#[test]
+fn data_parts_refuse_undecodable_attribute_values() {
+    // An invalid character reference in the container.
+    let container = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' Name='&#xZZ;' NextRowID='2'/></DataRecordSets>"
+    );
+    assert!(
+        crate::parse::parse_data_recordsets_xml(&container).is_err(),
+        "the container must refuse the invalid character reference"
+    );
+    // An entity XML does not define, in the cache's schema block.
+    let cache = "<xml xmlns:s='uuid:s' xmlns:rs='urn:rs'>\
+         <s:Schema id='RowsetSchema'>\
+         <s:ElementType name='row'>\
+         <s:AttributeType name='c0' rs:name='&nbsp;' rs:number='1'/>\
+         </s:ElementType>\
+         </s:Schema>\
+         <rs:data/></xml>";
+    assert!(
+        crate::parse::parse_ado_cache_xml(cache).is_err(),
+        "the cache must refuse the unknown entity"
+    );
+}
+
+/// Review round on PR #592 — cache discovery attempts each distinct
+/// cache part at most once: several recordsets pointing at one
+/// unparseable cache leave it unmodeled (and every `cache_part`
+/// unset) without re-scanning the part per reference.
+#[test]
+fn cache_discovery_attempts_each_part_once() {
+    // A container with three recordsets all pointing rId1, whose
+    // target is a cache that cannot parse (another prefix family).
+    let container = format!(
+        "<DataRecordSets NextID='4' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' NextRowID='2'><Rel r:id='rId1'/></DataRecordSet>\
+         <DataRecordSet ID='2' NextRowID='2'><Rel r:id='rId1'/></DataRecordSet>\
+         <DataRecordSet ID='3' NextRowID='2'><Rel r:id='rId1'/></DataRecordSet>\
+         </DataRecordSets>"
+    );
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"rId1\" \
+         Type=\"http://schemas.microsoft.com/visio/2010/relationships/recordset\" \
+         Target=\"recordset1.xml\"/></Relationships>";
+    let broken_cache = "<xml xmlns:x='uuid:s'><x:Schema/></xml>";
+    let manifest = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+         <Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>";
+
+    // The package: the manifest the opener requires plus the three
+    // parts discovery looks at.
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    {
+        let mut w = zip::ZipWriter::new(&mut bytes);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, data) in [
+            ("[Content_Types].xml", manifest),
+            ("visio/data/recordsets.xml", container.as_str()),
+            ("visio/data/_rels/recordsets.xml.rels", rels),
+            ("visio/data/recordset1.xml", broken_cache),
+        ] {
+            w.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+    }
+    bytes.set_position(0);
+    let pkg = crate::opc::Package::from_reader(bytes).expect("the package opens");
+
+    let mut data = crate::parse::parse_data_recordsets_xml(&container).unwrap();
+    crate::parse::resolve_data_caches(&pkg, "visio/data/recordsets.xml", &mut data);
+    assert!(
+        data.caches.is_empty(),
+        "the broken cache stays unmodeled for every reference"
+    );
+    assert!(
+        data.recordsets.iter().all(|rs| rs.cache_part.is_none()),
+        "no recordset claims the broken cache"
+    );
 }
