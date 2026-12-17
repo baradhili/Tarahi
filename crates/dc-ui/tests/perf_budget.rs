@@ -302,7 +302,7 @@ fn zoom_out_sweep_steps(from: f32, floor: f32, factor: f32) -> Vec<f32> {
 /// loop on the UI thread; resolve/parse/render run inside the raster
 /// pool's jobs — under this file's sync seam they all run inline, and
 /// the split is what the real app pays per thread.
-fn print_counter_context(before: &[dc_ui::perf::Stat], runs_incl_warmup: usize) {
+fn print_counter_context(name: &str, before: &[dc_ui::perf::Stat], runs_incl_warmup: usize) {
     let d = dc_ui::perf::diff(before, &dc_ui::perf::snapshot());
     let per = |stage: &str| {
         d.iter()
@@ -320,7 +320,7 @@ fn print_counter_context(before: &[dc_ui::perf::Stat], runs_incl_warmup: usize) 
     let (renders, render_ms) = per("page/render");
     let (uploads, upload_ms) = per("page/upload");
     println!(
-        "   per run: {serializes:.0} layer serializations ({svg_ms:.0} ms), {parses:.0} parses ({parse_ms:.0} ms), {renders:.0} renders ({render_ms:.0} ms), {uploads:.0} uploads ({upload_ms:.0} ms)"
+        "   [{name}] per run: {serializes:.0} layer serializations ({svg_ms:.0} ms), {parses:.0} parses ({parse_ms:.0} ms), {renders:.0} renders ({render_ms:.0} ms), {uploads:.0} uploads ({upload_ms:.0} ms)"
     );
 }
 
@@ -385,7 +385,7 @@ fn zoom_out_sweep_and_idle_at_scale() {
         })
         .unwrap(),
     );
-    print_counter_context(&counters, bench.runs + 1);
+    print_counter_context(&format!("idle x20 [{label}]"), &counters, bench.runs + 1);
 
     // --- the #591 zoom-out sweep. The stop is a quarter of the fit
     //     zoom (clamped at the zoom control's own 0.1 floor, so a
@@ -432,7 +432,11 @@ fn zoom_out_sweep_and_idle_at_scale() {
         )
         .unwrap(),
     );
-    print_counter_context(&counters, bench.runs + 1);
+    print_counter_context(
+        &format!("zoom-out sweep x{} [{label}]", steps.len()),
+        &counters,
+        bench.runs + 1,
+    );
 
     report_and_enforce(&samples, margin);
 }

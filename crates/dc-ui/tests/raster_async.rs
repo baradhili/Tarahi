@@ -472,6 +472,18 @@ fn crossing_window_texture_age_and_frame_budget() {
         }
     }
 
+    // The control arm: a SAME-CLASS step (1.00 → 0.95, 96 → 91.2 ppi —
+    // both class 13; a bucket change with no floor-class crossing).
+    // Its window re-renders every visible layer from the retained
+    // trees and posts under the same per-frame cap, so if ITS texture
+    // age matches the crossing's, the soft-image window length is the
+    // cap-spread every settled zoom step already paid pre-#591 — not
+    // the crossing's re-parse work.
+    h.state_mut().set_zoom_for_test(1.0);
+    let _return = pump_crossing_window(&mut h);
+    h.state_mut().set_zoom_for_test(0.95);
+    let same_class = pump_crossing_window(&mut h);
+
     println!("\n-- per-window profiles --");
     for (i, w) in down.iter().enumerate() {
         report_window(&format!("down  1.00→0.89 #{i}"), w);
@@ -480,6 +492,7 @@ fn crossing_window_texture_age_and_frame_budget() {
         report_window(&format!("back  0.89→1.00 #{i}"), w);
     }
     println!("\n-- medians over {} down windows --", down.len());
+    report_window("same  1.00→0.95 (no crossing)", &same_class);
     let age: Vec<f64> = down
         .iter()
         .map(|w| w.last_landing.unwrap_or(w.frames) as f64)
