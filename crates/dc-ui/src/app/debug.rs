@@ -1358,6 +1358,12 @@ impl App {
     pub fn debug_pool_post_cap_for_test(&self) -> usize {
         self.pool.post_cap()
     }
+    /// kittest (#220): the raster pool's worker-thread count — part of
+    /// the real-pool open-fill profile's record.
+    #[doc(hidden)]
+    pub fn debug_pool_workers_for_test(&self) -> usize {
+        self.pool.worker_count()
+    }
     /// kittest (#92): the most raster jobs any single frame ever
     /// queued — must never exceed the cap (the anti-burst invariant).
     #[doc(hidden)]

@@ -316,6 +316,13 @@ impl RasterPool {
         PER_FRAME_POST_CAP
     }
 
+    /// How many worker threads this pool runs (test hook: #220's
+    /// real-pool open-fill profile records it — the fill wall divides
+    /// over it once the per-frame post cap stops being the binder).
+    pub fn worker_count(&self) -> usize {
+        self.workers.len()
+    }
+
     /// Most jobs any single frame ever queued (test hook, #92).
     pub fn debug_peak_posts_per_frame(&self) -> usize {
         self.peak_posts_per_frame

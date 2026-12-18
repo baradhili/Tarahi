@@ -22,6 +22,15 @@ use std::time::{Duration, Instant};
 mod common;
 use common::many_shape_fixture as fixture;
 
+/// Serializes this binary's ignored wall-clock profiles (the #593
+/// crossing window and the #220 open-fill wall below): both read the
+/// process-global stage counters for their context lines, and libtest
+/// runs `--ignored` tests in parallel by default. The documented
+/// recipes pass `--test-threads=1` (#590's class); this lock makes
+/// the ordering a guarantee rather than a convention, as perf_budget's
+/// `SUITE_ORDER` does for its two suites.
+static PROFILE_ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn mount(app: App) -> Harness<'static, App> {
     common::kittest_harness_state()
         .with_size(egui::vec2(1280.0, 800.0))
@@ -452,8 +461,9 @@ fn report_window(name: &str, w: &CrossingWindow) {
 /// document: the n=2000 many-shape page; default 3 runs — each run
 /// parks, crosses down, and crosses back).
 #[test]
-#[ignore = "release-mode crossing-window profile (#593); run with --release --ignored --nocapture"]
+#[ignore = "release-mode crossing-window profile (#593); run with --release --ignored --test-threads=1 --nocapture"]
 fn crossing_window_texture_age_and_frame_budget() {
+    let _suite = PROFILE_ORDER.lock().unwrap_or_else(|p| p.into_inner());
     let runs = common::env_or("DC_PERF_RUNS", 3usize);
     assert!(runs >= 1, "DC_PERF_RUNS must be at least 1, got {runs}");
     let load_threshold = common::env_or("DC_PERF_LOAD_THRESHOLD", 1.0f64);
@@ -555,5 +565,119 @@ fn crossing_window_texture_age_and_frame_budget() {
         dc::perf::median(&wall),
         dc::perf::median(&parses),
         dc::perf::median(&worst_ui),
+    );
+}
+
+// --- #220: the open fill's WALL CLOCK on the real pool. The #221
+// harness's `open+settle` scenario runs under the sync seam — every
+// job inline on the pump thread — so pool-side pacing changes (the
+// per-frame post cap, the worker count) cannot register there. This
+// profile times the same cold-open window the real app pays, with the
+// production pool and 60 fps pacing, so the fill wave's wall is the
+// datum #220's scheduling slice is proven on. ---
+
+/// Pump 60 fps-paced frames until the open fill goes quiet: at least
+/// one texture landed, no job outstanding, and one full frame with no
+/// new landing (the drain lands completions between frames, so a
+/// frame whose landed count did not move while nothing was in flight
+/// is a fill that has actually finished — not one whose workers are
+/// merely between drains). Deliberately NOT the #242 scrim flag: the
+/// scrim's 2 s minimum display would mask any fill that finishes
+/// faster than it.
+fn pump_open_fill_quiet(h: &mut Harness<'_, App>) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let (mut landed, mut quiet) = (0usize, false);
+    while !quiet {
+        assert!(Instant::now() < deadline, "the open fill never went quiet");
+        paced_frame(h);
+        let now = h.state().debug_layer_count_for_test();
+        let outstanding = h.state().debug_layer_inflight_count_for_test();
+        quiet = now > 0 && outstanding == 0 && now == landed;
+        landed = now;
+    }
+}
+
+/// #220's real-pool open-fill profile: each run mounts a fresh harness
+/// over the document (the n=2000 page, or `DC_PERF_DOC`) and pumps
+/// paced frames until the first fill has fully landed, timing the
+/// whole parse-bound fill wave — the wall the per-frame post cap paces
+/// and the pool's workers grind through. Median-of-K under the same
+/// env contract as the perf_budget harness (`DC_PERF_RUNS`, default 5,
+/// plus one untimed warm-up; `DC_PERF_LOAD_THRESHOLD`), with the
+/// per-run stage counters printed under the median so a wall change
+/// says what it bought — the parse COUNT is #220's invariant (one per
+/// shape per class crossing), the WALL is the improvement.
+#[test]
+#[ignore = "release-mode real-pool open-fill wall profile (#220); run with --release --ignored --test-threads=1 --nocapture"]
+fn open_fill_wall_clock_on_the_real_pool() {
+    let _suite = PROFILE_ORDER.lock().unwrap_or_else(|p| p.into_inner());
+    let runs = common::env_or("DC_PERF_RUNS", 5usize);
+    assert!(runs >= 1, "DC_PERF_RUNS must be at least 1, got {runs}");
+    let load_threshold = common::env_or("DC_PERF_LOAD_THRESHOLD", 1.0f64);
+    assert!(
+        load_threshold.is_finite() && load_threshold >= 0.0,
+        "DC_PERF_LOAD_THRESHOLD must be a finite non-negative number, got {load_threshold}"
+    );
+    let bench = dc::perf::Bench {
+        runs,
+        load_threshold,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    const N_SHAPES: usize = 2000;
+    let (label, path) = common::perf_doc(tmp.path(), N_SHAPES);
+    // The pool's worker count is part of the record: the fill's wall
+    // divides over it once the per-frame cap stops being the binder.
+    // This mount runs no frames — it exists only to read the count
+    // (dropping it joins the workers).
+    let workers = {
+        let h = mount(App::with_doc(&path));
+        h.state().debug_pool_workers_for_test()
+    };
+    println!(
+        "== #220 open-fill wall (real pool, 60 fps pacing, {workers} workers) — host: {}, doc: {label} ({}) ==",
+        dc::perf::hostname(),
+        path.display()
+    );
+    let counters = perf::snapshot();
+    let r = dc::perf::bench(&format!("open fill [{label}]"), &bench, || {
+        let mut h = mount(App::with_doc(&path));
+        assert!(
+            h.state().debug_doc_open(),
+            "DC_PERF_DOC={:?} did not open — the profile refuses to measure the start screen",
+            path
+        );
+        pump_open_fill_quiet(&mut h);
+        drop(h); // joins this run's workers before the next mounts its own
+        Ok(())
+    })
+    .unwrap();
+    // Per-run stage context, averaged over the timed runs plus the
+    // untimed warm-up (which does the same work).
+    let d = perf::diff(&counters, &perf::snapshot());
+    let per = |stage: &str| {
+        d.iter()
+            .find(|s| s.stage == stage)
+            .map(|s| (s.count, s.ns as f64 / 1e6))
+            .unwrap_or((0, 0.0))
+    };
+    let incl = (runs + 1) as f64;
+    let (serializes, svg_ms) = per("page/svg");
+    let (parses, parse_ms) = per("page/parse");
+    let (renders, render_ms) = per("page/render");
+    println!(
+        "open fill: median {:.0} ms (min {:.0}, max {:.0}, {runs} runs{})",
+        r.median_ms,
+        r.min_ms,
+        r.max_ms,
+        if r.noisy { ", NOISY" } else { "" },
+    );
+    println!(
+        "   per run: {:.0} layer serializations ({:.0} ms), {:.0} parses ({:.0} ms), {:.0} renders ({:.0} ms)",
+        serializes as f64 / incl,
+        svg_ms / incl,
+        parses as f64 / incl,
+        parse_ms / incl,
+        renders as f64 / incl,
+        render_ms / incl,
     );
 }
