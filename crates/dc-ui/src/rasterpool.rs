@@ -126,11 +126,12 @@ pub(crate) enum Posted {
 /// #220 profile measured eight workers NO faster than two at this
 /// burst size: two drain a cap-sized parse burst in a fraction of
 /// every frame the UI thread is busy painting). Doubling the cap
-/// halves every fill wave's frames — open, page switch, scroll-in,
-/// and the settled zoom-step window #593 priced at 4 +
-/// ceil(visible/32) — while the queued-job memory stays bounded (the
-/// strings are kilobytes and the landed textures answer to the byte
-/// budget, not this cap).
+/// halves every immediate fill wave's frames — open, page switch,
+/// scroll-in; the settled zoom-step window #593 priced at
+/// 4 + ceil(visible/cap) gains only its cap-spread share (the +4
+/// settle does not scale: 41 → 36 frames at n=2000). Queued-job memory
+/// stays bounded — the strings are kilobytes and the landed textures
+/// answer to the byte budget, not this cap.
 const PER_FRAME_POST_CAP: usize = 64;
 
 fn run(key: RasterKey, job: RasterJob) -> RasterDone {

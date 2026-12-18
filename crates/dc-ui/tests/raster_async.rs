@@ -601,12 +601,18 @@ fn pump_open_fill_quiet(h: &mut Harness<'_, App>) {
 /// over the document (the n=2000 page, or `DC_PERF_DOC`) and pumps
 /// paced frames until the first fill has fully landed, timing the
 /// whole parse-bound fill wave — the wall the per-frame post cap paces
-/// and the pool's workers grind through. Median-of-K under the same
-/// env contract as the perf_budget harness (`DC_PERF_RUNS`, default 5,
-/// plus one untimed warm-up; `DC_PERF_LOAD_THRESHOLD`), with the
-/// per-run stage counters printed under the median so a wall change
-/// says what it bought — the parse COUNT is #220's invariant (one per
-/// shape per class crossing), the WALL is the improvement.
+/// and the pool's workers grind through. The mount's construction pass
+/// is UNPACED (kittest's builder draws one bootstrap frame for
+/// AccessKit; it posts and drains like any frame but no 16.6 ms budget
+/// applies) — it is part of the cold open the scenario measures, and
+/// it is timed and reported as its own component so a document small
+/// enough to fill inside construction shows that instead of silently
+/// misreading as paced work. Median-of-K under the same env contract
+/// as the perf_budget harness (`DC_PERF_RUNS`, default 5, plus one
+/// untimed warm-up; `DC_PERF_LOAD_THRESHOLD`), with the per-run stage
+/// counters printed under the median so a wall change says what it
+/// bought — the parse COUNT is #220's invariant (one per shape per
+/// class crossing), the WALL is the improvement.
 #[test]
 #[ignore = "release-mode real-pool open-fill wall profile (#220); run with --release --ignored --test-threads=1 --nocapture"]
 fn open_fill_wall_clock_on_the_real_pool() {
@@ -625,10 +631,9 @@ fn open_fill_wall_clock_on_the_real_pool() {
     let tmp = tempfile::tempdir().unwrap();
     const N_SHAPES: usize = 2000;
     let (label, path) = common::perf_doc(tmp.path(), N_SHAPES);
-    // The pool's worker count is part of the record: the fill's wall
-    // divides over it once the per-frame cap stops being the binder.
-    // This mount runs no frames — it exists only to read the count
-    // (dropping it joins the workers).
+    // The pool's worker count is part of the record (see
+    // `RasterPool::worker_count`): #220 measured that the fill wall
+    // does NOT divide over it — the post cap is the lever.
     let workers = {
         let h = mount(App::with_doc(&path));
         h.state().debug_pool_workers_for_test()
@@ -639,8 +644,15 @@ fn open_fill_wall_clock_on_the_real_pool() {
         path.display()
     );
     let counters = perf::snapshot();
+    // Per-run construction-pass walls (the unpaced bootstrap draw,
+    // included in each run but reported separately — see the test doc).
+    let constructs: std::cell::RefCell<Vec<f64>> = std::cell::RefCell::new(Vec::new());
     let r = dc::perf::bench(&format!("open fill [{label}]"), &bench, || {
+        let t = Instant::now();
         let mut h = mount(App::with_doc(&path));
+        constructs
+            .borrow_mut()
+            .push(t.elapsed().as_secs_f64() * 1e3);
         assert!(
             h.state().debug_doc_open(),
             "DC_PERF_DOC={:?} did not open — the profile refuses to measure the start screen",
@@ -664,6 +676,15 @@ fn open_fill_wall_clock_on_the_real_pool() {
     let (serializes, svg_ms) = per("page/svg");
     let (parses, parse_ms) = per("page/parse");
     let (renders, render_ms) = per("page/render");
+    let construct = {
+        let mut c = constructs.borrow_mut();
+        // Drop the warm-up's sample so the component matches the timed
+        // runs the median reports.
+        if !c.is_empty() {
+            c.remove(0);
+        }
+        dc::perf::median(&c)
+    };
     println!(
         "open fill: median {:.0} ms (min {:.0}, max {:.0}, {runs} runs{})",
         r.median_ms,
@@ -672,7 +693,8 @@ fn open_fill_wall_clock_on_the_real_pool() {
         if r.noisy { ", NOISY" } else { "" },
     );
     println!(
-        "   per run: {:.0} layer serializations ({:.0} ms), {:.0} parses ({:.0} ms), {:.0} renders ({:.0} ms)",
+        "   of which the unpaced construction draw: {:.0} ms; per run: {:.0} layer serializations ({:.0} ms), {:.0} parses ({:.0} ms), {:.0} renders ({:.0} ms)",
+        construct,
         serializes as f64 / incl,
         svg_ms / incl,
         parses as f64 / incl,
