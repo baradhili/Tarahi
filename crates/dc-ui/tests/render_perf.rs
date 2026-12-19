@@ -8,7 +8,11 @@
 //! bucket.
 //!
 //! Informational, not a pass/fail gate: run with
-//! `cargo test -p dc-ui --release --test render_perf -- --ignored --nocapture`.
+//! `cargo test -p dc-ui --release --test render_perf -- --ignored
+//! --test-threads=1 --nocapture` — `--ignored` selects this bench AND
+//! the n=2000 flatness twin, which libtest runs in parallel by
+//! default; the perf counters are process-global, so overlapping
+//! threads smear each other's diff windows (#590).
 //! Fixtures are generated in code (repo policy: no Microsoft content).
 //! Fonts are NOT pinned to the embedded set here — the bench measures
 //! the production path, whose font-chain resolve scans installed
@@ -51,7 +55,7 @@ fn report(label: &str, d: &[Stat], wall: std::time::Duration) {
 }
 
 #[test]
-#[ignore = "informational perf bench (GitHub #89); run with --release --ignored --nocapture"]
+#[ignore = "informational perf bench (GitHub #89); run with --release --ignored --test-threads=1 --nocapture"]
 fn render_perf_stage_split() {
     let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".into());
     println!("== render-path stage split (GitHub #89) — host: {host} ==");
@@ -443,9 +447,12 @@ fn idle_frames_are_free_and_commits_scale_with_the_shape() {
 }
 
 /// The n=2000 leg of the flatness gate — same asserts, off the default
-/// path. Run with the release recipe (alongside the stage-split bench):
+/// path. Run with the release recipe (alongside the stage-split bench;
+/// `--test-threads=1` because `--ignored` selects both, the perf
+/// counters are process-global, and parallel threads smear each
+/// other's diff windows, #590):
 /// `cargo test -p dc-ui --release --test render_perf -- --ignored
-/// --nocapture`.
+/// --test-threads=1 --nocapture`.
 #[test]
 #[ignore = "n=2000 twin of the flatness gate (release recipe; the n=500 leg runs by default)"]
 fn commits_scale_with_the_shape_at_2000() {

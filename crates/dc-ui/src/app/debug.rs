@@ -1346,6 +1346,14 @@ impl App {
     pub fn debug_layer_inflight_count_for_test(&self) -> usize {
         self.layers.inflight_count_for_test()
     }
+    /// kittest (#222): landed shape-layer texture bytes — the
+    /// neighbor-retention profile's memory-cost datum (a retained
+    /// adjacent-bucket raster per entry is roughly this footprint
+    /// again).
+    #[doc(hidden)]
+    pub fn debug_layer_texture_bytes_for_test(&self) -> u64 {
+        self.layers.texture_bytes_for_test()
+    }
 
     /// kittest: how many stencil master thumbnails have landed (#92).
     #[doc(hidden)]

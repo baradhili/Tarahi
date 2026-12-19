@@ -1082,6 +1082,16 @@ impl ShapeLayers {
     pub fn patch_posts_for_test(&self) -> u64 {
         self.patch_posts
     }
+    /// kittest (#222): RGBA bytes of landed layer textures the store
+    /// currently holds — the neighbor-retention profile's memory
+    /// datum. A retained adjacent-bucket raster per entry is this
+    /// footprint again (roughly — the neighbor's own bucket sizes
+    /// it), folded into the same LRU budget the entries already
+    /// share.
+    #[doc(hidden)]
+    pub fn texture_bytes_for_test(&self) -> u64 {
+        self.tex_bytes
+    }
     /// kittest (#219): full re-render jobs posted.
     #[doc(hidden)]
     #[cfg_attr(not(test), allow(dead_code))]
