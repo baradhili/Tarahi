@@ -2869,6 +2869,113 @@ fn the_openers_binary_reading_vetoes_a_strict_xml_default_drop() {
     );
 }
 
+/// CodeRabbit round 3 on #490: a Default group that DISAGREES — a
+/// canonical `DAT` XML beside a lenient foreign-namespace `dat`
+/// binary, folded to one key — settles for the opener by its
+/// deterministic pick, and that pick is a way through a package that
+/// must open, not agreement. The pick never authorizes a deletion:
+/// strict membership sees only the canonical XML Default, and the
+/// veto holds the part.
+#[test]
+fn disputing_default_declarations_do_not_authorize_a_drop() {
+    let payload = "not xml at all";
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="DAT" ContentType="application/xml"/>
+<Default xmlns="urn:example:other" Extension="dat" ContentType="application/octet-stream"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("payload.dat".into(), payload.as_bytes().to_vec()),
+    ]);
+    // Strict membership reads the canonical DAT Default — XML — so
+    // only the veto can hold the part.
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "payload.dat"),
+        "the opener's pick over a disputing Default group is not agreement: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "payload.dat"),
+        payload,
+        "the part keeps its bytes"
+    );
+}
+
+/// CodeRabbit round 3 on #490: a Default carrying a stray `PartName`
+/// kinds as the extension's Default in the shared reading but is not
+/// strict drop evidence — and the coverage rebuild used to re-emit it
+/// WITHOUT the PartName, laundering it into evidence it never was (a
+/// second repair then deleted the part). `ct_rebuildable` refuses the
+/// spelling now: the manifest keeps its bytes, the uncovered part
+/// stays an honest report, and no repair changes what is deletable.
+#[test]
+fn a_default_with_a_stray_partname_is_not_laundered_by_the_rebuild() {
+    let payload = "not xml at all";
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" PartName="/other.dat" ContentType="application/xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("payload.dat".into(), payload.as_bytes().to_vec()),
+        (
+            "extra.bin".into(),
+            b"an uncovered part the repair would want to cover".to_vec(),
+        ),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "payload.dat"),
+        "the stray-PartName Default is not drop evidence: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "[Content_Types].xml"),
+        ct,
+        "the manifest keeps its bytes — the rebuild cannot re-emit the spelling"
+    );
+    assert!(
+        report_has_part(&fixed, "extra.bin"),
+        "the coverage gap stays the honest report: {:?}",
+        validate_bytes(&fixed)
+    );
+    // And a SECOND repair over the first's output changes nothing —
+    // no laundering in any number of passes.
+    let (again, applied_again) = repair_package(&fixed);
+    assert_eq!(applied_again, applied);
+    assert_eq!(again, fixed);
+}
+
 /// CodeRabbit on #490: a DUPLICATED attribute — quick-xml errors on
 /// the second spelling — is not a declaration a save may rebuild from:
 /// the rebuild would re-emit one spelling of what the bytes spell
@@ -4088,10 +4195,13 @@ fn adding_the_windows_override_keeps_the_stored_declarations() {
 }
 
 #[test]
-fn an_added_page_leaves_an_unrecognized_manifest_as_stored() {
+fn an_added_page_on_an_unrecognized_manifest_fails_the_save() {
     // The page reconcile shares the manifest reader: the new page's
     // part and relationship are the model's to write, but the manifest
     // they would have been declared in is not the writer's to rebuild.
+    // A silent skip used to report success over a package whose new
+    // page carried no content type (CodeRabbit round 3 on #490) — the
+    // save now refuses the edit it cannot declare.
     let bytes = package_under(MANIFEST_WITHOUT_NAMESPACE);
     let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
     let mut page = doc.pages[0].clone();
@@ -4101,21 +4211,26 @@ fn an_added_page_leaves_an_unrecognized_manifest_as_stored() {
     page.attrs
         .retain(|(k, _)| !(k.len() > 2 && k.ends_with(":id")));
     doc.pages.push(page);
-    let saved = save_doc(&doc);
-    assert_eq!(
-        extract_part(&saved, "[Content_Types].xml"),
-        MANIFEST_WITHOUT_NAMESPACE,
-        "every stored declaration stays, byte for byte"
+    let mut out = std::io::Cursor::new(Vec::new());
+    let err = vsdx::write::save_with(&doc, &mut out)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("cannot declare the added pages"),
+        "the save refuses the edit it cannot declare: {err}"
     );
-    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
-    assert_eq!(reopened.pages.len(), 2, "the added page is written");
-    assert_eq!(reopened.pages[1].part, "visio/pages/page2.xml");
+    assert!(
+        err.contains("[Content_Types].xml"),
+        "the error names the manifest: {err}"
+    );
 }
 
 #[test]
-fn an_added_master_leaves_an_unrecognized_manifest_as_stored() {
+fn an_added_master_on_an_unrecognized_manifest_fails_the_save() {
     // The master reconcile, same reader: an imported master brings its
-    // part, its index and their relationships, and the manifest stays.
+    // part, its index and their relationships — and a manifest the
+    // writer cannot rebuild refuses the save rather than reporting
+    // success over an undeclared master part.
     let bytes = package_under(MANIFEST_WITHOUT_NAMESPACE);
     let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
     doc.masters.push(vsdx::model::Master {
@@ -4135,15 +4250,14 @@ fn an_added_master_leaves_an_unrecognized_manifest_as_stored() {
         ],
         ..vsdx::model::Master::default()
     });
-    let saved = save_doc(&doc);
-    assert_eq!(
-        extract_part(&saved, "[Content_Types].xml"),
-        MANIFEST_WITHOUT_NAMESPACE,
-        "every stored declaration stays, byte for byte"
+    let mut out = std::io::Cursor::new(Vec::new());
+    let err = vsdx::write::save_with(&doc, &mut out)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("cannot declare the added masters"),
+        "the save refuses the edit it cannot declare: {err}"
     );
-    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
-    assert_eq!(reopened.masters.len(), 1, "the added master is written");
-    assert_eq!(reopened.masters[0].part, "visio/masters/master1.xml");
 }
 
 #[test]

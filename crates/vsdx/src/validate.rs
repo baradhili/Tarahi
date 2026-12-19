@@ -435,7 +435,13 @@ fn ct_declaration_ok(
     }
     let has = |k: &str| seen.contains(k);
     match local {
-        "Default" => has("Extension") && has("ContentType"),
+        // Each kind carries its OWN attributes and no stray one from
+        // the other (CodeRabbit round 3 on #490): a Default with a
+        // PartName kinds as the extension's Default in the shared
+        // lenient reading but is not strict drop evidence — and the
+        // rebuild used to silently DROP the stray attribute,
+        // laundering the declaration into evidence it never was.
+        "Default" => has("Extension") && has("ContentType") && !has("PartName"),
         _ => !has("Extension") && has("PartName") && has("ContentType"),
     }
 }
@@ -534,15 +540,31 @@ fn xml_media_type(ct: &str) -> bool {
 /// Deletion needs both readings' agreement; an EMPTY settled word
 /// types nothing and vetoes the same way. Protection already follows
 /// the widest reading; this is its destructive dual's other half.
+///
+/// CONTESTED reaches further than the Override groups (CodeRabbit
+/// round 3 on #490): a Default group whose declarations DISAGREE — a
+/// canonical `DAT` XML beside a lenient foreign-namespace `dat`
+/// binary, folded to one key — settles for the opener by its
+/// deterministic pick, and that pick is a way THROUGH a package that
+/// must open, not agreement. The pick never authorizes a deletion.
 fn opener_vetoes_drop(manifest: &Manifest, part: &str) -> bool {
     let Manifest::Ready(maps) = manifest else {
         return false;
     };
-    if let Some(group) = maps.overrides.get(&part.to_ascii_lowercase()) {
+    let folded = part.to_ascii_lowercase();
+    if let Some(group) = maps.overrides.get(&folded) {
         if matches!(
             crate::opc::override_voice(group, part),
             Some(crate::opc::CtVoice::Contested)
         ) {
+            return true;
+        }
+    }
+    // No Override speaks, or one settled: the extension Default's own
+    // dispute is the remaining disagreement the opener carries.
+    let ext = part.rsplit('.').next().unwrap_or(part);
+    if let Some(group) = maps.defaults.get(&ext.to_ascii_lowercase()) {
+        if disputed_default_words(group).len() > 1 {
             return true;
         }
     }

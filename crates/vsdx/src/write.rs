@@ -1431,8 +1431,8 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
         // untouched. Each reconcile returns the flips it chose: the
         // (ordinal, id) pairs of moved entries whose own selection
         // moves to the id of the entry already naming their part.
-        let page_flips = reconcile_page_parts(&mut parts, doc, pkg);
-        let master_flips = reconcile_master_parts(&mut parts, doc, pkg);
+        let page_flips = reconcile_page_parts(&mut parts, doc, pkg)?;
+        let master_flips = reconcile_master_parts(&mut parts, doc, pkg)?;
         parts.insert(doc.doc_part.clone(), document_xml(doc).into_bytes());
         parts.insert(
             doc.pages_part.clone(),
@@ -3328,7 +3328,7 @@ fn reconcile_page_parts(
     parts: &mut BTreeMap<String, Vec<u8>>,
     doc: &Document,
     pkg: &crate::opc::Package,
-) -> Vec<(usize, String)> {
+) -> Result<Vec<(usize, String)>> {
     let index_dir = dir_of(&doc.pages_part);
     let rels_part = rels_part_of(&doc.pages_part);
 
@@ -3387,7 +3387,7 @@ fn reconcile_page_parts(
         .collect();
 
     if added.is_empty() && removed.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     // Parts: add new, drop removed. The insert CLAIMS the stored
@@ -3529,24 +3529,30 @@ fn reconcile_page_parts(
     }
 
     // Content types: drop overrides of removed parts, add for new
-    // pages. A manifest the reader cannot recognize is left as stored:
-    // the page parts and relationships above are the model's to write,
-    // the manifest is not the writer's to rebuild from nothing.
-    if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
-        if let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) {
-            overrides.retain(|(part, _)| {
-                let name = part.trim_start_matches('/');
-                !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
-            });
-            for (_, page) in &added {
-                ensure_override(&mut overrides, &page.part, CT_PAGE);
-            }
-            let built = build_content_types(&defaults, &overrides);
-            defaults.clear();
-            parts.insert("[Content_Types].xml".to_string(), built);
-        }
+    // pages. A manifest the reader cannot recognize is an ERROR here,
+    // not a silent skip (CodeRabbit round 3 on #490): the page parts
+    // and relationships above are the model's to write, and a save
+    // that left the manifest as stored would report success over a
+    // package whose new pages carry no content type.
+    let ct_bytes = parts.get("[Content_Types].xml").cloned().ok_or_else(|| {
+        anyhow::anyhow!("cannot declare the added pages: [Content_Types].xml is missing")
+    })?;
+    let (defaults, mut overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
+        anyhow::anyhow!(
+            "cannot declare the added pages: [Content_Types].xml is not recognized — \
+             the stored manifest carries markup a rebuild would drop"
+        )
+    })?;
+    overrides.retain(|(part, _)| {
+        let name = part.trim_start_matches('/');
+        !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
+    });
+    for (_, page) in &added {
+        ensure_override(&mut overrides, &page.part, CT_PAGE);
     }
-    flips
+    let built = build_content_types(&defaults, &overrides);
+    parts.insert("[Content_Types].xml".to_string(), built);
+    Ok(flips)
 }
 
 const CT_MASTER: &str = "application/vnd.ms-visio.master+xml";
@@ -3562,9 +3568,9 @@ fn reconcile_master_parts(
     parts: &mut BTreeMap<String, Vec<u8>>,
     doc: &Document,
     pkg: &crate::opc::Package,
-) -> Vec<(usize, String)> {
+) -> Result<Vec<(usize, String)>> {
     let Some(mp) = effective_masters_part(doc) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mp = &mp;
     let index_dir = dir_of(mp);
@@ -3616,7 +3622,7 @@ fn reconcile_master_parts(
         .collect();
 
     if added.is_empty() && removed.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     // Same fold-claiming materialization as the pages loop (round 9).
@@ -3717,28 +3723,34 @@ fn reconcile_master_parts(
         insert_claiming(parts, &rels_part, build_rels(&entries));
     }
 
-    // Same rule as the pages reconcile: a manifest the reader cannot
-    // recognize is left as stored.
-    if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
-        if let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) {
-            overrides.retain(|(part, _)| {
-                let name = part.trim_start_matches('/');
-                !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
-            });
-            for (_, m) in &added {
-                ensure_override(&mut overrides, &m.part, CT_MASTER);
-            }
-            // The index part's own override: the fresh path's
-            // content_types_xml writes it; a synthesized index (the
-            // package shipped without one) reaches the retained path only
-            // through here.
-            ensure_override(&mut overrides, mp, CT_MASTERS);
-            let built = build_content_types(&defaults, &overrides);
-            defaults.clear();
-            parts.insert("[Content_Types].xml".to_string(), built);
-        }
+    // Same rule as the pages reconcile (CodeRabbit round 3 on #490):
+    // a manifest the reader cannot recognize is an ERROR, not a
+    // silent skip — the save would report success over a package
+    // whose new masters carry no content type.
+    let ct_bytes = parts.get("[Content_Types].xml").cloned().ok_or_else(|| {
+        anyhow::anyhow!("cannot declare the added masters: [Content_Types].xml is missing")
+    })?;
+    let (defaults, mut overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
+        anyhow::anyhow!(
+            "cannot declare the added masters: [Content_Types].xml is not recognized — \
+             the stored manifest carries markup a rebuild would drop"
+        )
+    })?;
+    overrides.retain(|(part, _)| {
+        let name = part.trim_start_matches('/');
+        !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
+    });
+    for (_, m) in &added {
+        ensure_override(&mut overrides, &m.part, CT_MASTER);
     }
-    flips
+    // The index part's own override: the fresh path's
+    // content_types_xml writes it; a synthesized index (the
+    // package shipped without one) reaches the retained path only
+    // through here.
+    ensure_override(&mut overrides, mp, CT_MASTERS);
+    let built = build_content_types(&defaults, &overrides);
+    parts.insert("[Content_Types].xml".to_string(), built);
+    Ok(flips)
 }
 
 // ---------------------------------------------------------------------------

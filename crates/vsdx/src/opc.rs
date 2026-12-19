@@ -696,12 +696,20 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
                     // way — but a strict OPC reader never accepted
                     // such a spelling, so the strict maps kind by
                     // name and take only what the name's own
-                    // attributes complete.
+                    // attributes complete. And the Override's name is
+                    // ABSOLUTE (CodeRabbit round 3): OPC part names
+                    // begin with `/`, so a relative spelling is one
+                    // more lenience the opener grants and the strict
+                    // view must not.
                     let strict = depth == 1
                         && resolves_ct_ns
                         && match local {
                             "Default" => ext.is_some() && ct.is_some() && pn.is_none(),
-                            _ => pn.is_some() && ct.is_some() && ext.is_none(),
+                            _ => {
+                                pn.as_deref().is_some_and(|p| p.starts_with('/'))
+                                    && ct.is_some()
+                                    && ext.is_none()
+                            }
                         };
                     if strict {
                         if local == "Default" {
@@ -784,6 +792,16 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
             }
             Ok(Event::CData(_)) | Ok(Event::GeneralRef(_)) => {
                 if depth == 0 {
+                    rebuild_safe = false;
+                }
+            }
+            // A document declaration or DOCTYPE after the document
+            // element (CodeRabbit round 3 on #490): XML permits both
+            // only in the prolog, and a canonical rebuild would drop
+            // the tail without a trace. Before the root they are the
+            // ordinary prolog and stay rebuildable.
+            Ok(Event::Decl(_)) | Ok(Event::DocType(_)) => {
+                if saw_document_element {
                     rebuild_safe = false;
                 }
             }
@@ -1494,11 +1512,14 @@ mod tests {
 <Override xmlns="urn:example:other" PartName="/payload.dat" ContentType="application/xml"/>
 <Wrap><Override PartName="/nested.dat" ContentType="application/xml"/></Wrap>
 <Override Extension="misk" ContentType="application/xml"/>
+<Override PartName="relative.dat" ContentType="application/xml"/>
 </Types>"#;
         let scan = parse_content_types(xml).unwrap();
         // The shared maps carry all of it — the lenient Override, the
-        // nested one, and the mis-kinded direct spelling (#484 reads
-        // it as the extension's Default) included.
+        // nested one, the mis-kinded direct spelling (#484 reads it as
+        // the extension's Default), and the RELATIVE part name
+        // (CodeRabbit round 3: OPC names are absolute; the opener's
+        // trim is one more lenience) included.
         assert_eq!(
             scan.maps.effective_content_type("payload.dat"),
             Some("application/xml"),
@@ -1530,6 +1551,16 @@ mod tests {
             scan.strict_maps.effective_content_type("x.misk"),
             None,
             "a mis-kinded direct spelling is not drop evidence — OPC never accepted it"
+        );
+        assert_eq!(
+            scan.maps.effective_content_type("relative.dat"),
+            Some("application/xml"),
+            "the opener binds the relative part name, as its trim always did"
+        );
+        assert_eq!(
+            scan.strict_maps.effective_content_type("relative.dat"),
+            Some("application/octet-stream"),
+            "a RELATIVE part name is not drop evidence — the Default's binary word stands"
         );
         assert_eq!(
             scan.strict_maps.effective_content_type("visio/a.xml"),
@@ -1582,7 +1613,21 @@ mod tests {
 <Default Extension="rels" ContentType="application/xml"/>
 </Types>
 junk after the root"#;
-        for xml in [unbindable, undecodable, truncated, duplicated, junk_tail] {
+        // A document declaration or DOCTYPE AFTER the document element
+        // (CodeRabbit round 3 on #490): prolog-only markup trailing the
+        // root, dropped by a rebuild without a trace.
+        let trailing_doctype = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/xml"/>
+</Types>
+<!DOCTYPE Types>"#;
+        for xml in [
+            unbindable,
+            undecodable,
+            truncated,
+            duplicated,
+            junk_tail,
+            trailing_doctype,
+        ] {
             let scan = parse_content_types(xml).unwrap();
             assert!(scan.root_binds_ct_ns, "the root is fine; the stream is not");
             assert!(
