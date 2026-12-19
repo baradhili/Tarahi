@@ -15,7 +15,9 @@
 //! sheets, sections, rows, and cells.
 //!
 //! Data linking (#32) lives in [`datalink`]: one recordset row links
-//! onto one shape as a single undoable batch (`link_data_row`).
+//! onto one shape as a single undoable batch (`link_data_row`), and
+//! the Automatic Link analog matches many shapes by key in one batch
+//! (`auto_link`).
 
 pub mod commands;
 pub mod connects;
@@ -33,7 +35,7 @@ pub use commands::{
     SetSectionRows, SetText,
 };
 pub use connects::{Connect, Connects, ConnectsOwner};
-pub use datalink::link_data_row;
+pub use datalink::{auto_link, link_data_row};
 pub use find::{
     find_matches, FindMatch, FindOptions, FindScope, FindTarget, FindTargetClass, FindTargets,
 };

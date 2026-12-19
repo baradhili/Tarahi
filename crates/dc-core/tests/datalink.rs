@@ -91,7 +91,98 @@ const PAGE1: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 </Shapes>
 </PageContents>"#;
 
+/// The W2.5 fixture page: nine shapes covering the matcher's whole
+/// decision surface, all keying `Step_ID` against the same two-row
+/// recordset (`linked_doc` embeds it below) —
+///
+/// - 1: canonical `Property` row, Value 100 → row 1;
+/// - 2: canonical `Property` row, Value 200 → row 2;
+/// - 3: canonical `Property` row, Value 999 → matches no row;
+/// - 4: no shape data at all → no field;
+/// - 5: a group with no shape data of its own (its sub-shapes are
+///   the candidates) → no field;
+/// - 6: SUB-shape of 5, Value 100 → row 1 again (one row → many
+///   shapes, through the group tree);
+/// - 7: SUB-shape of 5, empty Value → not a key;
+/// - 8: legacy `Prop` spelling, Value 200 → row 2 (#433 read);
+/// - 9: canonical `Property` row with `Del='1'` beside a live legacy
+///   `Prop` row — the tombstone claims the name and hides the legacy
+///   row (#293), so NO match.
+const PAGE1_AUTO: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Section N='Property'>
+    <Row N='Step_ID'><Cell N='Value' V='100'/></Row>
+  </Section>
+</Shape>
+<Shape ID='2' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Section N='Property'>
+    <Row N='Step_ID'><Cell N='Value' V='200'/></Row>
+  </Section>
+</Shape>
+<Shape ID='3' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='6'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Section N='Property'>
+    <Row N='Step_ID'><Cell N='Value' V='999'/></Row>
+  </Section>
+</Shape>
+<Shape ID='4' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='3'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+</Shape>
+<Shape ID='5' Type='Group' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2'/><Cell N='PinY' V='2'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='2'/>
+  <Shapes>
+    <Shape ID='6' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+      <Cell N='PinX' V='1'/><Cell N='PinY' V='1'/>
+      <Cell N='Width' V='0.5'/><Cell N='Height' V='0.5'/>
+      <Section N='Property'>
+        <Row N='Step_ID'><Cell N='Value' V='100'/></Row>
+      </Section>
+    </Shape>
+    <Shape ID='7' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+      <Cell N='PinX' V='1.5'/><Cell N='PinY' V='1'/>
+      <Cell N='Width' V='0.5'/><Cell N='Height' V='0.5'/>
+      <Section N='Property'>
+        <Row N='Step_ID'><Cell N='Value' V=''/></Row>
+      </Section>
+    </Shape>
+  </Shapes>
+</Shape>
+<Shape ID='8' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='6'/><Cell N='PinY' V='3'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Section N='Prop'>
+    <Row N='Step_ID'><Cell N='Value' V='200'/></Row>
+  </Section>
+</Shape>
+<Shape ID='9' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='1'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Section N='Property'>
+    <Row N='Step_ID' Del='1'><Cell N='Value' V='100'/></Row>
+  </Section>
+  <Section N='Prop'>
+    <Row N='Step_ID'><Cell N='Value' V='200'/></Row>
+  </Section>
+</Shape>
+</Shapes>
+</PageContents>"#;
+
 fn write_fixture(path: &std::path::Path) {
+    write_fixture_with(path, PAGE1);
+}
+
+/// `write_fixture` with the page part swapped — the auto-link tests'
+/// shapes carry the `Step_ID` rows the match runs on.
+fn write_fixture_with(path: &std::path::Path, page1: &str) {
     let file = std::fs::File::create(path).unwrap();
     let mut w = zip::ZipWriter::new(file);
     let opts = zip::write::SimpleFileOptions::default();
@@ -102,7 +193,7 @@ fn write_fixture(path: &std::path::Path) {
         ("visio/_rels/document.xml.rels", DOC_RELS),
         ("visio/pages/pages.xml", PAGES),
         ("visio/pages/_rels/pages.xml.rels", PAGES_RELS),
-        ("visio/pages/page1.xml", PAGE1),
+        ("visio/pages/page1.xml", page1),
     ] {
         w.start_file(name, opts).unwrap();
         std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
@@ -131,9 +222,15 @@ fn recordset() -> dc_data::Recordset {
 /// The embedded-then-reparsed linked document (data parts modeled),
 /// plus the tempdir keeping it alive.
 fn linked_doc() -> (Editor, tempfile::TempDir) {
+    linked_doc_with(PAGE1)
+}
+
+/// `linked_doc` with the fixture's page part swapped (the W2.5
+/// matcher's shapes).
+fn linked_doc_with(page1: &str) -> (Editor, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
     let fixture = tmp.path().join("fixture.vsdx");
-    write_fixture(&fixture);
+    write_fixture_with(&fixture, page1);
     let mut ed = Editor::open(&fixture).unwrap();
     let authored = dc_data::author(&recordset(), Some("Step_ID"), "2026-12-19T00:00:00").unwrap();
     ed.doc.authored_data = Some(vsdx::AuthoredDataParts {
@@ -495,4 +592,171 @@ fn link_errors_name_the_miss() {
         .unwrap()
         .to_string();
     assert!(err.contains("no PrimaryKey"), "{err}");
+}
+
+/// #32 W2.5 acceptance: the matcher walks every shape of every page
+/// (sub-shapes included, document order), reads the matched row
+/// through the dialog's claim order, and every hit is the full W2.4
+/// batch — ONE undo step for the whole operation.
+#[test]
+fn auto_link_matches_by_key_as_one_undoable_batch() {
+    let (mut ed, tmp) = linked_doc_with(PAGE1_AUTO);
+    let plan = dc_core::datalink::auto_link(&ed.doc, 1, "Step_ID").unwrap();
+    assert_eq!(plan.key_column, "Step_ID");
+
+    // The match itself, in document (pre-)order: shapes 1, 2, 6, 8
+    // link — the sub-shape through its group, the legacy `Prop`
+    // spelling read like the dialog reads it.
+    let hits: Vec<(i64, i64, &str)> = plan
+        .linked
+        .iter()
+        .map(|h| (h.page, h.shape, h.key_value.as_str()))
+        .collect();
+    assert_eq!(
+        hits,
+        vec![(0, 1, "100"), (0, 2, "200"), (0, 6, "100"), (0, 8, "200")],
+        "the matched pairs, document order"
+    );
+    assert_eq!(plan.linked[0].row_id, 1);
+    assert_eq!(plan.linked[1].row_id, 2);
+
+    // Everything examined but unmatched, with WHY: 999 matches no
+    // row; 4 and the group 5 carry no row; 7's Value is empty; 9's
+    // canonical tombstone hides its legacy live row.
+    let misses: Vec<(i64, i64, Option<&str>)> = plan
+        .unmatched
+        .iter()
+        .map(|(p, s, v)| (*p, *s, v.as_deref()))
+        .collect();
+    assert_eq!(
+        misses,
+        vec![
+            (0, 3, Some("999")),
+            (0, 4, None),
+            (0, 5, None),
+            (0, 7, Some("")),
+            (0, 9, None),
+        ],
+        "the unlinked shapes and their field values"
+    );
+
+    // ONE apply is the whole link; the label says what it did.
+    let (label, _) = ed.apply(plan.cmd).unwrap();
+    assert!(
+        label.contains("automatic link recordset 1 by Step_ID onto 4 shape(s)"),
+        "{label}"
+    );
+    {
+        let rs = &ed.doc.data_parts.as_ref().unwrap().recordsets[0];
+        let maps: Vec<(i64, i64, i64)> = rs
+            .row_maps
+            .iter()
+            .map(|m| (m.row_id, m.page_id, m.shape_id))
+            .collect();
+        assert_eq!(maps, vec![(1, 0, 1), (2, 0, 2), (1, 0, 6), (2, 0, 8)]);
+        // One row → many shapes: row 1 placed twice, ONE value.
+        let values: Vec<(i64, &str)> = rs
+            .primary_key
+            .as_ref()
+            .unwrap()
+            .row_values
+            .iter()
+            .map(|v| (v.row_id, v.value.as_str()))
+            .collect();
+        assert_eq!(values, vec![(1, "100"), (2, "200")]);
+    }
+    // The minted side landed on every matched shape, values keyed —
+    // in whatever shape-data spelling the shape's rows live under
+    // (#433: the legacy `Prop` shape's mints land in its `Prop`).
+    for (shape_id, key) in [(1i64, "100"), (2, "200"), (6, "100"), (8, "200")] {
+        let shape = ed
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == 0)
+            .unwrap()
+            .shapes
+            .iter()
+            .flat_map(|s| std::iter::once(s).chain(s.sub_shapes.iter()))
+            .find(|s| s.id == shape_id)
+            .unwrap();
+        let row = shape
+            .sheet
+            .shape_data_sections()
+            .iter()
+            .flat_map(|sec| sec.rows.iter())
+            .find(|r| r.n.as_deref() == Some("_VisDM_Step_ID"))
+            .expect("the minted key row");
+        assert_eq!(row.cell("Value").unwrap().v.as_deref(), Some(key));
+    }
+
+    // Saved whole: the bindings and a minted row both serialize.
+    let out = tmp.path().join("auto.vsdx");
+    ed.save_as(&out).unwrap();
+    let recordsets = part_text(&out, "visio/data/recordsets.xml");
+    assert!(recordsets.contains("<RowMap RowID=\"1\" PageID=\"0\" ShapeID=\"1\"/>"));
+    assert!(recordsets.contains("<RowMap RowID=\"1\" PageID=\"0\" ShapeID=\"6\"/>"));
+    assert_eq!(recordsets.matches("<RowKeyValue").count(), 2);
+    let page = part_text(&out, "visio/pages/page1.xml");
+    assert!(page.contains("<Cell N=\"DataLinked\" V=\"1\"/>"));
+
+    // ONE undo reverts the whole match — records and mints, both
+    // halves of every link.
+    let undone = ed.undo().unwrap().map(|(l, _)| l).unwrap();
+    assert!(undone.contains("automatic link"), "{undone}");
+    assert!(!ed.history.can_undo(), "exactly one undo step");
+    let rs = &ed.doc.data_parts.as_ref().unwrap().recordsets[0];
+    assert!(rs.row_maps.is_empty());
+    assert!(rs.primary_key.as_ref().unwrap().row_values.is_empty());
+    for shape_id in [1i64, 2, 6, 8] {
+        let shape = ed
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == 0)
+            .unwrap()
+            .shapes
+            .iter()
+            .flat_map(|s| std::iter::once(s).chain(s.sub_shapes.iter()))
+            .find(|s| s.id == shape_id)
+            .unwrap();
+        assert!(
+            !shape
+                .sheet
+                .shape_data_sections()
+                .iter()
+                .flat_map(|sec| sec.rows.iter())
+                .any(|r| r.n.as_deref() == Some("_VisDM_Step_ID")),
+            "shape {shape_id}'s minted row is gone"
+        );
+    }
+}
+
+/// The matcher's refusals pass through with the resolver's shape:
+/// no data parts, an unknown recordset, a keyless recordset.
+#[test]
+fn auto_link_errors_name_the_miss() {
+    // A package with NO data parts (the plain fixture, no embed).
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let ed = Editor::open(&fixture).unwrap();
+    let err = dc_core::datalink::auto_link(&ed.doc, 1, "Step_ID")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("no data-linking parts"), "{err}");
+
+    let (ed, _tmp) = linked_doc_with(PAGE1_AUTO);
+    let err = dc_core::datalink::auto_link(&ed.doc, 9, "Step_ID")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("no data recordset with ID 9"), "{err}");
+
+    // The empty match is a valid plan — nothing to apply, nothing
+    // missed silently: everything examined lands in `unmatched`.
+    let plan = dc_core::datalink::auto_link(&ed.doc, 1, "Nope").unwrap();
+    assert!(plan.linked.is_empty());
+    assert_eq!(plan.unmatched.len(), 9);
 }
