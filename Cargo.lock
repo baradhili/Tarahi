@@ -989,6 +989,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "craft-atomic",
+ "dc-data",
  "quick-xml 0.42.0",
  "tempfile",
  "vsdx",
