@@ -1151,130 +1151,29 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
 /// it is instead of the survivor a keyed insert used to keep.
 type ContentTypes = crate::opc::TypeMaps;
 
-/// Minimal `[Content_Types].xml` read (defaults + overrides); the
-/// write path owns the authoritative parser, this reads for
-/// diagnosis only. The root must be `Types` in the OPC content-types
-/// namespace and only DIRECT children in that namespace — by
-/// resolved URI — count as declarations (CodeRabbit round 4: a
+/// Minimal `[Content_Types].xml` read (defaults + overrides) — a
+/// read through the ONE shared scan ([`crate::opc::parse_content_types`],
+/// #490 step 3), so the validator judges the very declarations the
+/// opener binds and the writer re-emits. The strictness this pass
+/// keeps is its REPORT, an explicit check and not an accident of a
+/// second parser: a stream whose document element is not `Types`
+/// binding the OPC content-types namespace is the
+/// `opc-content-types-malformed` diagnosis it always was (a
 /// foreign-namespace `x:Override` used to be stored by local name
-/// and could cover a part). A candidate's KINDING is the opener's
-/// rule, shared through [`crate::opc::ct_declaration`] (#484), so
-/// the two readers select the same declarations.
+/// and could cover a part — CodeRabbit round 4), and a stream that
+/// fails mid-way is the same report. Everything else converges on
+/// the opener's reading: declarations at ANY depth (direct-child
+/// precedence, nested last-wins — the shared
+/// [`crate::opc::CtKeyDecls`] rule; this reader used to ignore
+/// depth > 1 while the opener and the writer read it), and an
+/// UNPREFIXED declaration in a foreign default namespace binds by
+/// the bare-name lenience the opener always had.
 fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
-    use quick_xml::events::Event;
-    const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
-    let mut r = quick_xml::Reader::from_str(xml);
-    let mut defaults: std::collections::HashMap<String, crate::opc::CtGroup> =
-        std::collections::HashMap::new();
-    let mut overrides: std::collections::HashMap<String, crate::opc::CtGroup> =
-        std::collections::HashMap::new();
-    let mut buf = Vec::new();
-    let mut bindings: Vec<(String, String)> = Vec::new();
-    let mut depth = 0usize;
-    loop {
-        let event = r.read_event_into(&mut buf);
-        let e = match &event {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => e,
-            // The closing half of a PAIRED declaration (round 5: the
-            // skip arm used to swallow it, leaving `depth` stuck at 2
-            // so every declaration after the first paired tag was
-            // missed — and a repair could replace a valid Override
-            // with a guessed type).
-            Ok(Event::End(_)) => {
-                depth = depth.saturating_sub(1);
-                buf.clear();
-                continue;
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(format!("{e} at offset {}", r.buffer_position())),
-            _ => {
-                buf.clear();
-                continue;
-            }
-        };
-        if depth == 0 {
-            bindings = crate::opc::ns_bindings(e);
-            let name = e.name();
-            let qname: &str = name.as_ref();
-            let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
-            if local != "Types"
-                || crate::opc::resolve_ns(qname, &bindings).as_deref() != Some(CT_NS)
-            {
-                return Err("the stream does not bind the OPC content-types namespace".into());
-            }
-            if matches!(event, Ok(Event::Empty(_))) {
-                break; // an empty Types element has no declarations
-            }
-            depth += 1;
-            buf.clear();
-            continue;
-        }
-        let is_declaration = depth == 1 && {
-            let mut in_scope = bindings.clone();
-            for (prefix, uri) in crate::opc::ns_bindings(e) {
-                match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
-                    Some(slot) => slot.1 = uri,
-                    None => in_scope.push((prefix, uri)),
-                }
-            }
-            let name = e.name();
-            let qname: &str = name.as_ref();
-            crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS)
-        };
-        if is_declaration {
-            let local_name = e.local_name();
-            let local: &str = local_name.as_ref();
-            let mut ext = None;
-            let mut ct = None;
-            let mut pn = None;
-            for a in e.attributes().flatten() {
-                let value = || {
-                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                        .map(|v| v.into_owned())
-                        .map_err(|e| e.to_string())
-                };
-                match a.key.as_ref() {
-                    "Extension" => ext = Some(value()?),
-                    "ContentType" => ct = Some(value()?),
-                    "PartName" => pn = Some(value()?),
-                    _ => {}
-                }
-            }
-            // The name GATES candidacy — the same two names the
-            // opener's bare-name check admits, so a `<Foo …>` is no
-            // declaration in either reader — but the KINDING is the
-            // shared attribute rule (#484): the local-name match
-            // used to key the kinding itself, so a mis-kinded
-            // `<Override Extension="rels" …>` bound the opener and
-            // left this reader reporting the sidecars it covers as
-            // uncovered.
-            if matches!(local, "Default" | "Override") {
-                match crate::opc::ct_declaration(ext, ct, pn) {
-                    Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
-                        defaults
-                            .entry(ext.to_ascii_lowercase())
-                            .or_default()
-                            .push((ext, ct));
-                    }
-                    Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
-                        overrides
-                            .entry(pn.to_ascii_lowercase())
-                            .or_default()
-                            .push((pn, ct));
-                    }
-                    None => {}
-                }
-            }
-        }
-        if matches!(&event, Ok(Event::Start(_))) {
-            depth += 1;
-        }
-        buf.clear();
+    let scan = crate::opc::parse_content_types(xml).map_err(|e| e.to_string())?;
+    if !scan.root_binds_ct_ns {
+        return Err("the stream does not bind the OPC content-types namespace".into());
     }
-    Ok(crate::opc::TypeMaps {
-        defaults,
-        overrides,
-    })
+    Ok(scan.maps)
 }
 
 // ---------------------------------------------------------------------------
@@ -1568,7 +1467,9 @@ fn opener_main_parts(parts: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
         return Vec::new();
     };
     // The same lossy text the opener hands its parser.
-    let Ok(maps) = crate::opc::parse_content_types(&String::from_utf8_lossy(raw)) else {
+    let Ok(maps) =
+        crate::opc::parse_content_types(&String::from_utf8_lossy(raw)).map(|scan| scan.maps)
+    else {
         return Vec::new();
     };
     let mut mains = Vec::new();

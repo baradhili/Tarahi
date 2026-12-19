@@ -2203,239 +2203,52 @@ fn build_rels(entries: &[RelEntry]) -> Vec<u8> {
 /// `[Content_Types].xml`.
 type ContentTypePair = (String, String);
 
-/// Parse `[Content_Types].xml` into (defaults, overrides).
-/// Namespace-aware (round 9 on #361): the exact-name match parsed a
-/// `ct:`-prefixed manifest as EMPTY, and the first rebuild touching
-/// it (a page restore, the windows append) rewrote it carrying only
-/// the NEW declaration — silently dropping every existing one. The
-/// root must be `Types` in the OPC content-types namespace (any
-/// prefix); declarations are collected at ANY depth, as the opener
-/// reads them, each resolving through the bindings active WHERE IT
-/// SITS ([`crate::opc::NsScopes`]) — a wrapper that rebinds a prefix
-/// takes it away from everything inside it, and resolving through
-/// the root's declarations alone collected the wrapper's foreign
-/// `<ct:Default>` as this namespace's, so a rebuild re-emitted it
-/// over the real one (the opener's reader gained the same scope rule
-/// in `16ae0f8`; this is its mirror on the write side). A nested
-/// element's re-declarations bind only within it, so a `Types`
-/// nested in the root cannot change how a later sibling reads.
+/// Parse `[Content_Types].xml` into (defaults, overrides) — a read
+/// through the ONE shared scan ([`crate::opc::parse_content_types`],
+/// #490 step 2), so the declarations a save re-emits are exactly the
+/// ones every reader binds, by construction. The refusals this pass
+/// carries are EXPLICIT checks over the scan's facts, each one a
+/// landed ruling the writer keeps its own stand on — not accidents of
+/// a second parser:
 ///
-/// `None` when the manifest is NOT RECOGNIZED: the bytes do not
-/// decode as UTF-8 (a rebuild would rewrite them from a LOSSY read,
-/// replacing what they say), the reader met no `Types` root in that
-/// namespace, failed before the end of the input, or met a
-/// declaration whose attribute set binds nothing (#532 — the shared
-/// kinding rule [`crate::opc::ct_declaration`] refuses it; a rebuild
-/// would re-emit it with a synthesized empty attribute, a
-/// declaration the opener then bound). Such a manifest
-/// and a recognized one with no declarations
-/// both used to parse as two empty lists, so a pass that rebuilt the
-/// manifest from them wrote one carrying only its own addition. A
-/// manifest the opener reads but this reader does not (the opener
-/// asks no namespace) thereby lost the main document override, every
-/// Default and every other Override on the first save that touched
-/// it. `Some` with empty lists is a manifest that is genuinely empty;
+/// - the bytes must decode as UTF-8 (a rebuild would rewrite them
+///   from a LOSSY read, replacing what they say);
+/// - the scan must not have failed (a stream that errors mid-way
+///   yields a prefix of its declarations — not a manifest to rebuild
+///   from);
+/// - the document element must be `Types` in the OPC content-types
+///   namespace, any prefix (round 9 on #361: the exact-name match
+///   parsed a `ct:`-prefixed manifest as EMPTY, and the first rebuild
+///   touching it rewrote it carrying only the NEW declaration,
+///   silently dropping every existing one);
+/// - every bound declaration must be one the canonical rebuild
+///   re-emits AS READ ([`crate::opc::CtScan::rebuild_safe`]): a
+///   declaration whose attribute set binds nothing (#532 — a rebuild
+///   would re-emit it with a synthesized empty attribute, a
+///   declaration the opener then bound), an attribute value the bytes
+///   cannot give back (CodeRabbit round on #533), a stream truncated
+///   before its elements closed (the same round), or an UNPREFIXED
+///   declaration in a foreign default namespace — bound by the
+///   opener's bare-name lenience, which a canonical rebuild cannot
+///   represent without dropping the binding or silently moving it
+///   into the content-types namespace (PR #558 review).
+///
+/// `Some` with empty lists is a manifest that is genuinely empty;
 /// `None` is one the caller must leave as stored.
 fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<ContentTypePair>)> {
-    use quick_xml::events::Event;
     // Not lossy: a rebuild writes what this returns, and a lossy read
     // would replace the undecodable bytes it never understood.
     let Ok(text) = std::str::from_utf8(bytes) else {
         return None;
     };
-    let mut r = quick_xml::Reader::from_str(text);
-    let mut buf = Vec::new();
-    let mut scopes = crate::opc::NsScopes::new();
-    let mut recognized = false;
-    let mut depth = 0usize;
-    // One bucket per folded key, in FIRST-SEEN order (the rebuilt
-    // manifest keeps the document's declaration order). A bucket
-    // holds every DIRECT declaration of its key — a colliding pair
-    // re-emits as two, #481: collapsing to the survivor would take a
-    // side in the manifest's own dispute — while a NESTED one gives
-    // way to any direct child of the same key, whatever their
-    // document order, and among nested ones alone the LAST binding
-    // wins, as the opener's map takes it (the shared
-    // [`crate::opc::CtKeyDecls`] rule; the media pass splices a
-    // DIRECT child #483 beside a NESTED one the manifest may already
-    // carry, and neither may displace the other here).
-    let mut defaults: Vec<(String, crate::opc::CtKeyDecls)> = Vec::new();
-    let mut overrides: Vec<(String, crate::opc::CtKeyDecls)> = Vec::new();
-    let mut default_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut part_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    loop {
-        buf.clear();
-        let event = r.read_event_into(&mut buf);
-        let is_start = matches!(&event, Ok(Event::Start(_)));
-        match event {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                scopes.push(&e);
-                let name = e.name();
-                let qname: &str = name.as_ref();
-                let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
-                match local {
-                    "Types" => {
-                        // Only the document's own root recognizes the
-                        // manifest — the same rule the validator's
-                        // reader applies to a foreign root.
-                        if depth == 0 && scopes.resolve(qname).as_deref() == Some(CT_NS) {
-                            recognized = true;
-                        }
-                    }
-                    // The kind is the shared attribute rule (#532): the
-                    // opener and the validator kind a declaration by its
-                    // ATTRIBUTES (`ct_declaration`), so a mis-kinded
-                    // `<Override Extension="rels" …/>` is the rels Default
-                    // in all three readers alike, and a rebuild re-emits it
-                    // in its canonical kind — where the element's own name
-                    // used to decide, the re-emission dropped the binding
-                    // and synthesized an empty attribute in its place. A
-                    // declaration whose attribute set binds nothing makes
-                    // the whole manifest unrecognized: the callers leave it
-                    // as stored (the writer's form of the validator's
-                    // `ct_rebuildable` refusal) rather than rebuild one
-                    // carrying a declaration with a synthesized attribute.
-                    "Default" | "Override" if scopes.resolve(qname).as_deref() == Some(CT_NS) => {
-                        let mut ext = None;
-                        let mut ct = None;
-                        let mut pn = None;
-                        for a in e.attributes().flatten() {
-                            // NORMALIZED, as the opener and the validator
-                            // read them (CodeRabbit round on #533): a raw
-                            // value would take `Extension="p&#x6e;g"` for
-                            // a spelling other than `png` — the media
-                            // have-check read it undeclared and added a
-                            // second effective Default, and a rebuild
-                            // re-escaped the entity a second time. And a
-                            // PRESENT attribute that does not decode is
-                            // not an absent one: `.ok()` re-kinded the
-                            // declaration from the attributes that did —
-                            // a `<Default Extension="&unknown;"
-                            // PartName=… ContentType=…/>` became an
-                            // Override the opener never makes, and a
-                            // rebuild wrote the phantom over the part's
-                            // real declaration. Nothing here can re-emit
-                            // what the bytes say; such a manifest is
-                            // declined below, whole.
-                            let key = a.key.as_ref();
-                            if !matches!(key, "Extension" | "ContentType" | "PartName") {
-                                continue;
-                            }
-                            match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                                Ok(v) => {
-                                    let v = v.into_owned();
-                                    match key {
-                                        "Extension" => ext = Some(v),
-                                        "ContentType" => ct = Some(v),
-                                        _ => pn = Some(v),
-                                    }
-                                }
-                                Err(_) => return None,
-                            }
-                        }
-                        match crate::opc::ct_declaration(ext, ct, pn) {
-                            Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
-                                declare_key(
-                                    &mut defaults,
-                                    &mut default_at,
-                                    ext.to_ascii_lowercase(),
-                                    ext,
-                                    ct,
-                                    depth == 1,
-                                );
-                            }
-                            Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
-                                let spelling = format!("/{pn}");
-                                let key = spelling.to_ascii_lowercase();
-                                declare_key(
-                                    &mut overrides,
-                                    &mut part_at,
-                                    key,
-                                    spelling,
-                                    ct,
-                                    depth == 1,
-                                );
-                            }
-                            None => return None,
-                        }
-                    }
-                    // An UNPREFIXED `Default`/`Override` in a FOREIGN default
-                    // namespace (`<Default xmlns="urn:other" Extension="png" …/>`)
-                    // is bound by the opener (`opc.rs` bare-name lenience). A
-                    // canonical rebuild cannot represent it without either
-                    // dropping the binding (leaving retained assets untyped) or
-                    // silently moving it into `CT_NS`. Decline the rebuild whole
-                    // so callers leave the manifest intact (PR #558 review).
-                    "Default" | "Override" if prefix.is_empty() => return None,
-                    _ => {}
-                }
-                if is_start {
-                    depth += 1;
-                } else {
-                    // An empty element's declarations do not outlive it.
-                    scopes.pop();
-                }
-            }
-            Ok(Event::End(_)) => {
-                depth = depth.saturating_sub(1);
-                scopes.pop();
-            }
-            Ok(Event::Eof) => {
-                // EOF at nonzero depth is a TRUNCATED manifest — the
-                // reader holds a prefix of its declarations, and a
-                // rebuild from a prefix silently replaces the stored
-                // bytes with them (CodeRabbit round on #533; the same
-                // rule the mid-stream `Err` below keeps). A self-closing
-                // root sits at depth zero and stays rebuildable.
-                if depth != 0 {
-                    return None;
-                }
-                break;
-            }
-            // A stream that fails mid-way yields a prefix of its
-            // declarations — not a manifest to rebuild from.
-            Err(_) => return None,
-            _ => {}
-        }
-    }
-    if !recognized {
+    let scan = crate::opc::parse_content_types(text).ok()?;
+    // The refusals, each its own ruling (see the function comment):
+    // a root the canonical rebuild cannot replace, and a declaration
+    // it cannot re-emit as read.
+    if !scan.root_binds_ct_ns || !scan.rebuild_safe {
         return None;
     }
-    // The buckets flatten in first-seen key order, their declarations
-    // in document order — the lists' shape the rebuild and the passes
-    // below already consume, now carrying every colliding direct
-    // declaration (#481).
-    let flatten = |buckets: Vec<(String, crate::opc::CtKeyDecls)>| {
-        buckets
-            .into_iter()
-            .flat_map(|(_, decls)| decls.into_group())
-            .collect::<Vec<ContentTypePair>>()
-    };
-    Some((flatten(defaults), flatten(overrides)))
-}
-
-/// Record one declaration in its key's bucket, creating the bucket at
-/// the key's first appearance so the list keeps first-seen key order
-/// (the collection precedence itself lives in
-/// [`crate::opc::CtKeyDecls::declare`]).
-fn declare_key(
-    buckets: &mut Vec<(String, crate::opc::CtKeyDecls)>,
-    at: &mut std::collections::HashMap<String, usize>,
-    key: String,
-    spelling: String,
-    ct: String,
-    direct: bool,
-) {
-    let index = match at.get(&key) {
-        Some(&i) => i,
-        None => {
-            let i = buckets.len();
-            at.insert(key.clone(), i);
-            buckets.push((key, Default::default()));
-            i
-        }
-    };
-    buckets[index].1.declare(spelling, ct, direct);
+    Some((scan.defaults, scan.overrides))
 }
 
 /// See to it that `part` carries an Override of type `ct`: the
@@ -2519,7 +2332,8 @@ fn reconcile_main_kind(
     };
     let lossy = String::from_utf8_lossy(&ct_bytes);
     let old_maps = crate::opc::parse_content_types(&lossy)
-        .map_err(|e| anyhow::anyhow!("cannot read [Content_Types].xml: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("cannot read [Content_Types].xml: {e}"))?
+        .maps;
     let doc_fold = doc_part_norm.to_ascii_lowercase();
     // Only take the byte-preserving no-edit path when the main part's
     // effective type unambiguously matches `kind`: if the declarations
@@ -2541,11 +2355,13 @@ fn reconcile_main_kind(
         )
     })?;
     let updated = rewrite_main_content_type_surgically(text, doc_part_norm, kind)?;
-    let new_maps = crate::opc::parse_content_types(&updated).map_err(|e| {
-        anyhow::anyhow!(
-            "cannot convert package content type to {kind}: updated [Content_Types].xml failed to parse: {e}"
-        )
-    })?;
+    let new_maps = crate::opc::parse_content_types(&updated)
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "cannot convert package content type to {kind}: updated [Content_Types].xml failed to parse: {e}"
+            )
+        })?
+        .maps;
     if new_maps.effective_content_type(doc_part_norm) != Some(kind)
         || new_maps
             .overrides
@@ -2575,7 +2391,7 @@ fn reconcile_main_kind(
     // conversion runs (PR #558 review).
     if let Some(src_ct) = source_ct {
         let src_lossy = String::from_utf8_lossy(src_ct);
-        if let Ok(src_maps) = crate::opc::parse_content_types(&src_lossy) {
+        if let Ok(src_maps) = crate::opc::parse_content_types(&src_lossy).map(|scan| scan.maps) {
             let dropped_default = src_maps.defaults.iter().any(|(ext, group)| {
                 group.iter().any(|(_, ct)| {
                     if ct.is_empty() {

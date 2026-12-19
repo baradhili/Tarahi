@@ -14,6 +14,8 @@ pub enum OpcError {
     MissingPart(String),
     #[error("bad relationship XML in {0}")]
     BadRels(String),
+    #[error("bad [Content_Types].xml: {0}")]
+    BadContentTypes(String),
     #[error("two zip entries share one exact name")]
     DuplicateEntryName,
     #[error("two entries fold to the same OPC part name {0:?}")]
@@ -85,7 +87,7 @@ impl Package {
         let ct = parts
             .get("[Content_Types].xml")
             .ok_or_else(|| OpcError::MissingPart("[Content_Types].xml".into()))?;
-        let types = parse_content_types(&String::from_utf8_lossy(ct))?;
+        let types = parse_content_types(&String::from_utf8_lossy(ct))?.maps;
         Ok(Self { parts, types })
     }
 
@@ -491,31 +493,82 @@ pub(crate) fn ct_declaration(
     }
 }
 
-/// The `[Content_Types].xml` declarations as the OPENER reads them —
-/// and, the validator's main-part mirror sharing it, the one reading
-/// protection follows. Lenient, as this reader always was: the root
-/// element is not examined, an UNPREFIXED `Default`/`Override` is
-/// known by its bare name whatever its namespace or depth, and the
-/// kinding of a candidate is the shared [`ct_declaration`] rule. A
-/// PREFIXED one (`<ct:Default …/>`, the form Python's ElementTree
-/// writes and the writer splices into a prefixed manifest, #483) binds
-/// when its prefix resolves to the OPC content-types namespace through
-/// the bindings active where it sits — a wrapper that rebinds the
-/// prefix takes it away, as XML namespace scope does — #490's step 1;
-/// before it, a declaration every other reader honoured was invisible
-/// here, and a picture saved into a prefixed manifest came back with
-/// no content type through [`Package::content_type_of`]. An XML error
-/// fails the OPEN (the caller's `?`), so a manifest this rejects has
-/// no main part left to protect.
-pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
+/// One scan of a `[Content_Types].xml` stream — the ONE reader the
+/// opener, the validator, and the writer share (#490 steps 2–3; the
+/// endgame the issue names: the rule PR #469 applied to relationship
+/// parts). Everything any consumer can ask of the manifest comes off
+/// this single pass, so the three can no longer disagree about which
+/// declarations exist:
+///
+/// - [`CtScan::maps`] — the keyed lookups ([`TypeMaps`]) the opener's
+///   [`Package`] and the validator's rules read;
+/// - [`CtScan::defaults`] / [`CtScan::overrides`] — the same
+///   declarations flattened in first-seen key order, document order
+///   within a key, for the writer's canonical rebuild;
+/// - [`CtScan::root_binds_ct_ns`] — whether the stream's document
+///   element is `Types` in the OPC content-types namespace (the fact
+///   behind the validator's malformed report and the writer's
+///   root-refusal, each kept as that consumer's own explicit check);
+/// - [`CtScan::rebuild_safe`] — whether everything the scan bound is
+///   one the canonical serialization re-emits AS READ (the fact behind
+///   the writer's whole-stream refusals from the #532/#533/PR-#558
+///   review rounds: a declaration whose attribute set binds nothing,
+///   an attribute value the bytes cannot give back, a lenient
+///   bare-name binding a canonical rebuild cannot spell, or a stream
+///   that truncated before its elements closed).
+pub(crate) struct CtScan {
+    /// The keyed declaration maps — every lookup consumer's view.
+    pub(crate) maps: TypeMaps,
+    /// The `Default` declarations, flattened in first-seen key order,
+    /// document order within a key (the rebuild order).
+    pub(crate) defaults: Vec<(String, String)>,
+    /// The `Override` declarations, the same flattening, each part
+    /// name spelled with its leading `/` (the writer's list
+    /// convention; the maps' groups keep the trimmed spelling).
+    pub(crate) overrides: Vec<(String, String)>,
+    /// Whether the document element is `Types` binding the OPC
+    /// content-types namespace (as default or through any prefix).
+    pub(crate) root_binds_ct_ns: bool,
+    /// Whether every bound declaration is one the canonical
+    /// serialization re-emits as read — see the struct documentation.
+    pub(crate) rebuild_safe: bool,
+}
+
+/// The `[Content_Types].xml` declarations as the ONE shared reader
+/// scans them (#490) — the opener's reading, which the validator's
+/// and the writer's parses retired onto (their strictness survives as
+/// each consumer's own checks over [`CtScan`]). Lenient, as this
+/// reader always was: the root element is not examined for binding,
+/// an UNPREFIXED `Default`/`Override` is known by its bare name
+/// whatever its namespace or depth, and the kinding of a candidate is
+/// the shared [`ct_declaration`] rule. A PREFIXED one (`<ct:Default
+/// …/>`, the form Python's ElementTree writes and the writer splices
+/// into a prefixed manifest, #483) binds when its prefix resolves to
+/// the OPC content-types namespace through the bindings active where
+/// it sits — a wrapper that rebinds the prefix takes it away, as XML
+/// namespace scope does — #490's step 1; before it, a declaration
+/// every other reader honoured was invisible here, and a picture
+/// saved into a prefixed manifest came back with no content type
+/// through [`Package::content_type_of`]. An XML error fails the scan
+/// (the opener's caller propagates it, so a manifest this rejects has
+/// no main part left to protect).
+pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
 
-    // One CtKeyDecls per folded key — DIRECT-child precedence and
-    // nested last-wins live there, every colliding direct declaration
-    // kept (#481 step 2).
-    let mut defaults: HashMap<String, CtKeyDecls> = HashMap::new();
-    let mut overrides: HashMap<String, CtKeyDecls> = HashMap::new();
+    // One bucket per folded key — DIRECT-child precedence and nested
+    // last-wins live in [`CtKeyDecls`], every colliding direct
+    // declaration kept (#481 step 2). The buckets sit in a Vec keyed
+    // by an index map so the flattening below keeps FIRST-SEEN key
+    // order — the order a canonical rebuild re-emits the document's
+    // declarations in (the writer's collection rule, #490's
+    // precedence, now this scan's own).
+    let mut defaults: Vec<(String, CtKeyDecls)> = Vec::new();
+    let mut overrides: Vec<(String, CtKeyDecls)> = Vec::new();
+    let mut default_at: HashMap<String, usize> = HashMap::new();
+    let mut part_at: HashMap<String, usize> = HashMap::new();
+    let mut root_binds_ct_ns = false;
+    let mut rebuild_safe = true;
     // Namespace SCOPE, pushed and popped with the elements (CodeRabbit
     // round on #490 step 1): a wrapper that rebinds a prefix takes it
     // away from everything inside it, and a prefixed declaration
@@ -536,55 +589,80 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                 let name = e.name();
                 let qname: &str = name.as_ref();
                 let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
+                let resolves_ct_ns = scopes.resolve(qname).as_deref() == Some(OPC_CT_NS);
+                if depth == 0 && local == "Types" && resolves_ct_ns {
+                    // The root the validator reports on and the writer
+                    // rebuilds under. A stream whose document element
+                    // is something else — or a `Types` in another
+                    // namespace — leaves this false, and each consumer
+                    // takes its own stand on that fact.
+                    root_binds_ct_ns = true;
+                }
                 let candidate = local == "Default" || local == "Override";
-                let in_ct_ns =
-                    prefix.is_empty() || scopes.resolve(qname).as_deref() == Some(OPC_CT_NS);
+                let in_ct_ns = prefix.is_empty() || resolves_ct_ns;
                 if candidate && in_ct_ns {
+                    // A binding through the BARE-NAME lenience arm —
+                    // unprefixed under a foreign or absent default
+                    // namespace — cannot be re-emitted by a canonical
+                    // rebuild without dropping the binding or silently
+                    // moving it into this namespace (PR #558 review;
+                    // the writer's refusal, now a fact the scan
+                    // records).
+                    if !resolves_ct_ns {
+                        rebuild_safe = false;
+                    }
                     let mut ext = None;
                     let mut ct: Option<String> = None;
                     let mut pn = None;
                     for a in e.attributes().flatten() {
+                        let value = |rebuild_flag: &mut bool| -> String {
+                            match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                                Ok(v) => v.into_owned(),
+                                Err(_) => {
+                                    // PRESENT but not decodable: the
+                                    // opener binds the empty string
+                                    // (lenience), while the bytes say
+                                    // something no re-emission can give
+                                    // back — the writer's #533 refusal.
+                                    *rebuild_flag = false;
+                                    String::new()
+                                }
+                            }
+                        };
                         match a.key.as_ref() {
-                            "Extension" => {
-                                ext = Some(
-                                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                        .unwrap_or_default()
-                                        .into_owned(),
-                                )
-                            }
-                            "ContentType" => {
-                                ct = Some(
-                                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                        .unwrap_or_default()
-                                        .into_owned(),
-                                )
-                            }
-                            "PartName" => {
-                                pn = Some(
-                                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                        .unwrap_or_default()
-                                        .into_owned(),
-                                )
-                            }
+                            "Extension" => ext = Some(value(&mut rebuild_safe)),
+                            "ContentType" => ct = Some(value(&mut rebuild_safe)),
+                            "PartName" => pn = Some(value(&mut rebuild_safe)),
                             _ => {}
                         }
                     }
-                    if let Some(binding) = ct_declaration(ext, ct, pn) {
-                        let direct = depth == 1;
-                        match binding {
-                            CtDeclaration::Default(ext, ct) => {
-                                defaults
-                                    .entry(ext.to_ascii_lowercase())
-                                    .or_default()
-                                    .declare(ext, ct, direct);
-                            }
-                            CtDeclaration::Override(pn, ct) => {
-                                overrides
-                                    .entry(pn.to_ascii_lowercase())
-                                    .or_default()
-                                    .declare(pn, ct, direct);
-                            }
+                    match ct_declaration(ext, ct, pn) {
+                        Some(CtDeclaration::Default(ext, ct)) => {
+                            declare_key(
+                                &mut defaults,
+                                &mut default_at,
+                                ext.to_ascii_lowercase(),
+                                ext,
+                                ct,
+                                depth == 1,
+                            );
                         }
+                        Some(CtDeclaration::Override(pn, ct)) => {
+                            declare_key(
+                                &mut overrides,
+                                &mut part_at,
+                                pn.to_ascii_lowercase(),
+                                pn,
+                                ct,
+                                depth == 1,
+                            );
+                        }
+                        // An attribute set that binds nothing: the
+                        // opener skips the declaration, but a rebuild
+                        // would re-emit it with a synthesized empty
+                        // attribute — the writer's #532 refusal, and
+                        // the validator's own rebuild gate.
+                        None => rebuild_safe = false,
                     }
                 }
                 if is_start {
@@ -598,32 +676,89 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                 depth = depth.saturating_sub(1);
                 scopes.pop();
             }
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(OpcError::BadRels(format!("content types: {e}"))),
+            Ok(Event::Eof) => {
+                // EOF at nonzero depth is a TRUNCATED stream: the scan
+                // holds a prefix of the declarations, and a rebuild
+                // from a prefix silently replaces the stored bytes with
+                // them (CodeRabbit round on #533). The opener keeps
+                // what it read, as it always has.
+                if depth != 0 {
+                    rebuild_safe = false;
+                }
+                break;
+            }
+            Err(e) => {
+                return Err(OpcError::BadContentTypes(format!(
+                    "{e} at offset {}",
+                    r.buffer_position()
+                )))
+            }
             _ => {}
         }
         buf.clear();
     }
-    let groups = |by_key: HashMap<String, CtKeyDecls>| {
-        by_key
-            .into_iter()
-            .map(|(key, decls)| (key, decls.into_group()))
-            .collect::<HashMap<String, CtGroup>>()
-    };
-    Ok(TypeMaps {
-        defaults: groups(defaults),
-        overrides: groups(overrides),
+    // The buckets flatten in first-seen key order, their declarations
+    // in document order — the lists the writer's rebuild consumes —
+    // and fold into the keyed maps every lookup consumer reads. ONE
+    // collection: the declarations a save re-emits are exactly the
+    // ones every reader binds, by construction (#490's harness rule).
+    let mut maps_defaults: HashMap<String, CtGroup> = HashMap::new();
+    let mut flat_defaults: Vec<(String, String)> = Vec::new();
+    for (key, decls) in defaults {
+        let group = decls.into_group();
+        flat_defaults.extend(group.iter().cloned());
+        maps_defaults.insert(key, group);
+    }
+    let mut maps_overrides: HashMap<String, CtGroup> = HashMap::new();
+    let mut flat_overrides: Vec<(String, String)> = Vec::new();
+    for (key, decls) in overrides {
+        let group = decls.into_group();
+        flat_overrides.extend(group.iter().map(|(pn, ct)| (format!("/{pn}"), ct.clone())));
+        maps_overrides.insert(key, group);
+    }
+    Ok(CtScan {
+        maps: TypeMaps {
+            defaults: maps_defaults,
+            overrides: maps_overrides,
+        },
+        defaults: flat_defaults,
+        overrides: flat_overrides,
+        root_binds_ct_ns,
+        rebuild_safe,
     })
 }
 
+/// Record one declaration in its key's bucket, creating the bucket at
+/// the key's first appearance so the flattening keeps first-seen key
+/// order (the collection precedence itself lives in
+/// [`CtKeyDecls::declare`]).
+fn declare_key(
+    buckets: &mut Vec<(String, CtKeyDecls)>,
+    at: &mut HashMap<String, usize>,
+    key: String,
+    spelling: String,
+    ct: String,
+    direct: bool,
+) {
+    let index = match at.get(&key) {
+        Some(&i) => i,
+        None => {
+            let i = buckets.len();
+            at.insert(key.clone(), i);
+            buckets.push((key, Default::default()));
+            i
+        }
+    };
+    buckets[index].1.declare(spelling, ct, direct);
+}
+
 /// One key's declarations under construction — the collection rule
-/// the opener's reader and the writer's share (#490's precedence,
-/// widened by #481 to keep colliding direct declarations): direct
-/// children are the spec-conformant declarations and EVERY one of
-/// them is kept, in document order; a NESTED one — read only in
-/// lenience — gives way to any direct child of the same key,
-/// whichever came first in document order, and among nested ones
-/// alone the last still wins.
+/// the ONE shared scan reads (#490's precedence, widened by #481 to
+/// keep colliding direct declarations): direct children are the
+/// spec-conformant declarations and EVERY one of them is kept, in
+/// document order; a NESTED one — read only in lenience — gives way
+/// to any direct child of the same key, whichever came first in
+/// document order, and among nested ones alone the last still wins.
 #[derive(Default)]
 pub(crate) struct CtKeyDecls {
     declarations: Vec<(String, String)>,
@@ -984,7 +1119,7 @@ mod tests {
 <Override PartName="/visio/pages/payload.dat" ContentType="application/xml"/>
 <Override PartName="/visio/pages/Payload.dat" ContentType="image/png"/>
 </Types>"#;
-        let maps = parse_content_types(xml).unwrap();
+        let maps = parse_content_types(xml).unwrap().maps;
         let dat = maps.defaults.get("dat").unwrap();
         assert_eq!(
             dat,
@@ -1067,7 +1202,8 @@ mod tests {
 <Override PartName="/visio/a.xml" ContentType="APPLICATION/VND.MS-VISIO.DRAWING.MAIN+XML"/>
 </Types>"#,
         )
-        .unwrap();
+        .unwrap()
+        .maps;
         assert_eq!(maps.main_document_verdict("visio/a.xml"), MainVerdict::Yes);
         assert_eq!(
             maps.effective_content_type("visio/a.xml"),
@@ -1129,7 +1265,7 @@ mod tests {
 <Override PartName="/visio/a.XML" ContentType="application/xml"/>
 </Types>"#;
         for _ in 0..25 {
-            let maps = parse_content_types(xml).unwrap();
+            let maps = parse_content_types(xml).unwrap().maps;
             // The Override group: neither spelling matches the stored
             // name exactly, and `/visio/A.XML` sorts before
             // `/visio/a.XML`, whatever their document order.
@@ -1142,5 +1278,143 @@ mod tests {
             // by rule instead of insert order — the same every read.
             assert_eq!(maps.effective_content_type("x.dat"), Some(CT_XML));
         }
+    }
+
+    /// #490 steps 2–3: the scan records the root fact the strict
+    /// consumers judge — `Types` in the OPC content-types namespace,
+    /// by default or through any prefix — and keeps binding the
+    /// declarations of a stream whose root fails it (the opener's
+    /// lenience; the validator's malformed report and the writer's
+    /// root-refusal are each consumer's own stand on the fact).
+    #[test]
+    fn the_scan_names_the_root_the_strict_consumers_judge() {
+        let canonical = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/xml"/>
+</Types>"#;
+        let prefixed = r#"<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">
+<ct:Default Extension="rels" ContentType="application/xml"/>
+</ct:Types>"#;
+        for xml in [canonical, prefixed] {
+            let scan = parse_content_types(xml).unwrap();
+            assert!(scan.root_binds_ct_ns, "the root binds the namespace");
+            assert!(scan.rebuild_safe, "nothing here blocks a rebuild");
+        }
+        // A root with no namespace at all, and one in a FOREIGN
+        // namespace: both fail the strict consumers' root check while
+        // the scan still binds their bare-name declarations.
+        let bare = r#"<Types>
+<Default Extension="rels" ContentType="application/xml"/>
+</Types>"#;
+        let foreign = r#"<Types xmlns="urn:example:other">
+<Default Extension="rels" ContentType="application/xml"/>
+</Types>"#;
+        for xml in [bare, foreign] {
+            let scan = parse_content_types(xml).unwrap();
+            assert!(
+                !scan.root_binds_ct_ns,
+                "the strict consumers each refuse this root"
+            );
+            assert_eq!(
+                scan.maps.effective_content_type("x.rels"),
+                Some("application/xml"),
+                "the opener's bare-name lenience still binds"
+            );
+            assert!(
+                !scan.rebuild_safe,
+                "an unprefixed declaration outside the namespace is not canonically re-emittable"
+            );
+        }
+    }
+
+    /// #490 step 2: the writer's rebuild refusals are explicit checks
+    /// over the scan's `rebuild_safe` fact — each refusal a landed
+    /// ruling, each fact named here. The opener's reading binds what
+    /// it can in every case; what changes is whether a canonical
+    /// rebuild may re-emit the stream.
+    #[test]
+    fn the_scan_flags_what_a_canonical_rebuild_cannot_reemit() {
+        // A declaration whose attribute set binds nothing (#532): the
+        // opener skips it, and a rebuild would re-emit it with a
+        // synthesized empty attribute.
+        let unbindable = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/xml"/>
+<Default Extension="png"/>
+</Types>"#;
+        // A PRESENT attribute that does not decode (CodeRabbit round
+        // on #533): the opener binds the empty value.
+        let undecodable = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/xml"/>
+<Default Extension="&unknown;" ContentType="image/png"/>
+</Types>"#;
+        // A stream that truncates before its elements close (the same
+        // round): the scan holds a prefix of the declarations.
+        let truncated = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/xml"/>"#;
+        for xml in [unbindable, undecodable, truncated] {
+            let scan = parse_content_types(xml).unwrap();
+            assert!(scan.root_binds_ct_ns, "the root is fine; the stream is not");
+            assert!(
+                !scan.rebuild_safe,
+                "the canonical rebuild declines this stream whole"
+            );
+            assert_eq!(
+                scan.maps.effective_content_type("x.rels"),
+                Some("application/xml"),
+                "the opener still binds what it read"
+            );
+        }
+        // The truncated stream read a PREFIX: its one declaration is
+        // bound, which is exactly why the refusal matters.
+        assert_eq!(
+            parse_content_types(truncated)
+                .unwrap()
+                .maps
+                .effective_content_type("x.rels"),
+            Some("application/xml")
+        );
+    }
+
+    /// #490 step 2's harness rule, by construction: the scan's
+    /// flattened lists — what a save re-emits — carry every
+    /// declaration the maps bind, in first-seen key order with
+    /// document order within a key, Overrides spelled with their
+    /// leading `/` (the writer's list convention).
+    #[test]
+    fn the_scan_flattens_declarations_in_first_seen_key_order() {
+        let xml = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="png" ContentType="image/png"/>
+<Override PartName="/visio/b.xml" ContentType="application/xml"/>
+<Default Extension="png" ContentType="image/x-private"/>
+<Override PartName="/visio/a.xml" ContentType="application/xml"/>
+</Types>"#;
+        let scan = parse_content_types(xml).unwrap();
+        assert_eq!(
+            scan.defaults,
+            vec![
+                ("png".to_string(), "image/png".to_string()),
+                ("png".to_string(), "image/x-private".to_string()),
+            ],
+            "colliding Defaults flatten in document order under one first-seen key"
+        );
+        assert_eq!(
+            scan.overrides,
+            vec![
+                ("/visio/b.xml".to_string(), "application/xml".to_string()),
+                ("/visio/a.xml".to_string(), "application/xml".to_string()),
+            ],
+            "Overrides keep first-seen key order, leading slash spelled"
+        );
+        // And the maps bind exactly those declarations — one scan,
+        // both shapes.
+        assert_eq!(
+            scan.maps.defaults.get("png").map(Vec::as_slice),
+            Some(
+                &[
+                    ("png".to_string(), "image/png".to_string()),
+                    ("png".to_string(), "image/x-private".to_string()),
+                ][..]
+            )
+        );
+        assert_eq!(scan.maps.overrides.len(), 2);
     }
 }
