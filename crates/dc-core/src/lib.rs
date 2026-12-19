@@ -13,9 +13,13 @@
 //! Addressing uses [`Scope`] strings (`doc`, `page:1`, `page:1/shape:5`,
 //! `style:2`, `master:7/shape:2`) — the ShapeSheet inspector surface over
 //! sheets, sections, rows, and cells.
+//!
+//! Data linking (#32) lives in [`datalink`]: one recordset row links
+//! onto one shape as a single undoable batch (`link_data_row`).
 
 pub mod commands;
 pub mod connects;
+pub mod datalink;
 pub mod find;
 pub mod layers;
 pub mod scope;
@@ -29,6 +33,7 @@ pub use commands::{
     SetSectionRows, SetText,
 };
 pub use connects::{Connect, Connects, ConnectsOwner};
+pub use datalink::link_data_row;
 pub use find::{
     find_matches, FindMatch, FindOptions, FindScope, FindTarget, FindTargetClass, FindTargets,
 };

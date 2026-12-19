@@ -12,5 +12,6 @@ anyhow.workspace = true
 quick-xml.workspace = true
 
 [dev-dependencies]
+dc-data = { path = "../dc-data" }
 tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
