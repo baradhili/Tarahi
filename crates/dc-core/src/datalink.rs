@@ -367,7 +367,7 @@ pub fn auto_link(doc: &Document, recordset_id: i64, row_name: &str) -> Result<Au
     let mut linked = Vec::new();
     let mut unmatched = Vec::new();
     for (page_id, shape) in targets {
-        let value = shape_field_value(doc, shape, row_name);
+        let value = shape_field_value(doc, page_id, shape, row_name);
         if let Some(key_value) = value.as_deref().filter(|v| !v.is_empty()) {
             // Every count is 1 here — duplicates refused the whole
             // match above.
@@ -425,21 +425,34 @@ fn collect_shapes<'a>(
 
 /// The shape's `Value` for one shape-data row NAME — the match side
 /// of the automatic link.
-fn shape_field_value(doc: &Document, shape: &vsdx::model::Shape, name: &str) -> Option<String> {
-    claimed_row(doc, shape, name)?
+fn shape_field_value(
+    doc: &Document,
+    page: i64,
+    shape: &vsdx::model::Shape,
+    name: &str,
+) -> Option<String> {
+    claimed_row(doc, page, shape, name)?
         .cell("Value")
         .and_then(|c| c.v.clone())
 }
 
 /// The row of `name` the claim order resolves to — the order the
 /// Shape Data dialog reads (#433): the instance's own rows before
-/// its master's, canonical `Property` before legacy `Prop`, the
-/// FIRST row of the name claiming it whether live or deleted (a
-/// canonical tombstone hides a lower-precedence live row, Find's
-/// order, #293). `None` when nothing carries the name or the
-/// claiming row is deleted.
+/// its inherited master-side ones, canonical `Property` before
+/// legacy `Prop`, the FIRST row of the name claiming it whether
+/// live or deleted (a canonical tombstone hides a lower-precedence
+/// live row, Find's order, #293). `None` when nothing carries the
+/// name or the claiming row is deleted.
+///
+/// The master side resolves through [`Document::instance_source`],
+/// not the shape's own `Master` attribute alone: a group instance's
+/// child carrying only `MasterShape` inherits from that sub-shape
+/// of the ENCLOSING group's master — the standard grouped-instance
+/// layout (CodeRabbit round on W2.5; the corpus witness's sub-shapes
+/// all look like this).
 fn claimed_row<'a>(
     doc: &'a Document,
+    page: i64,
     shape: &'a vsdx::model::Shape,
     name: &str,
 ) -> Option<&'a vsdx::model::Row> {
@@ -452,11 +465,19 @@ fn claimed_row<'a>(
     {
         return if row.is_deleted() { None } else { Some(row) };
     }
-    let master = shape.master.and_then(|id| doc.master(id))?;
-    master
-        .shapes
+    // `instance_source` only consults the ancestor chain for a shape
+    // with no Master of its own — pass an empty one otherwise (the
+    // bare unit-test shapes live on no page).
+    let src = match shape.master {
+        Some(_) => doc.instance_source(shape, &[])?,
+        None => {
+            let chain = crate::scope::shape_chain(doc, page, shape.id).ok()?;
+            doc.instance_source(shape, &chain)?
+        }
+    };
+    src.sheet
+        .shape_data_sections()
         .iter()
-        .flat_map(|s| s.sheet.shape_data_sections())
         .flat_map(|sec| sec.rows.iter())
         .find(|r| r.n.as_deref() == Some(name))
         .filter(|r| !r.is_deleted())
@@ -919,13 +940,13 @@ mod tests {
             ],
         );
         assert_eq!(
-            shape_field_value(&doc, &shape, "K").as_deref(),
+            shape_field_value(&doc, 0, &shape, "K").as_deref(),
             Some("canonical")
         );
         // …legacy alone still reads…
         let shape = shape_with(1, None, &[("Prop", vec![prop_row("K", "legacy", false)])]);
         assert_eq!(
-            shape_field_value(&doc, &shape, "K").as_deref(),
+            shape_field_value(&doc, 0, &shape, "K").as_deref(),
             Some("legacy")
         );
         // …and a canonical TOMBSTONE claims the name and hides the
@@ -938,7 +959,7 @@ mod tests {
                 ("Prop", vec![prop_row("K", "legacy", false)]),
             ],
         );
-        assert_eq!(shape_field_value(&doc, &shape, "K"), None);
+        assert_eq!(shape_field_value(&doc, 0, &shape, "K"), None);
         // Instance before master; a deleted instance row hides the
         // master's live one the same way.
         let mut doc = Document::default();
@@ -953,7 +974,7 @@ mod tests {
         });
         let shape = shape_with(1, Some(7), &[]);
         assert_eq!(
-            shape_field_value(&doc, &shape, "K").as_deref(),
+            shape_field_value(&doc, 0, &shape, "K").as_deref(),
             Some("master")
         );
         let shape = shape_with(
@@ -961,7 +982,7 @@ mod tests {
             Some(7),
             &[("Property", vec![prop_row("K", "dead", true)])],
         );
-        assert_eq!(shape_field_value(&doc, &shape, "K"), None);
+        assert_eq!(shape_field_value(&doc, 0, &shape, "K"), None);
         // No row of the name, and a row with no Value cell: nothing
         // to match on.
         let shape = shape_with(
@@ -969,11 +990,57 @@ mod tests {
             None,
             &[("Property", vec![prop_row("Other", "x", false)])],
         );
-        assert_eq!(shape_field_value(&doc, &shape, "K"), None);
+        assert_eq!(shape_field_value(&doc, 0, &shape, "K"), None);
         let mut bare = prop_row("K", "", false);
         bare.cells.clear();
         let shape = shape_with(1, None, &[("Property", vec![bare])]);
-        assert_eq!(shape_field_value(&doc, &shape, "K"), None);
+        assert_eq!(shape_field_value(&doc, 0, &shape, "K"), None);
+    }
+
+    /// A group instance's child carrying only `MasterShape` (no
+    /// `Master` of its own — the corpus witness's sub-shapes all look
+    /// like this) inherits its shape data from that sub-shape of the
+    /// ENCLOSING group's master, through `instance_source`
+    /// (CodeRabbit round on W2.5) — and the matcher reads through
+    /// the same chain.
+    #[test]
+    fn grouped_child_inherits_its_master_child_rows() {
+        let mut doc = doc_with_parts();
+        // Master 7: a root shape (id 0) and a child (id 5) whose
+        // Property row is what the instance's grouped child inherits.
+        let master_child = shape_with(
+            5,
+            None,
+            &[("Property", vec![prop_row("Step_ID", "200", false)])],
+        );
+        let master_root = shape_with(0, None, &[]);
+        doc.masters.push(vsdx::model::Master {
+            id: 7,
+            shapes: vec![master_root, master_child],
+            ..Default::default()
+        });
+        // The page: a group instantiating master 7, its child
+        // carrying only MasterShape=5.
+        let mut child = shape_with(2, None, &[]);
+        child.master_shape = Some(5);
+        let mut group = shape_with(1, Some(7), &[]);
+        group.sub_shapes.push(child);
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![group],
+            ..Default::default()
+        });
+        // The child reads the master child's row — and the matcher
+        // links it onto the row that value keys.
+        let linked = &doc.pages[0].shapes[0].sub_shapes[0];
+        assert_eq!(
+            shape_field_value(&doc, 0, linked, "Step_ID").as_deref(),
+            Some("200")
+        );
+        let plan = auto_link(&doc, 1, "Step_ID").unwrap();
+        assert_eq!(plan.linked.len(), 1);
+        assert_eq!(plan.linked[0].shape, 2);
+        assert_eq!(plan.linked[0].key_value, "200");
     }
 
     #[test]

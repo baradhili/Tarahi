@@ -317,3 +317,33 @@ fn link_refusals_name_the_miss() {
     assert!(stdout.contains("wrote: "), "{stdout}");
     assert!(out.exists());
 }
+
+/// `-o` may not name the input (or a hardlink to it): the link
+/// writes a copy and the input stays untouched — the same contract
+/// `import`'s embed enforces.
+#[test]
+fn out_aliasing_the_input_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let embedded = tmp.path().join("embedded.vsdx");
+    ok(&run(&[
+        "data".into(),
+        "import".into(),
+        s(corpus("visio_basic_flowchart_test.csv")),
+        "-o".into(),
+        s(&embedded),
+    ]));
+    // The same path.
+    let err = fails(&link(&embedded, &embedded, "Step_ID"));
+    assert!(err.contains("names the input file itself"), "{err}");
+    // A hardlink to it — a different path, the same file, both under
+    // the tempdir.
+    #[cfg(unix)]
+    {
+        let hardlink = tmp.path().join("hardlink.vsdx");
+        std::fs::hard_link(&embedded, &hardlink).unwrap();
+        let err = fails(&link(&embedded, &hardlink, "Step_ID"));
+        assert!(err.contains("names the input file itself"), "{err}");
+    }
+    // And the input still opens afterwards — nothing replaced it.
+    assert!(vsdx::Package::open(&embedded).is_ok());
+}

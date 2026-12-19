@@ -119,6 +119,22 @@ pub fn run_import(
 /// wrote: out.vsdx
 /// ```
 pub fn run_link(file: &Path, out: &Path, recordset: Option<i64>, match_row: &str) -> Result<()> {
+    // The copy contract, same as `import`'s embed: `-o` may not name
+    // the input itself (or an alias of it) — the link writes a COPY
+    // and the input stays untouched. `save_as`'s atomic rename
+    // replaces the destination's own directory entry, so a same-path
+    // `-o` would make the linked copy BE the input; the identity
+    // check (dev/ino, the Windows file index) catches every true
+    // alias. Resolved before the document is even opened — an alias
+    // is a flag problem, not a package one. A missing `-o` target is
+    // simply not the input yet.
+    if same_file::is_same_file(file, out).unwrap_or(false) {
+        bail!(
+            "-o {} names the input file itself — the link writes a \
+             copy; pick a different -o path",
+            out.display()
+        );
+    }
     let mut ed = Editor::open(file).with_context(|| format!("opening {}", file.display()))?;
     let id = resolve_recordset_id(ed.doc.data_parts.as_ref(), recordset, file)?;
     let plan = dc_core::datalink::auto_link(&ed.doc, id, match_row)?;
