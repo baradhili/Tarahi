@@ -683,51 +683,72 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
                             _ => {}
                         }
                     }
-                    // The strict view's gate: a DIRECT child that
-                    // resolved into the content-types namespace — the
-                    // declaration every strict reader agrees on, and
-                    // the only kind repair may take as DROP evidence.
-                    let strict = depth == 1 && resolves_ct_ns;
+                    // The strict view's gate and kind are the
+                    // ELEMENT's own (CodeRabbit round 2 on #490): a
+                    // direct child that resolved into the
+                    // content-types namespace, carrying the attribute
+                    // set its element name requires — an Override a
+                    // PartName, a Default an Extension (the spec's own
+                    // rule). `ct_declaration`'s attribute-based
+                    // re-kinding is the shared LENIENT reading (#484;
+                    // a mis-kinded `<Override Extension=…/>` is the
+                    // extension's Default there), and it stays that
+                    // way — but a strict OPC reader never accepted
+                    // such a spelling, so the strict maps kind by
+                    // name and take only what the name's own
+                    // attributes complete.
+                    let strict = depth == 1
+                        && resolves_ct_ns
+                        && match local {
+                            "Default" => ext.is_some() && ct.is_some() && pn.is_none(),
+                            _ => pn.is_some() && ct.is_some() && ext.is_none(),
+                        };
+                    if strict {
+                        if local == "Default" {
+                            declare_key(
+                                &mut strict_defaults,
+                                &mut strict_default_at,
+                                ext.clone().unwrap().to_ascii_lowercase(),
+                                ext.clone().unwrap(),
+                                ct.clone().unwrap(),
+                                true,
+                            );
+                        } else {
+                            // The same leading-`/` trim the shared
+                            // kinding applies — the maps' keys and
+                            // spellings carry the trimmed name.
+                            let pn = pn.clone().unwrap();
+                            let pn = pn.trim_start_matches('/').to_string();
+                            declare_key(
+                                &mut strict_overrides,
+                                &mut strict_part_at,
+                                pn.to_ascii_lowercase(),
+                                pn,
+                                ct.clone().unwrap(),
+                                true,
+                            );
+                        }
+                    }
                     match ct_declaration(ext, ct, pn) {
                         Some(CtDeclaration::Default(ext, ct)) => {
                             declare_key(
                                 &mut defaults,
                                 &mut default_at,
                                 ext.to_ascii_lowercase(),
-                                ext.clone(),
-                                ct.clone(),
+                                ext,
+                                ct,
                                 depth == 1,
                             );
-                            if strict {
-                                declare_key(
-                                    &mut strict_defaults,
-                                    &mut strict_default_at,
-                                    ext.to_ascii_lowercase(),
-                                    ext,
-                                    ct,
-                                    true,
-                                );
-                            }
                         }
                         Some(CtDeclaration::Override(pn, ct)) => {
                             declare_key(
                                 &mut overrides,
                                 &mut part_at,
                                 pn.to_ascii_lowercase(),
-                                pn.clone(),
-                                ct.clone(),
+                                pn,
+                                ct,
                                 depth == 1,
                             );
-                            if strict {
-                                declare_key(
-                                    &mut strict_overrides,
-                                    &mut strict_part_at,
-                                    pn.to_ascii_lowercase(),
-                                    pn,
-                                    ct,
-                                    true,
-                                );
-                            }
                         }
                         // An attribute set that binds nothing: the
                         // opener skips the declaration, but a rebuild
@@ -747,6 +768,24 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
             Ok(Event::End(_)) => {
                 depth = depth.saturating_sub(1);
                 scopes.pop();
+            }
+            // Character data OUTSIDE the document element (CodeRabbit
+            // round 2 on #490): junk text after — or before — the
+            // root is bytes a canonical rebuild would drop without a
+            // trace. Whitespace-only text stays rebuildable (the
+            // serializer's own pretty-printing shape); CDATA and
+            // general references are character data whatever they
+            // contain, the same rule the validator's well-formedness
+            // check applies outside the root.
+            Ok(Event::Text(t)) => {
+                if depth == 0 && !t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) {
+                    rebuild_safe = false;
+                }
+            }
+            Ok(Event::CData(_)) | Ok(Event::GeneralRef(_)) => {
+                if depth == 0 {
+                    rebuild_safe = false;
+                }
             }
             Ok(Event::Eof) => {
                 // EOF at nonzero depth is a TRUNCATED stream: the scan
@@ -1454,10 +1493,12 @@ mod tests {
 <Override PartName="/visio/a.xml" ContentType="application/xml"/>
 <Override xmlns="urn:example:other" PartName="/payload.dat" ContentType="application/xml"/>
 <Wrap><Override PartName="/nested.dat" ContentType="application/xml"/></Wrap>
+<Override Extension="misk" ContentType="application/xml"/>
 </Types>"#;
         let scan = parse_content_types(xml).unwrap();
-        // The shared maps carry all of it — the lenient Override and
-        // the nested one included.
+        // The shared maps carry all of it — the lenient Override, the
+        // nested one, and the mis-kinded direct spelling (#484 reads
+        // it as the extension's Default) included.
         assert_eq!(
             scan.maps.effective_content_type("payload.dat"),
             Some("application/xml"),
@@ -1468,7 +1509,13 @@ mod tests {
             Some("application/xml"),
             "and the nested-declared one"
         );
-        // The strict view: only the direct, resolved declarations.
+        assert_eq!(
+            scan.maps.effective_content_type("x.misk"),
+            Some("application/xml"),
+            "and the mis-kinded one, as the shared kinding reads it"
+        );
+        // The strict view: only direct, resolved, well-kinded-for-
+        // its-name declarations (CodeRabbit round 2 on #490).
         assert_eq!(
             scan.strict_maps.effective_content_type("payload.dat"),
             Some("application/octet-stream"),
@@ -1478,6 +1525,11 @@ mod tests {
             scan.strict_maps.effective_content_type("nested.dat"),
             Some("application/octet-stream"),
             "a nested declaration is not drop evidence either — the Default's binary word stands"
+        );
+        assert_eq!(
+            scan.strict_maps.effective_content_type("x.misk"),
+            None,
+            "a mis-kinded direct spelling is not drop evidence — OPC never accepted it"
         );
         assert_eq!(
             scan.strict_maps.effective_content_type("visio/a.xml"),
@@ -1523,7 +1575,14 @@ mod tests {
 <Default Extension="rels" ContentType="application/xml"/>
 <Default Extension="png" ContentType="image/png" ContentType="application/xml"/>
 </Types>"#;
-        for xml in [unbindable, undecodable, truncated, duplicated] {
+        // Character data outside the root (CodeRabbit round 2 on #490):
+        // junk text a canonical rebuild would drop without a trace —
+        // a whitespace-only tail stays rebuildable.
+        let junk_tail = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/xml"/>
+</Types>
+junk after the root"#;
+        for xml in [unbindable, undecodable, truncated, duplicated, junk_tail] {
             let scan = parse_content_types(xml).unwrap();
             assert!(scan.root_binds_ct_ns, "the root is fine; the stream is not");
             assert!(

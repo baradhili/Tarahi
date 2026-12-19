@@ -2767,6 +2767,108 @@ fn a_lenient_declaration_does_not_authorize_a_drop() {
     );
 }
 
+/// CodeRabbit round 2 on #490, the strict view's own gate: a
+/// MIS-KINDED direct declaration — `<Override Extension="dat"
+/// ContentType="application/xml"/>`, an Override with no PartName —
+/// kinds as the extension's Default in the shared lenient reading
+/// (#484), but OPC never accepted the spelling and neither may the
+/// strict view: it is not drop evidence for the extension. The part
+/// is reported (the shared reading scans it); it is not deleted.
+#[test]
+fn a_miskinded_direct_declaration_is_not_strict_drop_evidence() {
+    let payload = "not xml at all";
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override Extension="dat" ContentType="application/xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("payload.dat".into(), payload.as_bytes().to_vec()),
+    ]);
+    assert!(
+        validate_bytes(&bytes)
+            .iter()
+            .any(|d| d.rule_id == "xml-malformed" && d.part == "payload.dat"),
+        "the shared reading scans the part the lenient kinding types XML"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "payload.dat"),
+        "the mis-kinded spelling is not drop evidence: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "payload.dat"),
+        payload,
+        "the part keeps its bytes"
+    );
+}
+
+/// CodeRabbit round 2 on #490, the veto's other half: a part the
+/// OPENER reads as BINARY — a lenient Override the strict view never
+/// saw, winning OPC's precedence over the direct XML Default beside
+/// it — is not deletable on the strict Default's word. Deletion needs
+/// both readings' agreement.
+#[test]
+fn the_openers_binary_reading_vetoes_a_strict_xml_default_drop() {
+    let payload = "not xml at all";
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" ContentType="application/xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override xmlns="urn:example:other" PartName="/payload.dat" ContentType="application/octet-stream"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("payload.dat".into(), payload.as_bytes().to_vec()),
+    ]);
+    // The opener's reading: the Override wins over the Default.
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("payload.dat").as_deref(),
+        Some("application/octet-stream"),
+        "the opener reads the part binary"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "payload.dat"),
+        "the strict Default's XML word does not delete what the opener reads binary: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "payload.dat"),
+        payload,
+        "the part keeps its bytes"
+    );
+}
+
 /// CodeRabbit on #490: a DUPLICATED attribute — quick-xml errors on
 /// the second spelling — is not a declaration a save may rebuild from:
 /// the rebuild would re-emit one spelling of what the bytes spell
@@ -2805,6 +2907,15 @@ fn a_stray_element_beside_the_root_is_not_a_root_to_rebuild_under() {
     for (label, ct) in [
         ("ahead of the root", format!("<Other/>{base}")),
         ("after the root", format!("{base}\n<Other/>")),
+        // Character data outside the root (CodeRabbit round 2 on
+        // #490): junk text after the root is bytes a canonical
+        // rebuild would drop without a trace — only whitespace-only
+        // tails stay rebuildable.
+        (
+            "junk text after the root",
+            format!("{base}\njunk after the root"),
+        ),
+        ("a whitespace tail", format!("{base}\n  ")),
     ] {
         let bytes = package_under(&ct);
         if label == "ahead of the root" {
@@ -2815,6 +2926,18 @@ fn a_stray_element_beside_the_root_is_not_a_root_to_rebuild_under() {
         }
         let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
         let saved = save_doc(&doc);
+        if label == "a whitespace tail" {
+            // The legal tail stays rebuildable — the save adds the
+            // windows part it came for, on a canonically rebuilt
+            // manifest.
+            assert!(
+                zip_names(&saved)
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case("visio/windows.xml")),
+                "{label}: the whitespace tail does not block the rebuild"
+            );
+            continue;
+        }
         assert_eq!(
             extract_part(&saved, "[Content_Types].xml"),
             ct,

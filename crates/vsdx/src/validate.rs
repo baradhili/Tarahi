@@ -505,13 +505,7 @@ fn xml_membership(
                 })
             };
             let verdict = match declared {
-                // Media types are case-insensitive tokens, and
-                // `text/xml` is XML exactly like `application/xml`
-                // (round 7).
-                Some(t) => {
-                    let folded = t.to_ascii_lowercase();
-                    folded == "application/xml" || folded == "text/xml" || folded.ends_with("+xml")
-                }
+                Some(t) => xml_media_type(t),
                 // Undeclared or contested: NOT XML. The name is the
                 // fallback only when no readable manifest exists
                 // ([`part_is_xml`]).
@@ -521,6 +515,41 @@ fn xml_membership(
         }
     }
     membership
+}
+
+/// Whether a content type is an XML media type — the membership test
+/// under a readable manifest. Media types are case-insensitive
+/// tokens, and `text/xml` is XML exactly like `application/xml`
+/// (round 7).
+fn xml_media_type(ct: &str) -> bool {
+    let folded = ct.to_ascii_lowercase();
+    folded == "application/xml" || folded == "text/xml" || folded.ends_with("+xml")
+}
+
+/// The opener's own reading of a part's declarations, as a DROP veto
+/// (CodeRabbit round 2 on #490): the strict view alone must not
+/// delete a part the opener reads as BINARY — a lenient Override the
+/// strict maps never saw, winning over the direct XML Default beside
+/// it — or one whose declarations the opener reads as CONTESTED.
+/// Deletion needs both readings' agreement; an EMPTY settled word
+/// types nothing and vetoes the same way. Protection already follows
+/// the widest reading; this is its destructive dual's other half.
+fn opener_vetoes_drop(manifest: &Manifest, part: &str) -> bool {
+    let Manifest::Ready(maps) = manifest else {
+        return false;
+    };
+    if let Some(group) = maps.overrides.get(&part.to_ascii_lowercase()) {
+        if matches!(
+            crate::opc::override_voice(group, part),
+            Some(crate::opc::CtVoice::Contested)
+        ) {
+            return true;
+        }
+    }
+    matches!(
+        maps.effective_content_type(part),
+        Some(ct) if !xml_media_type(ct)
+    )
 }
 
 /// Whether a part belongs in the XML scan (and the repair drop
@@ -1746,8 +1775,14 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
                 // dropped on its name alone. Only a relationship the
                 // index ENTRIES select — read from the index, never
                 // the manifest — vouches for a part there.
+                //
+                // And under a reliable one, the strict view alone is
+                // still not the whole word: the OPENER's own reading
+                // vetoes a part it types binary or contested
+                // ([`opener_vetoes_drop`], CodeRabbit round 2 on #490)
+                // — deletion needs both readings' agreement.
                 let xml_role = if manifest_wf {
-                    part_is_xml(name, &membership)
+                    part_is_xml(name, &membership) && !opener_vetoes_drop(&manifest, name)
                 } else {
                     structural.page_parts.contains(name) || structural.master_parts.contains(name)
                 };
