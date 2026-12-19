@@ -7243,6 +7243,98 @@ fn a_moved_master_reopens_from_the_part_an_entry_names() {
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
 
+#[test]
+fn a_flip_leaves_unrelated_namespaced_ids_alone() {
+    // The flip's rewrite targets the entry's SELECTION alone (CodeRabbit
+    // round on #489): the `*:id` the reader resolves by first match.
+    // An unrelated namespaced id riding beside it — `x:id` bound to a
+    // custom namespace, after `r:id` — is metadata the model keeps
+    // verbatim, on the entry element and on its `<Rel>` child alike.
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
+<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page9.xml"/>
+</Relationships>"#;
+    for on_element in [true, false] {
+        let second_page = if on_element {
+            "<Page ID='1' NameU='Page-2' Name='Page-2' r:id='rId2' x:id='external-key'>\
+             <PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>\
+             <Cell N='PageWidth' V='8.5'/><Cell N='PageHeight' V='11.0'/>\
+             </PageSheet></Page>"
+        } else {
+            "<Page ID='1' NameU='Page-2' Name='Page-2'>\
+             <PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>\
+             <Cell N='PageWidth' V='8.5'/><Cell N='PageHeight' V='11.0'/>\
+             </PageSheet>\
+             <Rel r:id='rId2' x:id='external-key'/>\
+             </Page>"
+        };
+        let pages = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' xmlns:x='urn:custom'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+{second_page}
+</Pages>"#
+        );
+        let bytes = build_pkg(vec![
+            (
+                "[Content_Types].xml".into(),
+                content_types(false).into_bytes(),
+            ),
+            ("_rels/.rels".into(), ROOT_RELS.into()),
+            ("visio/document.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), pages.into_bytes()),
+            ("visio/pages/_rels/pages.xml.rels".into(), rels.into()),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ]);
+        let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+        assert_eq!(
+            doc.pages[1].part, "visio/pages/page1.xml",
+            "the second page opens page1.xml through rId2 (on element: {on_element})"
+        );
+        doc.pages[1].part = "visio/pages/page9.xml".to_string();
+        let saved = save_doc(&doc);
+        let index = extract_part(&saved, "visio/pages/pages.xml");
+        assert_eq!(
+            index.matches(r#"r:id="rId9""#).count(),
+            1,
+            "the moved page's selection is rId9 (on element: {on_element}): {index}"
+        );
+        assert!(
+            index.contains(r#"x:id="external-key""#),
+            "the unrelated namespaced id is preserved verbatim (on element: {on_element}): {index}"
+        );
+        assert_eq!(
+            index.matches("external-key").count(),
+            1,
+            "and appears once, its value untouched: {index}"
+        );
+        assert_eq!(
+            extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
+            rels,
+            "the sidecar keeps its bytes (on element: {on_element})"
+        );
+        let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+        assert_eq!(
+            reopened.pages[1].part, "visio/pages/page9.xml",
+            "the moved page reopens from its own part (on element: {on_element})"
+        );
+        let diags = validate_bytes(&saved);
+        assert!(
+            diags.is_empty(),
+            "the saved package is clean (on element: {on_element}): {diags:?}"
+        );
+    }
+}
+
 // -- a root-relative target names the part the opener opens ---------------------
 
 #[test]

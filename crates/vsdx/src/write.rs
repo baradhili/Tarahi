@@ -289,27 +289,37 @@ fn own_rid(attrs: &Attrs, children: &[IndexChild]) -> Option<String> {
         })
 }
 
-/// Rewrite one index entry's own rId selection to `rid` (#489) — the
-/// attribute or child [`own_rid`] reads it from: the `r:id` attribute
-/// on the `<Page>`/`<Master>` element itself, else its `<Rel>` child.
-/// Every qualifying occurrence is rewritten, so an entry carrying the
-/// id in both places keeps no stale one. (A flip is only recorded for
-/// an entry that HAS an own id — a synthesized one sits past every
-/// stored entry's id, so the guard that flips never fires without one;
-/// if that ever changed, a rewrite that finds nothing simply does
-/// nothing and the page keeps its honest unresolved warning.)
+/// Rewrite one index entry's own rId selection to `rid` (#489) —
+/// exactly the attribute or child [`own_rid`] reads it from: the first
+/// `*:id` attribute on the `<Page>`/`<Master>` element itself, else
+/// the first one on its first `<Rel>` child carrying one. The rewrite
+/// stops at that first match and leaves every other attribute alone
+/// (CodeRabbit round on #489): a second `*:id` under an unrelated
+/// prefix (`x:id` bound to a custom namespace) is metadata the model
+/// keeps verbatim, and a prefix bound to the relationships namespace
+/// IS the selection — the reader (`parse::rid_of`) resolves the
+/// selection by the same first-match rule, so parse and write agree by
+/// construction. (A flip is only recorded for an entry that HAS an
+/// own id — a synthesized one sits past every stored entry's id, so
+/// the guard that flips never fires without one; if that ever changed,
+/// a rewrite that finds nothing simply does nothing and the page keeps
+/// its honest unresolved warning.)
 fn set_own_rid(attrs: &mut Attrs, children: &mut [IndexChild], rid: &str) {
-    for (k, v) in attrs.iter_mut() {
-        if k.len() > 2 && k.ends_with(":id") {
-            *v = rid.to_string();
-        }
+    if let Some((_, v)) = attrs
+        .iter_mut()
+        .find(|(k, _)| k.len() > 2 && k.ends_with(":id"))
+    {
+        *v = rid.to_string();
+        return;
     }
     for c in children.iter_mut() {
         if let IndexChild::Rel(a) = c {
-            for (k, v) in a.iter_mut() {
-                if k.len() > 2 && k.ends_with(":id") {
-                    *v = rid.to_string();
-                }
+            if let Some((_, v)) = a
+                .iter_mut()
+                .find(|(k, _)| k.len() > 2 && k.ends_with(":id"))
+            {
+                *v = rid.to_string();
+                return;
             }
         }
     }
