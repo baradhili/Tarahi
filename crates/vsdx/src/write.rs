@@ -2120,18 +2120,33 @@ fn root_prefix(e: &quick_xml::events::BytesStart<'_>, local: &str, ns: &str) -> 
 /// under a default binding, `ct:`-prefixed under a `ct:` root, where
 /// an unprefixed child would sit in no namespace. `None` when the root
 /// has no closing tag to splice in front of (the caller rebuilds).
-fn append_defaults_surgically(text: &str, defaults: &[(&str, &str)]) -> Option<Vec<u8>> {
+fn append_ct_children_surgically(
+    text: &str,
+    defaults: &[(&str, &str)],
+    overrides: &[(&str, &str)],
+) -> Option<Vec<u8>> {
     let (prefix, root_end) = types_root(text)?;
-    let qname = if prefix.is_empty() {
-        "Default".to_string()
-    } else {
-        format!("{prefix}:Default")
+    let qname = |local: &str| {
+        if prefix.is_empty() {
+            local.to_string()
+        } else {
+            format!("{prefix}:{local}")
+        }
     };
     let mut added = String::new();
     for (ext, ct) in defaults {
         added.push_str(&format!(
-            r#"<{qname} Extension="{}" ContentType="{}"/>"#,
+            r#"<{} Extension="{}" ContentType="{}"/>"#,
+            qname("Default"),
             esc_attr(ext),
+            esc_attr(ct)
+        ));
+    }
+    for (part, ct) in overrides {
+        added.push_str(&format!(
+            r#"<{} PartName="/{}" ContentType="{}"/>"#,
+            qname("Override"),
+            esc_attr(part),
             esc_attr(ct)
         ));
     }
@@ -2229,28 +2244,25 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
         return None;
     };
     let mut r = quick_xml::Reader::from_str(text);
-    let mut defaults = Vec::new();
-    let mut overrides = Vec::new();
     let mut buf = Vec::new();
     let mut scopes = crate::opc::NsScopes::new();
     let mut recognized = false;
     let mut depth = 0usize;
-    // One Default per EXTENSION and one Override per PART in what a
-    // rebuild re-emits: the media pass splices a DIRECT child (#483)
-    // beside a NESTED one the manifest may already carry, and
-    // collecting both would rebuild them as siblings — a declaration
-    // shape OPC reserves one of per key. The direct child owns the
-    // key: a nested one gives way to it, whatever their document
-    // order; among nested ones alone the LAST binding wins, as the
-    // opener's map takes it. Each list keeps an INDEX of where its
-    // keys sit, so setting a declaration costs its own key, not a
-    // rescan of everything collected before it (the retain-per-direct
-    // was quadratic in the declarations).
-    let mut direct_exts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut direct_parts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut default_idx: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
-    let mut part_idx: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    // One bucket per folded key, in FIRST-SEEN order (the rebuilt
+    // manifest keeps the document's declaration order). A bucket
+    // holds every DIRECT declaration of its key — a colliding pair
+    // re-emits as two, #481: collapsing to the survivor would take a
+    // side in the manifest's own dispute — while a NESTED one gives
+    // way to any direct child of the same key, whatever their
+    // document order, and among nested ones alone the LAST binding
+    // wins, as the opener's map takes it (the shared
+    // [`crate::opc::CtKeyDecls`] rule; the media pass splices a
+    // DIRECT child #483 beside a NESTED one the manifest may already
+    // carry, and neither may displace the other here).
+    let mut defaults: Vec<(String, crate::opc::CtKeyDecls)> = Vec::new();
+    let mut overrides: Vec<(String, crate::opc::CtKeyDecls)> = Vec::new();
+    let mut default_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut part_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     loop {
         buf.clear();
         let event = r.read_event_into(&mut buf);
@@ -2323,34 +2335,26 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                         }
                         match crate::opc::ct_declaration(ext, ct, pn) {
                             Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
-                                // One entry per key, set through the
-                                // index: the LAST binding for the key
-                                // wins — `bmp` and `BMP` normalize
-                                // together and rebuild as one Default —
-                                // and a direct child displaces a nested
-                                // one (below) without rescanning what is
-                                // already collected.
-                                if depth == 1 {
-                                    direct_exts.insert(ext.clone());
-                                }
-                                if depth == 1 || !direct_exts.contains(&ext) {
-                                    set_indexed(
-                                        &mut defaults,
-                                        &mut default_idx,
-                                        ext.clone(),
-                                        (ext, ct),
-                                    );
-                                }
+                                declare_key(
+                                    &mut defaults,
+                                    &mut default_at,
+                                    ext.to_ascii_lowercase(),
+                                    ext,
+                                    ct,
+                                    depth == 1,
+                                );
                             }
                             Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
-                                let name = format!("/{pn}");
-                                let key = name.to_ascii_lowercase();
-                                if depth == 1 {
-                                    direct_parts.insert(key.clone());
-                                    set_indexed(&mut overrides, &mut part_idx, key, (name, ct));
-                                } else if !direct_parts.contains(&key) {
-                                    set_indexed(&mut overrides, &mut part_idx, key, (name, ct));
-                                }
+                                let spelling = format!("/{pn}");
+                                let key = spelling.to_ascii_lowercase();
+                                declare_key(
+                                    &mut overrides,
+                                    &mut part_at,
+                                    key,
+                                    spelling,
+                                    ct,
+                                    depth == 1,
+                                );
                             }
                             None => return None,
                         }
@@ -2394,42 +2398,63 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
             _ => {}
         }
     }
-    recognized.then_some((defaults, overrides))
+    if !recognized {
+        return None;
+    }
+    // The buckets flatten in first-seen key order, their declarations
+    // in document order — the lists' shape the rebuild and the passes
+    // below already consume, now carrying every colliding direct
+    // declaration (#481).
+    let flatten = |buckets: Vec<(String, crate::opc::CtKeyDecls)>| {
+        buckets
+            .into_iter()
+            .flat_map(|(_, decls)| decls.into_group())
+            .collect::<Vec<ContentTypePair>>()
+    };
+    Some((flatten(defaults), flatten(overrides)))
 }
 
-/// Set one keyed declaration in `list`, REPLACING the entry the index
-/// holds for `key` — one entry per key, and setting one costs its own
-/// key instead of a scan of the list (the direct-child retains and the
-/// nested `find`s were quadratic in the declarations collected).
-fn set_indexed(
-    list: &mut Vec<ContentTypePair>,
-    index: &mut std::collections::HashMap<String, usize>,
+/// Record one declaration in its key's bucket, creating the bucket at
+/// the key's first appearance so the list keeps first-seen key order
+/// (the collection precedence itself lives in
+/// [`crate::opc::CtKeyDecls::declare`]).
+fn declare_key(
+    buckets: &mut Vec<(String, crate::opc::CtKeyDecls)>,
+    at: &mut std::collections::HashMap<String, usize>,
     key: String,
-    value: impl Into<ContentTypePair>,
+    spelling: String,
+    ct: String,
+    direct: bool,
 ) {
-    let value = value.into();
-    match index.get(&key) {
-        Some(&i) => list[i] = value,
+    let index = match at.get(&key) {
+        Some(&i) => i,
         None => {
-            index.insert(key, list.len());
-            list.push(value);
+            let i = buckets.len();
+            at.insert(key.clone(), i);
+            buckets.push((key, Default::default()));
+            i
         }
-    }
+    };
+    buckets[index].1.declare(spelling, ct, direct);
 }
 
 /// See to it that `part` carries an Override of type `ct`: the
-/// declaration already naming it under OPC name equivalence is reused —
-/// retyped when it says something else — and a new one is appended only
-/// when none does. An exact comparison used to miss a case-variant
-/// spelling and declare one part twice.
+/// declarations already naming it under OPC name equivalence are reused —
+/// EVERY one of them retyped, so a colliding or case-variant group
+/// stops disagreeing for a part the model now owns (#481; a single
+/// retype used to leave the twin's word standing beside it) — and a
+/// new one is appended only when none does. An exact comparison used
+/// to miss a case-variant spelling and declare one part twice.
 fn ensure_override(overrides: &mut Vec<ContentTypePair>, part: &str, ct: &str) {
-    let name = format!("/{part}");
-    match overrides
-        .iter_mut()
-        .find(|(p, _)| p.trim_start_matches('/').eq_ignore_ascii_case(part))
-    {
-        Some(entry) => entry.1 = ct.to_string(),
-        None => overrides.push((name, ct.to_string())),
+    let mut hit = false;
+    for entry in overrides.iter_mut() {
+        if entry.0.trim_start_matches('/').eq_ignore_ascii_case(part) {
+            entry.1 = ct.to_string();
+            hit = true;
+        }
+    }
+    if !hit {
+        overrides.push((format!("/{part}"), ct.to_string()));
     }
 }
 
@@ -2493,20 +2518,21 @@ fn reconcile_main_kind(
         );
     };
     let lossy = String::from_utf8_lossy(&ct_bytes);
-    let (old_defs, old_ovs) = crate::opc::parse_content_types(&lossy)
+    let old_maps = crate::opc::parse_content_types(&lossy)
         .map_err(|e| anyhow::anyhow!("cannot read [Content_Types].xml: {e}"))?;
+    let doc_fold = doc_part_norm.to_ascii_lowercase();
     // Only take the byte-preserving no-edit path when the main part's
-    // effective type unambiguously matches `kind`: if folded Overrides
-    // (`/Visio/document.xml` vs `/visio/Document.xml`) disagree, a HashMap
-    // lookup could return `kind` on one open and the conflicting type on
-    // the next — fall through so every matching Override is unified to
-    // `kind` (PR #558 review).
-    let folded_conflict = old_ovs
-        .iter()
-        .any(|(k, ct)| k.eq_ignore_ascii_case(doc_part_norm) && ct != kind);
-    if !folded_conflict
-        && crate::opc::effective_content_type(&old_defs, &old_ovs, doc_part_norm) == Some(kind)
-    {
+    // effective type unambiguously matches `kind`: if the declarations
+    // folding to the part (`/Visio/document.xml` vs
+    // `/visio/Document.xml`, or an exact collision, #481) disagree, a
+    // single reading could say `kind` while another contradicts it —
+    // fall through so every matching Override is unified to `kind`
+    // (PR #558 review).
+    let folded_conflict = old_maps
+        .overrides
+        .get(&doc_fold)
+        .is_some_and(|g| g.iter().any(|(_, ct)| ct != kind));
+    if !folded_conflict && old_maps.effective_content_type(doc_part_norm) == Some(kind) {
         return Ok(());
     }
     let text = std::str::from_utf8(&ct_bytes).map_err(|_| {
@@ -2515,29 +2541,30 @@ fn reconcile_main_kind(
         )
     })?;
     let updated = rewrite_main_content_type_surgically(text, doc_part_norm, kind)?;
-    let (new_defs, new_ovs) = crate::opc::parse_content_types(&updated).map_err(|e| {
+    let new_maps = crate::opc::parse_content_types(&updated).map_err(|e| {
         anyhow::anyhow!(
             "cannot convert package content type to {kind}: updated [Content_Types].xml failed to parse: {e}"
         )
     })?;
-    if crate::opc::effective_content_type(&new_defs, &new_ovs, doc_part_norm) != Some(kind)
-        || new_ovs
-            .iter()
-            .any(|(k, ct)| k.eq_ignore_ascii_case(doc_part_norm) && ct != kind)
+    if new_maps.effective_content_type(doc_part_norm) != Some(kind)
+        || new_maps
+            .overrides
+            .get(&doc_fold)
+            .is_some_and(|g| g.iter().any(|(_, ct)| ct != kind))
     {
         anyhow::bail!(
             "cannot convert package content type to {kind}: manifest did not unambiguously resolve /{doc_part_norm} to {kind}"
         );
     }
-    if new_defs != old_defs
-        || old_ovs
+    if new_maps.defaults != old_maps.defaults
+        || old_maps
+            .overrides
             .iter()
-            .filter(|(k, _)| !k.eq_ignore_ascii_case(doc_part_norm))
-            .any(|(k, v)| new_ovs.get(k) != Some(v))
-        || new_ovs
+            .any(|(k, g)| *k != doc_fold && new_maps.overrides.get(k) != Some(g))
+        || new_maps
+            .overrides
             .keys()
-            .filter(|k| !k.eq_ignore_ascii_case(doc_part_norm))
-            .any(|k| !old_ovs.contains_key(k))
+            .any(|k| *k != doc_fold && !old_maps.overrides.contains_key(k))
     {
         anyhow::bail!(
             "cannot convert package content type to {kind}: unrelated declarations in [Content_Types].xml could not be preserved"
@@ -2548,13 +2575,18 @@ fn reconcile_main_kind(
     // conversion runs (PR #558 review).
     if let Some(src_ct) = source_ct {
         let src_lossy = String::from_utf8_lossy(src_ct);
-        if let Ok((src_defs, _)) = crate::opc::parse_content_types(&src_lossy) {
-            let dropped_default = src_defs.iter().any(|(ext, ct)| {
-                if ct.is_empty() {
-                    !new_defs.contains_key(ext)
-                } else {
-                    new_defs.get(ext) != Some(ct)
-                }
+        if let Ok(src_maps) = crate::opc::parse_content_types(&src_lossy) {
+            let dropped_default = src_maps.defaults.iter().any(|(ext, group)| {
+                group.iter().any(|(_, ct)| {
+                    if ct.is_empty() {
+                        !new_maps.defaults.contains_key(ext)
+                    } else {
+                        !new_maps
+                            .defaults
+                            .get(ext)
+                            .is_some_and(|kept| kept.iter().any(|(_, c)| c == ct))
+                    }
+                })
             });
             if dropped_default {
                 anyhow::bail!(
@@ -2997,38 +3029,57 @@ fn ensure_visio_parts(
         .map(|b| parse_rels(b))
         .unwrap_or_default()
         .into_iter()
-        .filter(|e| e.type_ == rel_type("page"))
+        // INTERNAL entries alone are page links (#488, the reconciles'
+        // rule — CodeRabbit on #481): an external page-typed entry's
+        // target is not a package part, and resolving it onto a path
+        // retyped a case-variant Override for that path as page XML.
+        .filter(|e| !e.external && e.type_ == rel_type("page"))
         .map(|e| format!("/{}", resolve_target(&index_dir, &e.target)))
         .collect();
     for (part, ct) in overrides.iter_mut() {
-        if page_parts.contains(part) && ct != CT_PAGE {
+        // Fold-insensitive (OPC name equivalence, #481): a case-variant
+        // spelling of a page part's name is that page's declaration
+        // too, and a group of colliding declarations for one page is
+        // retyped together.
+        if page_parts.iter().any(|p| p.eq_ignore_ascii_case(part)) && ct != CT_PAGE {
             *ct = CT_PAGE.to_string();
             changed = true;
         }
     }
-    if drawing && !overrides.iter().any(|(_, ct)| ct == CT_WINDOWS) {
-        let dir = dir_of(doc_part);
-        let windows = if dir.is_empty() {
-            "windows.xml".to_string()
-        } else {
-            format!("{dir}/windows.xml")
-        };
-        // A stored `Windows.xml` IS the windows part (round 9): the
-        // exact-name miss used to drop a PLACEHOLDER beside it, and
-        // the twin sweep then moved the placeholder into the stored
-        // slot, discarding the original bytes.
-        let windows = parts
-            .keys()
-            .find(|k| k.eq_ignore_ascii_case(&windows))
-            .cloned()
-            .unwrap_or(windows);
+    // The windows part this drawing gets — the stored spelling claims
+    // the slot (round 9: a stored `Windows.xml` IS the windows part;
+    // an exact-name miss used to drop a PLACEHOLDER beside it, and the
+    // twin sweep then moved the placeholder into the stored slot,
+    // discarding the original bytes).
+    let dir = dir_of(doc_part);
+    let windows = if dir.is_empty() {
+        "windows.xml".to_string()
+    } else {
+        format!("{dir}/windows.xml")
+    };
+    let windows = parts
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(&windows))
+        .cloned()
+        .unwrap_or(windows);
+    // The guard asks whether the WINDOWS PART carries its type (its
+    // own Override, fold-aware) — a windows-typed Override of some
+    // OTHER part says nothing about this one — and the declaration is
+    // ensured through the fold-aware helper so a part already declared
+    // at a foreign type is RETYPED, not declared twice as a colliding
+    // pair the manifest did not have (CodeRabbit on #481).
+    if drawing
+        && !overrides.iter().any(|(p, ct)| {
+            p.trim_start_matches('/').eq_ignore_ascii_case(&windows) && ct == CT_WINDOWS
+        })
+    {
         if get_folded(parts, &windows).is_none() {
             parts.insert(
                 windows.clone(),
                 format!("{}{EMPTY_WINDOWS}", decl()).into_bytes(),
             );
         }
-        overrides.push((format!("/{windows}"), CT_WINDOWS.to_string()));
+        ensure_override(&mut overrides, &windows, CT_WINDOWS);
         let doc_rels = rels_part_of(doc_part);
         // Same fold-aware read as the masters append (round 8): a
         // case-variant stored sidecar must contribute its entries to
@@ -3223,15 +3274,17 @@ fn media_content_type(ext: &str) -> Option<&'static str> {
 /// thereby suppressed this pass's addition while the saved picture
 /// stayed uncovered for `dc validate`, which counts direct children
 /// only.
-fn manifest_declares_default(text: &str, ext: &str) -> bool {
+fn manifest_declares_default(text: &str, ext: &str) -> (bool, Vec<String>) {
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(text);
     let mut buf = Vec::new();
     let mut bindings: Vec<(String, String)> = Vec::new();
     let mut depth = 0usize;
     // The LAST direct binding for the extension decides, as the
-    // opener's map takes it.
+    // opener's map takes it; the WORDS it carries along the way decide
+    // whether a new Default would dispute (CodeRabbit on #481).
     let mut last_binding_usable = false;
+    let mut words: Vec<String> = Vec::new();
     loop {
         buf.clear();
         let event = r.read_event_into(&mut buf);
@@ -3254,7 +3307,7 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
                     if local != "Types"
                         || crate::opc::resolve_ns(qname, &in_scope).as_deref() != Some(CT_NS)
                     {
-                        return false;
+                        return (false, words);
                     }
                     bindings = in_scope;
                 } else if depth == 1
@@ -3308,6 +3361,10 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
                     {
                         if declared.eq_ignore_ascii_case(ext) {
                             last_binding_usable = !ct.is_empty();
+                            if !ct.is_empty() && !words.iter().any(|w| w.eq_ignore_ascii_case(&ct))
+                            {
+                                words.push(ct);
+                            }
                         }
                     }
                 }
@@ -3317,11 +3374,11 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
             }
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Eof) => break,
-            Err(_) => return false,
+            Err(_) => return (false, words),
             _ => {}
         }
     }
-    last_binding_usable
+    (last_binding_usable, words)
 }
 
 /// See to it the manifest declares a Default for every extension the
@@ -3372,22 +3429,44 @@ fn ensure_media_defaults(
     };
     // The validator-rule have-check, once per DISTINCT extension — a
     // picture a page does not own aside, every media item of one
-    // extension asks the same question of the same manifest.
-    let mut declared: BTreeMap<&str, bool> = BTreeMap::new();
+    // extension asks the same question of the same manifest. The
+    // DIRECT declarations' non-empty words come along: a Default
+    // added beside a DIFFERENT non-empty direct word (an
+    // `application/octet-stream` the manifest deliberately declares,
+    // an empty twin making the have-check add) would leave the
+    // extension contested — the picture's own Override covers it
+    // without taking a side over the other parts (CodeRabbit on #481).
+    // A NESTED word counts for nothing here: nested declarations are
+    // lenience the rebuild normalizes (#490), not the manifest's own
+    // word to preserve.
+    let mut declared: BTreeMap<&str, (bool, Vec<String>)> = BTreeMap::new();
     for m in &doc.extra_media {
         if !declared.contains_key(m.ext.as_str()) {
             declared.insert(m.ext.as_str(), manifest_declares_default(text, &m.ext));
         }
     }
     // The extensions that still want a Default, in a deterministic
-    // order, each with the type the writer declares it with.
+    // order, each with the type the writer declares it with — and the
+    // PICTURES that want an Override instead.
     let mut missing: BTreeMap<&str, &str> = BTreeMap::new();
-    for (ext, is_declared) in declared {
-        if let Some(ct) = media_content_type(ext).filter(|_| !is_declared) {
-            missing.insert(ext, ct);
+    let mut as_overrides: Vec<(&str, &str)> = Vec::new();
+    for m in &doc.extra_media {
+        let Some(ct) = media_content_type(&m.ext) else {
+            continue;
+        };
+        let Some((usable, words)) = declared.get(m.ext.as_str()) else {
+            continue;
+        };
+        if !*usable {
+            let foreign = words.iter().any(|w| !w.eq_ignore_ascii_case(ct));
+            if foreign {
+                as_overrides.push((m.part.as_str(), ct));
+            } else {
+                missing.insert(m.ext.as_str(), ct);
+            }
         }
     }
-    if missing.is_empty() {
+    if missing.is_empty() && as_overrides.is_empty() {
         return;
     }
     let added: Vec<(&str, &str)> = missing.into_iter().collect();
@@ -3396,23 +3475,31 @@ fn ensure_media_defaults(
     // stream that ends first) demands the whole manifest parse, every
     // declaration binding, or the manifest is left as stored and the
     // picture's part is reported uncovered.
-    let rewritten = match append_defaults_surgically(text, &added) {
+    let rewritten = match append_ct_children_surgically(text, &added, &as_overrides) {
         Some(bytes) => bytes,
         None => {
-            let Some((mut defaults, overrides)) = parse_content_types(&stored) else {
+            let Some((mut defaults, mut overrides)) = parse_content_types(&stored) else {
                 return;
             };
-            // REPLACE what a collected entry already holds for the
+            for (part, ct) in &as_overrides {
+                ensure_override(&mut overrides, part, ct);
+            }
+            // REPLACE what collected entries already hold for the
             // extension — the not-usable case this pass repairs (an
             // empty ContentType) collects an entry, and extending
-            // beside it would rebuild them as siblings.
+            // beside it would rebuild them as siblings. Every fold
+            // match retypes (#481): a colliding pair re-emitted with
+            // one twin left at its old type would still disagree.
             for (ext, ct) in &added {
-                let slot = defaults
-                    .iter_mut()
-                    .find(|(e, _)| e.eq_ignore_ascii_case(ext));
-                match slot {
-                    Some(slot) => *slot = ((*ext).to_string(), (*ct).to_string()),
-                    None => defaults.push(((*ext).to_string(), (*ct).to_string())),
+                let mut hit = false;
+                for entry in defaults.iter_mut() {
+                    if entry.0.eq_ignore_ascii_case(ext) {
+                        *entry = ((*ext).to_string(), (*ct).to_string());
+                        hit = true;
+                    }
+                }
+                if !hit {
+                    defaults.push(((*ext).to_string(), (*ct).to_string()));
                 }
             }
             build_content_types(&defaults, &overrides)

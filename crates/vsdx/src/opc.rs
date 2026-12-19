@@ -24,10 +24,8 @@ pub enum OpcError {
 #[derive(Debug, Clone)]
 pub struct Package {
     parts: HashMap<String, Vec<u8>>,
-    /// extension ("png", "rels", …) -> content type
-    defaults: HashMap<String, String>,
-    /// part name (leading '/') -> content type override
-    overrides: HashMap<String, String>,
+    /// The manifest's declarations, every one of them ([`TypeMaps`]).
+    types: TypeMaps,
 }
 
 impl Package {
@@ -87,12 +85,8 @@ impl Package {
         let ct = parts
             .get("[Content_Types].xml")
             .ok_or_else(|| OpcError::MissingPart("[Content_Types].xml".into()))?;
-        let (defaults, overrides) = parse_content_types(&String::from_utf8_lossy(ct))?;
-        Ok(Self {
-            parts,
-            defaults,
-            overrides,
-        })
+        let types = parse_content_types(&String::from_utf8_lossy(ct))?;
+        Ok(Self { parts, types })
     }
 
     pub fn part_names(&self) -> Vec<&str> {
@@ -130,9 +124,10 @@ impl Package {
             .map(Vec::as_slice)
     }
 
-    /// A part's effective content type, read by `effective_content_type`.
+    /// A part's effective content type, read by
+    /// [`TypeMaps::effective_content_type`].
     pub fn content_type_of(&self, part: &str) -> Option<String> {
-        effective_content_type(&self.defaults, &self.overrides, part).map(str::to_owned)
+        self.types.effective_content_type(part).map(str::to_owned)
     }
 
     /// The opener's LAST resort for the main document part — the
@@ -216,40 +211,6 @@ pub(crate) fn resolve_relative(base_dir: &str, target: &str) -> String {
     stack.join("/")
 }
 
-/// A part's effective content type as the OPENER reads it: the exact
-/// Override, else the first Override whose PartName folds to the part
-/// (OPC names compare ASCII-case-insensitively), else the extension
-/// Default. The extension is everything after the last dot — the
-/// whole name when there is none. ONE lookup for both readers: the
-/// validator's main-part mirror goes through it too, instead of a
-/// copy of these rules that could type a part differently.
-pub(crate) fn effective_content_type<'a>(
-    defaults: &'a HashMap<String, String>,
-    overrides: &'a HashMap<String, String>,
-    part: &str,
-) -> Option<&'a str> {
-    let part = part.trim_start_matches('/');
-    if let Some(t) = overrides.get(part) {
-        return Some(t);
-    }
-    // Override PartNames compare case-insensitively (round 9 on #361,
-    // OPC part-name equivalence): the exact hit stays first so the
-    // common path never scans, but a manifest declaring `/A.xml` must
-    // type the stored `a.xml`. Case-variant declarations that
-    // DISAGREE are settled by map order here — which is why
-    // [`main_document_verdict`] counts that case as in doubt.
-    overrides
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(part))
-        .map(|(_, t)| t.as_str())
-        .or_else(|| {
-            part.rsplit('.')
-                .next()
-                .and_then(|ext| defaults.get(&ext.to_ascii_lowercase()))
-                .map(String::as_str)
-        })
-}
-
 /// OPC main-document content types for the three macro-free Visio
 /// package kinds: drawing (`.vsdx`), template (`.vstx`), stencil
 /// (`.vssx`).
@@ -274,65 +235,223 @@ pub fn main_content_type_for_ext(path: &std::path::Path) -> Option<&'static str>
 }
 
 /// The Visio main-document content types (`…visio.drawing.main+xml`
-/// and its siblings).
+/// and its siblings) — case-FOLDED: media types are case-insensitive
+/// tokens, so a declaration spelling the type in uppercase still
+/// types its part as the main document, whatever case the settled
+/// type reaches here in (CodeRabbit on #481).
 pub(crate) fn is_main_document_type(ct: &str) -> bool {
+    let ct = ct.to_ascii_lowercase();
     ct.starts_with("application/vnd.ms-visio.") && ct.ends_with(".main+xml")
 }
 
 /// How the OPENER's content-type walk can judge a part against the
-/// main-document type — over every reading [`effective_content_type`]
-/// can give it.
+/// main-document type — over every reading
+/// [`TypeMaps::effective_content_type`] can give it.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum MainVerdict {
     /// No reading takes it as the main document part.
     No,
-    /// Overrides fold to the part and DISAGREE, with no exact one to
-    /// settle them: the opener returns whichever its map visits first,
-    /// so the part is its main document part on one read and not on
-    /// the next.
+    /// Declarations fold to the part and DISAGREE about the
+    /// main-document type itself, beyond any exact settlement — an
+    /// exact collision included (#481). The opener reads such a group
+    /// by one deterministic pick ([`TypeMaps::effective_content_type`]),
+    /// stable across reads; the verdict still counts the part as in
+    /// doubt, because the manifest's word is a dispute no pick
+    /// settles.
     Contested,
     /// Every reading takes it as the main document part.
     Yes,
 }
 
-/// [`MainVerdict`] for one part, by the opener's own reading of the
-/// manifest ([`parse_content_types`]). The validator protects a
-/// `Contested` part exactly as a `Yes` one: repair must never drop a
-/// part the opener may open as the main document.
-pub(crate) fn main_document_verdict(
-    defaults: &HashMap<String, String>,
-    overrides: &HashMap<String, String>,
-    part: &str,
-) -> MainVerdict {
-    use MainVerdict::{Contested, No, Yes};
-    let part = part.trim_start_matches('/');
-    let verdict = |ct: &str| if is_main_document_type(ct) { Yes } else { No };
-    // An exact Override settles the lookup.
-    if let Some(ct) = overrides.get(part) {
-        return verdict(ct);
-    }
-    let folding: Vec<&String> = overrides
-        .iter()
-        .filter(|(k, _)| k.eq_ignore_ascii_case(part))
-        .map(|(_, ct)| ct)
-        .collect();
-    match folding.first() {
-        // Nothing folds to the part: the Default is the last reading.
-        None => effective_content_type(defaults, overrides, part).map_or(No, verdict),
-        // Disagreeing case-variant Overrides.
-        Some(ct)
-            if folding
-                .iter()
-                .any(|other| verdict(other.as_str()) != verdict(ct.as_str())) =>
-        {
-            Contested
+/// One key's declarations as the manifest carries them: the key as
+/// each declaration spelled it, with the content type it carried, in
+/// document order. One entry is the common case; several is either a
+/// case-variant group (the spellings differ) or an exact collision
+/// (they agree) — every declaration survives the parse either way
+/// (#481): the last-wins keyed insert used to leave the survivor
+/// posing as the group's only word, so a manifest contradicting
+/// itself typed a part by document order alone.
+pub(crate) type CtGroup = Vec<(String, String)>;
+
+/// The `[Content_Types].xml` declarations as the opener's reader and
+/// the validator's both keep them — ONE shared shape (#481 step 2, the
+/// #484 lesson generalized from the kinding rule to the storage):
+/// extension Defaults keyed by the folded (lowercased) extension, and
+/// part Overrides keyed by the folded part name (leading `/`
+/// trimmed), each key holding every declaration that claimed it.
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TypeMaps {
+    /// Folded extension → its `Default` declarations.
+    pub(crate) defaults: HashMap<String, CtGroup>,
+    /// Folded part name → its `Override` declarations, each keeping
+    /// its stored spelling.
+    pub(crate) overrides: HashMap<String, CtGroup>,
+}
+
+impl TypeMaps {
+    /// A part's effective content type as the OPENER reads it: the
+    /// Override declarations that fold to the part settle it when they
+    /// can ([`override_voice`] — an exact spelling, or agreement),
+    /// else the extension Default. The extension is everything after
+    /// the last dot — the whole name when there is none. ONE lookup
+    /// for both readers: the validator's main-part mirror goes through
+    /// it too, instead of a copy of these rules that could type a part
+    /// differently.
+    ///
+    /// A group the manifest leaves CONTESTED is settled here by a
+    /// DETERMINISTIC pick: the group's first spelling in sorted order
+    /// (exact spellings tie there, so the first of those in document
+    /// order) — the `HashMap`-iteration visit the fallback used to
+    /// take answered the same package differently per read (#481 step
+    /// 1). The validator still reads a contested group as saying
+    /// nothing ([`override_voice`]): this pick is only the opener's
+    /// way through a package that must open, and
+    /// [`TypeMaps::main_document_verdict`] keeps guarding the part for
+    /// repair.
+    pub(crate) fn effective_content_type(&self, part: &str) -> Option<&str> {
+        let part = part.trim_start_matches('/');
+        if let Some(group) = self.overrides.get(&part.to_ascii_lowercase()) {
+            return match override_voice(group, part) {
+                Some(CtVoice::Settled(ct)) => Some(ct),
+                // Contested (or an empty group): the deterministic
+                // pick.
+                _ => group_pick(group),
+            };
         }
-        Some(ct) => verdict(ct.as_str()),
+        // The extension Default — the same deterministic pick for a
+        // group of Defaults (all spellings fold to the key, so the
+        // last declaration in document order wins, the last-wins
+        // reading of duplicates the keyed map always had).
+        let ext = part.rsplit('.').next()?;
+        self.defaults
+            .get(&ext.to_ascii_lowercase())
+            .and_then(|group| group_pick(group))
+    }
+
+    /// [`MainVerdict`] for one part, by the opener's own reading of
+    /// the manifest ([`parse_content_types`]). The validator protects
+    /// a `Contested` part exactly as a `Yes` one: repair must never
+    /// drop a part the opener may open as the main document.
+    pub(crate) fn main_document_verdict(&self, part: &str) -> MainVerdict {
+        use MainVerdict::{Contested, No, Yes};
+        let part = part.trim_start_matches('/');
+        let verdict = |ct: &str| if is_main_document_type(ct) { Yes } else { No };
+        if let Some(group) = self.overrides.get(&part.to_ascii_lowercase()) {
+            return match override_voice(group, part) {
+                // An exact settlement — or a group that agrees —
+                // decides the verdict.
+                Some(CtVoice::Settled(ct)) => verdict(ct),
+                // The group disagrees beyond any exact settlement.
+                // When every declaration still gives the part the
+                // SAME verdict there is nothing to protect: the opener
+                // stops at the part, or passes over it, on every
+                // read. Only a group disagreeing about the
+                // main-document type itself stays in doubt.
+                _ => {
+                    let mut verdicts = group.iter().map(|(_, ct)| verdict(ct));
+                    let first = verdicts.next().unwrap_or(No);
+                    if verdicts.all(|v| v == first) {
+                        first
+                    } else {
+                        Contested
+                    }
+                }
+            };
+        }
+        // Nothing folds to the part: the Default is the last reading.
+        self.effective_content_type(part).map_or(No, verdict)
     }
 }
 
-/// The manifest's extension Defaults and part Overrides.
-pub(crate) type TypeMaps = (HashMap<String, String>, HashMap<String, String>);
+/// How a group of Override declarations speaks for one part. The
+/// declaration spelling the part's name EXACTLY settles the group —
+/// one such declaration, or several that agree (the exact-match
+/// precedence the #487 rounds landed); failing an exact spelling, the
+/// whole group settles it when its declarations AGREE on one distinct
+/// type (case-folded — media types are case-insensitive tokens).
+/// Anything else is [`CtVoice::Contested`]: the manifest disagrees
+/// with itself, and no declaration's word is evidence — an exact
+/// collision joins the case-variant dispute here (#481), where the
+/// keyed insert's survivor used to pose as settled.
+///
+/// A declaration with an EMPTY ContentType is defective, not a
+/// disputing word: it carries no type to settle or dispute with, so
+/// it never counts toward either (CodeRabbit on #481) — a group whose
+/// only non-empty declarations agree settles on them, and a group of
+/// empties says the empty string.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum CtVoice<'a> {
+    /// The group speaks with one voice: the content type.
+    Settled(&'a str),
+    /// The declarations disagree beyond any exact settlement.
+    Contested,
+}
+
+/// The one distinct content type a group of declarations agrees on,
+/// case-folded — media types are case-insensitive tokens — or `None`
+/// when they disagree.
+pub(crate) fn unanimous<'a, I>(declarations: I) -> Option<&'a str>
+where
+    I: IntoIterator<Item = &'a (String, String)>,
+{
+    let mut iter = declarations.into_iter();
+    let ct = iter.next()?.1.as_str();
+    iter.all(|(_, other)| other.eq_ignore_ascii_case(ct))
+        .then_some(ct)
+}
+
+/// [`CtVoice`] for one part over its Override group: `None` when the
+/// group is empty (no Override speaks; the Default is the next word).
+pub(crate) fn override_voice<'a>(group: &'a [(String, String)], part: &str) -> Option<CtVoice<'a>> {
+    fn over<'a, I>(pool: I) -> CtVoice<'a>
+    where
+        I: IntoIterator<Item = &'a (String, String)>,
+    {
+        let words: Vec<&'a (String, String)> =
+            pool.into_iter().filter(|(_, ct)| !ct.is_empty()).collect();
+        let all_empty = words.is_empty();
+        if let Some(ct) = unanimous(words.iter().copied()) {
+            return CtVoice::Settled(ct);
+        }
+        if all_empty {
+            // Every declaration is empty: the group's word is the
+            // first entry's — the empty string, which types nothing.
+            return CtVoice::Settled("");
+        }
+        CtVoice::Contested
+    }
+    let part = part.trim_start_matches('/');
+    let exacts: Vec<&(String, String)> =
+        group.iter().filter(|(pn, _)| pn.as_str() == part).collect();
+    if !exacts.is_empty() {
+        return Some(over(exacts));
+    }
+    (!group.is_empty()).then(|| over(group.iter()))
+}
+
+/// The opener's deterministic pick from a group the manifest leaves
+/// contested or duplicated: the FIRST spelling in sorted order among
+/// the declarations that carry a type, and among declarations sharing
+/// that spelling the LAST in document order — the last-wins reading
+/// of exact duplicates the keyed map always had, now by rule instead
+/// of by insert order (#481 step 1). Declarations with an EMPTY
+/// ContentType are skipped unless nothing else speaks: an empty
+/// declaration types nothing, and the group's word then stays the
+/// last one's (CodeRabbit on #481).
+pub(crate) fn group_pick(group: &[(String, String)]) -> Option<&str> {
+    let words: Vec<&(String, String)> = group.iter().filter(|(_, ct)| !ct.is_empty()).collect();
+    let pool: &[&(String, String)] = if words.is_empty() {
+        // Nothing carries a type: the last declaration's empty word.
+        return group.last().map(|(_, ct)| ct.as_str());
+    } else {
+        &words
+    };
+    let lowest = pool.iter().map(|(k, _)| k.as_str()).min()?;
+    pool.iter()
+        .rev()
+        .find(|(k, _)| k.as_str() == lowest)
+        .map(|(_, ct)| ct.as_str())
+}
 
 /// How one content-types declaration binds — the ONE kinding rule,
 /// shared by the opener's reader ([`parse_content_types`]) and the
@@ -341,11 +460,13 @@ pub(crate) type TypeMaps = (HashMap<String, String>, HashMap<String, String>);
 /// a Default; otherwise a `PartName` makes an Override; an attribute
 /// set missing its value binds nothing.
 pub(crate) enum CtDeclaration {
-    /// An extension Default — the key is the LOWERCASED extension
-    /// (extensions compare case-insensitively).
+    /// An extension Default — the extension AS WRITTEN (extensions
+    /// compare case-insensitively; the readers fold the KEY and keep
+    /// the spelling, so a `DAT`/`dat` pair survives a rebuild with
+    /// its original spellings, CodeRabbit on #481).
     Default(String, String),
-    /// A part Override — the key is the part name with any leading
-    /// `/` trimmed.
+    /// A part Override — the part name with any leading `/` trimmed,
+    /// as written.
     Override(String, String),
 }
 
@@ -361,7 +482,7 @@ pub(crate) fn ct_declaration(
     pn: Option<String>,
 ) -> Option<CtDeclaration> {
     match (ext, ct, pn) {
-        (Some(ext), Some(ct), _) => Some(CtDeclaration::Default(ext.to_ascii_lowercase(), ct)),
+        (Some(ext), Some(ct), _) => Some(CtDeclaration::Default(ext, ct)),
         (None, Some(ct), Some(pn)) => Some(CtDeclaration::Override(
             pn.trim_start_matches('/').to_string(),
             ct,
@@ -390,8 +511,11 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     use quick_xml::events::Event;
     use quick_xml::Reader;
 
-    let mut defaults = HashMap::new();
-    let mut overrides = HashMap::new();
+    // One CtKeyDecls per folded key — DIRECT-child precedence and
+    // nested last-wins live there, every colliding direct declaration
+    // kept (#481 step 2).
+    let mut defaults: HashMap<String, CtKeyDecls> = HashMap::new();
+    let mut overrides: HashMap<String, CtKeyDecls> = HashMap::new();
     // Namespace SCOPE, pushed and popped with the elements (CodeRabbit
     // round on #490 step 1): a wrapper that rebinds a prefix takes it
     // away from everything inside it, and a prefixed declaration
@@ -403,17 +527,6 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
     let mut r = Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut depth = 0usize;
-    // DIRECT-child precedence (CodeRabbit round on #490 step 1): a
-    // declaration nested in a wrapper used to replace a direct child's
-    // for the same extension or part — the map insert is last-wins —
-    // so a nested `ct:Override` retyping the main drawing to
-    // `application/xml` stopped the open where the pre-prefixed reader
-    // found the part. The direct child is the spec-conformant
-    // declaration; nested ones (which this reader takes only in
-    // lenience) may not displace it, either direction in document
-    // order. Among nested ones alone the last still wins, as before.
-    let mut direct_exts: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut direct_parts: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
         let event = r.read_event_into(&mut buf);
         let is_start = matches!(&event, Ok(Event::Start(_)));
@@ -460,21 +573,16 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                         let direct = depth == 1;
                         match binding {
                             CtDeclaration::Default(ext, ct) => {
-                                if direct || !direct_exts.contains(&ext) {
-                                    defaults.insert(ext.clone(), ct);
-                                    if direct {
-                                        direct_exts.insert(ext);
-                                    }
-                                }
+                                defaults
+                                    .entry(ext.to_ascii_lowercase())
+                                    .or_default()
+                                    .declare(ext, ct, direct);
                             }
                             CtDeclaration::Override(pn, ct) => {
-                                let key = pn.to_ascii_lowercase();
-                                if direct || !direct_parts.contains(&key) {
-                                    overrides.insert(pn, ct);
-                                    if direct {
-                                        direct_parts.insert(key);
-                                    }
-                                }
+                                overrides
+                                    .entry(pn.to_ascii_lowercase())
+                                    .or_default()
+                                    .declare(pn, ct, direct);
                             }
                         }
                     }
@@ -496,7 +604,54 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
         }
         buf.clear();
     }
-    Ok((defaults, overrides))
+    let groups = |by_key: HashMap<String, CtKeyDecls>| {
+        by_key
+            .into_iter()
+            .map(|(key, decls)| (key, decls.into_group()))
+            .collect::<HashMap<String, CtGroup>>()
+    };
+    Ok(TypeMaps {
+        defaults: groups(defaults),
+        overrides: groups(overrides),
+    })
+}
+
+/// One key's declarations under construction — the collection rule
+/// the opener's reader and the writer's share (#490's precedence,
+/// widened by #481 to keep colliding direct declarations): direct
+/// children are the spec-conformant declarations and EVERY one of
+/// them is kept, in document order; a NESTED one — read only in
+/// lenience — gives way to any direct child of the same key,
+/// whichever came first in document order, and among nested ones
+/// alone the last still wins.
+#[derive(Default)]
+pub(crate) struct CtKeyDecls {
+    declarations: Vec<(String, String)>,
+    direct: bool,
+}
+
+impl CtKeyDecls {
+    /// Record one declaration of the key.
+    pub(crate) fn declare(&mut self, spelling: String, ct: String, direct: bool) {
+        if direct {
+            if !self.direct {
+                // The first direct child takes the key away from any
+                // nested declaration collected before it.
+                self.declarations.clear();
+                self.direct = true;
+            }
+            self.declarations.push((spelling, ct));
+        } else if !self.direct {
+            // Nested alone: the last one wins, as before.
+            self.declarations.clear();
+            self.declarations.push((spelling, ct));
+        }
+    }
+
+    /// The key's surviving declarations, in document order.
+    pub(crate) fn into_group(self) -> CtGroup {
+        self.declarations
+    }
 }
 
 fn parse_relationships(xml: &str, base_dir: &str) -> Vec<(String, String, String, bool)> {
@@ -804,4 +959,188 @@ pub(crate) fn unescape(raw: &[u8]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CT_XML: &str = "application/xml";
+    const CT_BIN: &str = "application/octet-stream";
+
+    /// #481 step 2: the keyed inserts used to keep only the LAST
+    /// declaration of a key — two exact-colliding Overrides and two
+    /// case-variant Default extensions reached every downstream reader
+    /// as one declaration, its survivor posing as settled evidence.
+    /// Every declaration now survives the parse, in document order.
+    #[test]
+    fn colliding_declarations_survive_the_parse() {
+        let xml = r#"<?xml version="1.0"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" ContentType="application/octet-stream"/>
+<Default Extension="DAT" ContentType="application/xml"/>
+<Override PartName="/visio/pages/payload.dat" ContentType="application/octet-stream"/>
+<Override PartName="/visio/pages/payload.dat" ContentType="application/xml"/>
+<Override PartName="/visio/pages/Payload.dat" ContentType="image/png"/>
+</Types>"#;
+        let maps = parse_content_types(xml).unwrap();
+        let dat = maps.defaults.get("dat").unwrap();
+        assert_eq!(
+            dat,
+            &[
+                ("dat".to_string(), CT_BIN.to_string()),
+                ("DAT".to_string(), CT_XML.to_string()),
+            ],
+            "two case-variant Default extensions survive as two declarations, spellings intact"
+        );
+        let group = maps.overrides.get("visio/pages/payload.dat").unwrap();
+        assert_eq!(
+            group,
+            &[
+                ("visio/pages/payload.dat".to_string(), CT_BIN.to_string()),
+                ("visio/pages/payload.dat".to_string(), CT_XML.to_string()),
+                (
+                    "visio/pages/Payload.dat".to_string(),
+                    "image/png".to_string()
+                ),
+            ],
+            "exact collisions and case variants survive together, in document order"
+        );
+    }
+
+    /// #481 step 3: an exact collision joins the case-variant dispute —
+    /// the keyed insert's survivor used to reach every reader as an
+    /// exact-matching, settled declaration. One exact spelling still
+    /// settles the group over disagreeing variants (#487's precedence).
+    #[test]
+    fn exact_collisions_are_contested_one_exact_settles() {
+        let collision = vec![
+            ("visio/pages/payload.dat".to_string(), CT_BIN.to_string()),
+            ("visio/pages/payload.dat".to_string(), CT_XML.to_string()),
+        ];
+        assert!(matches!(
+            override_voice(&collision, "visio/pages/payload.dat"),
+            Some(CtVoice::Contested)
+        ));
+        let variants = vec![
+            ("visio/pages/Payload.dat".to_string(), CT_BIN.to_string()),
+            ("visio/pages/payload.dat".to_string(), CT_XML.to_string()),
+        ];
+        assert!(matches!(
+            override_voice(&variants, "visio/pages/PAYLOAD.DAT"),
+            Some(CtVoice::Contested)
+        ));
+        let exact_over_variants = vec![
+            ("visio/pages/payload.dat".to_string(), CT_BIN.to_string()),
+            ("visio/pages/Payload.dat".to_string(), CT_XML.to_string()),
+        ];
+        assert_eq!(
+            override_voice(&exact_over_variants, "visio/pages/payload.dat"),
+            Some(CtVoice::Settled(CT_BIN))
+        );
+        // Agreeing declarations — spellings whatever, media type case
+        // folded — speak with one voice: the group's first spelling of
+        // the agreed type (no declaration matches the query exactly).
+        let agreeing = vec![
+            (
+                "visio/pages/Payload.dat".to_string(),
+                "Application/XML".to_string(),
+            ),
+            ("visio/pages/payload.dat".to_string(), CT_XML.to_string()),
+        ];
+        assert_eq!(
+            override_voice(&agreeing, "visio/pages/Payload.dat"),
+            Some(CtVoice::Settled("Application/XML"))
+        );
+    }
+
+    /// The CodeRabbit round on #481: an UPPERCASE media type still
+    /// types its part as the main document (media types are
+    /// case-insensitive tokens; the settled type reaches the check in
+    /// whatever case the manifest carried, and the walk used to miss
+    /// it when the first exact declaration spelled it upper).
+    #[test]
+    fn an_uppercase_main_document_type_still_walks() {
+        let maps = parse_content_types(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Override PartName="/visio/a.xml" ContentType="APPLICATION/VND.MS-VISIO.DRAWING.MAIN+XML"/>
+</Types>"#,
+        )
+        .unwrap();
+        assert_eq!(maps.main_document_verdict("visio/a.xml"), MainVerdict::Yes);
+        assert_eq!(
+            maps.effective_content_type("visio/a.xml"),
+            Some("APPLICATION/VND.MS-VISIO.DRAWING.MAIN+XML")
+        );
+    }
+
+    /// The CodeRabbit round on #481: a declaration with an EMPTY
+    /// ContentType is defective, not a disputing word — it neither
+    /// settles nor disputes, and a pick skips it unless nothing else
+    /// speaks.
+    #[test]
+    fn an_empty_content_type_neither_settles_nor_disputes() {
+        let empty_and_xml = vec![
+            ("visio/pages/payload.dat".to_string(), String::new()),
+            ("visio/pages/payload.dat".to_string(), CT_XML.to_string()),
+        ];
+        assert_eq!(
+            override_voice(&empty_and_xml, "visio/pages/payload.dat"),
+            Some(CtVoice::Settled(CT_XML))
+        );
+        // Beside a real dispute the empty word still does not count —
+        // the two non-empty types stay contested.
+        let with_dispute = vec![
+            ("visio/pages/payload.dat".to_string(), String::new()),
+            ("visio/pages/payload.dat".to_string(), CT_XML.to_string()),
+            ("visio/pages/payload.dat".to_string(), CT_BIN.to_string()),
+        ];
+        assert_eq!(
+            override_voice(&with_dispute, "visio/pages/payload.dat"),
+            Some(CtVoice::Contested)
+        );
+        // The pick skips empties: an earlier usable word is read even
+        // when a later declaration is empty — and a `DAT`/`dat` group
+        // picks by SPELLING (`DAT` sorts first), not by document order.
+        let spellings = vec![
+            ("dat".to_string(), CT_BIN.to_string()),
+            ("DAT".to_string(), CT_XML.to_string()),
+        ];
+        assert_eq!(group_pick(&spellings), Some(CT_XML));
+        let empties = vec![
+            ("dat".to_string(), CT_BIN.to_string()),
+            ("dat".to_string(), String::new()),
+        ];
+        assert_eq!(group_pick(&empties), Some(CT_BIN));
+    }
+
+    /// #481 step 1: a contested group settles the same way on every
+    /// read — the first spelling in sorted order, so repeated parses of
+    /// the same manifest answer identically (the HashMap-iteration
+    /// visit the fallback used to take flipped between reads).
+    #[test]
+    fn a_contested_group_types_the_same_part_on_every_read() {
+        let xml = r#"<?xml version="1.0"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="dat" ContentType="application/octet-stream"/>
+<Default Extension="dat" ContentType="application/xml"/>
+<Override PartName="/visio/A.XML" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/a.XML" ContentType="application/xml"/>
+</Types>"#;
+        for _ in 0..25 {
+            let maps = parse_content_types(xml).unwrap();
+            // The Override group: neither spelling matches the stored
+            // name exactly, and `/visio/A.XML` sorts before
+            // `/visio/a.XML`, whatever their document order.
+            assert_eq!(
+                maps.effective_content_type("visio/a.xml"),
+                Some("application/vnd.ms-visio.drawing.main+xml")
+            );
+            // The Default group: the spellings fold to the key, so
+            // duplicates read LAST-wins — the keyed map's reading, now
+            // by rule instead of insert order — the same every read.
+            assert_eq!(maps.effective_content_type("x.dat"), Some(CT_XML));
+        }
+    }
 }

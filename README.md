@@ -10,6 +10,8 @@ A Linux/Windows/MacOS-native reimplementation of the Visio 2016 drawing experien
 them to SVG/PNG/PDF, edit them through an undoable command layer, and work in
 a native desktop GUI with the Visio shell (ribbon, stencils, ShapeSheet).
 
+**Try it in the browser:** <https://baradhili.github.io/Tarahi/>
+
 Built clean-room: from recorded file-format and application-behavior
 observations. No Microsoft code, content, or assets.
 
@@ -95,14 +97,15 @@ cargo test -p dc-ui --test interactions
 ## Browser build
 
 The same GUI ships as a browser-ready static site (#511): `tarahi-web-<version>.zip`
-on every release plus a GitHub Pages demo, built from `crates/dc-web` with trunk
+on every release plus a GitHub Pages demo at <https://baradhili.github.io/Tarahi/>,
+built from `crates/dc-web` with trunk
 (WASM, WebGPU with a WebGL2 fallback). See [docs/web.md](docs/web.md) for the
 build, the hosting notes, and the documented v1 limitations of the web build.
 
 ## Installers
 
-Release tags (`v*`) build installers through GitHub Actions
-(`.github/workflows/release.yml`): a Windows NSIS installer (+ portable zip), a
+Release tags (`v*`) build GPG-signed installers through GitHub Actions
+(`.github/workflows/release.yml`, #517): a Windows NSIS installer (+ portable zip), a
 universal macOS dmg plus a macOS CLI zip (`tarahi-cli-…-macos-universal.zip`,
 carrying the universal `tarahi-cli` binary — the dmg holds only the .app
 bundle), and Linux deb / rpm / AppImage packages for x86_64 and aarch64 (the
@@ -118,7 +121,7 @@ it as `dc` for development (`cargo run -p dc`); the shipped name avoids the
 to cut a release:
 
 ```sh
-git tag v0.2.24 && git push origin v0.2.24
+git tag v0.2.25 && git push origin v0.2.25
 ```
 
 Packaging metadata lives in the `dc-ui` manifest (`[package.metadata.deb]`,
@@ -160,7 +163,7 @@ Bypass a single commit with `COMMITLINT_SKIP=1`.
 
 M1–M4 (read VSDX, render to SVG, lossless write/round-trip, editing core)
 shipped before the first public release. M5 — the GUI — shipped as v0.1.0
-and has deepened through the 0.2.x waves (v0.2.23 current):
+and has deepened through the 0.2.x waves (v0.2.24 current):
 
 - **Canvas & editing** — selection/resize/1D-endpoint handles with live
   drag previews, WYSIWYG text editing with measured word-wrap, freeform
@@ -174,13 +177,20 @@ and has deepened through the 0.2.x waves (v0.2.23 current):
   Shapes, and the built-in Visio-derived stencil catalog (#87) with
   master import on first placement.
 - **Performance** — render-on-miss texture cache, parsed-tree reuse,
-  off-thread rasterization, per-shape canvas layers.
-- **Everywhere else** — ShapeSheet inspector, WASM browser build + Pages
-  demo (#511), cross-platform installers (NSIS/dmg/deb/rpm/AppImage/Arch),
-  and PDF export beside SVG/PNG.
+  off-thread rasterization, per-shape canvas layers; device-density-aware
+  strokes that keep thin lines visible zoomed-out (#355) with the
+  follow-up costs measured and ruled on harness data (#124 family).
+- **Robustness** — Open and Repair (#361): a `dc validate`/repair pass
+  over damaged packages (broken zips, dangling rels, contested
+  content-type declarations — #481) with the follow-up hardening wave.
+- **Everywhere else** — ShapeSheet inspector, connector line-hop routing
+  and snap/glue advanced (#390 family, #183), WASM browser build + Pages
+  demo (#511), GPG-signed cross-platform installers
+  (NSIS/dmg/deb/rpm/AppImage/Arch, #517), and PDF export beside SVG/PNG.
 
-Still open in M5: native tables (#135, in flight), the online template
-gallery (#111), snap/glue indicators, and connector-routing UX.
+Still open in M5: native tables (#135, re-landing as ten focused waves),
+the template gallery's save-as-`.vstx` remainder (#111), snap/glue
+indicators, and routing depth (#431 lane packing, #563 direction masks).
 
 ### M6 — Ecosystem
 
