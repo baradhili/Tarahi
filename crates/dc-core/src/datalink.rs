@@ -23,7 +23,7 @@
 //! where the witness could not discriminate.
 
 use anyhow::{bail, Context as _, Result};
-use vsdx::model::{CacheRow, Cell, DataParts, Document, RowKeyValue, RowMap};
+use vsdx::model::{AdoCache, CacheRow, Cell, DataParts, Document, RowKeyValue, RowMap};
 
 use crate::commands::{Macro, RowSel, SetRowCell};
 use crate::scope::Scope;
@@ -105,14 +105,21 @@ pub fn link_data_row(
 /// pairs in the witnessed order.
 type MintedRow = (String, Vec<(&'static str, Cell)>);
 
-/// Resolve `key_value` against recordset `recordset_id`'s
-/// `PrimaryKey` column and read the matched cache row — the row's
-/// RowID plus the minted-row cells per column.
-fn resolve_row(
-    doc: &Document,
+/// The linkage inputs every linking path shares (W2.4's one-row
+/// resolver and W2.5's matcher below): the recordset, its columns,
+/// its `PrimaryKey` column name, and the modeled snapshot cache —
+/// with the same refusals (no data parts, unknown recordset, no
+/// DataColumns, keyless recordset, foreign key column, unresolved
+/// cache part, duplicate column names).
+fn recordset_link_inputs<'a>(
+    doc: &'a Document,
     recordset_id: i64,
-    key_value: &str,
-) -> Result<(i64, Vec<MintedRow>)> {
+) -> Result<(
+    &'a vsdx::model::DataRecordSet,
+    &'a vsdx::model::DataColumns,
+    &'a str,
+    &'a AdoCache,
+)> {
     let data = doc.data_parts.as_ref().ok_or_else(|| {
         anyhow::anyhow!("the document carries no data-linking parts — import a recordset first")
     })?;
@@ -125,10 +132,12 @@ fn resolve_row(
         .columns
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("recordset {recordset_id} carries no DataColumns"))?;
-    let key_col = rs
+    // Borrows straight from the recordset so the name lives as long
+    // as the inputs do.
+    let key_col: &'a str = rs
         .primary_key
         .as_ref()
-        .and_then(|k| k.column_name_id.clone())
+        .and_then(|k| k.column_name_id.as_deref())
         .ok_or_else(|| {
             anyhow::anyhow!("recordset {recordset_id} carries no PrimaryKey — linking requires one")
         })?;
@@ -158,12 +167,24 @@ fn resolve_row(
         }
         seen.push(&column.column_name_id);
     }
+    Ok((rs, columns, key_col, cache))
+}
+
+/// Resolve `key_value` against recordset `recordset_id`'s
+/// `PrimaryKey` column and read the matched cache row — the row's
+/// RowID plus the minted-row cells per column.
+fn resolve_row(
+    doc: &Document,
+    recordset_id: i64,
+    key_value: &str,
+) -> Result<(i64, Vec<MintedRow>)> {
+    let (_rs, columns, key_col, cache) = recordset_link_inputs(doc, recordset_id)?;
     // The keyed lookup: rows whose key-column attribute is exactly
     // the asked value. Zero is a miss, two-plus a broken key.
     let matches: Vec<&CacheRow> = cache
         .rows
         .iter()
-        .filter(|row| attr_of(&row.attrs, &key_col) == Some(key_value))
+        .filter(|row| attr_of(&row.attrs, key_col) == Some(key_value))
         .collect();
     let row = match matches.as_slice() {
         [one] => *one,
@@ -252,6 +273,214 @@ fn minted_cells(
         ("LangID", plain("en-US")),
         ("Calendar", no_formula("0")),
     ]
+}
+
+/// One matched shape of an [`auto_link`] run: the (page, shape) pair
+/// and the cached row its field value keyed.
+pub struct AutoLinkHit {
+    pub page: i64,
+    pub shape: i64,
+    pub row_id: i64,
+    pub key_value: String,
+}
+
+/// What [`auto_link`] planned: the one batch to apply and the match
+/// report the driver prints (#32 W2.5).
+pub struct AutoLink {
+    /// ONE undoable batch — every matched shape's [`link_data_row`]
+    /// batch, in document order. Visio's Automatically Link is one
+    /// operation, so one undo unlinks every shape it linked.
+    pub cmd: Macro,
+    /// The `PrimaryKey` column the match ran by.
+    pub key_column: String,
+    /// Matched shapes, in document order.
+    pub linked: Vec<AutoLinkHit>,
+    /// Shapes examined but not linked, with the field value read:
+    /// `None` when the shape carries no live row of the matched name,
+    /// `Some("")` when the row's Value is empty — neither is a key.
+    pub unmatched: Vec<(i64, i64, Option<String>)>,
+}
+
+/// The Automatic Link analog (#32 W2.5): key-based match of
+/// recordset rows against existing shapes, applying W2.4. Every
+/// shape — every page, sub-shapes included, document order — whose
+/// shape-data row `row_name` carries a `Value` exactly equal to one
+/// cached row's `PrimaryKey` value gets the full [`link_data_row`]
+/// batch (minted `_VisDM_` rows, `RowMap`, `RowKeyValue`).
+///
+/// The match is text equality, the same keying W2.4 resolves rows
+/// by; a shape whose field matches no row, or carries no live row of
+/// the name, or an empty Value, is reported unmatched — never
+/// silently skipped (the spec's Visio risk). Rows whose key cell is
+/// the ADO null or empty do not participate: an empty value is not a
+/// key, and matching valueless shapes against keyless rows would
+/// link by nothing. A key value keying MORE than one row refuses the
+/// whole match — the PrimaryKey is the recordset's identity, and an
+/// ambiguous one is broken for every consumer (refresh included,
+/// W2.6), not just the shapes that happened to hit it.
+pub fn auto_link(doc: &Document, recordset_id: i64, row_name: &str) -> Result<AutoLink> {
+    let (_rs, _columns, key_col, cache) = recordset_link_inputs(doc, recordset_id)?;
+    // The key map: rendered key text → (RowID, occurrences). Built in
+    // row order so the duplicate refusal names the FIRST duplicated
+    // value deterministically.
+    let mut key_map: std::collections::HashMap<&str, (i64, usize)> =
+        std::collections::HashMap::with_capacity(cache.rows.len());
+    for row in &cache.rows {
+        let Some(value) = attr_of(&row.attrs, key_col) else {
+            continue; // the ADO null — the row carries no key
+        };
+        if value.is_empty() {
+            continue;
+        }
+        let entry = key_map.entry(value).or_insert((0, 0));
+        if entry.1 == 0 {
+            let row_id: i64 = attr_of(&row.attrs, ROWID_ATTR)
+                .and_then(|v| v.parse().ok())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "a cached row keying {key_col}={value:?} carries no readable \
+                         RowID attribute ({ROWID_ATTR})"
+                    )
+                })?;
+            entry.0 = row_id;
+        }
+        entry.1 += 1;
+    }
+    if let Some((_, value)) = cache
+        .rows
+        .iter()
+        .filter_map(|row| attr_of(&row.attrs, key_col).map(|v| (row, v)))
+        .find(|(_, v)| key_map.get(v).is_some_and(|(_, n)| *n > 1))
+    {
+        let &(_, n) = key_map.get(value).expect("the counting pass entered it");
+        bail!(
+            "{n} cached rows of recordset {recordset_id} key {key_col}={value:?} \
+             — the PrimaryKey column is not unique"
+        );
+    }
+    // The candidates: every shape of every page's tree, pre-order.
+    let mut targets: Vec<(i64, &vsdx::model::Shape)> = Vec::new();
+    for page in &doc.pages {
+        collect_shapes(&page.shapes, page.id, &mut targets);
+    }
+    let mut cmds: Vec<Box<dyn crate::Command>> = Vec::new();
+    let mut linked = Vec::new();
+    let mut unmatched = Vec::new();
+    for (page_id, shape) in targets {
+        let value = shape_field_value(doc, page_id, shape, row_name);
+        if let Some(key_value) = value.as_deref().filter(|v| !v.is_empty()) {
+            // Every count is 1 here — duplicates refused the whole
+            // match above.
+            if let Some(&(row_id, _count)) = key_map.get(key_value) {
+                let scope = Scope::Shape {
+                    page: page_id,
+                    shape: shape.id,
+                };
+                cmds.push(Box::new(link_data_row(
+                    doc,
+                    recordset_id,
+                    key_value,
+                    scope,
+                )?));
+                linked.push(AutoLinkHit {
+                    page: page_id,
+                    shape: shape.id,
+                    row_id,
+                    key_value: key_value.to_string(),
+                });
+                continue;
+            }
+        }
+        unmatched.push((page_id, shape.id, value));
+    }
+    Ok(AutoLink {
+        cmd: Macro::new(
+            format!(
+                "automatic link recordset {recordset_id} by {row_name} \
+                 onto {} shape(s)",
+                linked.len()
+            ),
+            cmds,
+        ),
+        key_column: key_col.to_string(),
+        linked,
+        unmatched,
+    })
+}
+
+/// Every shape of a page's tree in document order, sub-shapes
+/// included (pre-order) — the automatic link's candidate set. Master
+/// shapes are not candidates: they are not page shapes, and Visio
+/// links instances, not definitions.
+fn collect_shapes<'a>(
+    shapes: &'a [vsdx::model::Shape],
+    page: i64,
+    out: &mut Vec<(i64, &'a vsdx::model::Shape)>,
+) {
+    for shape in shapes {
+        out.push((page, shape));
+        collect_shapes(&shape.sub_shapes, page, out);
+    }
+}
+
+/// The shape's `Value` for one shape-data row NAME — the match side
+/// of the automatic link.
+fn shape_field_value(
+    doc: &Document,
+    page: i64,
+    shape: &vsdx::model::Shape,
+    name: &str,
+) -> Option<String> {
+    claimed_row(doc, page, shape, name)?
+        .cell("Value")
+        .and_then(|c| c.v.clone())
+}
+
+/// The row of `name` the claim order resolves to — the order the
+/// Shape Data dialog reads (#433): the instance's own rows before
+/// its inherited master-side ones, canonical `Property` before
+/// legacy `Prop`, the FIRST row of the name claiming it whether
+/// live or deleted (a canonical tombstone hides a lower-precedence
+/// live row, Find's order, #293). `None` when nothing carries the
+/// name or the claiming row is deleted.
+///
+/// The master side resolves through [`Document::instance_source`],
+/// not the shape's own `Master` attribute alone: a group instance's
+/// child carrying only `MasterShape` inherits from that sub-shape
+/// of the ENCLOSING group's master — the standard grouped-instance
+/// layout (CodeRabbit round on W2.5; the corpus witness's sub-shapes
+/// all look like this).
+fn claimed_row<'a>(
+    doc: &'a Document,
+    page: i64,
+    shape: &'a vsdx::model::Shape,
+    name: &str,
+) -> Option<&'a vsdx::model::Row> {
+    if let Some(row) = shape
+        .sheet
+        .shape_data_sections()
+        .iter()
+        .flat_map(|sec| sec.rows.iter())
+        .find(|r| r.n.as_deref() == Some(name))
+    {
+        return if row.is_deleted() { None } else { Some(row) };
+    }
+    // `instance_source` only consults the ancestor chain for a shape
+    // with no Master of its own — pass an empty one otherwise (the
+    // bare unit-test shapes live on no page).
+    let src = match shape.master {
+        Some(_) => doc.instance_source(shape, &[])?,
+        None => {
+            let chain = crate::scope::shape_chain(doc, page, shape.id).ok()?;
+            doc.instance_source(shape, &chain)?
+        }
+    };
+    src.sheet
+        .shape_data_sections()
+        .iter()
+        .flat_map(|sec| sec.rows.iter())
+        .find(|r| r.n.as_deref() == Some(name))
+        .filter(|r| !r.is_deleted())
 }
 
 /// The container-side half of one link (#32 W2.4): the `RowMap`
@@ -650,5 +879,199 @@ mod tests {
         assert!(rs.row_maps.iter().any(|m| m.row_id == 1 && m.shape_id == 5));
         assert!(rs.row_maps.iter().any(|m| m.row_id == 2 && m.shape_id == 6));
         assert_eq!(rs.primary_key.as_ref().unwrap().row_values.len(), 2);
+    }
+
+    /// A shape-data row for the claim-order tests: name, Value cell,
+    /// optional `Del="1"` tombstone, in the given section spelling.
+    fn prop_row(name: &str, value: &str, deleted: bool) -> vsdx::model::Row {
+        let mut attrs: Vec<(String, String)> = vec![("N".into(), name.into())];
+        if deleted {
+            attrs.push(("Del".into(), "1".into()));
+        }
+        vsdx::model::Row {
+            n: Some(name.into()),
+            attrs,
+            cells: vec![(
+                "Value".into(),
+                Cell {
+                    v: Some(value.into()),
+                    ..Cell::default()
+                },
+            )],
+            ..Default::default()
+        }
+    }
+
+    /// A shape whose sheet carries the given shape-data sections
+    /// (`(spelling, rows)` pairs), optionally instantiating `master`.
+    fn shape_with(
+        id: i64,
+        master: Option<i64>,
+        sections: &[(&str, Vec<vsdx::model::Row>)],
+    ) -> vsdx::model::Shape {
+        let mut sheet = vsdx::model::Sheet::default();
+        for (name, rows) in sections {
+            sheet
+                .children
+                .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                    name: (*name).into(),
+                    rows: rows.clone(),
+                    ..Default::default()
+                }));
+        }
+        vsdx::model::Shape {
+            id,
+            master,
+            sheet,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn claimed_row_follows_the_dialog_claim_order() {
+        // Canonical before legacy, on the instance…
+        let doc = Document::default();
+        let shape = shape_with(
+            1,
+            None,
+            &[
+                ("Property", vec![prop_row("K", "canonical", false)]),
+                ("Prop", vec![prop_row("K", "legacy", false)]),
+            ],
+        );
+        assert_eq!(
+            shape_field_value(&doc, 0, &shape, "K").as_deref(),
+            Some("canonical")
+        );
+        // …legacy alone still reads…
+        let shape = shape_with(1, None, &[("Prop", vec![prop_row("K", "legacy", false)])]);
+        assert_eq!(
+            shape_field_value(&doc, 0, &shape, "K").as_deref(),
+            Some("legacy")
+        );
+        // …and a canonical TOMBSTONE claims the name and hides the
+        // legacy row (#293) instead of letting it resurface.
+        let shape = shape_with(
+            1,
+            None,
+            &[
+                ("Property", vec![prop_row("K", "dead", true)]),
+                ("Prop", vec![prop_row("K", "legacy", false)]),
+            ],
+        );
+        assert_eq!(shape_field_value(&doc, 0, &shape, "K"), None);
+        // Instance before master; a deleted instance row hides the
+        // master's live one the same way.
+        let mut doc = Document::default();
+        doc.masters.push(vsdx::model::Master {
+            id: 7,
+            shapes: vec![shape_with(
+                0,
+                None,
+                &[("Property", vec![prop_row("K", "master", false)])],
+            )],
+            ..Default::default()
+        });
+        let shape = shape_with(1, Some(7), &[]);
+        assert_eq!(
+            shape_field_value(&doc, 0, &shape, "K").as_deref(),
+            Some("master")
+        );
+        let shape = shape_with(
+            1,
+            Some(7),
+            &[("Property", vec![prop_row("K", "dead", true)])],
+        );
+        assert_eq!(shape_field_value(&doc, 0, &shape, "K"), None);
+        // No row of the name, and a row with no Value cell: nothing
+        // to match on.
+        let shape = shape_with(
+            1,
+            None,
+            &[("Property", vec![prop_row("Other", "x", false)])],
+        );
+        assert_eq!(shape_field_value(&doc, 0, &shape, "K"), None);
+        let mut bare = prop_row("K", "", false);
+        bare.cells.clear();
+        let shape = shape_with(1, None, &[("Property", vec![bare])]);
+        assert_eq!(shape_field_value(&doc, 0, &shape, "K"), None);
+    }
+
+    /// A group instance's child carrying only `MasterShape` (no
+    /// `Master` of its own — the corpus witness's sub-shapes all look
+    /// like this) inherits its shape data from that sub-shape of the
+    /// ENCLOSING group's master, through `instance_source`
+    /// (CodeRabbit round on W2.5) — and the matcher reads through
+    /// the same chain.
+    #[test]
+    fn grouped_child_inherits_its_master_child_rows() {
+        let mut doc = doc_with_parts();
+        // Master 7: a root shape (id 0) and a child (id 5) whose
+        // Property row is what the instance's grouped child inherits.
+        let master_child = shape_with(
+            5,
+            None,
+            &[("Property", vec![prop_row("Step_ID", "200", false)])],
+        );
+        let master_root = shape_with(0, None, &[]);
+        doc.masters.push(vsdx::model::Master {
+            id: 7,
+            shapes: vec![master_root, master_child],
+            ..Default::default()
+        });
+        // The page: a group instantiating master 7, its child
+        // carrying only MasterShape=5.
+        let mut child = shape_with(2, None, &[]);
+        child.master_shape = Some(5);
+        let mut group = shape_with(1, Some(7), &[]);
+        group.sub_shapes.push(child);
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![group],
+            ..Default::default()
+        });
+        // The child reads the master child's row — and the matcher
+        // links it onto the row that value keys.
+        let linked = &doc.pages[0].shapes[0].sub_shapes[0];
+        assert_eq!(
+            shape_field_value(&doc, 0, linked, "Step_ID").as_deref(),
+            Some("200")
+        );
+        let plan = auto_link(&doc, 1, "Step_ID").unwrap();
+        assert_eq!(plan.linked.len(), 1);
+        assert_eq!(plan.linked[0].shape, 2);
+        assert_eq!(plan.linked[0].key_value, "200");
+    }
+
+    #[test]
+    fn auto_link_key_map_refuses_duplicated_keys() {
+        // Two cached rows keying the same value: the whole match
+        // refuses, naming the value and its count — the map must be a
+        // function before any shape is examined.
+        let mut doc = doc_with_parts();
+        doc.data_parts.as_mut().unwrap().caches[0]
+            .rows
+            .push(CacheRow {
+                attrs: vec![
+                    ("c0".into(), "3".into()),
+                    ("Step_ID".into(), "100".into()),
+                    ("Name".into(), "Twin".into()),
+                ],
+            });
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                1,
+                None,
+                &[("Property", vec![prop_row("Step_ID", "100", false)])],
+            )],
+            ..Default::default()
+        });
+        let err = auto_link(&doc, 1, "Step_ID").err().unwrap().to_string();
+        assert!(
+            err.contains("2 cached rows of recordset 1 key Step_ID=\"100\""),
+            "{err}"
+        );
+        assert!(err.contains("not unique"), "{err}");
     }
 }

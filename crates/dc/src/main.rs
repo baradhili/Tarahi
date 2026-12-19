@@ -221,6 +221,26 @@ enum DataCmd {
         #[arg(long, value_name = "COLUMN")]
         key: Option<String>,
     },
+    /// Link recordset rows onto shapes by key (#32 W2.5) — the
+    /// Automatic Link analog: every shape whose shape-data row
+    /// (--match) keys exactly one cached row of the recordset gets
+    /// the full binding batch (minted rows + RowMap), applied as ONE
+    /// undoable step; the linked copy is written to -o
+    Link {
+        /// The linked package (a `dc data import -o` output carrying
+        /// a recordset)
+        file: PathBuf,
+        /// Write the linked copy here (the input file is untouched)
+        #[arg(short, long, value_name = "OUT")]
+        out: PathBuf,
+        /// The recordset to link (default: the package's only one)
+        #[arg(long, value_name = "ID")]
+        recordset: Option<i64>,
+        /// The shape-data row NAME whose Value is matched against the
+        /// recordset's primary key (e.g. Step_ID)
+        #[arg(long = "match", value_name = "ROW")]
+        match_row: String,
+    },
 }
 
 fn main() -> Result<()> {
@@ -343,6 +363,12 @@ fn main() -> Result<()> {
                 base.as_deref(),
                 key.as_deref(),
             ),
+            DataCmd::Link {
+                file,
+                out,
+                recordset,
+                match_row,
+            } => data::run_link(&file, &out, recordset, &match_row),
         },
         #[cfg(not(target_arch = "wasm32"))]
         Cmd::Perf {
