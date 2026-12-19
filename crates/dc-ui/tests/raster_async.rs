@@ -568,6 +568,211 @@ fn crossing_window_texture_age_and_frame_budget() {
     );
 }
 
+// --- #222: neighboring-ppi-bucket retention — the measure-first
+// profile. #593 priced the window EVERY settled zoom step pays (the
+// settle gate keeps the old bucket's texture scaled while the new
+// bucket fills; 4 + ceil(visible/cap) frames). This profile prices
+// what retaining the previous bucket's raster per entry could buy
+// against that window — and what it would cost — before the issue
+// commits to the memory:
+//
+// - the immediate-return arms (A→B→A at one and two floor classes)
+//   are the win case: today the return re-renders every visible
+//   layer at A (a full window of the B texture scaled, parses
+//   included when the pair crosses a class); a retained A raster
+//   displays instantly and posts nothing;
+// - the fresh-gesture arms (the k=2 down jump, and the six-class
+//   wheel-burst shape 0.125→1.00) measure what retention can NOT
+//   soften: on a fresh jump the previous bucket is k classes from
+//   the target, so the retained raster shows exactly the pixels the
+//   settle gate already shows — and a coarser-than-previous neighbor
+//   (the sharper interim the issue describes) does not exist at post
+//   time; rendering it speculatively would double the posts and so
+//   double the window (the cap spread IS the window, #593);
+// - the landed-texture bytes at each park are the memory datum: one
+//   retained raster per entry is roughly that footprint again, and
+//   the issue's own constraint folds it into the same 768 MiB LRU
+//   budget the entries already share. ---
+
+/// The settled page's memory footprint at one parked zoom: landed
+/// entries and their RGBA bytes — the datum a retained adjacent
+/// raster per entry would roughly double (#222's memory-cost side).
+fn report_park_memory(h: &Harness<'_, App>, name: &str) {
+    println!(
+        "{name}: {} landed layers, {:.1} MiB of layer textures",
+        h.state().debug_layer_count_for_test(),
+        h.state().debug_layer_texture_bytes_for_test() as f64 / (1024.0 * 1024.0),
+    );
+}
+
+/// The floor class a zoom lands in (half-octaves of the 96·zoom ppi,
+/// `dc::svg::stroke_floor_in`'s quantization) — printed as arm
+/// context, never asserted: the classes name the arms, the measured
+/// window is the datum.
+fn floor_class(z: f32) -> i32 {
+    (2.0 * (96.0 * f64::from(z)).log2()).floor() as i32
+}
+
+/// #222's value/cost profile (real pool, 60 fps pacing): park settled
+/// at 100 %, then per run the k=1 pair (the #591 sweep's own step and
+/// its return) and the k=2 pair (the smallest fresh-gesture jump that
+/// is NOT the adjacent bucket — its return half is retention's win
+/// shape too), each window pumped to quiet through
+/// [`pump_crossing_window`]. Once, after the runs: the six-class
+/// wheel-burst arm (park 0.125 — the zoom control's floor is 0.1 —
+/// jump to 100 %), the worst-case fresh gesture. The
+/// `DC_PERF_DOC`/`DC_PERF_RUNS`/`DC_PERF_LOAD_THRESHOLD` env follow
+/// the perf_budget harness's conventions (default document: the n=2000
+/// many-shape page; default 3 runs).
+#[test]
+#[ignore = "release-mode neighbor-retention value/cost profile (#222); run with --release --ignored --test-threads=1 --nocapture"]
+fn neighbor_bucket_retention_value_and_cost() {
+    let _suite = PROFILE_ORDER.lock().unwrap_or_else(|p| p.into_inner());
+    let runs = common::env_or("DC_PERF_RUNS", 3usize);
+    assert!(runs >= 1, "DC_PERF_RUNS must be at least 1, got {runs}");
+    let load_threshold = common::env_or("DC_PERF_LOAD_THRESHOLD", 1.0f64);
+    assert!(
+        load_threshold.is_finite() && load_threshold >= 0.0,
+        "DC_PERF_LOAD_THRESHOLD must be a finite non-negative number, got {load_threshold}"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    const N_SHAPES: usize = 2000;
+    let (label, path) = common::perf_doc(tmp.path(), N_SHAPES);
+    println!(
+        "== #222 neighbor-bucket retention (real pool, 60 fps pacing) — host: {}, doc: {label} ({}) ==",
+        dc::perf::hostname(),
+        path.display()
+    );
+
+    let mut h = mount(App::with_doc(&path));
+    assert!(
+        h.state().debug_doc_open(),
+        "DC_PERF_DOC={:?} did not open — the profile refuses to measure the start screen",
+        path
+    );
+    // Park settled at 100 % (itself a crossing from the mount's fit
+    // zoom): every arm starts and ends settled at a known bucket.
+    h.state_mut().set_zoom_for_test(1.0);
+    let _park = pump_crossing_window(&mut h);
+    report_park_memory(&h, "park  1.00 (96 ppi, class 13)");
+
+    let mut ret1_down = Vec::new();
+    let mut ret1_back = Vec::new();
+    let mut ret2_down = Vec::new();
+    let mut ret2_back = Vec::new();
+    for run in 0..runs {
+        // k=1 pair: 1.00 → 0.89 (class 13 → 12, the #593 crossing),
+        // then the immediate return.
+        h.state_mut().set_zoom_for_test(0.89);
+        ret1_down.push(pump_crossing_window(&mut h));
+        h.state_mut().set_zoom_for_test(1.0);
+        ret1_back.push(pump_crossing_window(&mut h));
+        // k=2 pair: 1.00 → 0.63 (class 13 → 11, a fresh two-class
+        // gesture — at 0.63 the page nearly fills the viewport, so
+        // the window spreads over a wider visible set than the 100 %
+        // arms), then its immediate return.
+        h.state_mut().set_zoom_for_test(0.63);
+        ret2_down.push(pump_crossing_window(&mut h));
+        h.state_mut().set_zoom_for_test(1.0);
+        ret2_back.push(pump_crossing_window(&mut h));
+        if dc::perf::load1()
+            .map(|l| l / dc::perf::cpus() as f64 > load_threshold)
+            .unwrap_or(false)
+        {
+            println!(
+                "  (run {}: normalized load above {load_threshold} — medians suspect)",
+                run + 1
+            );
+        }
+    }
+
+    // The six-class wheel-burst arm, once: park at 0.125 (class 7,
+    // all 2000 layers visible at tiny raster sizes), then one settled
+    // jump to 100 % — the fresh-gesture worst case. Single-shot by
+    // design: the datum is the window's length at the burst's visible
+    // count, not a median the k-arms already carry.
+    h.state_mut().set_zoom_for_test(0.125);
+    let _park_low = pump_crossing_window(&mut h);
+    report_park_memory(&h, "park  0.125 (12 ppi, class 7)");
+    h.state_mut().set_zoom_for_test(1.0);
+    let burst = pump_crossing_window(&mut h);
+
+    println!("\n-- per-window profiles --");
+    for (i, w) in ret1_down.iter().enumerate() {
+        report_window(&format!("k1 down 1.00→0.89 #{i}"), w);
+    }
+    for (i, w) in ret1_back.iter().enumerate() {
+        report_window(&format!("k1 back 0.89→1.00 #{i}"), w);
+    }
+    for (i, w) in ret2_down.iter().enumerate() {
+        report_window(&format!("k2 down 1.00→0.63 #{i}"), w);
+    }
+    for (i, w) in ret2_back.iter().enumerate() {
+        report_window(&format!("k2 back 0.63→1.00 #{i}"), w);
+    }
+    report_window("k6 burst 0.125→1.00 (single shot)", &burst);
+    println!(
+        "arm classes: k1 13→{}→13, k2 13→{}→13, k6 7→13; interim on-screen scale of the old \
+         texture: k1 ×0.89 (sharp, a downscale), k2 ×0.63 (sharp), k6 ×8.0 (very soft — the \
+         settle gate's live-scaled continuation of what the gesture itself showed)",
+        floor_class(0.89),
+        floor_class(0.63),
+    );
+    println!("\n-- medians over {runs} runs per arm --");
+    for (name, ws) in [
+        ("k1 down (gesture, k=1)", &ret1_down),
+        ("k1 back (return, k=1)", &ret1_back),
+        ("k2 down (gesture, k=2)", &ret2_down),
+        ("k2 back (return, k=2)", &ret2_back),
+    ] {
+        let age: Vec<f64> = ws.iter().map(|w| w.last_landing as f64).collect();
+        let wall: Vec<f64> = ws.iter().map(|w| w.wall_ms).collect();
+        let parses: Vec<f64> = ws.iter().map(|w| w.parses as f64).collect();
+        println!(
+            "{name}: texture age {} frames, wall {:.1} ms, {} parses",
+            dc::perf::median(&age),
+            dc::perf::median(&wall),
+            dc::perf::median(&parses),
+        );
+    }
+}
+
+/// The #222 arms' shapes are pinned, not incidental (the
+/// `sweep_steps_pin_the_591_shape` discipline): the k=1 pair is the
+/// #593 crossing (exactly one floor class), the k=2 pair crosses two,
+/// the burst arm crosses six, and the #593 control stays same-class —
+/// the class pairs are what the measured windows mean, so a retuned
+/// zoom that silently changed an arm's class distance fails here
+/// instead of quietly measuring a different question. The burst park
+/// (0.125) must also sit above the zoom control's 0.1 floor.
+#[test]
+fn retention_arms_pin_the_222_shape() {
+    assert_eq!(
+        (floor_class(1.0), floor_class(0.89)),
+        (13, 12),
+        "k1 arm: exactly one floor class"
+    );
+    assert_eq!(
+        (floor_class(1.0), floor_class(0.63)),
+        (13, 11),
+        "k2 arm: two floor classes"
+    );
+    assert_eq!(
+        (floor_class(0.125), floor_class(1.0)),
+        (7, 13),
+        "k6 burst: six floor classes"
+    );
+    assert_eq!(
+        floor_class(1.0),
+        floor_class(0.95),
+        "the #593 control arm stays same-class"
+    );
+    assert!(
+        (0.1..=8.0).contains(&0.125),
+        "the burst park must clear the zoom control's 0.1 floor"
+    );
+}
+
 // --- #220: the open fill's WALL CLOCK on the real pool. The #221
 // harness's `open+settle` scenario runs under the sync seam — every
 // job inline on the pump thread — so pool-side pacing changes (the
