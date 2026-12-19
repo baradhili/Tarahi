@@ -468,24 +468,41 @@ fn name_says_xml(name: &str) -> bool {
 /// typed octet-stream is binary). A part NOTHING declares is not XML
 /// (#487): its name is not evidence under a readable manifest — the
 /// coverage rule reports the gap — and neither is a CONTESTED
-/// Override group ([`override_type_for`]), which also blocks the
-/// extension Default: the part has declarations, and they disagree.
+/// Override group ([`crate::opc::override_voice`]), which also blocks
+/// the extension Default: the part has declarations, and they
+/// disagree — an exact collision included (#481), whose survivor a
+/// keyed insert used to pose as the group's settled word. A Default
+/// group is read by the opener's own deterministic pick — a group of
+/// duplicates reads last-wins, as the keyed map always read it.
 fn xml_membership(
     parts: &BTreeMap<String, Vec<u8>>,
     manifest: &Manifest,
 ) -> BTreeMap<String, bool> {
     let mut membership = BTreeMap::new();
-    if let Manifest::Ready((defaults, overrides)) = manifest {
-        let ci_overrides = override_declarations(overrides);
+    if let Manifest::Ready(maps) = manifest {
         for name in parts.keys() {
-            let declared = if ci_overrides.contains_key(&name.to_ascii_lowercase()) {
+            let declared = if let Some(group) = maps.overrides.get(&name.to_ascii_lowercase()) {
                 // An Override group speaks alone — and a contested one
                 // says nothing the Default may repair: one of the two
                 // disagreeing words is that the part is binary.
-                override_type_for(&ci_overrides, name)
+                match crate::opc::override_voice(group, name) {
+                    Some(crate::opc::CtVoice::Settled(ct)) => Some(ct),
+                    _ => None,
+                }
             } else {
-                part_ext(name)
-                    .and_then(|e| defaults.get(&e.to_ascii_lowercase()).map(String::as_str))
+                part_ext(name).and_then(|e| {
+                    let group = maps.defaults.get(&e.to_ascii_lowercase())?;
+                    // A Default group disputing the types it carries
+                    // says nothing, like a contested Override group —
+                    // one of its words is that the part is binary
+                    // (#481). Otherwise the opener's own pick —
+                    // last-wins over duplicates — is the reading: an
+                    // EMPTY ContentType stays not-usable cover (#483's
+                    // saved shape reads exactly as the opener takes
+                    // it).
+                    (disputed_default_words(group).len() <= 1)
+                        .then(|| crate::opc::group_pick(group))?
+                })
             };
             let verdict = match declared {
                 // Media types are case-insensitive tokens, and
@@ -504,57 +521,6 @@ fn xml_membership(
         }
     }
     membership
-}
-
-/// The Override declarations grouped by their case-folded PartName,
-/// each keeping its stored spelling: folded name → (spelling, type).
-fn override_declarations(
-    overrides: &BTreeMap<String, String>,
-) -> BTreeMap<String, Vec<(&str, &str)>> {
-    let mut groups: BTreeMap<String, Vec<(&str, &str)>> = BTreeMap::new();
-    for (pn, ct) in overrides {
-        groups
-            .entry(pn.trim_start_matches('/').to_ascii_lowercase())
-            .or_default()
-            .push((pn.as_str(), ct.as_str()));
-    }
-    groups
-}
-
-/// The Override type in evidence for `name`. The declaration whose
-/// PartName matches EXACTLY speaks first; otherwise a SINGLE
-/// declaration folding to the name does (OPC names compare
-/// ASCII-case-insensitively, so one case-variant Override still types
-/// its part), and so does a group whose declarations AGREE on one
-/// distinct type (case-folded — media types are case-insensitive
-/// tokens): it speaks with one voice whatever spellings it carries,
-/// and a group that agreed used to leave its part untyped — a
-/// malformed one escaped the scan (CodeRabbit on #487). Only a
-/// DISAGREEING group is contested and says nothing: a folded map
-/// used to keep whichever spelling sorted last, so one of two
-/// disagreeing declarations could type a part as XML — and make a
-/// malformed payload droppable — over the other's word that it is
-/// binary.
-fn override_type_for<'a>(
-    declarations: &BTreeMap<String, Vec<(&'a str, &'a str)>>,
-    name: &str,
-) -> Option<&'a str> {
-    let group = declarations.get(&name.to_ascii_lowercase())?;
-    if let Some((_, ct)) = group.iter().find(|(pn, _)| *pn == name) {
-        return Some(ct);
-    }
-    match group.as_slice() {
-        [only] => Some(only.1),
-        _ => {
-            let mut types: Vec<String> = group
-                .iter()
-                .map(|(_, ct)| ct.to_ascii_lowercase())
-                .collect();
-            types.sort_unstable();
-            types.dedup();
-            (types.len() == 1).then(|| group[0].1)
-        }
-    }
 }
 
 /// Whether a part belongs in the XML scan (and the repair drop
@@ -602,46 +568,70 @@ fn package_rules(
         // report; coverage cannot be judged through the replacement
         // characters a lossy decode would invent.
         Manifest::Undecodable => {}
-        Manifest::Ready((defaults, overrides)) => {
+        Manifest::Ready(maps) => {
             // One case-folded declaration index for the whole pass — a
             // per-part scan of the override keys made coverage
             // quadratic in the inventory (CodeRabbit round 4).
-            let ci_overrides = override_declarations(overrides);
             for (name, data) in parts {
                 if name == "[Content_Types].xml" {
                     continue;
                 }
-                match ci_overrides.get(&name.to_ascii_lowercase()) {
+                if let Some(group) = maps.overrides.get(&name.to_ascii_lowercase()) {
                     // Covered by an Override — but a group of
-                    // case-variant declarations that DISAGREE, with
-                    // none spelling the part exactly, leaves the
-                    // content type unresolved (#487): the dispute
-                    // itself is the report, not a verdict either side
-                    // could lend the XML scan or the repair drop.
-                    Some(group) => {
-                        let exact = group.iter().any(|(pn, _)| *pn == name);
+                    // declarations that DISAGREE beyond any exact
+                    // settlement leaves the content type unresolved
+                    // (#487; an exact collision joins the dispute,
+                    // #481): the dispute itself is the report, not a
+                    // verdict either side could lend the XML scan or
+                    // the repair drop.
+                    if matches!(
+                        crate::opc::override_voice(group, name),
+                        Some(crate::opc::CtVoice::Contested)
+                    ) {
                         let mut types: Vec<String> = group
                             .iter()
                             .map(|(_, ct)| ct.to_ascii_lowercase())
                             .collect();
                         types.sort_unstable();
                         types.dedup();
-                        if !exact && types.len() > 1 {
-                            out.push(Diagnostic {
-                                rule_id: "opc-content-type-contested",
-                                severity: Severity::Error,
-                                part: name.clone(),
-                                message: format!(
-                                    "case-variant Override declarations disagree ({}) — the content type is unresolved",
-                                    types.join(" vs ")
-                                ),
-                            });
-                        }
+                        out.push(Diagnostic {
+                            rule_id: "opc-content-type-contested",
+                            severity: Severity::Error,
+                            part: name.clone(),
+                            message: format!(
+                                "colliding Override declarations disagree ({}) — the content type is unresolved",
+                                types.join(" vs ")
+                            ),
+                        });
                     }
-                    None => {
-                        let covered = part_ext(name)
-                            .is_some_and(|ext| defaults.contains_key(&ext.to_ascii_lowercase()));
-                        if !covered {
+                } else {
+                    match part_ext(name)
+                        .and_then(|ext| maps.defaults.get(&ext.to_ascii_lowercase()))
+                    {
+                        // Covered by a Default — unless the extension's
+                        // declarations disagree over the types they
+                        // actually carry (#481): the extension stays
+                        // covered, so no gap report, but no side's word
+                        // may lend the XML scan or the drop pass
+                        // either. An EMPTY ContentType is a defective
+                        // declaration, not a disputing word — the
+                        // media pass saves a usable Default beside one
+                        // (#483's shape), and that package is clean.
+                        Some(group) => {
+                            let words = disputed_default_words(group);
+                            if words.len() > 1 {
+                                out.push(Diagnostic {
+                                    rule_id: "opc-content-type-contested",
+                                    severity: Severity::Error,
+                                    part: name.clone(),
+                                    message: format!(
+                                        "colliding Default declarations disagree ({}) — the content type is unresolved",
+                                        words.join(" vs ")
+                                    ),
+                                });
+                            }
+                        }
+                        None => {
                             out.push(Diagnostic {
                                 rule_id: "opc-content-type-missing",
                                 severity: Severity::Error,
@@ -709,6 +699,22 @@ fn part_ext(name: &str) -> Option<&str> {
         .and_then(|seg| seg.rsplit_once('.').map(|(_, ext)| ext))
 }
 
+/// The distinct content types a Default group actually carries —
+/// folded, deduplicated, empties skipped: more than one word is a
+/// DISPUTE (#481). An empty ContentType is a defective declaration,
+/// not a disputing word — the media pass saves a usable Default
+/// beside one (#483's shape).
+fn disputed_default_words(group: &[(String, String)]) -> Vec<String> {
+    let mut words: Vec<String> = group
+        .iter()
+        .map(|(_, ct)| ct.to_ascii_lowercase())
+        .filter(|ct| !ct.is_empty())
+        .collect();
+    words.sort_unstable();
+    words.dedup();
+    words
+}
+
 /// OPC part-name equivalence: lowercased name → stored spelling.
 fn ci_index(parts: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
     parts
@@ -718,19 +724,13 @@ fn ci_index(parts: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
 }
 
 /// Case-folded Override lookup (OPC part-name equivalence, ASCII
-/// case-insensitive; `parse_content_types` keys carry the leading
-/// `/` trimmed) — built once per pass so coverage is a lookup, not a
-/// scan of every override per part (CodeRabbit round 4).
-fn override_index(overrides: &BTreeMap<String, String>) -> BTreeSet<String> {
-    overrides
-        .keys()
-        .map(|k| k.trim_start_matches('/').to_ascii_lowercase())
-        .collect()
-}
-
-/// Whether the case-folded [`override_index`] covers `part`.
-fn override_covers(ci: &BTreeSet<String>, part: &str) -> bool {
-    ci.contains(&part.trim_start_matches('/').to_ascii_lowercase())
+/// case-insensitive; the grouped [`crate::opc::TypeMaps`] keys are
+/// already folded, `/` trimmed).
+fn override_covers(
+    overrides: &std::collections::HashMap<String, crate::opc::CtGroup>,
+    part: &str,
+) -> bool {
+    overrides.contains_key(&part.to_ascii_lowercase())
 }
 
 /// The #434 defect class as its own rule: an index part's `<Rel
@@ -1145,8 +1145,11 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
     }
 }
 
-/// The content-types read: extension defaults + part overrides.
-type ContentTypes = (BTreeMap<String, String>, BTreeMap<String, String>);
+/// The content-types read — the ONE shared grouped shape (#481 step
+/// 2): every declaration a key's direct children make survives, so a
+/// colliding or case-variant group reaches the rules as the dispute
+/// it is instead of the survivor a keyed insert used to keep.
+type ContentTypes = crate::opc::TypeMaps;
 
 /// Minimal `[Content_Types].xml` read (defaults + overrides); the
 /// write path owns the authoritative parser, this reads for
@@ -1161,8 +1164,10 @@ fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
     use quick_xml::events::Event;
     const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
     let mut r = quick_xml::Reader::from_str(xml);
-    let mut defaults = BTreeMap::new();
-    let mut overrides = BTreeMap::new();
+    let mut defaults: std::collections::HashMap<String, crate::opc::CtGroup> =
+        std::collections::HashMap::new();
+    let mut overrides: std::collections::HashMap<String, crate::opc::CtGroup> =
+        std::collections::HashMap::new();
     let mut buf = Vec::new();
     let mut bindings: Vec<(String, String)> = Vec::new();
     let mut depth = 0usize;
@@ -1246,10 +1251,13 @@ fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
             if matches!(local, "Default" | "Override") {
                 match crate::opc::ct_declaration(ext, ct, pn) {
                     Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
-                        defaults.insert(ext, ct);
+                        defaults.entry(ext.clone()).or_default().push((ext, ct));
                     }
                     Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
-                        overrides.insert(pn, ct);
+                        overrides
+                            .entry(pn.to_ascii_lowercase())
+                            .or_default()
+                            .push((pn, ct));
                     }
                     None => {}
                 }
@@ -1260,7 +1268,10 @@ fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
         }
         buf.clear();
     }
-    Ok((defaults, overrides))
+    Ok(crate::opc::TypeMaps {
+        defaults,
+        overrides,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1538,9 +1549,10 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
 /// Every main document part the OPENER's content-type walk may stop
 /// at: its parts in sorted order up to and including the first one
 /// certainly typed as the main document (the walk never reaches past
-/// a certain one). A part whose case-variant Overrides disagree comes
-/// before that point and is listed too — the opener stops at it or
-/// passes over it, by which declaration its map visits first.
+/// a certain one). A part whose Overrides dispute the main-document
+/// type — case-variant or an exact collision (#481) — comes before
+/// that point and is listed too: the opener reads it by one
+/// deterministic pick, and the verdict still guards it.
 ///
 /// The manifest is read by the opener's own parser, whatever the
 /// validator's stricter reader makes of it: a package the opener
@@ -1553,13 +1565,12 @@ fn opener_main_parts(parts: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
         return Vec::new();
     };
     // The same lossy text the opener hands its parser.
-    let Ok((defaults, overrides)) = crate::opc::parse_content_types(&String::from_utf8_lossy(raw))
-    else {
+    let Ok(maps) = crate::opc::parse_content_types(&String::from_utf8_lossy(raw)) else {
         return Vec::new();
     };
     let mut mains = Vec::new();
     for name in parts.keys() {
-        match crate::opc::main_document_verdict(&defaults, &overrides, name) {
+        match maps.main_document_verdict(name) {
             MainVerdict::No => continue,
             MainVerdict::Contested => mains.push(name.clone()),
             MainVerdict::Yes => {
@@ -1767,11 +1778,11 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // part a SECOND repair's deletion), vouches for a part here; the
     // part's own declaration already spoke (or contested) in the
     // manifest verdict above.
-    if let Manifest::Ready((defaults, overrides)) = &drop_manifest {
-        let ci_overrides = override_index(overrides);
+    if let Manifest::Ready(maps) = &drop_manifest {
         for name in parts.keys() {
-            let covered = override_covers(&ci_overrides, name)
-                || part_ext(name).is_some_and(|e| defaults.contains_key(&e.to_ascii_lowercase()));
+            let covered = override_covers(&maps.overrides, name)
+                || part_ext(name)
+                    .is_some_and(|e| maps.defaults.contains_key(&e.to_ascii_lowercase()));
             if !covered && name != "[Content_Types].xml" {
                 membership.insert(
                     name.to_ascii_lowercase(),
@@ -1878,17 +1889,20 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // rels prune follows. The malformed diagnostic stands; a
     // well-formed part can still gain a missing override below.
     let ci = ci_index(&parts);
-    if let Some((defaults, mut overrides)) = manifest_rebuildable(&parts) {
+    if let Some(mut maps) = manifest_rebuildable(&parts) {
         let mut changed = false;
         // A leftover Override names a part that no longer exists
-        // (OPC part-name equivalence for the lookup).
-        let stale: Vec<String> = overrides
+        // (OPC part-name equivalence for the lookup) — the group key
+        // is the folded name, so every declaration of the stale group
+        // goes together.
+        let stale: Vec<String> = maps
+            .overrides
             .keys()
-            .filter(|pn| !ci.contains_key(&pn.to_ascii_lowercase()))
+            .filter(|pn| !ci.contains_key(*pn))
             .cloned()
             .collect();
         for pn in &stale {
-            overrides.remove(pn);
+            maps.overrides.remove(pn);
             changed = true;
             applied.push(AppliedRepair {
                 rule_id: "opc-content-type-stale",
@@ -1900,20 +1914,22 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
         // order a fresh package would carry. The case-folded
         // override index makes coverage a lookup per part
         // (CodeRabbit round 4).
-        let ci_overrides = override_index(&overrides);
         let missing: Vec<String> = parts
             .keys()
             .filter(|name| {
                 **name != "[Content_Types].xml"
-                    && !override_covers(&ci_overrides, name)
+                    && !override_covers(&maps.overrides, name)
                     && !part_ext(name)
-                        .is_some_and(|ext| defaults.contains_key(&ext.to_ascii_lowercase()))
+                        .is_some_and(|ext| maps.defaults.contains_key(&ext.to_ascii_lowercase()))
             })
             .cloned()
             .collect();
         for name in &missing {
             let ct = sniff_content_type(name, &structural);
-            overrides.insert(name.clone(), ct.to_string());
+            maps.overrides
+                .entry(name.to_ascii_lowercase())
+                .or_default()
+                .push((name.clone(), ct.to_string()));
             changed = true;
             applied.push(AppliedRepair {
                 rule_id: "opc-content-type-missing",
@@ -1922,7 +1938,7 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
             });
         }
         if changed {
-            let rebuilt = rebuild_content_types(&defaults, &overrides);
+            let rebuilt = rebuild_content_types(&maps);
             parts.insert("[Content_Types].xml".to_string(), rebuilt.into_bytes());
         }
     }
@@ -2089,28 +2105,38 @@ fn sniff_content_type(name: &str, structural: &Structural) -> &'static str {
 /// Rebuild `[Content_Types].xml` from its parsed entries — the
 /// canonical content-types namespace (so added overrides are real OPC
 /// declarations whatever prefix the source document used, CodeRabbit
-/// round 2), entries sorted, attribute values escaped.
-fn rebuild_content_types(
-    defaults: &BTreeMap<String, String>,
-    overrides: &BTreeMap<String, String>,
-) -> String {
+/// round 2), entries sorted, attribute values escaped. A CONTESTED
+/// group rides verbatim — every declaration of the key is re-emitted
+/// as-is, never collapsed to the survivor (#481 step 4): the rebuild
+/// must not take a side in the manifest's own dispute.
+fn rebuild_content_types(maps: &crate::opc::TypeMaps) -> String {
     let mut out = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);
     out.push_str(r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#);
-    for (ext, ct) in defaults {
-        let _ = write!(
-            out,
-            r#"<Default Extension="{}" ContentType="{}"/>"#,
-            xml_attr_escape(ext),
-            xml_attr_escape(ct)
-        );
+    // The grouped maps have no iteration order of their own; the keys
+    // sort, the declarations within a key keep their document order.
+    let mut groups: Vec<(&String, &crate::opc::CtGroup)> = maps.defaults.iter().collect();
+    groups.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    for (_, declarations) in groups {
+        for (ext, ct) in declarations {
+            let _ = write!(
+                out,
+                r#"<Default Extension="{}" ContentType="{}"/>"#,
+                xml_attr_escape(ext),
+                xml_attr_escape(ct)
+            );
+        }
     }
-    for (pn, ct) in overrides {
-        let _ = write!(
-            out,
-            r#"<Override PartName="/{}" ContentType="{}"/>"#,
-            xml_attr_escape(pn),
-            xml_attr_escape(ct)
-        );
+    let mut groups: Vec<(&String, &crate::opc::CtGroup)> = maps.overrides.iter().collect();
+    groups.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    for (_, declarations) in groups {
+        for (pn, ct) in declarations {
+            let _ = write!(
+                out,
+                r#"<Override PartName="/{}" ContentType="{}"/>"#,
+                xml_attr_escape(pn),
+                xml_attr_escape(ct)
+            );
+        }
     }
     out.push_str("</Types>");
     out

@@ -4757,6 +4757,242 @@ fn an_exact_xml_override_match_outranks_its_case_variant_twin() {
     assert!(validate_bytes(&fixed).is_empty(), "the repair is complete");
 }
 
+/// The #481 site-1 manifest: one PartName declared twice, with
+/// disagreeing types. The keyed inserts used to keep only the LAST
+/// declaration, so document order alone decided what every reader
+/// saw — order 1 typed the payload XML and a malformed part was
+/// reported and dropped on the strength of a declaration the manifest
+/// also contradicts; order 2 hid a genuinely malformed part. Every
+/// declaration survives the parse now, the group is contested
+/// whichever order carries it, and repair keeps the part either way.
+#[test]
+fn exact_colliding_override_declarations_read_as_contested() {
+    for (first, second) in [
+        ("application/octet-stream", "application/xml"),
+        ("application/xml", "application/octet-stream"),
+    ] {
+        let bytes = pkg_bytes_with_payload_overrides(
+            "visio/pages/payload.dat",
+            &[
+                ("/visio/pages/payload.dat", first),
+                ("/visio/pages/payload.dat", second),
+            ],
+        );
+        assert_eq!(
+            rules(&validate_bytes(&bytes)),
+            ["opc-content-type-contested"],
+            "the collision itself is the report ({first} first)"
+        );
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            applied.iter().all(|r| r.part != "visio/pages/payload.dat"),
+            "no side's word drops the part ({first} first): {applied:?}"
+        );
+        assert_eq!(
+            extract_part(&fixed, "visio/pages/payload.dat"),
+            MALFORMED_PAGE1,
+            "the part survives the collision ({first} first)"
+        );
+        assert!(
+            validate_bytes(&fixed)
+                .iter()
+                .any(|d| d.rule_id == "opc-content-type-contested"),
+            "the disagreement stays reported after repair ({first} first)"
+        );
+    }
+}
+
+/// The Default side of the same defect (#481): two declarations for
+/// one extension — an exact collision here; `dat`/`DAT` folds to the
+/// same group — disagree. The survivor a keyed insert used to keep
+/// typed every `.dat` part by document order; the dispute now types
+/// nothing. The extension stays covered (no gap report), a malformed
+/// payload is not scanned on one side's word alone, and the opener
+/// reads the group by one deterministic pick — the same answer on
+/// every read of the same package.
+#[test]
+fn colliding_default_declarations_read_as_contested() {
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" ContentType="application/octet-stream"/>
+<Default Extension="dat" ContentType="application/xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        (
+            "visio/pages/payload.dat".into(),
+            MALFORMED_PAGE1.as_bytes().to_vec(),
+        ),
+    ]);
+    assert_eq!(
+        rules(&validate_bytes(&bytes)),
+        ["opc-content-type-contested"],
+        "the dispute is the report, nothing else"
+    );
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "repair takes no side: {applied:?}");
+    assert_eq!(fixed, bytes, "nothing applied means nothing rewritten");
+    // The opener's own reading is defined — duplicates read
+    // last-wins, by rule — and stable across reads of the same bytes.
+    for _ in 0..15 {
+        let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(
+            pkg.content_type_of("visio/pages/payload.dat").as_deref(),
+            Some("application/xml")
+        );
+    }
+}
+
+/// #481 step 4: a repair that must rebuild the manifest re-emits
+/// EVERY declaration of a contested group as-is — never the survivor
+/// a keyed parse would have kept. A stale override (its part absent)
+/// forces the rebuild; both an exact collision and a case-variant
+/// group ride through it.
+#[test]
+fn a_manifest_rebuild_carries_every_declaration_of_a_contested_group() {
+    for (spelling_a, spelling_b, stored) in [
+        // An exact collision…
+        (
+            "/visio/pages/payload.dat",
+            "/visio/pages/payload.dat",
+            "visio/pages/payload.dat",
+        ),
+        // …and a case-variant group matching neither spelling exactly.
+        (
+            "/visio/pages/Payload.dat",
+            "/visio/pages/payload.dat",
+            "visio/pages/PAYLOAD.DAT",
+        ),
+    ] {
+        let ct = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="{spelling_a}" ContentType="application/octet-stream"/>
+<Override PartName="{spelling_b}" ContentType="application/xml"/>
+<Override PartName="/visio/gone.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#
+        );
+        let bytes = build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into_bytes()),
+            ("_rels/.rels".into(), ROOT_RELS.into()),
+            ("visio/document.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels(false).into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+            (stored.into(), b"plain text, not markup".to_vec()),
+        ]);
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            applied
+                .iter()
+                .any(|r| r.rule_id == "opc-content-type-stale" && r.part == "visio/gone.xml"),
+            "the stale override forces the manifest rebuild ({spelling_a}): {applied:?}"
+        );
+        assert!(
+            !applied.iter().any(|r| r.part == stored),
+            "the contested part itself is untouched ({spelling_a}): {applied:?}"
+        );
+        let rebuilt = extract_part(&fixed, "[Content_Types].xml");
+        assert!(
+            !rebuilt.contains("gone.xml"),
+            "the stale override is gone ({spelling_a})"
+        );
+        for (spelling, ct) in [
+            (spelling_a, "application/octet-stream"),
+            (spelling_b, "application/xml"),
+        ] {
+            assert!(
+                rebuilt.contains(&format!(
+                    r#"<Override PartName="{spelling}" ContentType="{ct}"/>"#
+                )),
+                "every declaration of the contested group rides the rebuild verbatim ({spelling_a}):\n{rebuilt}"
+            );
+        }
+        assert!(
+            validate_bytes(&fixed)
+                .iter()
+                .any(|d| d.rule_id == "opc-content-type-contested"),
+            "the disagreement stays reported after the rebuild ({spelling_a})"
+        );
+    }
+}
+
+/// #481 step 1: the opener's contested fallback used to take whichever
+/// declaration its HashMap visited first, so the same package could
+/// open on a different main part per read. The contested pick is now
+/// defined — the group's first spelling in sorted order — and
+/// repeated opens take the same main part every time. `/visio/A.XML`
+/// sorts before `/visio/a.XML`, so polarity 1 reads `A.xml` as the
+/// main document part and polarity 2 passes over it to the certain
+/// `b.xml`.
+#[test]
+fn a_contested_group_types_the_same_main_part_on_every_read() {
+    for (upper, lower, expected) in [
+        (
+            "application/vnd.ms-visio.drawing.main+xml",
+            "application/xml",
+            "visio/A.xml",
+        ),
+        (
+            "application/xml",
+            "application/vnd.ms-visio.drawing.main+xml",
+            "visio/b.xml",
+        ),
+    ] {
+        let ct = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/A.XML" ContentType="{upper}"/>
+<Override PartName="/visio/a.XML" ContentType="{lower}"/>
+<Override PartName="/visio/b.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#
+        );
+        let bytes = build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into_bytes()),
+            ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+            ("visio/A.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/A.xml.rels".into(), DOC_RELS.into()),
+            ("visio/b.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/b.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels(false).into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ]);
+        for _ in 0..25 {
+            let doc = vsdx::parse::parse_bytes(&bytes)
+                .unwrap_or_else(|e| panic!("({upper}) the package opens: {e}"));
+            assert_eq!(doc.doc_part, expected, "({upper}) one answer every read");
+        }
+    }
+}
+
 #[test]
 fn an_exact_binary_override_match_outranks_an_xml_case_variant_twin() {
     // …and the other way round: the exact match says binary, so the
