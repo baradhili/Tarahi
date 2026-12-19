@@ -418,6 +418,7 @@ fn ct_declaration_ok(
         return false;
     }
     let mut seen = BTreeSet::new();
+    let mut pn_value: Option<String> = None;
     for a in e.attributes() {
         let Ok(a) = a else {
             return false;
@@ -432,11 +433,36 @@ fn ct_declaration_ok(
         if !known {
             return false; // an attribute the serializer drops
         }
+        if key == "PartName" {
+            // The value the rebuild would re-emit: one that does not
+            // decode cannot be re-emitted at all, so the stream is
+            // not rebuildable (the parse binds the empty string —
+            // a rebuild would write `PartName="/"`).
+            match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                Ok(v) => pn_value = Some(v.into_owned()),
+                Err(_) => return false,
+            }
+        }
     }
     let has = |k: &str| seen.contains(k);
     match local {
-        "Default" => has("Extension") && has("ContentType"),
-        _ => !has("Extension") && has("PartName") && has("ContentType"),
+        // Each kind carries its OWN attributes and no stray one from
+        // the other (CodeRabbit round 3 on #490): a Default with a
+        // PartName kinds as the extension's Default in the shared
+        // lenient reading but is not strict drop evidence — and the
+        // rebuild used to silently DROP the stray attribute,
+        // laundering the declaration into evidence it never was. And
+        // the Override's name is ABSOLUTE (CodeRabbit on PR #602): a
+        // relative `PartName="payload.dat"` is one more lenience of
+        // the opener's trim, and a rebuild that re-emitted it with
+        // the synthesized `/` laundered it exactly the same way.
+        "Default" => has("Extension") && has("ContentType") && !has("PartName"),
+        _ => {
+            !has("Extension")
+                && has("PartName")
+                && has("ContentType")
+                && pn_value.is_some_and(|pn| pn.starts_with('/'))
+        }
     }
 }
 
@@ -505,13 +531,7 @@ fn xml_membership(
                 })
             };
             let verdict = match declared {
-                // Media types are case-insensitive tokens, and
-                // `text/xml` is XML exactly like `application/xml`
-                // (round 7).
-                Some(t) => {
-                    let folded = t.to_ascii_lowercase();
-                    folded == "application/xml" || folded == "text/xml" || folded.ends_with("+xml")
-                }
+                Some(t) => xml_media_type(t),
                 // Undeclared or contested: NOT XML. The name is the
                 // fallback only when no readable manifest exists
                 // ([`part_is_xml`]).
@@ -521,6 +541,64 @@ fn xml_membership(
         }
     }
     membership
+}
+
+/// Whether a content type is an XML media type — the membership test
+/// under a readable manifest. Media types are case-insensitive
+/// tokens, and `text/xml` is XML exactly like `application/xml`
+/// (round 7).
+fn xml_media_type(ct: &str) -> bool {
+    let folded = ct.to_ascii_lowercase();
+    folded == "application/xml" || folded == "text/xml" || folded.ends_with("+xml")
+}
+
+/// The opener's own reading of a part's declarations, as a DROP veto
+/// (CodeRabbit round 2 on #490): the strict view alone must not
+/// delete a part the opener reads as BINARY — a lenient Override the
+/// strict maps never saw, winning over the direct XML Default beside
+/// it — or one whose declarations the opener reads as CONTESTED.
+/// Deletion needs both readings' agreement; an EMPTY settled word
+/// types nothing and vetoes the same way. Protection already follows
+/// the widest reading; this is its destructive dual's other half.
+///
+/// CONTESTED reaches further than the Override groups (CodeRabbit
+/// round 3 on #490): a Default group whose declarations DISAGREE — a
+/// canonical `DAT` XML beside a lenient foreign-namespace `dat`
+/// binary, folded to one key — settles for the opener by its
+/// deterministic pick, and that pick is a way THROUGH a package that
+/// must open, not agreement. The pick never authorizes a deletion.
+fn opener_vetoes_drop(manifest: &Manifest, part: &str) -> bool {
+    let Manifest::Ready(maps) = manifest else {
+        return false;
+    };
+    let folded = part.to_ascii_lowercase();
+    if let Some(group) = maps.overrides.get(&folded) {
+        // An Override group speaks ALONE: it shadows the extension
+        // Default in the opener's own precedence
+        // (`effective_content_type`), so disagreeing dat Defaults
+        // must not veto a part whose exact Override settles it
+        // (CodeRabbit on PR #602) — the drop verdict is the
+        // Override's, contested or binary as it may be.
+        return match crate::opc::override_voice(group, part) {
+            Some(crate::opc::CtVoice::Contested) => true,
+            _ => matches!(
+                maps.effective_content_type(part),
+                Some(ct) if !xml_media_type(ct)
+            ),
+        };
+    }
+    // No Override speaks: the extension Default's own dispute is the
+    // disagreement the opener carries.
+    let ext = part.rsplit('.').next().unwrap_or(part);
+    if let Some(group) = maps.defaults.get(&ext.to_ascii_lowercase()) {
+        if disputed_default_words(group).len() > 1 {
+            return true;
+        }
+    }
+    matches!(
+        maps.effective_content_type(part),
+        Some(ct) if !xml_media_type(ct)
+    )
 }
 
 /// Whether a part belongs in the XML scan (and the repair drop
@@ -1151,130 +1229,40 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
 /// it is instead of the survivor a keyed insert used to keep.
 type ContentTypes = crate::opc::TypeMaps;
 
-/// Minimal `[Content_Types].xml` read (defaults + overrides); the
-/// write path owns the authoritative parser, this reads for
-/// diagnosis only. The root must be `Types` in the OPC content-types
-/// namespace and only DIRECT children in that namespace — by
-/// resolved URI — count as declarations (CodeRabbit round 4: a
+/// Minimal `[Content_Types].xml` read (defaults + overrides) — a
+/// read through the ONE shared scan ([`crate::opc::parse_content_types`],
+/// #490 step 3), so the validator judges the very declarations the
+/// opener binds and the writer re-emits. The strictness this pass
+/// keeps is its REPORT, an explicit check and not an accident of a
+/// second parser: a stream whose document element is not `Types`
+/// binding the OPC content-types namespace is the
+/// `opc-content-types-malformed` diagnosis it always was (a
 /// foreign-namespace `x:Override` used to be stored by local name
-/// and could cover a part). A candidate's KINDING is the opener's
-/// rule, shared through [`crate::opc::ct_declaration`] (#484), so
-/// the two readers select the same declarations.
+/// and could cover a part — CodeRabbit round 4), a stream that
+/// fails mid-way is the same report, and a declaration value that
+/// does not decode is too (CodeRabbit on PR #602) — the strict
+/// reader this retired always refused there. Everything else
+/// converges on
+/// the opener's reading: declarations at ANY depth (direct-child
+/// precedence, nested last-wins — the shared
+/// [`crate::opc::CtKeyDecls`] rule; this reader used to ignore
+/// depth > 1 while the opener and the writer read it), and an
+/// UNPREFIXED declaration in a foreign default namespace binds by
+/// the bare-name lenience the opener always had.
 fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
-    use quick_xml::events::Event;
-    const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
-    let mut r = quick_xml::Reader::from_str(xml);
-    let mut defaults: std::collections::HashMap<String, crate::opc::CtGroup> =
-        std::collections::HashMap::new();
-    let mut overrides: std::collections::HashMap<String, crate::opc::CtGroup> =
-        std::collections::HashMap::new();
-    let mut buf = Vec::new();
-    let mut bindings: Vec<(String, String)> = Vec::new();
-    let mut depth = 0usize;
-    loop {
-        let event = r.read_event_into(&mut buf);
-        let e = match &event {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => e,
-            // The closing half of a PAIRED declaration (round 5: the
-            // skip arm used to swallow it, leaving `depth` stuck at 2
-            // so every declaration after the first paired tag was
-            // missed — and a repair could replace a valid Override
-            // with a guessed type).
-            Ok(Event::End(_)) => {
-                depth = depth.saturating_sub(1);
-                buf.clear();
-                continue;
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(format!("{e} at offset {}", r.buffer_position())),
-            _ => {
-                buf.clear();
-                continue;
-            }
-        };
-        if depth == 0 {
-            bindings = crate::opc::ns_bindings(e);
-            let name = e.name();
-            let qname: &str = name.as_ref();
-            let local = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
-            if local != "Types"
-                || crate::opc::resolve_ns(qname, &bindings).as_deref() != Some(CT_NS)
-            {
-                return Err("the stream does not bind the OPC content-types namespace".into());
-            }
-            if matches!(event, Ok(Event::Empty(_))) {
-                break; // an empty Types element has no declarations
-            }
-            depth += 1;
-            buf.clear();
-            continue;
-        }
-        let is_declaration = depth == 1 && {
-            let mut in_scope = bindings.clone();
-            for (prefix, uri) in crate::opc::ns_bindings(e) {
-                match in_scope.iter_mut().find(|(p, _)| *p == prefix) {
-                    Some(slot) => slot.1 = uri,
-                    None => in_scope.push((prefix, uri)),
-                }
-            }
-            let name = e.name();
-            let qname: &str = name.as_ref();
-            crate::opc::resolve_ns(qname, &in_scope).as_deref() == Some(CT_NS)
-        };
-        if is_declaration {
-            let local_name = e.local_name();
-            let local: &str = local_name.as_ref();
-            let mut ext = None;
-            let mut ct = None;
-            let mut pn = None;
-            for a in e.attributes().flatten() {
-                let value = || {
-                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                        .map(|v| v.into_owned())
-                        .map_err(|e| e.to_string())
-                };
-                match a.key.as_ref() {
-                    "Extension" => ext = Some(value()?),
-                    "ContentType" => ct = Some(value()?),
-                    "PartName" => pn = Some(value()?),
-                    _ => {}
-                }
-            }
-            // The name GATES candidacy — the same two names the
-            // opener's bare-name check admits, so a `<Foo …>` is no
-            // declaration in either reader — but the KINDING is the
-            // shared attribute rule (#484): the local-name match
-            // used to key the kinding itself, so a mis-kinded
-            // `<Override Extension="rels" …>` bound the opener and
-            // left this reader reporting the sidecars it covers as
-            // uncovered.
-            if matches!(local, "Default" | "Override") {
-                match crate::opc::ct_declaration(ext, ct, pn) {
-                    Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
-                        defaults
-                            .entry(ext.to_ascii_lowercase())
-                            .or_default()
-                            .push((ext, ct));
-                    }
-                    Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
-                        overrides
-                            .entry(pn.to_ascii_lowercase())
-                            .or_default()
-                            .push((pn, ct));
-                    }
-                    None => {}
-                }
-            }
-        }
-        if matches!(&event, Ok(Event::Start(_))) {
-            depth += 1;
-        }
-        buf.clear();
+    let scan = crate::opc::parse_content_types(xml).map_err(|e| e.to_string())?;
+    if !scan.root_binds_ct_ns {
+        return Err("the stream does not bind the OPC content-types namespace".into());
     }
-    Ok(crate::opc::TypeMaps {
-        defaults,
-        overrides,
-    })
+    // A declaration value that does not decode (CodeRabbit on PR
+    // #602): this reader's strict predecessor refused the manifest
+    // here — a `ContentType="&unknown;"` is not a word the rules may
+    // read as the empty string, and a coverage rebuild replacing it
+    // with `ContentType=""` would launder the defect.
+    if scan.undecodable_value {
+        return Err("a declaration attribute value does not decode".into());
+    }
+    Ok(scan.maps)
 }
 
 // ---------------------------------------------------------------------------
@@ -1568,7 +1556,9 @@ fn opener_main_parts(parts: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
         return Vec::new();
     };
     // The same lossy text the opener hands its parser.
-    let Ok(maps) = crate::opc::parse_content_types(&String::from_utf8_lossy(raw)) else {
+    let Ok(maps) =
+        crate::opc::parse_content_types(&String::from_utf8_lossy(raw)).map(|scan| scan.maps)
+    else {
         return Vec::new();
     };
     let mut mains = Vec::new();
@@ -1758,11 +1748,52 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
             .get("[Content_Types].xml")
             .and_then(|raw| decode_xml(raw).ok())
             .is_some_and(|text| check_well_formed(&text).is_ok());
+    // The drop scan's manifest is the STRICT view — the direct,
+    // namespace-resolved declarations alone (`CtScan::strict_maps`):
+    // deletion follows the strictest reading the way protection
+    // follows the widest (#490; CodeRabbit on its convergence). A
+    // declaration only the opener's lenience reads — bare-named in a
+    // foreign namespace, or nested — used to stay outside this
+    // reader's evidence; the one shared scan binds it for coverage
+    // and discovery, but a part whose XML-ness rests on it alone is
+    // not deletable on the manifest's word (the canonical Default
+    // beside it may type the very same part binary).
     let drop_manifest = if manifest_wf {
-        manifest.clone()
+        parts
+            .get("[Content_Types].xml")
+            .and_then(|raw| decode_xml(raw).ok())
+            .and_then(|text| {
+                crate::opc::parse_content_types(&text)
+                    .ok()
+                    .map(|scan| Manifest::Ready(scan.strict_maps))
+            })
+            .unwrap_or(Manifest::Absent)
     } else {
         Manifest::Absent
     };
+    // The OPENER's maps, read independently of the report above
+    // (CodeRabbit round 2 on PR #602): the report refuses a manifest
+    // whose declaration values do not decode — a refusal this scan's
+    // convergence newly reaches, because the shared reader now reads
+    // the NESTED declaration carrying the bad value the old validator
+    // never saw. Under that refusal the drop filter below falls back
+    // to relationship vouching, and the binary Default sitting beside
+    // the nested declaration used to lose its veto there. The opener
+    // scan is lenient where the report is strict — it flags an
+    // undecodable value and keeps reading — so its maps still carry
+    // the manifest's words; on the relationship-only path those maps
+    // PREVENT a deletion the same way they do under a trusted
+    // manifest, and never authorize one (a stream even the lenient
+    // scan cannot parse stays Absent and vetoes nothing).
+    let opener_manifest = parts
+        .get("[Content_Types].xml")
+        .and_then(|raw| decode_xml(raw).ok())
+        .and_then(|text| {
+            crate::opc::parse_content_types(&text)
+                .ok()
+                .map(|scan| Manifest::Ready(scan.maps))
+        })
+        .unwrap_or(Manifest::Absent);
     let mut membership = xml_membership(&parts, &drop_manifest);
     // An UNCOVERED part's drop verdict comes from a RELATIONSHIP, not
     // its name or a guessed type (round 8, #487): an index-linked
@@ -1827,10 +1858,21 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
                 // dropped on its name alone. Only a relationship the
                 // index ENTRIES select — read from the index, never
                 // the manifest — vouches for a part there.
+                //
+                // And under a reliable one, the strict view alone is
+                // still not the whole word: the OPENER's own reading
+                // vetoes a part it types binary or contested
+                // ([`opener_vetoes_drop`], CodeRabbit round 2 on #490)
+                // — deletion needs both readings' agreement. The same
+                // veto guards the relationship-only path (CodeRabbit
+                // round 2 on PR #602): a relationship vouches XML-hood,
+                // it does not overrule the opener typing the part
+                // binary.
                 let xml_role = if manifest_wf {
-                    part_is_xml(name, &membership)
+                    part_is_xml(name, &membership) && !opener_vetoes_drop(&manifest, name)
                 } else {
-                    structural.page_parts.contains(name) || structural.master_parts.contains(name)
+                    (structural.page_parts.contains(name) || structural.master_parts.contains(name))
+                        && !opener_vetoes_drop(&opener_manifest, name)
                 };
                 if !xml_role
                     || is_rels_part(name)

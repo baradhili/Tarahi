@@ -1431,8 +1431,8 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
         // untouched. Each reconcile returns the flips it chose: the
         // (ordinal, id) pairs of moved entries whose own selection
         // moves to the id of the entry already naming their part.
-        let page_flips = reconcile_page_parts(&mut parts, doc, pkg);
-        let master_flips = reconcile_master_parts(&mut parts, doc, pkg);
+        let page_flips = reconcile_page_parts(&mut parts, doc, pkg)?;
+        let master_flips = reconcile_master_parts(&mut parts, doc, pkg)?;
         parts.insert(doc.doc_part.clone(), document_xml(doc).into_bytes());
         parts.insert(
             doc.pages_part.clone(),
@@ -2203,239 +2203,105 @@ fn build_rels(entries: &[RelEntry]) -> Vec<u8> {
 /// `[Content_Types].xml`.
 type ContentTypePair = (String, String);
 
-/// Parse `[Content_Types].xml` into (defaults, overrides).
-/// Namespace-aware (round 9 on #361): the exact-name match parsed a
-/// `ct:`-prefixed manifest as EMPTY, and the first rebuild touching
-/// it (a page restore, the windows append) rewrote it carrying only
-/// the NEW declaration — silently dropping every existing one. The
-/// root must be `Types` in the OPC content-types namespace (any
-/// prefix); declarations are collected at ANY depth, as the opener
-/// reads them, each resolving through the bindings active WHERE IT
-/// SITS ([`crate::opc::NsScopes`]) — a wrapper that rebinds a prefix
-/// takes it away from everything inside it, and resolving through
-/// the root's declarations alone collected the wrapper's foreign
-/// `<ct:Default>` as this namespace's, so a rebuild re-emitted it
-/// over the real one (the opener's reader gained the same scope rule
-/// in `16ae0f8`; this is its mirror on the write side). A nested
-/// element's re-declarations bind only within it, so a `Types`
-/// nested in the root cannot change how a later sibling reads.
+/// Parse `[Content_Types].xml` into (defaults, overrides) — a read
+/// through the ONE shared scan ([`crate::opc::parse_content_types`],
+/// #490 step 2), so the declarations a save re-emits are exactly the
+/// ones every reader binds, by construction. The refusals this pass
+/// carries are EXPLICIT checks over the scan's facts, each one a
+/// landed ruling the writer keeps its own stand on — not accidents of
+/// a second parser:
 ///
-/// `None` when the manifest is NOT RECOGNIZED: the bytes do not
-/// decode as UTF-8 (a rebuild would rewrite them from a LOSSY read,
-/// replacing what they say), the reader met no `Types` root in that
-/// namespace, failed before the end of the input, or met a
-/// declaration whose attribute set binds nothing (#532 — the shared
-/// kinding rule [`crate::opc::ct_declaration`] refuses it; a rebuild
-/// would re-emit it with a synthesized empty attribute, a
-/// declaration the opener then bound). Such a manifest
-/// and a recognized one with no declarations
-/// both used to parse as two empty lists, so a pass that rebuilt the
-/// manifest from them wrote one carrying only its own addition. A
-/// manifest the opener reads but this reader does not (the opener
-/// asks no namespace) thereby lost the main document override, every
-/// Default and every other Override on the first save that touched
-/// it. `Some` with empty lists is a manifest that is genuinely empty;
+/// - the bytes must decode as UTF-8 (a rebuild would rewrite them
+///   from a LOSSY read, replacing what they say);
+/// - the scan must not have failed (a stream that errors mid-way
+///   yields a prefix of its declarations — not a manifest to rebuild
+///   from);
+/// - the document element must be `Types` in the OPC content-types
+///   namespace, any prefix (round 9 on #361: the exact-name match
+///   parsed a `ct:`-prefixed manifest as EMPTY, and the first rebuild
+///   touching it rewrote it carrying only the NEW declaration,
+///   silently dropping every existing one);
+/// - every bound declaration must be one the canonical rebuild
+///   re-emits AS READ ([`crate::opc::CtScan::rebuild_safe`]): a
+///   declaration whose attribute set binds nothing (#532 — a rebuild
+///   would re-emit it with a synthesized empty attribute, a
+///   declaration the opener then bound), an attribute value the bytes
+///   cannot give back (CodeRabbit round on #533), a stream truncated
+///   before its elements closed (the same round), or an UNPREFIXED
+///   declaration in a foreign default namespace — bound by the
+///   opener's bare-name lenience, which a canonical rebuild cannot
+///   represent without dropping the binding or silently moving it
+///   into the content-types namespace (PR #558 review).
+///
+/// `Some` with empty lists is a manifest that is genuinely empty;
 /// `None` is one the caller must leave as stored.
 fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<ContentTypePair>)> {
-    use quick_xml::events::Event;
     // Not lossy: a rebuild writes what this returns, and a lossy read
     // would replace the undecodable bytes it never understood.
     let Ok(text) = std::str::from_utf8(bytes) else {
         return None;
     };
-    let mut r = quick_xml::Reader::from_str(text);
-    let mut buf = Vec::new();
-    let mut scopes = crate::opc::NsScopes::new();
-    let mut recognized = false;
-    let mut depth = 0usize;
-    // One bucket per folded key, in FIRST-SEEN order (the rebuilt
-    // manifest keeps the document's declaration order). A bucket
-    // holds every DIRECT declaration of its key — a colliding pair
-    // re-emits as two, #481: collapsing to the survivor would take a
-    // side in the manifest's own dispute — while a NESTED one gives
-    // way to any direct child of the same key, whatever their
-    // document order, and among nested ones alone the LAST binding
-    // wins, as the opener's map takes it (the shared
-    // [`crate::opc::CtKeyDecls`] rule; the media pass splices a
-    // DIRECT child #483 beside a NESTED one the manifest may already
-    // carry, and neither may displace the other here).
-    let mut defaults: Vec<(String, crate::opc::CtKeyDecls)> = Vec::new();
-    let mut overrides: Vec<(String, crate::opc::CtKeyDecls)> = Vec::new();
-    let mut default_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut part_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    loop {
-        buf.clear();
-        let event = r.read_event_into(&mut buf);
-        let is_start = matches!(&event, Ok(Event::Start(_)));
-        match event {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                scopes.push(&e);
-                let name = e.name();
-                let qname: &str = name.as_ref();
-                let (prefix, local) = qname.split_once(':').map_or(("", qname), |(p, l)| (p, l));
-                match local {
-                    "Types" => {
-                        // Only the document's own root recognizes the
-                        // manifest — the same rule the validator's
-                        // reader applies to a foreign root.
-                        if depth == 0 && scopes.resolve(qname).as_deref() == Some(CT_NS) {
-                            recognized = true;
-                        }
-                    }
-                    // The kind is the shared attribute rule (#532): the
-                    // opener and the validator kind a declaration by its
-                    // ATTRIBUTES (`ct_declaration`), so a mis-kinded
-                    // `<Override Extension="rels" …/>` is the rels Default
-                    // in all three readers alike, and a rebuild re-emits it
-                    // in its canonical kind — where the element's own name
-                    // used to decide, the re-emission dropped the binding
-                    // and synthesized an empty attribute in its place. A
-                    // declaration whose attribute set binds nothing makes
-                    // the whole manifest unrecognized: the callers leave it
-                    // as stored (the writer's form of the validator's
-                    // `ct_rebuildable` refusal) rather than rebuild one
-                    // carrying a declaration with a synthesized attribute.
-                    "Default" | "Override" if scopes.resolve(qname).as_deref() == Some(CT_NS) => {
-                        let mut ext = None;
-                        let mut ct = None;
-                        let mut pn = None;
-                        for a in e.attributes().flatten() {
-                            // NORMALIZED, as the opener and the validator
-                            // read them (CodeRabbit round on #533): a raw
-                            // value would take `Extension="p&#x6e;g"` for
-                            // a spelling other than `png` — the media
-                            // have-check read it undeclared and added a
-                            // second effective Default, and a rebuild
-                            // re-escaped the entity a second time. And a
-                            // PRESENT attribute that does not decode is
-                            // not an absent one: `.ok()` re-kinded the
-                            // declaration from the attributes that did —
-                            // a `<Default Extension="&unknown;"
-                            // PartName=… ContentType=…/>` became an
-                            // Override the opener never makes, and a
-                            // rebuild wrote the phantom over the part's
-                            // real declaration. Nothing here can re-emit
-                            // what the bytes say; such a manifest is
-                            // declined below, whole.
-                            let key = a.key.as_ref();
-                            if !matches!(key, "Extension" | "ContentType" | "PartName") {
-                                continue;
-                            }
-                            match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                                Ok(v) => {
-                                    let v = v.into_owned();
-                                    match key {
-                                        "Extension" => ext = Some(v),
-                                        "ContentType" => ct = Some(v),
-                                        _ => pn = Some(v),
-                                    }
-                                }
-                                Err(_) => return None,
-                            }
-                        }
-                        match crate::opc::ct_declaration(ext, ct, pn) {
-                            Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
-                                declare_key(
-                                    &mut defaults,
-                                    &mut default_at,
-                                    ext.to_ascii_lowercase(),
-                                    ext,
-                                    ct,
-                                    depth == 1,
-                                );
-                            }
-                            Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
-                                let spelling = format!("/{pn}");
-                                let key = spelling.to_ascii_lowercase();
-                                declare_key(
-                                    &mut overrides,
-                                    &mut part_at,
-                                    key,
-                                    spelling,
-                                    ct,
-                                    depth == 1,
-                                );
-                            }
-                            None => return None,
-                        }
-                    }
-                    // An UNPREFIXED `Default`/`Override` in a FOREIGN default
-                    // namespace (`<Default xmlns="urn:other" Extension="png" …/>`)
-                    // is bound by the opener (`opc.rs` bare-name lenience). A
-                    // canonical rebuild cannot represent it without either
-                    // dropping the binding (leaving retained assets untyped) or
-                    // silently moving it into `CT_NS`. Decline the rebuild whole
-                    // so callers leave the manifest intact (PR #558 review).
-                    "Default" | "Override" if prefix.is_empty() => return None,
-                    _ => {}
-                }
-                if is_start {
-                    depth += 1;
-                } else {
-                    // An empty element's declarations do not outlive it.
-                    scopes.pop();
-                }
-            }
-            Ok(Event::End(_)) => {
-                depth = depth.saturating_sub(1);
-                scopes.pop();
-            }
-            Ok(Event::Eof) => {
-                // EOF at nonzero depth is a TRUNCATED manifest — the
-                // reader holds a prefix of its declarations, and a
-                // rebuild from a prefix silently replaces the stored
-                // bytes with them (CodeRabbit round on #533; the same
-                // rule the mid-stream `Err` below keeps). A self-closing
-                // root sits at depth zero and stays rebuildable.
-                if depth != 0 {
-                    return None;
-                }
-                break;
-            }
-            // A stream that fails mid-way yields a prefix of its
-            // declarations — not a manifest to rebuild from.
-            Err(_) => return None,
-            _ => {}
-        }
-    }
-    if !recognized {
+    let scan = crate::opc::parse_content_types(text).ok()?;
+    // The refusals, each its own ruling (see the function comment):
+    // a root the canonical rebuild cannot replace, and a declaration
+    // it cannot re-emit as read.
+    if !scan.root_binds_ct_ns || !scan.rebuild_safe {
         return None;
     }
-    // The buckets flatten in first-seen key order, their declarations
-    // in document order — the lists' shape the rebuild and the passes
-    // below already consume, now carrying every colliding direct
-    // declaration (#481).
-    let flatten = |buckets: Vec<(String, crate::opc::CtKeyDecls)>| {
-        buckets
-            .into_iter()
-            .flat_map(|(_, decls)| decls.into_group())
-            .collect::<Vec<ContentTypePair>>()
-    };
-    Some((flatten(defaults), flatten(overrides)))
+    Some((scan.defaults, scan.overrides))
 }
 
-/// Record one declaration in its key's bucket, creating the bucket at
-/// the key's first appearance so the list keeps first-seen key order
-/// (the collection precedence itself lives in
-/// [`crate::opc::CtKeyDecls::declare`]).
-fn declare_key(
-    buckets: &mut Vec<(String, crate::opc::CtKeyDecls)>,
-    at: &mut std::collections::HashMap<String, usize>,
-    key: String,
-    spelling: String,
-    ct: String,
-    direct: bool,
-) {
-    let index = match at.get(&key) {
-        Some(&i) => i,
-        None => {
-            let i = buckets.len();
-            at.insert(key.clone(), i);
-            buckets.push((key, Default::default()));
-            i
-        }
-    };
-    buckets[index].1.declare(spelling, ct, direct);
+/// Whether `part`'s Override group in the opener's maps already
+/// carries exactly `ct` — at least one declaration folding to the
+/// part, none disagreeing (CodeRabbit on PR #602). Media types are
+/// case-insensitive tokens, folded here as the opener's own agreement
+/// check folds them — an UPPERCASE spelling of the right type is the
+/// right type. The have-check the passes below run when the manifest
+/// cannot be REBUILT: what is already declared is then all the save
+/// gets, so `Some(true)` means an edit that needs nothing,
+/// `Some(false)` a conflict the save must refuse, `None` a
+/// declaration still missing.
+fn override_declared(maps: &crate::opc::TypeMaps, part: &str, ct: &str) -> Option<bool> {
+    let part = part.trim_start_matches('/');
+    let group = maps.overrides.get(&part.to_ascii_lowercase())?;
+    Some(
+        group.iter().any(|(_, c)| c.eq_ignore_ascii_case(ct))
+            && !group.iter().any(|(_, c)| !c.eq_ignore_ascii_case(ct)),
+    )
+}
+
+/// The opener's manifest maps for a stream the writer refuses to
+/// REBUILD — the have-check's reading (CodeRabbit on PR #602): the
+/// opener binds what the rebuild cannot re-emit (a lenient spelling,
+/// a duplicated attribute), so a save whose declarations are already
+/// correct can preserve the manifest instead of failing on markup it
+/// never needed to touch.
+fn opener_manifest(bytes: &[u8]) -> Option<crate::opc::TypeMaps> {
+    let scan = crate::opc::parse_content_types(&String::from_utf8_lossy(bytes)).ok()?;
+    Some(scan.maps)
+}
+
+/// Splice `missing` Override declarations in front of the manifest
+/// root's closing tag, in the prefix the root itself binds the
+/// content-types namespace to — the byte-preserving declaration
+/// surgery (CodeRabbit on PR #602): every other byte keeps its
+/// place, so it is the one addition path that never needs the
+/// manifest to be REBUILDABLE. `None` when the root offers no
+/// closing tag to splice in front of.
+fn splice_overrides(text: &str, missing: &[(&str, &str)]) -> Option<Vec<u8>> {
+    let (prefix, at) = types_root(text)?;
+    let additions: String = missing
+        .iter()
+        .map(|(part, ct)| {
+            let qname = if prefix.is_empty() {
+                "Override".to_string()
+            } else {
+                format!("{prefix}:Override")
+            };
+            format!(r#"<{qname} PartName="/{part}" ContentType="{ct}"/>"#)
+        })
+        .collect();
+    Some(spliced(text, at, &additions))
 }
 
 /// See to it that `part` carries an Override of type `ct`: the
@@ -2519,7 +2385,8 @@ fn reconcile_main_kind(
     };
     let lossy = String::from_utf8_lossy(&ct_bytes);
     let old_maps = crate::opc::parse_content_types(&lossy)
-        .map_err(|e| anyhow::anyhow!("cannot read [Content_Types].xml: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("cannot read [Content_Types].xml: {e}"))?
+        .maps;
     let doc_fold = doc_part_norm.to_ascii_lowercase();
     // Only take the byte-preserving no-edit path when the main part's
     // effective type unambiguously matches `kind`: if the declarations
@@ -2541,11 +2408,13 @@ fn reconcile_main_kind(
         )
     })?;
     let updated = rewrite_main_content_type_surgically(text, doc_part_norm, kind)?;
-    let new_maps = crate::opc::parse_content_types(&updated).map_err(|e| {
-        anyhow::anyhow!(
-            "cannot convert package content type to {kind}: updated [Content_Types].xml failed to parse: {e}"
-        )
-    })?;
+    let new_maps = crate::opc::parse_content_types(&updated)
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "cannot convert package content type to {kind}: updated [Content_Types].xml failed to parse: {e}"
+            )
+        })?
+        .maps;
     if new_maps.effective_content_type(doc_part_norm) != Some(kind)
         || new_maps
             .overrides
@@ -2575,7 +2444,7 @@ fn reconcile_main_kind(
     // conversion runs (PR #558 review).
     if let Some(src_ct) = source_ct {
         let src_lossy = String::from_utf8_lossy(src_ct);
-        if let Ok(src_maps) = crate::opc::parse_content_types(&src_lossy) {
+        if let Ok(src_maps) = crate::opc::parse_content_types(&src_lossy).map(|scan| scan.maps) {
             let dropped_default = src_maps.defaults.iter().any(|(ext, group)| {
                 group.iter().any(|(_, ct)| {
                     if ct.is_empty() {
@@ -2910,24 +2779,73 @@ fn embed_authored_data(
     let ct_bytes = parts.get(MANIFEST).cloned().ok_or_else(|| {
         anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is missing")
     })?;
-    let (defaults, overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
-        anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is not recognized")
-    })?;
-    let declared = |part: &str, ct: &str| {
-        overrides
-            .iter()
-            .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c == ct)
-    };
-    let misdeclared = |part: &str, ct: &str| {
-        overrides
-            .iter()
-            .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c != ct)
-    };
     let wanted = [
         (DATA_RECORDSETS_PART, CT_RECORDSETS),
         (DATA_CACHE_PART, CT_RECORDSET),
         (DATA_CACHE_RELS_PART, CT_RELS),
     ];
+    let (defaults, overrides) = match parse_content_types(&ct_bytes) {
+        Some(parsed) => parsed,
+        None => {
+            // A manifest that cannot be REBUILT is still one the save
+            // may declare into (CodeRabbit on PR #602): the have-check
+            // reads through the OPENER's maps — every wanted
+            // declaration already present and correct is the no-edit
+            // return; a conflict still refuses; a MISSING declaration
+            // takes the byte-preserving SPLICE (the same surgery the
+            // rebuildable path spares its additions for — it needs
+            // only a recognized root with a closing tag, never a
+            // rebuild), and only a root without one refuses.
+            let maps = opener_manifest(&ct_bytes).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot declare the data parts: [Content_Types].xml is not recognized"
+                )
+            })?;
+            let missing: Vec<(&str, &str)> = wanted
+                .iter()
+                .filter(|(part, ct)| override_declared(&maps, part, ct).is_none())
+                .copied()
+                .collect();
+            // A data part declared at a FOREIGN type is refused, not
+            // rewritten — the same rule the rebuildable path applies.
+            for (part, ct) in wanted {
+                if override_declared(&maps, part, ct) == Some(false) {
+                    anyhow::bail!(
+                        "the manifest already declares a data part at a foreign content \
+                         type; refusing to embed over it (#32)"
+                    );
+                }
+            }
+            if missing.is_empty() {
+                return Ok(()); // every declaration already present — untouched
+            }
+            let text = std::str::from_utf8(&ct_bytes).map_err(|_| {
+                anyhow::anyhow!(
+                    "cannot declare the data parts: [Content_Types].xml is not valid UTF-8"
+                )
+            })?;
+            return match splice_overrides(text, &missing) {
+                Some(bytes) => {
+                    parts.insert(MANIFEST.to_string(), bytes);
+                    Ok(())
+                }
+                None => anyhow::bail!(
+                    "cannot declare the data parts: [Content_Types].xml carries \
+                     declarations this writer cannot splice into (#32)"
+                ),
+            };
+        }
+    };
+    let declared = |part: &str, ct: &str| {
+        overrides.iter().any(|(p, c)| {
+            p.trim_start_matches('/').eq_ignore_ascii_case(part) && c.eq_ignore_ascii_case(ct)
+        })
+    };
+    let misdeclared = |part: &str, ct: &str| {
+        overrides.iter().any(|(p, c)| {
+            p.trim_start_matches('/').eq_ignore_ascii_case(part) && !c.eq_ignore_ascii_case(ct)
+        })
+    };
     // A declaration is "already present" only when EVERY override
     // folding to the part agrees on the right type — a case-variant
     // twin at a foreign type keeps the exact-name binding the opener
@@ -2948,25 +2866,14 @@ fn embed_authored_data(
              type; refusing to embed over it (#32)"
         );
     }
-    let missing: Vec<&(&str, &str)> = wanted.iter().filter(|(p, c)| !declared(p, c)).collect();
-    let spliced_manifest = {
-        std::str::from_utf8(&ct_bytes).ok().and_then(|text| {
-            types_root(text).map(|(prefix, at)| {
-                let additions: String = missing
-                    .iter()
-                    .map(|(part, ct)| {
-                        let qname = if prefix.is_empty() {
-                            "Override".to_string()
-                        } else {
-                            format!("{prefix}:Override")
-                        };
-                        format!(r#"<{qname} PartName="/{part}" ContentType="{ct}"/>"#)
-                    })
-                    .collect();
-                spliced(text, at, &additions)
-            })
-        })
-    };
+    let missing: Vec<(&str, &str)> = wanted
+        .iter()
+        .filter(|(p, c)| !declared(p, c))
+        .copied()
+        .collect();
+    let spliced_manifest = std::str::from_utf8(&ct_bytes)
+        .ok()
+        .and_then(|text| splice_overrides(text, &missing));
     let new_manifest = match spliced_manifest {
         Some(bytes) => bytes,
         None => {
@@ -3512,7 +3419,7 @@ fn reconcile_page_parts(
     parts: &mut BTreeMap<String, Vec<u8>>,
     doc: &Document,
     pkg: &crate::opc::Package,
-) -> Vec<(usize, String)> {
+) -> Result<Vec<(usize, String)>> {
     let index_dir = dir_of(&doc.pages_part);
     let rels_part = rels_part_of(&doc.pages_part);
 
@@ -3571,7 +3478,7 @@ fn reconcile_page_parts(
         .collect();
 
     if added.is_empty() && removed.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     // Parts: add new, drop removed. The insert CLAIMS the stored
@@ -3713,24 +3620,58 @@ fn reconcile_page_parts(
     }
 
     // Content types: drop overrides of removed parts, add for new
-    // pages. A manifest the reader cannot recognize is left as stored:
-    // the page parts and relationships above are the model's to write,
-    // the manifest is not the writer's to rebuild from nothing.
-    if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
-        if let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) {
-            overrides.retain(|(part, _)| {
-                let name = part.trim_start_matches('/');
-                !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
+    // pages. A manifest the reader cannot recognize is an ERROR here,
+    // not a silent skip (CodeRabbit round 3 on #490): the page parts
+    // and relationships above are the model's to write, and a save
+    // that left the manifest as stored would report success over a
+    // package whose new pages carry no content type. Unless the save
+    // needs NOTHING from it (CodeRabbit on PR #602): every addition
+    // already declared right, nothing to strip — the manifest keeps
+    // its bytes and the save succeeds.
+    let ct_bytes = parts.get("[Content_Types].xml").cloned().ok_or_else(|| {
+        anyhow::anyhow!("cannot declare the added pages: [Content_Types].xml is missing")
+    })?;
+    let (defaults, mut overrides) = match parse_content_types(&ct_bytes) {
+        Some(parsed) => parsed,
+        None => {
+            let maps = opener_manifest(&ct_bytes).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot declare the added pages: [Content_Types].xml is not recognized — \
+                     the stored manifest carries markup a rebuild would drop"
+                )
+            })?;
+            // A removal owes the manifest nothing when it names no
+            // Override to prune (CodeRabbit on PR #602): a part
+            // covered only by a Default — or by nothing — leaves the
+            // manifest correct as stored, and the deletion must not
+            // fail on markup it never needed to touch.
+            let removal_prunes = removed.iter().any(|r| {
+                maps.overrides
+                    .contains_key(&r.trim_start_matches('/').to_ascii_lowercase())
             });
-            for (_, page) in &added {
-                ensure_override(&mut overrides, &page.part, CT_PAGE);
+            if !removal_prunes
+                && added
+                    .iter()
+                    .all(|(_, page)| override_declared(&maps, &page.part, CT_PAGE) == Some(true))
+            {
+                return Ok(flips); // nothing the manifest still owes this save
             }
-            let built = build_content_types(&defaults, &overrides);
-            defaults.clear();
-            parts.insert("[Content_Types].xml".to_string(), built);
+            anyhow::bail!(
+                "cannot declare the added pages: [Content_Types].xml is not recognized — \
+                 the stored manifest carries markup a rebuild would drop"
+            )
         }
+    };
+    overrides.retain(|(part, _)| {
+        let name = part.trim_start_matches('/');
+        !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
+    });
+    for (_, page) in &added {
+        ensure_override(&mut overrides, &page.part, CT_PAGE);
     }
-    flips
+    let built = build_content_types(&defaults, &overrides);
+    parts.insert("[Content_Types].xml".to_string(), built);
+    Ok(flips)
 }
 
 const CT_MASTER: &str = "application/vnd.ms-visio.master+xml";
@@ -3746,9 +3687,9 @@ fn reconcile_master_parts(
     parts: &mut BTreeMap<String, Vec<u8>>,
     doc: &Document,
     pkg: &crate::opc::Package,
-) -> Vec<(usize, String)> {
+) -> Result<Vec<(usize, String)>> {
     let Some(mp) = effective_masters_part(doc) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mp = &mp;
     let index_dir = dir_of(mp);
@@ -3800,7 +3741,7 @@ fn reconcile_master_parts(
         .collect();
 
     if added.is_empty() && removed.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     // Same fold-claiming materialization as the pages loop (round 9).
@@ -3901,28 +3842,61 @@ fn reconcile_master_parts(
         insert_claiming(parts, &rels_part, build_rels(&entries));
     }
 
-    // Same rule as the pages reconcile: a manifest the reader cannot
-    // recognize is left as stored.
-    if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
-        if let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) {
-            overrides.retain(|(part, _)| {
-                let name = part.trim_start_matches('/');
-                !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
+    // Same rule as the pages reconcile (CodeRabbit round 3 on #490):
+    // a manifest the reader cannot recognize is an ERROR, not a
+    // silent skip — the save would report success over a package
+    // whose new masters carry no content type. And the same
+    // have-check out (CodeRabbit on PR #602): every addition and the
+    // index already declared right, nothing to strip — the manifest
+    // keeps its bytes and the save succeeds.
+    let ct_bytes = parts.get("[Content_Types].xml").cloned().ok_or_else(|| {
+        anyhow::anyhow!("cannot declare the added masters: [Content_Types].xml is missing")
+    })?;
+    let (defaults, mut overrides) = match parse_content_types(&ct_bytes) {
+        Some(parsed) => parsed,
+        None => {
+            let maps = opener_manifest(&ct_bytes).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot declare the added masters: [Content_Types].xml is not recognized — \
+                     the stored manifest carries markup a rebuild would drop"
+                )
+            })?;
+            // The same removal rule as the pages reconcile (CodeRabbit
+            // on PR #602): a removal naming no Override to prune owes
+            // the manifest nothing.
+            let removal_prunes = removed.iter().any(|r| {
+                maps.overrides
+                    .contains_key(&r.trim_start_matches('/').to_ascii_lowercase())
             });
-            for (_, m) in &added {
-                ensure_override(&mut overrides, &m.part, CT_MASTER);
+            if !removal_prunes
+                && added
+                    .iter()
+                    .all(|(_, m)| override_declared(&maps, &m.part, CT_MASTER) == Some(true))
+                && override_declared(&maps, mp, CT_MASTERS) == Some(true)
+            {
+                return Ok(flips); // nothing the manifest still owes this save
             }
-            // The index part's own override: the fresh path's
-            // content_types_xml writes it; a synthesized index (the
-            // package shipped without one) reaches the retained path only
-            // through here.
-            ensure_override(&mut overrides, mp, CT_MASTERS);
-            let built = build_content_types(&defaults, &overrides);
-            defaults.clear();
-            parts.insert("[Content_Types].xml".to_string(), built);
+            anyhow::bail!(
+                "cannot declare the added masters: [Content_Types].xml is not recognized — \
+                 the stored manifest carries markup a rebuild would drop"
+            )
         }
+    };
+    overrides.retain(|(part, _)| {
+        let name = part.trim_start_matches('/');
+        !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
+    });
+    for (_, m) in &added {
+        ensure_override(&mut overrides, &m.part, CT_MASTER);
     }
-    flips
+    // The index part's own override: the fresh path's
+    // content_types_xml writes it; a synthesized index (the
+    // package shipped without one) reaches the retained path only
+    // through here.
+    ensure_override(&mut overrides, mp, CT_MASTERS);
+    let built = build_content_types(&defaults, &overrides);
+    parts.insert("[Content_Types].xml".to_string(), built);
+    Ok(flips)
 }
 
 // ---------------------------------------------------------------------------
