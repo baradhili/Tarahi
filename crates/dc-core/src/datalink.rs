@@ -444,43 +444,97 @@ fn shape_field_value(
 /// live row, Find's order, #293). `None` when nothing carries the
 /// name or the claiming row is deleted.
 ///
-/// The master side resolves through [`Document::instance_source`],
-/// not the shape's own `Master` attribute alone: a group instance's
-/// child carrying only `MasterShape` inherits from that sub-shape
-/// of the ENCLOSING group's master — the standard grouped-instance
-/// layout (CodeRabbit round on W2.5; the corpus witness's sub-shapes
-/// all look like this).
+/// The master side: `MasterShape` set names the exact master
+/// sub-shape ([`Document::instance_source`] resolves it, including
+/// the grouped-child chain where only the enclosing group carries
+/// `Master` — the corpus witness's sub-shape layout); `Master` set
+/// WITHOUT `MasterShape` claims through EVERY root/sibling shape of
+/// the master, in order — the dialog's flat collect, so a row on a
+/// later root reads like one on the first (CodeRabbit round on
+/// PR #607); neither attribute walks the enclosing-group chain.
 fn claimed_row<'a>(
     doc: &'a Document,
     page: i64,
     shape: &'a vsdx::model::Shape,
     name: &str,
 ) -> Option<&'a vsdx::model::Row> {
-    if let Some(row) = shape
-        .sheet
-        .shape_data_sections()
-        .iter()
-        .flat_map(|sec| sec.rows.iter())
-        .find(|r| r.n.as_deref() == Some(name))
-    {
-        return if row.is_deleted() { None } else { Some(row) };
+    match claimed_row_full(doc, page, shape, name) {
+        SheetClaim::Live(row) => Some(row),
+        // The first row of the name in the walk claims it whether
+        // live or deleted — a tombstone HIDES the name from every
+        // lower-precedence sheet instead of letting their rows
+        // resurface (#293).
+        SheetClaim::Dead | SheetClaim::Missing => None,
     }
-    // `instance_source` only consults the ancestor chain for a shape
-    // with no Master of its own — pass an empty one otherwise (the
-    // bare unit-test shapes live on no page).
-    let src = match shape.master {
-        Some(_) => doc.instance_source(shape, &[])?,
-        None => {
-            let chain = crate::scope::shape_chain(doc, page, shape.id).ok()?;
-            doc.instance_source(shape, &chain)?
+}
+
+/// What one ordered sheet-walk found for a row name — the walk's
+/// unit, so a DEAD claim stops it where a missing one continues.
+enum SheetClaim<'a> {
+    /// The first row of the name, live.
+    Live(&'a vsdx::model::Row),
+    /// The first row of the name is deleted — the name is claimed
+    /// dead; lower-precedence sheets do not get a turn.
+    Dead,
+    /// No sheet in this stretch carries the name.
+    Missing,
+}
+
+/// [`claimed_row`]'s walk: the instance sheet first, then the master
+/// side by shape attributes (see [`claimed_row`]'s doc comment for
+/// the precedence rules).
+fn claimed_row_full<'a>(
+    doc: &'a Document,
+    page: i64,
+    shape: &'a vsdx::model::Shape,
+    name: &str,
+) -> SheetClaim<'a> {
+    let of_sheet = |sheet: &'a vsdx::model::Sheet| -> SheetClaim<'a> {
+        match sheet
+            .shape_data_sections()
+            .iter()
+            .flat_map(|sec| sec.rows.iter())
+            .find(|r| r.n.as_deref() == Some(name))
+        {
+            Some(row) if !row.is_deleted() => SheetClaim::Live(row),
+            Some(_) => SheetClaim::Dead,
+            None => SheetClaim::Missing,
         }
     };
-    src.sheet
-        .shape_data_sections()
-        .iter()
-        .flat_map(|sec| sec.rows.iter())
-        .find(|r| r.n.as_deref() == Some(name))
-        .filter(|r| !r.is_deleted())
+    match of_sheet(&shape.sheet) {
+        SheetClaim::Missing => {}
+        found => return found,
+    }
+    match (shape.master, shape.master_shape) {
+        // `instance_source` only consults the ancestor chain for a
+        // shape with no Master of its own — pass an empty one here
+        // (the bare unit-test shapes live on no page). An unresolvable
+        // source is a Missing claim, not an error: nothing carried
+        // the name.
+        (Some(_), Some(_)) => doc
+            .instance_source(shape, &[])
+            .map(|src| of_sheet(&src.sheet))
+            .unwrap_or(SheetClaim::Missing),
+        (Some(mid), None) => {
+            // Every root/sibling shape in order; the FIRST to carry
+            // the name claims it — live or dead.
+            let mut claim = SheetClaim::Missing;
+            if let Some(master) = doc.master(mid) {
+                for root in &master.shapes {
+                    claim = of_sheet(&root.sheet);
+                    if !matches!(claim, SheetClaim::Missing) {
+                        break;
+                    }
+                }
+            }
+            claim
+        }
+        (None, _) => crate::scope::shape_chain(doc, page, shape.id)
+            .ok()
+            .and_then(|chain| doc.instance_source(shape, &chain))
+            .map(|src| of_sheet(&src.sheet))
+            .unwrap_or(SheetClaim::Missing),
+    }
 }
 
 /// The container-side half of one link (#32 W2.4): the `RowMap`
@@ -496,9 +550,32 @@ struct LinkRowRecords {
     page_id: i64,
     shape_id: i64,
     key_value: String,
-    /// The prior `RowMap` list and the prior `RowKeyValue` list,
-    /// captured at first apply for exact restore.
-    undo: Option<(Vec<RowMap>, Vec<RowKeyValue>)>,
+    /// What THIS apply changed, captured at first apply for exact
+    /// restore — a delta, never a snapshot of the whole tables: an
+    /// automatic link (W2.5) stacks one `LinkRowRecords` per matched
+    /// shape inside one Macro, and per-command full-table clones
+    /// would retain N(N−1)/2 copies of the growing binding tables
+    /// (CodeRabbit round on PR #607). Redo reuses the delta — undo
+    /// restores exactly the pre-apply state, so the re-apply repeats
+    /// the same changes.
+    undo: Option<LinkUndoDelta>,
+}
+
+/// The undo half of [`LinkRowRecords`]: only the rows this one
+/// command removed (at their original indices, for exact-order
+/// reinsertion) and whether it appended its own `RowMap` /
+/// `RowKeyValue` (idempotent re-applies push neither).
+struct LinkUndoDelta {
+    /// The replaced bindings this apply removed, at their original
+    /// indices (ascending).
+    dropped_maps: Vec<(usize, RowMap)>,
+    /// The orphaned `RowKeyValue`s removed with them, at their
+    /// original indices (ascending).
+    dropped_values: Vec<(usize, RowKeyValue)>,
+    /// Whether this apply appended the binding's own `RowMap` /
+    /// `RowKeyValue`.
+    pushed_map: bool,
+    pushed_value: bool,
 }
 
 impl LinkRowRecords {
@@ -553,23 +630,26 @@ impl crate::Command for LinkRowRecords {
         let key = rs.primary_key.as_mut().ok_or_else(|| {
             anyhow::anyhow!("recordset {} carries no PrimaryKey", self.recordset_id)
         })?;
-        self.undo
-            .get_or_insert_with(|| (rs.row_maps.clone(), key.row_values.clone()));
         // The cardinality rule's other half: many rows ↛ one shape.
         // A link of a DIFFERENT row onto this shape REPLACES the
         // shape's existing binding (CodeRabbit round 1) — the minted
         // Property rows this batch writes already carry the new
         // row's values, so keeping the old RowMap would claim a
         // binding the shape no longer shows and a later refresh
-        // (W2.6) would fight over the same rows.
-        let replaced: Vec<i64> = rs
+        // (W2.6) would fight over the same rows. The removed rows
+        // are captured at their ORIGINAL INDICES so undo can
+        // reinsert them exactly where they lived.
+        let dropped_maps: Vec<(usize, RowMap)> = rs
             .row_maps
             .iter()
-            .filter(|m| {
+            .enumerate()
+            .filter(|(_, m)| {
                 m.page_id == self.page_id && m.shape_id == self.shape_id && m.row_id != self.row_id
             })
-            .map(|m| m.row_id)
+            .map(|(i, m)| (i, m.clone()))
             .collect();
+        let replaced: Vec<i64> = dropped_maps.iter().map(|(_, m)| m.row_id).collect();
+        let mut dropped_values: Vec<(usize, RowKeyValue)> = Vec::new();
         if !replaced.is_empty() {
             rs.row_maps.retain(|m| {
                 !(m.page_id == self.page_id
@@ -583,13 +663,22 @@ impl crate::Command for LinkRowRecords {
             // ours to drop.
             for old in replaced {
                 if !rs.row_maps.iter().any(|m| m.row_id == old) {
+                    if let Some((i, v)) = key
+                        .row_values
+                        .iter()
+                        .enumerate()
+                        .find(|(_, v)| v.row_id == old)
+                    {
+                        dropped_values.push((i, v.clone()));
+                    }
                     key.row_values.retain(|v| v.row_id != old);
                 }
             }
         }
-        if !rs.row_maps.iter().any(|m| {
+        let pushed_map = !rs.row_maps.iter().any(|m| {
             m.row_id == self.row_id && m.page_id == self.page_id && m.shape_id == self.shape_id
-        }) {
+        });
+        if pushed_map {
             rs.row_maps.push(RowMap {
                 row_id: self.row_id,
                 page_id: self.page_id,
@@ -597,18 +686,25 @@ impl crate::Command for LinkRowRecords {
                 attrs: Vec::new(),
             });
         }
-        if !key.row_values.iter().any(|v| v.row_id == self.row_id) {
+        let pushed_value = !key.row_values.iter().any(|v| v.row_id == self.row_id);
+        if pushed_value {
             key.row_values.push(RowKeyValue {
                 row_id: self.row_id,
                 value: self.key_value.clone(),
                 attrs: Vec::new(),
             });
         }
+        self.undo.get_or_insert(LinkUndoDelta {
+            dropped_maps,
+            dropped_values,
+            pushed_map,
+            pushed_value,
+        });
         Ok(())
     }
 
     fn undo(&mut self, doc: &mut Document) -> Result<()> {
-        let Some((maps, values)) = self.undo.take() else {
+        let Some(delta) = self.undo.take() else {
             return Ok(());
         };
         let data = doc
@@ -616,9 +712,26 @@ impl crate::Command for LinkRowRecords {
             .as_mut()
             .context("the document carries no data-linking parts")?;
         let rs = Self::recordset(data, self.recordset_id)?;
-        rs.row_maps = maps;
+        // This command's own records are the LAST entries when its
+        // undo runs — Macro and History both undo in reverse order,
+        // so every later command's effects are already gone and the
+        // state is exactly this command's post-apply one. Pop ours,
+        // then reinsert what we dropped at the original index,
+        // ascending — removing at recorded indices and reinserting
+        // ascending restores the original order exactly.
+        if delta.pushed_map {
+            rs.row_maps.pop();
+        }
+        for (i, m) in delta.dropped_maps {
+            rs.row_maps.insert(i, m);
+        }
         if let Some(key) = rs.primary_key.as_mut() {
-            key.row_values = values;
+            if delta.pushed_value {
+                key.row_values.pop();
+            }
+            for (i, v) in delta.dropped_values {
+                key.row_values.insert(i, v);
+            }
         }
         Ok(())
     }
@@ -881,6 +994,82 @@ mod tests {
         assert_eq!(rs.primary_key.as_ref().unwrap().row_values.len(), 2);
     }
 
+    /// The delta undo restores the tables' original ORDER, not just
+    /// their membership: a replacement that removed a mid-list
+    /// binding puts it back at its own index (CodeRabbit round on
+    /// PR #607 — the quadratic full-table snapshots this replaces
+    /// were the memory finding; this pins the exactness they
+    /// provided).
+    #[test]
+    fn replacement_undo_restores_the_original_order() {
+        let mut doc = doc_with_parts();
+        // Pre-seed: row 9 on shape 8, row 2 on shape 5 — then
+        // replace shape 5's binding with row 1 and undo.
+        let rs = doc.data_parts.as_mut().unwrap();
+        let recordset = &mut rs.recordsets[0];
+        recordset.row_maps = vec![
+            RowMap {
+                row_id: 9,
+                page_id: 0,
+                shape_id: 8,
+                attrs: vec![("Kept".into(), "verbatim".into())],
+            },
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+        ];
+        recordset.primary_key.as_mut().unwrap().row_values = vec![
+            RowKeyValue {
+                row_id: 9,
+                value: "900".into(),
+                attrs: Vec::new(),
+            },
+            RowKeyValue {
+                row_id: 2,
+                value: "200".into(),
+                attrs: Vec::new(),
+            },
+        ];
+        let mut cmd = LinkRowRecords::new(1, 1, 0, 5, "100".into());
+        cmd.apply(&mut doc).unwrap();
+        {
+            let rs = &doc.data_parts.as_ref().unwrap().recordsets[0];
+            let maps: Vec<(i64, i64)> =
+                rs.row_maps.iter().map(|m| (m.row_id, m.shape_id)).collect();
+            assert_eq!(maps, vec![(9, 8), (1, 5)], "the replacement applied");
+        }
+        cmd.undo(&mut doc).unwrap();
+        let rs = &doc.data_parts.as_ref().unwrap().recordsets[0];
+        let maps: Vec<(i64, i64, &str)> = rs
+            .row_maps
+            .iter()
+            .map(|m| {
+                (
+                    m.row_id,
+                    m.shape_id,
+                    m.attrs.first().map(|(_, v)| v.as_str()).unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(
+            maps,
+            vec![(9, 8, "verbatim"), (2, 5, "")],
+            "undo restored the original order AND the kept attrs"
+        );
+        let values: Vec<(i64, &str)> = rs
+            .primary_key
+            .as_ref()
+            .unwrap()
+            .row_values
+            .iter()
+            .map(|v| (v.row_id, v.value.as_str()))
+            .collect();
+        assert_eq!(values, vec![(9, "900"), (2, "200")]);
+    }
+
     /// A shape-data row for the claim-order tests: name, Value cell,
     /// optional `Del="1"` tombstone, in the given section spelling.
     fn prop_row(name: &str, value: &str, deleted: bool) -> vsdx::model::Row {
@@ -1038,9 +1227,61 @@ mod tests {
             Some("200")
         );
         let plan = auto_link(&doc, 1, "Step_ID").unwrap();
-        assert_eq!(plan.linked.len(), 1);
-        assert_eq!(plan.linked[0].shape, 2);
-        assert_eq!(plan.linked[0].key_value, "200");
+        // BOTH the child and the group match: the child through its
+        // MasterShape chain, the group (Master set, no MasterShape)
+        // through the dialog's flat every-root collect — a master
+        // child's row reads on the group instance too (CodeRabbit
+        // round on PR #607).
+        assert_eq!(plan.linked.len(), 2);
+        assert_eq!(plan.linked[0].shape, 1);
+        assert_eq!(plan.linked[1].shape, 2);
+        assert_eq!(plan.linked[1].key_value, "200");
+    }
+
+    /// A top-level instance with `Master` but no `MasterShape` claims
+    /// through EVERY root/sibling shape of the master, in order —
+    /// the dialog's flat collect: a row on the second root reads
+    /// like one on the first, and a deleted first-root row hides
+    /// the name instead of letting the second root's resurface
+    /// (CodeRabbit round on PR #607).
+    #[test]
+    fn a_masterless_mastershape_instance_reads_every_root() {
+        let mut doc = doc_with_parts();
+        let first_root = shape_with(0, None, &[]);
+        let second_root = shape_with(
+            1,
+            None,
+            &[("Property", vec![prop_row("Step_ID", "100", false)])],
+        );
+        doc.masters.push(vsdx::model::Master {
+            id: 8,
+            shapes: vec![first_root, second_root],
+            ..Default::default()
+        });
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(3, Some(8), &[])],
+            ..Default::default()
+        });
+        let shape = &doc.pages[0].shapes[0];
+        assert_eq!(
+            shape_field_value(&doc, 0, shape, "Step_ID").as_deref(),
+            Some("100"),
+            "the second root's row reads through a no-MasterShape instance"
+        );
+
+        // A deleted row on the FIRST root claims the name and hides
+        // the second root's live one.
+        doc.masters[0].shapes[0] = shape_with(
+            0,
+            None,
+            &[("Property", vec![prop_row("Step_ID", "9", true)])],
+        );
+        assert_eq!(
+            shape_field_value(&doc, 0, shape, "Step_ID"),
+            None,
+            "the first root's tombstone hides the name"
+        );
     }
 
     #[test]
