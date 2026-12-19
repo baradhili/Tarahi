@@ -120,8 +120,19 @@ pub(crate) enum Posted {
 /// progressively). Sync posts bypass the cap — inline execution is
 /// the deterministic pre-#92 behavior the goldens pin. 32 since #93:
 /// per-shape layer jobs are small, and a big page's progressive fill
-/// should complete in ~a second, not crawl at 8/frame.
-const PER_FRAME_POST_CAP: usize = 32;
+/// should complete in ~a second, not crawl at 8/frame. 64 since #220:
+/// the fill waves are FRAME-count bound — ceil(visible/cap) frames
+/// each paying the UI thread's paint, whatever the workers do (the
+/// #220 profile measured eight workers NO faster than two at this
+/// burst size: two drain a cap-sized parse burst in a fraction of
+/// every frame the UI thread is busy painting). Doubling the cap
+/// halves every immediate fill wave's frames — open, page switch,
+/// scroll-in; the settled zoom-step window #593 priced at
+/// 4 + ceil(visible/cap) gains only its cap-spread share (the +4
+/// settle does not scale: 41 → 36 frames at n=2000). Queued-job memory
+/// stays bounded — the strings are kilobytes and the landed textures
+/// answer to the byte budget, not this cap.
+const PER_FRAME_POST_CAP: usize = 64;
 
 fn run(key: RasterKey, job: RasterJob) -> RasterDone {
     let kind = key.kind();
@@ -200,6 +211,12 @@ impl Default for RasterPool {
         // run inline anyway (see `post`), so don't strand idle threads.
         // Nor on wasm (#511): the browser has no threads, and the
         // inline pool is exactly the sync seam.
+        // #220 measured raising this above two and rejected it: the
+        // fill waves are paced by the per-frame post cap, whose burst
+        // (cap × ~220 µs of parse) two workers drain in a fraction of
+        // every frame the UI thread is busy painting — extra workers
+        // only contend with that painting (the wall got WORSE at
+        // eight). The cap is the lever; see PER_FRAME_POST_CAP.
         Self::new(if svgimg::sync_forced() || cfg!(target_arch = "wasm32") {
             0
         } else {
@@ -314,6 +331,14 @@ impl RasterPool {
     /// against the real constant, not a copy).
     pub fn post_cap(&self) -> usize {
         PER_FRAME_POST_CAP
+    }
+
+    /// How many worker threads this pool runs (test hook: #220's
+    /// real-pool open-fill profile records it — the measured lever is
+    /// the per-frame post cap, and the worker count documents what the
+    /// wall did NOT divide over).
+    pub fn worker_count(&self) -> usize {
+        self.workers.len()
     }
 
     /// Most jobs any single frame ever queued (test hook, #92).
