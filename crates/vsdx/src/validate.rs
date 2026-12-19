@@ -1251,7 +1251,10 @@ fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
             if matches!(local, "Default" | "Override") {
                 match crate::opc::ct_declaration(ext, ct, pn) {
                     Some(crate::opc::CtDeclaration::Default(ext, ct)) => {
-                        defaults.entry(ext.clone()).or_default().push((ext, ct));
+                        defaults
+                            .entry(ext.to_ascii_lowercase())
+                            .or_default()
+                            .push((ext, ct));
                     }
                     Some(crate::opc::CtDeclaration::Override(pn, ct)) => {
                         overrides
@@ -1894,13 +1897,16 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
         // A leftover Override names a part that no longer exists
         // (OPC part-name equivalence for the lookup) — the group key
         // is the folded name, so every declaration of the stale group
-        // goes together.
-        let stale: Vec<String> = maps
+        // goes together. Sorted, so the reported repairs are
+        // deterministic whatever the map's iteration order (CodeRabbit
+        // on #481).
+        let mut stale: Vec<String> = maps
             .overrides
             .keys()
             .filter(|pn| !ci.contains_key(*pn))
             .cloned()
             .collect();
+        stale.sort_unstable();
         for pn in &stale {
             maps.overrides.remove(pn);
             changed = true;

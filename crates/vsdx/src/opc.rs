@@ -235,8 +235,12 @@ pub fn main_content_type_for_ext(path: &std::path::Path) -> Option<&'static str>
 }
 
 /// The Visio main-document content types (`…visio.drawing.main+xml`
-/// and its siblings).
+/// and its siblings) — case-FOLDED: media types are case-insensitive
+/// tokens, so a declaration spelling the type in uppercase still
+/// types its part as the main document, whatever case the settled
+/// type reaches here in (CodeRabbit on #481).
 pub(crate) fn is_main_document_type(ct: &str) -> bool {
+    let ct = ct.to_ascii_lowercase();
     ct.starts_with("application/vnd.ms-visio.") && ct.ends_with(".main+xml")
 }
 
@@ -369,6 +373,12 @@ impl TypeMaps {
 /// with itself, and no declaration's word is evidence — an exact
 /// collision joins the case-variant dispute here (#481), where the
 /// keyed insert's survivor used to pose as settled.
+///
+/// A declaration with an EMPTY ContentType is defective, not a
+/// disputing word: it carries no type to settle or dispute with, so
+/// it never counts toward either (CodeRabbit on #481) — a group whose
+/// only non-empty declarations agree settles on them, and a group of
+/// empties says the empty string.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum CtVoice<'a> {
     /// The group speaks with one voice: the content type.
@@ -393,24 +403,51 @@ where
 /// [`CtVoice`] for one part over its Override group: `None` when the
 /// group is empty (no Override speaks; the Default is the next word).
 pub(crate) fn override_voice<'a>(group: &'a [(String, String)], part: &str) -> Option<CtVoice<'a>> {
+    fn over<'a, I>(pool: I) -> CtVoice<'a>
+    where
+        I: IntoIterator<Item = &'a (String, String)>,
+    {
+        let words: Vec<&'a (String, String)> =
+            pool.into_iter().filter(|(_, ct)| !ct.is_empty()).collect();
+        let all_empty = words.is_empty();
+        if let Some(ct) = unanimous(words.iter().copied()) {
+            return CtVoice::Settled(ct);
+        }
+        if all_empty {
+            // Every declaration is empty: the group's word is the
+            // first entry's — the empty string, which types nothing.
+            return CtVoice::Settled("");
+        }
+        CtVoice::Contested
+    }
     let part = part.trim_start_matches('/');
     let exacts: Vec<&(String, String)> =
         group.iter().filter(|(pn, _)| pn.as_str() == part).collect();
     if !exacts.is_empty() {
-        return Some(unanimous(exacts).map_or(CtVoice::Contested, CtVoice::Settled));
+        return Some(over(exacts));
     }
-    unanimous(group).map_or(Some(CtVoice::Contested), |ct| Some(CtVoice::Settled(ct)))
+    (!group.is_empty()).then(|| over(group.iter()))
 }
 
 /// The opener's deterministic pick from a group the manifest leaves
-/// contested or duplicated: the FIRST spelling in sorted order, and
-/// among declarations sharing that spelling the LAST in document
-/// order — the last-wins reading of exact duplicates the keyed map
-/// always had, now by rule instead of by insert order (#481 step 1).
+/// contested or duplicated: the FIRST spelling in sorted order among
+/// the declarations that carry a type, and among declarations sharing
+/// that spelling the LAST in document order — the last-wins reading
+/// of exact duplicates the keyed map always had, now by rule instead
+/// of by insert order (#481 step 1). Declarations with an EMPTY
+/// ContentType are skipped unless nothing else speaks: an empty
+/// declaration types nothing, and the group's word then stays the
+/// last one's (CodeRabbit on #481).
 pub(crate) fn group_pick(group: &[(String, String)]) -> Option<&str> {
-    let lowest = group.iter().map(|(k, _)| k.as_str()).min()?;
-    group
-        .iter()
+    let words: Vec<&(String, String)> = group.iter().filter(|(_, ct)| !ct.is_empty()).collect();
+    let pool: &[&(String, String)] = if words.is_empty() {
+        // Nothing carries a type: the last declaration's empty word.
+        return group.last().map(|(_, ct)| ct.as_str());
+    } else {
+        &words
+    };
+    let lowest = pool.iter().map(|(k, _)| k.as_str()).min()?;
+    pool.iter()
         .rev()
         .find(|(k, _)| k.as_str() == lowest)
         .map(|(_, ct)| ct.as_str())
@@ -423,11 +460,13 @@ pub(crate) fn group_pick(group: &[(String, String)]) -> Option<&str> {
 /// a Default; otherwise a `PartName` makes an Override; an attribute
 /// set missing its value binds nothing.
 pub(crate) enum CtDeclaration {
-    /// An extension Default — the key is the LOWERCASED extension
-    /// (extensions compare case-insensitively).
+    /// An extension Default — the extension AS WRITTEN (extensions
+    /// compare case-insensitively; the readers fold the KEY and keep
+    /// the spelling, so a `DAT`/`dat` pair survives a rebuild with
+    /// its original spellings, CodeRabbit on #481).
     Default(String, String),
-    /// A part Override — the key is the part name with any leading
-    /// `/` trimmed.
+    /// A part Override — the part name with any leading `/` trimmed,
+    /// as written.
     Override(String, String),
 }
 
@@ -443,7 +482,7 @@ pub(crate) fn ct_declaration(
     pn: Option<String>,
 ) -> Option<CtDeclaration> {
     match (ext, ct, pn) {
-        (Some(ext), Some(ct), _) => Some(CtDeclaration::Default(ext.to_ascii_lowercase(), ct)),
+        (Some(ext), Some(ct), _) => Some(CtDeclaration::Default(ext, ct)),
         (None, Some(ct), Some(pn)) => Some(CtDeclaration::Override(
             pn.trim_start_matches('/').to_string(),
             ct,
@@ -535,7 +574,7 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<TypeMaps, OpcError> {
                         match binding {
                             CtDeclaration::Default(ext, ct) => {
                                 defaults
-                                    .entry(ext.clone())
+                                    .entry(ext.to_ascii_lowercase())
                                     .or_default()
                                     .declare(ext, ct, direct);
                             }
@@ -951,9 +990,9 @@ mod tests {
             dat,
             &[
                 ("dat".to_string(), CT_BIN.to_string()),
-                ("dat".to_string(), CT_XML.to_string()),
+                ("DAT".to_string(), CT_XML.to_string()),
             ],
-            "two case-variant Default extensions survive as two declarations"
+            "two case-variant Default extensions survive as two declarations, spellings intact"
         );
         let group = maps.overrides.get("visio/pages/payload.dat").unwrap();
         assert_eq!(
@@ -1014,6 +1053,66 @@ mod tests {
             override_voice(&agreeing, "visio/pages/Payload.dat"),
             Some(CtVoice::Settled("Application/XML"))
         );
+    }
+
+    /// The CodeRabbit round on #481: an UPPERCASE media type still
+    /// types its part as the main document (media types are
+    /// case-insensitive tokens; the settled type reaches the check in
+    /// whatever case the manifest carried, and the walk used to miss
+    /// it when the first exact declaration spelled it upper).
+    #[test]
+    fn an_uppercase_main_document_type_still_walks() {
+        let maps = parse_content_types(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Override PartName="/visio/a.xml" ContentType="APPLICATION/VND.MS-VISIO.DRAWING.MAIN+XML"/>
+</Types>"#,
+        )
+        .unwrap();
+        assert_eq!(maps.main_document_verdict("visio/a.xml"), MainVerdict::Yes);
+        assert_eq!(
+            maps.effective_content_type("visio/a.xml"),
+            Some("APPLICATION/VND.MS-VISIO.DRAWING.MAIN+XML")
+        );
+    }
+
+    /// The CodeRabbit round on #481: a declaration with an EMPTY
+    /// ContentType is defective, not a disputing word — it neither
+    /// settles nor disputes, and a pick skips it unless nothing else
+    /// speaks.
+    #[test]
+    fn an_empty_content_type_neither_settles_nor_disputes() {
+        let empty_and_xml = vec![
+            ("visio/pages/payload.dat".to_string(), String::new()),
+            ("visio/pages/payload.dat".to_string(), CT_XML.to_string()),
+        ];
+        assert_eq!(
+            override_voice(&empty_and_xml, "visio/pages/payload.dat"),
+            Some(CtVoice::Settled(CT_XML))
+        );
+        // Beside a real dispute the empty word still does not count —
+        // the two non-empty types stay contested.
+        let with_dispute = vec![
+            ("visio/pages/payload.dat".to_string(), String::new()),
+            ("visio/pages/payload.dat".to_string(), CT_XML.to_string()),
+            ("visio/pages/payload.dat".to_string(), CT_BIN.to_string()),
+        ];
+        assert_eq!(
+            override_voice(&with_dispute, "visio/pages/payload.dat"),
+            Some(CtVoice::Contested)
+        );
+        // The pick skips empties: an earlier usable word is read even
+        // when a later declaration is empty — and a `DAT`/`dat` group
+        // picks by SPELLING (`DAT` sorts first), not by document order.
+        let spellings = vec![
+            ("dat".to_string(), CT_BIN.to_string()),
+            ("DAT".to_string(), CT_XML.to_string()),
+        ];
+        assert_eq!(group_pick(&spellings), Some(CT_XML));
+        let empties = vec![
+            ("dat".to_string(), CT_BIN.to_string()),
+            ("dat".to_string(), String::new()),
+        ];
+        assert_eq!(group_pick(&empties), Some(CT_BIN));
     }
 
     /// #481 step 1: a contested group settles the same way on every

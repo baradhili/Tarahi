@@ -9155,9 +9155,11 @@ fn an_undecodable_attribute_leaves_the_manifest_as_stored() {
 }
 
 /// One Default per extension among NESTED declarations too: `bmp` and
-/// `BMP` normalize together, and a rebuild collected both — the guard
+/// `BMP` fold to one key, and a rebuild collected both — the guard
 /// only knew direct-versus-nested. Among nested ones alone the LAST
-/// binding wins, as the opener's map takes it.
+/// binding wins, as the opener's map takes it, keeping its own
+/// spelling (#481's verbatim rule; the rebuild no longer normalizes
+/// the case a declaration was written in).
 #[test]
 fn nested_defaults_for_one_extension_rebuild_as_one() {
     let nested = concat!(
@@ -9176,14 +9178,58 @@ fn nested_defaults_for_one_extension_rebuild_as_one() {
     let saved = save_doc(&doc);
     let out = extract_part(&saved, "[Content_Types].xml");
     assert_eq!(
-        out.matches(r#"Extension="bmp""#).count(),
-        1,
+        out.matches("Extension=\"").count(),
+        2, // rels + the extension's one Default
         "one Default for the extension, whatever the case it was spelled in: {out}"
     );
+    // The survivor keeps its OWN spelling (#481's verbatim rule — the
+    // rebuild no longer normalizes the case a declaration was written
+    // in; CodeRabbit round): the last nested binding was `BMP`.
     assert!(
-        out.contains(r#"<Default Extension="bmp" ContentType="image/x-second"/>"#),
-        "the LAST nested binding is the one kept: {out}"
+        out.contains(r#"<Default Extension="BMP" ContentType="image/x-second"/>"#),
+        "the LAST nested binding is the one kept, spelling intact: {out}"
     );
+}
+
+/// CodeRabbit on #481: when the extension's DIRECT declarations
+/// already carry a DIFFERENT non-empty type and the last binding is
+/// empty, the pass used to splice the media Default beside it —
+/// leaving the extension contested after the save. The picture's own
+/// Override covers it instead, and the deliberate type keeps typing
+/// the extension's other parts.
+#[test]
+fn a_picture_of_an_extension_deliberately_typed_foreign_gets_an_override() {
+    let ct = SETTLED_MANIFEST.replacen(
+        "</Types>",
+        concat!(
+            r#"<Default Extension="png" ContentType="application/octet-stream"/>"#,
+            "\n",
+            r#"<Default Extension="PNG" ContentType=""/>"#,
+            "\n</Types>",
+        ),
+        1,
+    );
+    let bytes = settled_package(&ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    push_picture(&mut doc, 1, "png");
+    let saved = save_doc(&doc);
+    let out = extract_part(&saved, "[Content_Types].xml");
+    assert!(
+        !out.contains(PNG_DEFAULT),
+        "no third Default disputing the extension's own word: {out}"
+    );
+    assert!(
+        out.contains(r#"<Override PartName="/visio/media/image1.png" ContentType="image/png"/>"#),
+        "the picture is covered by its own Override: {out}"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/media/image1.png").as_deref(),
+        Some("image/png"),
+        "the Override types the picture"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
 
 /// The LAST direct binding for the extension decides — the opener's

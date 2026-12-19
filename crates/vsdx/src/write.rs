@@ -2120,18 +2120,33 @@ fn root_prefix(e: &quick_xml::events::BytesStart<'_>, local: &str, ns: &str) -> 
 /// under a default binding, `ct:`-prefixed under a `ct:` root, where
 /// an unprefixed child would sit in no namespace. `None` when the root
 /// has no closing tag to splice in front of (the caller rebuilds).
-fn append_defaults_surgically(text: &str, defaults: &[(&str, &str)]) -> Option<Vec<u8>> {
+fn append_ct_children_surgically(
+    text: &str,
+    defaults: &[(&str, &str)],
+    overrides: &[(&str, &str)],
+) -> Option<Vec<u8>> {
     let (prefix, root_end) = types_root(text)?;
-    let qname = if prefix.is_empty() {
-        "Default".to_string()
-    } else {
-        format!("{prefix}:Default")
+    let qname = |local: &str| {
+        if prefix.is_empty() {
+            local.to_string()
+        } else {
+            format!("{prefix}:{local}")
+        }
     };
     let mut added = String::new();
     for (ext, ct) in defaults {
         added.push_str(&format!(
-            r#"<{qname} Extension="{}" ContentType="{}"/>"#,
+            r#"<{} Extension="{}" ContentType="{}"/>"#,
+            qname("Default"),
             esc_attr(ext),
+            esc_attr(ct)
+        ));
+    }
+    for (part, ct) in overrides {
+        added.push_str(&format!(
+            r#"<{} PartName="/{}" ContentType="{}"/>"#,
+            qname("Override"),
+            esc_attr(part),
             esc_attr(ct)
         ));
     }
@@ -2323,7 +2338,7 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
                                 declare_key(
                                     &mut defaults,
                                     &mut default_at,
-                                    ext.clone(),
+                                    ext.to_ascii_lowercase(),
                                     ext,
                                     ct,
                                     depth == 1,
@@ -3014,7 +3029,11 @@ fn ensure_visio_parts(
         .map(|b| parse_rels(b))
         .unwrap_or_default()
         .into_iter()
-        .filter(|e| e.type_ == rel_type("page"))
+        // INTERNAL entries alone are page links (#488, the reconciles'
+        // rule — CodeRabbit on #481): an external page-typed entry's
+        // target is not a package part, and resolving it onto a path
+        // retyped a case-variant Override for that path as page XML.
+        .filter(|e| !e.external && e.type_ == rel_type("page"))
         .map(|e| format!("/{}", resolve_target(&index_dir, &e.target)))
         .collect();
     for (part, ct) in overrides.iter_mut() {
@@ -3027,29 +3046,40 @@ fn ensure_visio_parts(
             changed = true;
         }
     }
-    if drawing && !overrides.iter().any(|(_, ct)| ct == CT_WINDOWS) {
-        let dir = dir_of(doc_part);
-        let windows = if dir.is_empty() {
-            "windows.xml".to_string()
-        } else {
-            format!("{dir}/windows.xml")
-        };
-        // A stored `Windows.xml` IS the windows part (round 9): the
-        // exact-name miss used to drop a PLACEHOLDER beside it, and
-        // the twin sweep then moved the placeholder into the stored
-        // slot, discarding the original bytes.
-        let windows = parts
-            .keys()
-            .find(|k| k.eq_ignore_ascii_case(&windows))
-            .cloned()
-            .unwrap_or(windows);
+    // The windows part this drawing gets — the stored spelling claims
+    // the slot (round 9: a stored `Windows.xml` IS the windows part;
+    // an exact-name miss used to drop a PLACEHOLDER beside it, and the
+    // twin sweep then moved the placeholder into the stored slot,
+    // discarding the original bytes).
+    let dir = dir_of(doc_part);
+    let windows = if dir.is_empty() {
+        "windows.xml".to_string()
+    } else {
+        format!("{dir}/windows.xml")
+    };
+    let windows = parts
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(&windows))
+        .cloned()
+        .unwrap_or(windows);
+    // The guard asks whether the WINDOWS PART carries its type (its
+    // own Override, fold-aware) — a windows-typed Override of some
+    // OTHER part says nothing about this one — and the declaration is
+    // ensured through the fold-aware helper so a part already declared
+    // at a foreign type is RETYPED, not declared twice as a colliding
+    // pair the manifest did not have (CodeRabbit on #481).
+    if drawing
+        && !overrides.iter().any(|(p, ct)| {
+            p.trim_start_matches('/').eq_ignore_ascii_case(&windows) && ct == CT_WINDOWS
+        })
+    {
         if get_folded(parts, &windows).is_none() {
             parts.insert(
                 windows.clone(),
                 format!("{}{EMPTY_WINDOWS}", decl()).into_bytes(),
             );
         }
-        overrides.push((format!("/{windows}"), CT_WINDOWS.to_string()));
+        ensure_override(&mut overrides, &windows, CT_WINDOWS);
         let doc_rels = rels_part_of(doc_part);
         // Same fold-aware read as the masters append (round 8): a
         // case-variant stored sidecar must contribute its entries to
@@ -3244,15 +3274,17 @@ fn media_content_type(ext: &str) -> Option<&'static str> {
 /// thereby suppressed this pass's addition while the saved picture
 /// stayed uncovered for `dc validate`, which counts direct children
 /// only.
-fn manifest_declares_default(text: &str, ext: &str) -> bool {
+fn manifest_declares_default(text: &str, ext: &str) -> (bool, Vec<String>) {
     use quick_xml::events::Event;
     let mut r = quick_xml::Reader::from_str(text);
     let mut buf = Vec::new();
     let mut bindings: Vec<(String, String)> = Vec::new();
     let mut depth = 0usize;
     // The LAST direct binding for the extension decides, as the
-    // opener's map takes it.
+    // opener's map takes it; the WORDS it carries along the way decide
+    // whether a new Default would dispute (CodeRabbit on #481).
     let mut last_binding_usable = false;
+    let mut words: Vec<String> = Vec::new();
     loop {
         buf.clear();
         let event = r.read_event_into(&mut buf);
@@ -3275,7 +3307,7 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
                     if local != "Types"
                         || crate::opc::resolve_ns(qname, &in_scope).as_deref() != Some(CT_NS)
                     {
-                        return false;
+                        return (false, words);
                     }
                     bindings = in_scope;
                 } else if depth == 1
@@ -3329,6 +3361,10 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
                     {
                         if declared.eq_ignore_ascii_case(ext) {
                             last_binding_usable = !ct.is_empty();
+                            if !ct.is_empty() && !words.iter().any(|w| w.eq_ignore_ascii_case(&ct))
+                            {
+                                words.push(ct);
+                            }
                         }
                     }
                 }
@@ -3338,11 +3374,11 @@ fn manifest_declares_default(text: &str, ext: &str) -> bool {
             }
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Eof) => break,
-            Err(_) => return false,
+            Err(_) => return (false, words),
             _ => {}
         }
     }
-    last_binding_usable
+    (last_binding_usable, words)
 }
 
 /// See to it the manifest declares a Default for every extension the
@@ -3393,22 +3429,44 @@ fn ensure_media_defaults(
     };
     // The validator-rule have-check, once per DISTINCT extension — a
     // picture a page does not own aside, every media item of one
-    // extension asks the same question of the same manifest.
-    let mut declared: BTreeMap<&str, bool> = BTreeMap::new();
+    // extension asks the same question of the same manifest. The
+    // DIRECT declarations' non-empty words come along: a Default
+    // added beside a DIFFERENT non-empty direct word (an
+    // `application/octet-stream` the manifest deliberately declares,
+    // an empty twin making the have-check add) would leave the
+    // extension contested — the picture's own Override covers it
+    // without taking a side over the other parts (CodeRabbit on #481).
+    // A NESTED word counts for nothing here: nested declarations are
+    // lenience the rebuild normalizes (#490), not the manifest's own
+    // word to preserve.
+    let mut declared: BTreeMap<&str, (bool, Vec<String>)> = BTreeMap::new();
     for m in &doc.extra_media {
         if !declared.contains_key(m.ext.as_str()) {
             declared.insert(m.ext.as_str(), manifest_declares_default(text, &m.ext));
         }
     }
     // The extensions that still want a Default, in a deterministic
-    // order, each with the type the writer declares it with.
+    // order, each with the type the writer declares it with — and the
+    // PICTURES that want an Override instead.
     let mut missing: BTreeMap<&str, &str> = BTreeMap::new();
-    for (ext, is_declared) in declared {
-        if let Some(ct) = media_content_type(ext).filter(|_| !is_declared) {
-            missing.insert(ext, ct);
+    let mut as_overrides: Vec<(&str, &str)> = Vec::new();
+    for m in &doc.extra_media {
+        let Some(ct) = media_content_type(&m.ext) else {
+            continue;
+        };
+        let Some((usable, words)) = declared.get(m.ext.as_str()) else {
+            continue;
+        };
+        if !*usable {
+            let foreign = words.iter().any(|w| !w.eq_ignore_ascii_case(ct));
+            if foreign {
+                as_overrides.push((m.part.as_str(), ct));
+            } else {
+                missing.insert(m.ext.as_str(), ct);
+            }
         }
     }
-    if missing.is_empty() {
+    if missing.is_empty() && as_overrides.is_empty() {
         return;
     }
     let added: Vec<(&str, &str)> = missing.into_iter().collect();
@@ -3417,12 +3475,15 @@ fn ensure_media_defaults(
     // stream that ends first) demands the whole manifest parse, every
     // declaration binding, or the manifest is left as stored and the
     // picture's part is reported uncovered.
-    let rewritten = match append_defaults_surgically(text, &added) {
+    let rewritten = match append_ct_children_surgically(text, &added, &as_overrides) {
         Some(bytes) => bytes,
         None => {
-            let Some((mut defaults, overrides)) = parse_content_types(&stored) else {
+            let Some((mut defaults, mut overrides)) = parse_content_types(&stored) else {
                 return;
             };
+            for (part, ct) in &as_overrides {
+                ensure_override(&mut overrides, part, ct);
+            }
             // REPLACE what collected entries already hold for the
             // extension — the not-usable case this pass repairs (an
             // empty ContentType) collects an entry, and extending
