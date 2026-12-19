@@ -2253,15 +2253,21 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
 
 /// Whether `part`'s Override group in the opener's maps already
 /// carries exactly `ct` — at least one declaration folding to the
-/// part, none disagreeing (CodeRabbit on PR #602). The have-check the
-/// passes below run when the manifest cannot be REBUILT: what is
-/// already declared is then all the save gets, so `Some(true)` means
-/// an edit that needs nothing, `Some(false)` a conflict the save must
-/// refuse, `None` a declaration still missing.
+/// part, none disagreeing (CodeRabbit on PR #602). Media types are
+/// case-insensitive tokens, folded here as the opener's own agreement
+/// check folds them — an UPPERCASE spelling of the right type is the
+/// right type. The have-check the passes below run when the manifest
+/// cannot be REBUILT: what is already declared is then all the save
+/// gets, so `Some(true)` means an edit that needs nothing,
+/// `Some(false)` a conflict the save must refuse, `None` a
+/// declaration still missing.
 fn override_declared(maps: &crate::opc::TypeMaps, part: &str, ct: &str) -> Option<bool> {
     let part = part.trim_start_matches('/');
     let group = maps.overrides.get(&part.to_ascii_lowercase())?;
-    Some(group.iter().any(|(_, c)| c == ct) && !group.iter().any(|(_, c)| c != ct))
+    Some(
+        group.iter().any(|(_, c)| c.eq_ignore_ascii_case(ct))
+            && !group.iter().any(|(_, c)| !c.eq_ignore_ascii_case(ct)),
+    )
 }
 
 /// The opener's manifest maps for a stream the writer refuses to
@@ -2273,6 +2279,29 @@ fn override_declared(maps: &crate::opc::TypeMaps, part: &str, ct: &str) -> Optio
 fn opener_manifest(bytes: &[u8]) -> Option<crate::opc::TypeMaps> {
     let scan = crate::opc::parse_content_types(&String::from_utf8_lossy(bytes)).ok()?;
     Some(scan.maps)
+}
+
+/// Splice `missing` Override declarations in front of the manifest
+/// root's closing tag, in the prefix the root itself binds the
+/// content-types namespace to — the byte-preserving declaration
+/// surgery (CodeRabbit on PR #602): every other byte keeps its
+/// place, so it is the one addition path that never needs the
+/// manifest to be REBUILDABLE. `None` when the root offers no
+/// closing tag to splice in front of.
+fn splice_overrides(text: &str, missing: &[(&str, &str)]) -> Option<Vec<u8>> {
+    let (prefix, at) = types_root(text)?;
+    let additions: String = missing
+        .iter()
+        .map(|(part, ct)| {
+            let qname = if prefix.is_empty() {
+                "Override".to_string()
+            } else {
+                format!("{prefix}:Override")
+            };
+            format!(r#"<{qname} PartName="/{part}" ContentType="{ct}"/>"#)
+        })
+        .collect();
+    Some(spliced(text, at, &additions))
 }
 
 /// See to it that `part` carries an Override of type `ct`: the
@@ -2758,43 +2787,64 @@ fn embed_authored_data(
     let (defaults, overrides) = match parse_content_types(&ct_bytes) {
         Some(parsed) => parsed,
         None => {
-            // A manifest that cannot be REBUILT may still be one the
-            // save needs nothing from (CodeRabbit on PR #602): the
-            // have-check reads through the OPENER's maps — every
-            // wanted declaration already present and correct is the
-            // no-edit return, exactly as the rebuildable path takes
-            // it; a conflict or a missing declaration still refuses,
-            // the edit cannot be declared without rebuilding.
+            // A manifest that cannot be REBUILT is still one the save
+            // may declare into (CodeRabbit on PR #602): the have-check
+            // reads through the OPENER's maps — every wanted
+            // declaration already present and correct is the no-edit
+            // return; a conflict still refuses; a MISSING declaration
+            // takes the byte-preserving SPLICE (the same surgery the
+            // rebuildable path spares its additions for — it needs
+            // only a recognized root with a closing tag, never a
+            // rebuild), and only a root without one refuses.
             let maps = opener_manifest(&ct_bytes).ok_or_else(|| {
                 anyhow::anyhow!(
                     "cannot declare the data parts: [Content_Types].xml is not recognized"
                 )
             })?;
+            let missing: Vec<(&str, &str)> = wanted
+                .iter()
+                .filter(|(part, ct)| override_declared(&maps, part, ct).is_none())
+                .copied()
+                .collect();
+            // A data part declared at a FOREIGN type is refused, not
+            // rewritten — the same rule the rebuildable path applies.
             for (part, ct) in wanted {
-                match override_declared(&maps, part, ct) {
-                    Some(true) => {}
-                    Some(false) => anyhow::bail!(
+                if override_declared(&maps, part, ct) == Some(false) {
+                    anyhow::bail!(
                         "the manifest already declares a data part at a foreign content \
                          type; refusing to embed over it (#32)"
-                    ),
-                    None => anyhow::bail!(
-                        "cannot declare the data parts: [Content_Types].xml is not \
-                         recognized — the stored manifest carries markup a rebuild would drop"
-                    ),
+                    );
                 }
             }
-            return Ok(());
+            if missing.is_empty() {
+                return Ok(()); // every declaration already present — untouched
+            }
+            let text = std::str::from_utf8(&ct_bytes).map_err(|_| {
+                anyhow::anyhow!(
+                    "cannot declare the data parts: [Content_Types].xml is not valid UTF-8"
+                )
+            })?;
+            return match splice_overrides(text, &missing) {
+                Some(bytes) => {
+                    parts.insert(MANIFEST.to_string(), bytes);
+                    Ok(())
+                }
+                None => anyhow::bail!(
+                    "cannot declare the data parts: [Content_Types].xml carries \
+                     declarations this writer cannot splice into (#32)"
+                ),
+            };
         }
     };
     let declared = |part: &str, ct: &str| {
-        overrides
-            .iter()
-            .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c == ct)
+        overrides.iter().any(|(p, c)| {
+            p.trim_start_matches('/').eq_ignore_ascii_case(part) && c.eq_ignore_ascii_case(ct)
+        })
     };
     let misdeclared = |part: &str, ct: &str| {
-        overrides
-            .iter()
-            .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c != ct)
+        overrides.iter().any(|(p, c)| {
+            p.trim_start_matches('/').eq_ignore_ascii_case(part) && !c.eq_ignore_ascii_case(ct)
+        })
     };
     // A declaration is "already present" only when EVERY override
     // folding to the part agrees on the right type — a case-variant
@@ -2816,25 +2866,14 @@ fn embed_authored_data(
              type; refusing to embed over it (#32)"
         );
     }
-    let missing: Vec<&(&str, &str)> = wanted.iter().filter(|(p, c)| !declared(p, c)).collect();
-    let spliced_manifest = {
-        std::str::from_utf8(&ct_bytes).ok().and_then(|text| {
-            types_root(text).map(|(prefix, at)| {
-                let additions: String = missing
-                    .iter()
-                    .map(|(part, ct)| {
-                        let qname = if prefix.is_empty() {
-                            "Override".to_string()
-                        } else {
-                            format!("{prefix}:Override")
-                        };
-                        format!(r#"<{qname} PartName="/{part}" ContentType="{ct}"/>"#)
-                    })
-                    .collect();
-                spliced(text, at, &additions)
-            })
-        })
-    };
+    let missing: Vec<(&str, &str)> = wanted
+        .iter()
+        .filter(|(p, c)| !declared(p, c))
+        .copied()
+        .collect();
+    let spliced_manifest = std::str::from_utf8(&ct_bytes)
+        .ok()
+        .and_then(|text| splice_overrides(text, &missing));
     let new_manifest = match spliced_manifest {
         Some(bytes) => bytes,
         None => {
@@ -3601,7 +3640,16 @@ fn reconcile_page_parts(
                      the stored manifest carries markup a rebuild would drop"
                 )
             })?;
-            if removed.is_empty()
+            // A removal owes the manifest nothing when it names no
+            // Override to prune (CodeRabbit on PR #602): a part
+            // covered only by a Default — or by nothing — leaves the
+            // manifest correct as stored, and the deletion must not
+            // fail on markup it never needed to touch.
+            let removal_prunes = removed.iter().any(|r| {
+                maps.overrides
+                    .contains_key(&r.trim_start_matches('/').to_ascii_lowercase())
+            });
+            if !removal_prunes
                 && added
                     .iter()
                     .all(|(_, page)| override_declared(&maps, &page.part, CT_PAGE) == Some(true))
@@ -3813,7 +3861,14 @@ fn reconcile_master_parts(
                      the stored manifest carries markup a rebuild would drop"
                 )
             })?;
-            if removed.is_empty()
+            // The same removal rule as the pages reconcile (CodeRabbit
+            // on PR #602): a removal naming no Override to prune owes
+            // the manifest nothing.
+            let removal_prunes = removed.iter().any(|r| {
+                maps.overrides
+                    .contains_key(&r.trim_start_matches('/').to_ascii_lowercase())
+            });
+            if !removal_prunes
                 && added
                     .iter()
                     .all(|(_, m)| override_declared(&maps, &m.part, CT_MASTER) == Some(true))

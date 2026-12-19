@@ -1771,6 +1771,29 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     } else {
         Manifest::Absent
     };
+    // The OPENER's maps, read independently of the report above
+    // (CodeRabbit round 2 on PR #602): the report refuses a manifest
+    // whose declaration values do not decode — a refusal this scan's
+    // convergence newly reaches, because the shared reader now reads
+    // the NESTED declaration carrying the bad value the old validator
+    // never saw. Under that refusal the drop filter below falls back
+    // to relationship vouching, and the binary Default sitting beside
+    // the nested declaration used to lose its veto there. The opener
+    // scan is lenient where the report is strict — it flags an
+    // undecodable value and keeps reading — so its maps still carry
+    // the manifest's words; on the relationship-only path those maps
+    // PREVENT a deletion the same way they do under a trusted
+    // manifest, and never authorize one (a stream even the lenient
+    // scan cannot parse stays Absent and vetoes nothing).
+    let opener_manifest = parts
+        .get("[Content_Types].xml")
+        .and_then(|raw| decode_xml(raw).ok())
+        .and_then(|text| {
+            crate::opc::parse_content_types(&text)
+                .ok()
+                .map(|scan| Manifest::Ready(scan.maps))
+        })
+        .unwrap_or(Manifest::Absent);
     let mut membership = xml_membership(&parts, &drop_manifest);
     // An UNCOVERED part's drop verdict comes from a RELATIONSHIP, not
     // its name or a guessed type (round 8, #487): an index-linked
@@ -1840,11 +1863,16 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
                 // still not the whole word: the OPENER's own reading
                 // vetoes a part it types binary or contested
                 // ([`opener_vetoes_drop`], CodeRabbit round 2 on #490)
-                // — deletion needs both readings' agreement.
+                // — deletion needs both readings' agreement. The same
+                // veto guards the relationship-only path (CodeRabbit
+                // round 2 on PR #602): a relationship vouches XML-hood,
+                // it does not overrule the opener typing the part
+                // binary.
                 let xml_role = if manifest_wf {
                     part_is_xml(name, &membership) && !opener_vetoes_drop(&manifest, name)
                 } else {
-                    structural.page_parts.contains(name) || structural.master_parts.contains(name)
+                    (structural.page_parts.contains(name) || structural.master_parts.contains(name))
+                        && !opener_vetoes_drop(&opener_manifest, name)
                 };
                 if !xml_role
                     || is_rels_part(name)
