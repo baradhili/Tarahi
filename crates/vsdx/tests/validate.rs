@@ -7069,7 +7069,9 @@ fn an_id_another_entry_holds_is_not_assigned_by_a_rebind() {
     // rId2, the first still pointing at page1.xml — and the opener
     // resolves the first. Another surviving entry already holds the id
     // for a different target, so nothing is rebound and the sidecar
-    // keeps its bytes.
+    // keeps its bytes — and the INDEX flips instead (#489): the page's
+    // own selection moves to rId9 (no other entry of the index selects
+    // it), so the page reopens from the part just written for it.
     let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>
@@ -7094,6 +7096,16 @@ fn an_id_another_entry_holds_is_not_assigned_by_a_rebind() {
         "the second page opens page1.xml through rId2"
     );
     doc.pages[1].part = "visio/pages/page9.xml".to_string();
+    // A shape the shared part lacks, so the reopen proves the page
+    // loads page9.xml's contents and not page1.xml's.
+    let mut extra = doc.pages[1].shapes[0].clone();
+    extra.id = 99;
+    for (k, v) in extra.attrs.iter_mut() {
+        if k == "ID" {
+            *v = "99".to_string();
+        }
+    }
+    doc.pages[1].shapes.push(extra);
     let saved = save_doc(&doc);
     assert_eq!(
         extract_part(&saved, "visio/pages/_rels/pages.xml.rels"),
@@ -7103,6 +7115,129 @@ fn an_id_another_entry_holds_is_not_assigned_by_a_rebind() {
     assert!(
         extract_part(&saved, "visio/pages/page9.xml").contains("PageContents"),
         "the page's part is still materialized"
+    );
+    let index = extract_part(&saved, "visio/pages/pages.xml");
+    assert_eq!(
+        index.matches(r#"r:id="rId9""#).count(),
+        1,
+        "the moved page's selection is rId9: {index}"
+    );
+    assert!(
+        !index.contains(r#"r:id="rId2""#),
+        "the old selection is gone from the index: {index}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(
+        reopened.pages[1].part, "visio/pages/page9.xml",
+        "the moved page reopens from its own part"
+    );
+    assert!(
+        reopened.pages[1].shapes.iter().any(|s| s.id == 99),
+        "and its own contents, not page1.xml's"
+    );
+    assert_eq!(
+        reopened.pages[0].part, "visio/pages/page1.xml",
+        "the unmoved page keeps its binding"
+    );
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
+#[test]
+fn a_moved_master_reopens_from_the_part_an_entry_names() {
+    // The masters twin of the flip above (#489): two masters share
+    // master1.xml through rId1 and rId2; rId9 names a master9.xml that
+    // is not stored. In session the second master's part becomes
+    // master9.xml. The rebind to its own rId2 is refused (rId2 is
+    // still held for master1.xml), so the index selection moves to
+    // rId9 instead — the master reopens from its own part, the sidecar
+    // keeps its bytes.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Master ID='7' NameU='Master box' r:id='rId1'/>
+<Master ID='8' NameU='Master box 2' r:id='rId2'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
+<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master9.xml"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/><Override PartName="/visio/masters/master1.xml" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+        ("visio/masters/master1.xml".into(), MASTER1_CONTENTS.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(
+        doc.masters[1].part, "visio/masters/master1.xml",
+        "the second master opens master1.xml through rId2"
+    );
+    doc.masters[1].part = "visio/masters/master9.xml".to_string();
+    // A shape the shared part lacks, so the reopen proves the master
+    // loads master9.xml's contents and not master1.xml's.
+    let mut extra = doc.masters[1].shapes[0].clone();
+    extra.id = 99;
+    for (k, v) in extra.attrs.iter_mut() {
+        if k == "ID" {
+            *v = "99".to_string();
+        }
+    }
+    doc.masters[1].shapes.push(extra);
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "visio/masters/_rels/masters.xml.rels"),
+        masters_rels,
+        "no entry is rebound onto an id another entry holds"
+    );
+    assert!(
+        extract_part(&saved, "visio/masters/master9.xml").contains("MasterContents"),
+        "the master's part is still materialized"
+    );
+    let index = extract_part(&saved, "visio/masters/masters.xml");
+    assert_eq!(
+        index.matches(r#"r:id="rId9""#).count(),
+        1,
+        "the moved master's selection is rId9: {index}"
+    );
+    assert!(
+        !index.contains(r#"r:id="rId2""#),
+        "the old selection is gone from the index: {index}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(
+        reopened.masters[1].part, "visio/masters/master9.xml",
+        "the moved master reopens from its own part"
+    );
+    assert!(
+        reopened.masters[1].shapes.iter().any(|s| s.id == 99),
+        "and its own contents, not master1.xml's"
+    );
+    assert_eq!(
+        reopened.masters[0].part, "visio/masters/master1.xml",
+        "the unmoved master keeps its binding"
     );
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
