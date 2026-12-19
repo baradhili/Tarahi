@@ -2917,6 +2917,104 @@ fn disputing_default_declarations_do_not_authorize_a_drop() {
     );
 }
 
+/// CodeRabbit on PR #602: a SETTLED Override is the part's whole word
+/// — it shadows the extension Default in the opener's own precedence,
+/// so disagreeing dat Defaults must not veto the drop it authorizes.
+/// Both readings agree on the Override; the malformed page-typed part
+/// drops, as the pre-#490 repair path dropped it.
+#[test]
+fn a_settled_xml_override_is_not_vetoed_by_shadowed_default_disputes() {
+    let payload = "not xml at all";
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="DAT" ContentType="text/plain"/>
+<Default xmlns="urn:example:other" Extension="dat" ContentType="application/octet-stream"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="/payload.dat" ContentType="application/xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("payload.dat".into(), payload.as_bytes().to_vec()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "payload.dat"),
+        "the settled Override alone is the part's word: {applied:?}"
+    );
+    assert!(
+        !zip_names(&fixed)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case("payload.dat")),
+        "the dropped part is gone"
+    );
+}
+
+/// CodeRabbit on PR #602: a declaration attribute value that does not
+/// decode (`ContentType="&unknown;"`) is the validator's
+/// malformed-manifest report again — its strict reader always refused
+/// there, and the converged read must not accept the empty-string
+/// binding as a word (a coverage rebuild replacing the defective
+/// value with `ContentType=""` would launder the defect).
+#[test]
+fn an_undecodable_declaration_value_reports_the_manifest_malformed() {
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" ContentType="&unknown;"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.rule_id == "opc-content-types-malformed"
+                && d.message.contains("does not decode")),
+        "the undecodable value is the malformed report it always was: {diags:?}"
+    );
+    // And the repair leaves such a manifest strictly alone — nothing
+    // rebuilds over a word it could only read as empty.
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id.starts_with("opc-content-type")),
+        "no manifest repair fires: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "[Content_Types].xml"),
+        ct,
+        "the manifest keeps its bytes"
+    );
+}
+
 /// CodeRabbit round 3 on #490: a Default carrying a stray `PartName`
 /// kinds as the extension's Default in the shared reading but is not
 /// strict drop evidence — and the coverage rebuild used to re-emit it
@@ -2971,6 +3069,63 @@ fn a_default_with_a_stray_partname_is_not_laundered_by_the_rebuild() {
     );
     // And a SECOND repair over the first's output changes nothing —
     // no laundering in any number of passes.
+    let (again, applied_again) = repair_package(&fixed);
+    assert_eq!(applied_again, applied);
+    assert_eq!(again, fixed);
+}
+
+/// CodeRabbit on PR #602: a RELATIVE `PartName="payload.dat"` — invalid
+/// as an OPC part name, a lenience of the opener's trim — is not strict
+/// drop evidence, and the coverage rebuild must not re-emit it with a
+/// synthesized `/` and launder it into evidence it never was (the same
+/// laundering the stray-`PartName` Default did above). The rebuild gate
+/// refuses the spelling; no repair pass changes what is deletable.
+#[test]
+fn a_relative_partname_override_is_not_laundered_by_the_rebuild() {
+    let payload = "not xml at all";
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" ContentType="application/octet-stream"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="payload.dat" ContentType="application/xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("payload.dat".into(), payload.as_bytes().to_vec()),
+        (
+            "extra.bin".into(),
+            b"an uncovered part the repair would want to cover".to_vec(),
+        ),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        !applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "payload.dat"),
+        "the relative spelling is not drop evidence: {applied:?}"
+    );
+    assert_eq!(
+        extract_part(&fixed, "[Content_Types].xml"),
+        ct,
+        "the manifest keeps its bytes — the rebuild cannot re-emit the spelling"
+    );
+    assert!(
+        report_has_part(&fixed, "extra.bin"),
+        "the coverage gap stays the honest report: {:?}",
+        validate_bytes(&fixed)
+    );
     let (again, applied_again) = repair_package(&fixed);
     assert_eq!(applied_again, applied);
     assert_eq!(again, fixed);
@@ -4257,6 +4412,124 @@ fn an_added_master_on_an_unrecognized_manifest_fails_the_save() {
     assert!(
         err.contains("cannot declare the added masters"),
         "the save refuses the edit it cannot declare: {err}"
+    );
+}
+
+/// CodeRabbit on PR #602: an unrebuildable manifest the save needs
+/// NOTHING from is preserved, not refused — a page materialized at a
+/// part whose correct Override the manifest already carries (an
+/// indexed target missing from the ZIP, say) restores fine while the
+/// stored markup keeps its bytes. The refusal stands only for an edit
+/// the manifest still owes a declaration for.
+#[test]
+fn an_added_page_already_declared_saves_over_an_unrebuildable_manifest() {
+    // The root binds no namespace: the OPENER reads its declarations
+    // (bare-name lenience), the writer refuses to rebuild it.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types>
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="/visio/pages/page2.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+</Types>"#;
+    let bytes = package_under(ct);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let mut page = doc.pages[0].clone();
+    page.part = "visio/pages/page2.xml".to_string();
+    page.children
+        .retain(|c| !matches!(c, vsdx::model::IndexChild::Rel(_)));
+    page.attrs
+        .retain(|(k, _)| !(k.len() > 2 && k.ends_with(":id")));
+    doc.pages.push(page);
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct,
+        "the manifest the save needed nothing from keeps its bytes"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 2, "the added page is written");
+    assert_eq!(reopened.pages[1].part, "visio/pages/page2.xml");
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/pages/page2.xml").as_deref(),
+        Some("application/vnd.ms-visio.page+xml"),
+        "the page is typed by the declaration the manifest already carried"
+    );
+}
+
+/// CodeRabbit on PR #602: the data embed's have-check reads through
+/// the opener when the manifest cannot be rebuilt — every wanted
+/// declaration already present and correct is the no-edit return
+/// (an unrelated duplicated-attribute Default used to fail the embed
+/// before the check ran); a MISSING declaration still refuses.
+#[test]
+fn authored_data_preserves_an_unrebuildable_manifest_that_already_declares_it() {
+    let for_wanted = |overrides: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="png" ContentType="image/png" ContentType="image/x-private"/>
+{overrides}
+</Types>"#
+        )
+    };
+    let all_declared = for_wanted(concat!(
+        r#"<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>"#,
+        r#"<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+        r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#,
+        r#"<Override PartName="/visio/data/recordsets.xml" ContentType="application/vnd.ms-visio.recordsets+xml"/>"#,
+        r#"<Override PartName="/visio/data/recordset1.xml" ContentType="application/vnd.ms-visio.recordset+xml"/>"#,
+        r#"<Override PartName="/visio/data/_rels/recordsets.xml.rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+    ));
+    let bytes = package_under(&all_declared);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    doc.authored_data = Some(vsdx::model::AuthoredDataParts {
+        recordsets_xml: "<DataRecordsets/>".into(),
+        cache_xml: "<ADOSnapshot/>".into(),
+    });
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        all_declared,
+        "the embed that needed nothing keeps the manifest's bytes"
+    );
+    assert!(
+        zip_names(&saved)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case("visio/data/recordsets.xml")),
+        "the data parts are written"
+    );
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    assert_eq!(
+        pkg.content_type_of("visio/data/recordsets.xml").as_deref(),
+        Some("application/vnd.ms-visio.recordsets+xml"),
+        "typed by the declaration the manifest already carried"
+    );
+
+    // The same manifest WITHOUT the recordset declarations: the embed
+    // still refuses — it cannot declare what it writes.
+    let missing = for_wanted(concat!(
+        r#"<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>"#,
+        r#"<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+        r#"<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#,
+    ));
+    let bytes = package_under(&missing);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    doc.authored_data = Some(vsdx::model::AuthoredDataParts {
+        recordsets_xml: "<DataRecordsets/>".into(),
+        cache_xml: "<ADOSnapshot/>".into(),
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    let err = vsdx::write::save_with(&doc, &mut out)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("cannot declare the data parts"),
+        "a missing declaration still refuses: {err}"
     );
 }
 

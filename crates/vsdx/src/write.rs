@@ -2251,6 +2251,30 @@ fn parse_content_types(bytes: &[u8]) -> Option<(Vec<ContentTypePair>, Vec<Conten
     Some((scan.defaults, scan.overrides))
 }
 
+/// Whether `part`'s Override group in the opener's maps already
+/// carries exactly `ct` — at least one declaration folding to the
+/// part, none disagreeing (CodeRabbit on PR #602). The have-check the
+/// passes below run when the manifest cannot be REBUILT: what is
+/// already declared is then all the save gets, so `Some(true)` means
+/// an edit that needs nothing, `Some(false)` a conflict the save must
+/// refuse, `None` a declaration still missing.
+fn override_declared(maps: &crate::opc::TypeMaps, part: &str, ct: &str) -> Option<bool> {
+    let part = part.trim_start_matches('/');
+    let group = maps.overrides.get(&part.to_ascii_lowercase())?;
+    Some(group.iter().any(|(_, c)| c == ct) && !group.iter().any(|(_, c)| c != ct))
+}
+
+/// The opener's manifest maps for a stream the writer refuses to
+/// REBUILD — the have-check's reading (CodeRabbit on PR #602): the
+/// opener binds what the rebuild cannot re-emit (a lenient spelling,
+/// a duplicated attribute), so a save whose declarations are already
+/// correct can preserve the manifest instead of failing on markup it
+/// never needed to touch.
+fn opener_manifest(bytes: &[u8]) -> Option<crate::opc::TypeMaps> {
+    let scan = crate::opc::parse_content_types(&String::from_utf8_lossy(bytes)).ok()?;
+    Some(scan.maps)
+}
+
 /// See to it that `part` carries an Override of type `ct`: the
 /// declarations already naming it under OPC name equivalence are reused —
 /// EVERY one of them retyped, so a colliding or case-variant group
@@ -2726,9 +2750,42 @@ fn embed_authored_data(
     let ct_bytes = parts.get(MANIFEST).cloned().ok_or_else(|| {
         anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is missing")
     })?;
-    let (defaults, overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
-        anyhow::anyhow!("cannot declare the data parts: [Content_Types].xml is not recognized")
-    })?;
+    let wanted = [
+        (DATA_RECORDSETS_PART, CT_RECORDSETS),
+        (DATA_CACHE_PART, CT_RECORDSET),
+        (DATA_CACHE_RELS_PART, CT_RELS),
+    ];
+    let (defaults, overrides) = match parse_content_types(&ct_bytes) {
+        Some(parsed) => parsed,
+        None => {
+            // A manifest that cannot be REBUILT may still be one the
+            // save needs nothing from (CodeRabbit on PR #602): the
+            // have-check reads through the OPENER's maps — every
+            // wanted declaration already present and correct is the
+            // no-edit return, exactly as the rebuildable path takes
+            // it; a conflict or a missing declaration still refuses,
+            // the edit cannot be declared without rebuilding.
+            let maps = opener_manifest(&ct_bytes).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot declare the data parts: [Content_Types].xml is not recognized"
+                )
+            })?;
+            for (part, ct) in wanted {
+                match override_declared(&maps, part, ct) {
+                    Some(true) => {}
+                    Some(false) => anyhow::bail!(
+                        "the manifest already declares a data part at a foreign content \
+                         type; refusing to embed over it (#32)"
+                    ),
+                    None => anyhow::bail!(
+                        "cannot declare the data parts: [Content_Types].xml is not \
+                         recognized — the stored manifest carries markup a rebuild would drop"
+                    ),
+                }
+            }
+            return Ok(());
+        }
+    };
     let declared = |part: &str, ct: &str| {
         overrides
             .iter()
@@ -2739,11 +2796,6 @@ fn embed_authored_data(
             .iter()
             .any(|(p, c)| p.trim_start_matches('/').eq_ignore_ascii_case(part) && c != ct)
     };
-    let wanted = [
-        (DATA_RECORDSETS_PART, CT_RECORDSETS),
-        (DATA_CACHE_PART, CT_RECORDSET),
-        (DATA_CACHE_RELS_PART, CT_RELS),
-    ];
     // A declaration is "already present" only when EVERY override
     // folding to the part agrees on the right type — a case-variant
     // twin at a foreign type keeps the exact-name binding the opener
@@ -3533,16 +3585,35 @@ fn reconcile_page_parts(
     // not a silent skip (CodeRabbit round 3 on #490): the page parts
     // and relationships above are the model's to write, and a save
     // that left the manifest as stored would report success over a
-    // package whose new pages carry no content type.
+    // package whose new pages carry no content type. Unless the save
+    // needs NOTHING from it (CodeRabbit on PR #602): every addition
+    // already declared right, nothing to strip — the manifest keeps
+    // its bytes and the save succeeds.
     let ct_bytes = parts.get("[Content_Types].xml").cloned().ok_or_else(|| {
         anyhow::anyhow!("cannot declare the added pages: [Content_Types].xml is missing")
     })?;
-    let (defaults, mut overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
-        anyhow::anyhow!(
-            "cannot declare the added pages: [Content_Types].xml is not recognized — \
-             the stored manifest carries markup a rebuild would drop"
-        )
-    })?;
+    let (defaults, mut overrides) = match parse_content_types(&ct_bytes) {
+        Some(parsed) => parsed,
+        None => {
+            let maps = opener_manifest(&ct_bytes).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot declare the added pages: [Content_Types].xml is not recognized — \
+                     the stored manifest carries markup a rebuild would drop"
+                )
+            })?;
+            if removed.is_empty()
+                && added
+                    .iter()
+                    .all(|(_, page)| override_declared(&maps, &page.part, CT_PAGE) == Some(true))
+            {
+                return Ok(flips); // nothing the manifest still owes this save
+            }
+            anyhow::bail!(
+                "cannot declare the added pages: [Content_Types].xml is not recognized — \
+                 the stored manifest carries markup a rebuild would drop"
+            )
+        }
+    };
     overrides.retain(|(part, _)| {
         let name = part.trim_start_matches('/');
         !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
@@ -3726,16 +3797,36 @@ fn reconcile_master_parts(
     // Same rule as the pages reconcile (CodeRabbit round 3 on #490):
     // a manifest the reader cannot recognize is an ERROR, not a
     // silent skip — the save would report success over a package
-    // whose new masters carry no content type.
+    // whose new masters carry no content type. And the same
+    // have-check out (CodeRabbit on PR #602): every addition and the
+    // index already declared right, nothing to strip — the manifest
+    // keeps its bytes and the save succeeds.
     let ct_bytes = parts.get("[Content_Types].xml").cloned().ok_or_else(|| {
         anyhow::anyhow!("cannot declare the added masters: [Content_Types].xml is missing")
     })?;
-    let (defaults, mut overrides) = parse_content_types(&ct_bytes).ok_or_else(|| {
-        anyhow::anyhow!(
-            "cannot declare the added masters: [Content_Types].xml is not recognized — \
-             the stored manifest carries markup a rebuild would drop"
-        )
-    })?;
+    let (defaults, mut overrides) = match parse_content_types(&ct_bytes) {
+        Some(parsed) => parsed,
+        None => {
+            let maps = opener_manifest(&ct_bytes).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot declare the added masters: [Content_Types].xml is not recognized — \
+                     the stored manifest carries markup a rebuild would drop"
+                )
+            })?;
+            if removed.is_empty()
+                && added
+                    .iter()
+                    .all(|(_, m)| override_declared(&maps, &m.part, CT_MASTER) == Some(true))
+                && override_declared(&maps, mp, CT_MASTERS) == Some(true)
+            {
+                return Ok(flips); // nothing the manifest still owes this save
+            }
+            anyhow::bail!(
+                "cannot declare the added masters: [Content_Types].xml is not recognized — \
+                 the stored manifest carries markup a rebuild would drop"
+            )
+        }
+    };
     overrides.retain(|(part, _)| {
         let name = part.trim_start_matches('/');
         !removed.iter().any(|r| r.eq_ignore_ascii_case(name))

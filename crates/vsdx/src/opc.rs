@@ -541,6 +541,15 @@ pub(crate) struct CtScan {
     /// Whether the document element is `Types` binding the OPC
     /// content-types namespace (as default or through any prefix).
     pub(crate) root_binds_ct_ns: bool,
+    /// Whether some declaration attribute was PRESENT but its value
+    /// did not decode (an undeclared entity, `ContentType="&unknown;"`):
+    /// the opener binds the empty string — lenience, as it always has —
+    /// and the fact stands apart from [`CtScan::rebuild_safe`], which
+    /// many readable-but-unrebuildable manifests also clear. The
+    /// validator's read is the one that refuses on it (the
+    /// malformed-manifest diagnosis its strict reader always carried);
+    /// the writer is already refused by `rebuild_safe`.
+    pub(crate) undecodable_value: bool,
     /// Whether every bound declaration is one the canonical
     /// serialization re-emits as read — see the struct documentation.
     pub(crate) rebuild_safe: bool,
@@ -585,6 +594,7 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
     let mut strict_default_at: HashMap<String, usize> = HashMap::new();
     let mut strict_part_at: HashMap<String, usize> = HashMap::new();
     let mut root_binds_ct_ns = false;
+    let mut undecodable_value = false;
     let mut rebuild_safe = true;
     // Whether a document element has been seen — the FIRST element at
     // document depth is the one the root fact is read from; a SECOND
@@ -662,7 +672,7 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
                             rebuild_safe = false;
                             continue;
                         };
-                        let value = |rebuild_flag: &mut bool| -> String {
+                        let mut value = |rebuild_flag: &mut bool| -> String {
                             match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
                                 Ok(v) => v.into_owned(),
                                 Err(_) => {
@@ -670,7 +680,12 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
                                     // opener binds the empty string
                                     // (lenience), while the bytes say
                                     // something no re-emission can give
-                                    // back — the writer's #533 refusal.
+                                    // back — the writer's #533 refusal,
+                                    // and the validator's own malformed
+                                    // diagnosis (CodeRabbit on PR #602)
+                                    // — its strict reader always
+                                    // refused here.
+                                    undecodable_value = true;
                                     *rebuild_flag = false;
                                     String::new()
                                 }
@@ -866,6 +881,7 @@ pub(crate) fn parse_content_types(xml: &str) -> Result<CtScan, OpcError> {
         overrides: flat_overrides,
         strict_maps,
         root_binds_ct_ns,
+        undecodable_value,
         rebuild_safe,
     })
 }
