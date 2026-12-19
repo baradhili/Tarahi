@@ -1659,8 +1659,26 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
             .get("[Content_Types].xml")
             .and_then(|raw| decode_xml(raw).ok())
             .is_some_and(|text| check_well_formed(&text).is_ok());
+    // The drop scan's manifest is the STRICT view — the direct,
+    // namespace-resolved declarations alone (`CtScan::strict_maps`):
+    // deletion follows the strictest reading the way protection
+    // follows the widest (#490; CodeRabbit on its convergence). A
+    // declaration only the opener's lenience reads — bare-named in a
+    // foreign namespace, or nested — used to stay outside this
+    // reader's evidence; the one shared scan binds it for coverage
+    // and discovery, but a part whose XML-ness rests on it alone is
+    // not deletable on the manifest's word (the canonical Default
+    // beside it may type the very same part binary).
     let drop_manifest = if manifest_wf {
-        manifest.clone()
+        parts
+            .get("[Content_Types].xml")
+            .and_then(|raw| decode_xml(raw).ok())
+            .and_then(|text| {
+                crate::opc::parse_content_types(&text)
+                    .ok()
+                    .map(|scan| Manifest::Ready(scan.strict_maps))
+            })
+            .unwrap_or(Manifest::Absent)
     } else {
         Manifest::Absent
     };

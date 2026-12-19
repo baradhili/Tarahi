@@ -2666,6 +2666,169 @@ fn repair_keeps_the_malformed_pages_index_behind_a_prefixed_main_override() {
     );
 }
 
+/// CodeRabbit on #490's convergence: a part typed XML only by a
+/// declaration the opener's LENIENCE reads — bare-named in a foreign
+/// namespace, or nested — is REPORTED (the one shared reading scans
+/// it) but never DROPPED on the manifest's word. Deletion follows the
+/// strictest reading, protection the widest: a canonical Default
+/// typing the very same part binary stands against the drop, and a
+/// strict reader — Visio's own included — never saw the lenient
+/// declaration at all. The control case proves the drop itself still
+/// works on evidence every reader agrees on.
+#[test]
+fn a_lenient_declaration_does_not_authorize_a_drop() {
+    let payload = "not xml at all";
+    // Two lenient spellings: an unprefixed Override in a foreign
+    // default namespace, and a canonical-namespace Override nested at
+    // depth 3.
+    for lenient in [
+        r#"<Override xmlns="urn:example:other" PartName="/payload.dat" ContentType="application/xml"/>"#.to_string(),
+        r#"<Wrap><Inner><Override PartName="/payload.dat" ContentType="application/xml"/></Inner></Wrap>"#.to_string(),
+    ] {
+        let ct = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" ContentType="application/octet-stream"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+{lenient}
+</Types>"#
+        );
+        let bytes = build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into_bytes()),
+            ("_rels/.rels".into(), ROOT_RELS.into()),
+            ("visio/document.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels(false).into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+            ("payload.dat".into(), payload.as_bytes().to_vec()),
+        ]);
+        assert!(
+            validate_bytes(&bytes)
+                .iter()
+                .any(|d| d.rule_id == "xml-malformed" && d.part == "payload.dat"),
+            "{lenient}: the shared reading scans the part it types XML"
+        );
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            !applied
+                .iter()
+                .any(|r| r.rule_id == "xml-malformed" && r.part == "payload.dat"),
+            "{lenient}: the lenient declaration is not drop evidence: {applied:?}"
+        );
+        assert_eq!(
+            extract_part(&fixed, "payload.dat"),
+            payload,
+            "{lenient}: the part keeps its bytes"
+        );
+    }
+    // The control: the SAME Override, direct and resolved — evidence
+    // every reader agrees on — and the drop works as it always has.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="dat" ContentType="application/octet-stream"/>
+<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml"/>
+<Override PartName="/payload.dat" ContentType="application/xml"/>
+</Types>"#;
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("payload.dat".into(), payload.as_bytes().to_vec()),
+    ]);
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(
+        applied
+            .iter()
+            .any(|r| r.rule_id == "xml-malformed" && r.part == "payload.dat"),
+        "the control drops on evidence every reader agrees on: {applied:?}"
+    );
+    assert!(
+        !zip_names(&fixed)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case("payload.dat")),
+        "the dropped part is gone"
+    );
+}
+
+/// CodeRabbit on #490: a DUPLICATED attribute — quick-xml errors on
+/// the second spelling — is not a declaration a save may rebuild from:
+/// the rebuild would re-emit one spelling of what the bytes spell
+/// twice. The manifest keeps its bytes through a save that wants to
+/// rebuild it, as for the #532 incomplete-declaration refusals.
+#[test]
+fn a_duplicated_attribute_leaves_the_manifest_as_stored_through_a_save() {
+    let declaration =
+        r#"<Default Extension="png" ContentType="image/png" ContentType="application/xml"/>"#;
+    let ct = content_types(false).replace("</Types>", &format!("{declaration}</Types>"));
+    let bytes = package_under(&ct);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    let saved = save_doc(&doc);
+    assert_eq!(
+        extract_part(&saved, "[Content_Types].xml"),
+        ct,
+        "the manifest keeps its bytes"
+    );
+    assert!(
+        !zip_names(&saved)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case("visio/windows.xml")),
+        "no windows part without a manifest the pass may rebuild"
+    );
+}
+
+/// CodeRabbit on #490: the DOCUMENT element is the FIRST element — a
+/// stray element ahead of the root, or one trailing after it, never
+/// lends the stream a root: the leading stray is the validator's
+/// malformed report (the first element speaks for the document, and
+/// it is not a `Types`), and both are streams a save leaves as stored
+/// rather than rebuild under.
+#[test]
+fn a_stray_element_beside_the_root_is_not_a_root_to_rebuild_under() {
+    let base = content_types(false);
+    for (label, ct) in [
+        ("ahead of the root", format!("<Other/>{base}")),
+        ("after the root", format!("{base}\n<Other/>")),
+    ] {
+        let bytes = package_under(&ct);
+        if label == "ahead of the root" {
+            assert!(
+                rules(&validate_bytes(&bytes)).contains(&"opc-content-types-malformed"),
+                "{label}: the first element speaks for the document"
+            );
+        }
+        let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+        let saved = save_doc(&doc);
+        assert_eq!(
+            extract_part(&saved, "[Content_Types].xml"),
+            ct,
+            "{label}: the manifest keeps its bytes"
+        );
+        assert!(
+            !zip_names(&saved)
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case("visio/windows.xml")),
+            "{label}: no windows part without a manifest the pass may rebuild"
+        );
+    }
+}
+
 /// #490's step-1 save fixture, the issue's filed symptom: a manifest
 /// spelling one main Override with a PREFIX and one without. The save
 /// that touches the manifest (the windows rebuild here — the fixture
