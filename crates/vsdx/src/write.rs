@@ -289,6 +289,42 @@ fn own_rid(attrs: &Attrs, children: &[IndexChild]) -> Option<String> {
         })
 }
 
+/// Rewrite one index entry's own rId selection to `rid` (#489) —
+/// exactly the attribute or child [`own_rid`] reads it from: the first
+/// `*:id` attribute on the `<Page>`/`<Master>` element itself, else
+/// the first one on its first `<Rel>` child carrying one. The rewrite
+/// stops at that first match and leaves every other attribute alone
+/// (CodeRabbit round on #489): a second `*:id` under an unrelated
+/// prefix (`x:id` bound to a custom namespace) is metadata the model
+/// keeps verbatim, and a prefix bound to the relationships namespace
+/// IS the selection — the reader (`parse::rid_of`) resolves the
+/// selection by the same first-match rule, so parse and write agree by
+/// construction. (A flip is only recorded for an entry that HAS an
+/// own id — a synthesized one sits past every stored entry's id, so
+/// the guard that flips never fires without one; if that ever changed,
+/// a rewrite that finds nothing simply does nothing and the page keeps
+/// its honest unresolved warning.)
+fn set_own_rid(attrs: &mut Attrs, children: &mut [IndexChild], rid: &str) {
+    if let Some((_, v)) = attrs
+        .iter_mut()
+        .find(|(k, _)| k.len() > 2 && k.ends_with(":id"))
+    {
+        *v = rid.to_string();
+        return;
+    }
+    for c in children.iter_mut() {
+        if let IndexChild::Rel(a) = c {
+            if let Some((_, v)) = a
+                .iter_mut()
+                .find(|(k, _)| k.len() > 2 && k.ends_with(":id"))
+            {
+                *v = rid.to_string();
+                return;
+            }
+        }
+    }
+}
+
 /// rIds for `own.len()` index entries: the declared one when present,
 /// else a fresh sequential rId past `floor` and past every rId the
 /// entries themselves declare, so a synthesized id never collides with
@@ -464,22 +500,33 @@ pub fn document_xml(doc: &Document) -> String {
 /// every page lacking its own `<Rel>`/r:id gets a synthesized binding
 /// (the fresh path assigns all pages parts).
 pub fn pages_index_xml(doc: &Document) -> String {
-    pages_index_xml_with(doc, &page_index_rids(doc, 0), true)
+    pages_index_xml_with(doc, &page_index_rids(doc, 0), true, &[])
 }
 
 /// [`pages_index_xml`] for a retained package: `floor` comes from the
 /// source pages rels, and pages with no part of their own (stencil
 /// pages — index-only entries with no contents part) get no synthesized
-/// binding, keeping a pure round-trip byte-stable.
-pub(crate) fn pages_index_xml_floored(doc: &Document, floor: u32) -> String {
-    pages_index_xml_with(doc, &page_index_rids(doc, floor), false)
+/// binding, keeping a pure round-trip byte-stable. `flips` carries the
+/// selection moves the pages reconcile chose (#489) — (true ordinal,
+/// the id of the entry naming that page's part).
+pub(crate) fn pages_index_xml_floored(
+    doc: &Document,
+    floor: u32,
+    flips: &[(usize, String)],
+) -> String {
+    pages_index_xml_with(doc, &page_index_rids(doc, floor), false, flips)
 }
 
-fn pages_index_xml_with(doc: &Document, rids: &[String], fresh: bool) -> String {
+fn pages_index_xml_with(
+    doc: &Document,
+    rids: &[String],
+    fresh: bool,
+    flips: &[(usize, String)],
+) -> String {
     let mut out = String::from(decl());
     push_open(&mut out, "Pages", &with_xmlns(&doc.pages_attrs), false);
     for (i, page) in doc.pages.iter().enumerate() {
-        let attrs = if page.attrs.is_empty() {
+        let mut attrs = if page.attrs.is_empty() {
             synth_attrs(&[
                 ("ID", Some(page.id.to_string())),
                 ("NameU", Some(page.name.clone())),
@@ -487,8 +534,21 @@ fn pages_index_xml_with(doc: &Document, rids: &[String], fresh: bool) -> String 
         } else {
             page.attrs.clone()
         };
+        // A flipped page's own selection is rewritten at serialization
+        // (#489): the model stays as parsed, the index names the entry
+        // that already targets the page's part. (A flip only ever
+        // targets a page WITH an own id — see the reconcile's guards.)
+        // The children clone is paid on the flipped page alone.
+        let children = match flips.iter().find(|(o, _)| *o == i) {
+            Some((_, held)) => {
+                let mut owned = page.children.clone();
+                set_own_rid(&mut attrs, &mut owned, held);
+                std::borrow::Cow::Owned(owned)
+            }
+            None => std::borrow::Cow::Borrowed(&page.children[..]),
+        };
         push_open(&mut out, "Page", &attrs, false);
-        push_index_children(&mut out, &page.children);
+        push_index_children(&mut out, &children);
         // A page the model built without a `<Rel>` child still needs a
         // binding to its contents part — parse resolves contents
         // strictly through this rId and would otherwise load the page
@@ -532,27 +592,49 @@ pub fn page_xml(page: &Page) -> String {
 /// behavior: every master lacking its own `<Rel>`/r:id gets a
 /// synthesized binding.
 pub fn masters_index_xml(doc: &Document) -> String {
-    masters_index_xml_with(doc, &master_index_rids(doc, 0), true)
+    masters_index_xml_with(doc, &master_index_rids(doc, 0), true, &[])
 }
 
 /// [`masters_index_xml`] for a retained package (`floor` from the
 /// source masters rels; part-less masters get no synthesized binding,
-/// keeping a pure round-trip byte-stable).
-pub(crate) fn masters_index_xml_floored(doc: &Document, floor: u32) -> String {
-    masters_index_xml_with(doc, &master_index_rids(doc, floor), false)
+/// keeping a pure round-trip byte-stable). `flips` carries the
+/// selection moves the masters reconcile chose (#489) — the masters
+/// analog of [`pages_index_xml_floored`].
+pub(crate) fn masters_index_xml_floored(
+    doc: &Document,
+    floor: u32,
+    flips: &[(usize, String)],
+) -> String {
+    masters_index_xml_with(doc, &master_index_rids(doc, floor), false, flips)
 }
 
-fn masters_index_xml_with(doc: &Document, rids: &[String], fresh: bool) -> String {
+fn masters_index_xml_with(
+    doc: &Document,
+    rids: &[String],
+    fresh: bool,
+    flips: &[(usize, String)],
+) -> String {
     let mut out = String::from(decl());
     push_open(&mut out, "Masters", &with_xmlns(&doc.masters_attrs), false);
     for (i, m) in doc.masters.iter().enumerate() {
-        let attrs = if m.attrs.is_empty() {
+        let mut attrs = if m.attrs.is_empty() {
             synth_attrs(&[("ID", Some(m.id.to_string())), ("NameU", m.name_u.clone())])
         } else {
             m.attrs.clone()
         };
+        // A flipped master's own selection is rewritten at
+        // serialization, as in the pages loop (#489); the children
+        // clone is paid on the flipped master alone.
+        let children = match flips.iter().find(|(o, _)| *o == i) {
+            Some((_, held)) => {
+                let mut owned = m.children.clone();
+                set_own_rid(&mut attrs, &mut owned, held);
+                std::borrow::Cow::Owned(owned)
+            }
+            None => std::borrow::Cow::Borrowed(&m.children[..]),
+        };
         push_open(&mut out, "Master", &attrs, false);
-        push_index_children(&mut out, &m.children);
+        push_index_children(&mut out, &children);
         // Same binding requirement as pages: a master without its own
         // `<Rel>` child (in-code built, or imported from a stencil —
         // ImportMaster drops the borrowed stencil rel) gets a
@@ -1340,10 +1422,22 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
             let bytes = pkg.part(name).map(<[u8]>::to_vec).unwrap_or_default();
             parts.insert(name.to_string(), bytes);
         }
+        // Editing (M4) may have added or removed pages or masters
+        // relative to the source package: materialize new parts, drop
+        // removed ones, and keep the index rels and [Content_Types].xml
+        // in sync — BEFORE any index part is serialized, so a selection
+        // the reconcile FLIPS (#489) is the one the serializer writes.
+        // Pure round-trips (no page-set change) leave all three
+        // untouched. Each reconcile returns the flips it chose: the
+        // (ordinal, id) pairs of moved entries whose own selection
+        // moves to the id of the entry already naming their part.
+        let page_flips = reconcile_page_parts(&mut parts, doc, pkg);
+        let master_flips = reconcile_master_parts(&mut parts, doc, pkg);
         parts.insert(doc.doc_part.clone(), document_xml(doc).into_bytes());
         parts.insert(
             doc.pages_part.clone(),
-            pages_index_xml_floored(doc, index_rid_floor(pkg, &doc.pages_part)).into_bytes(),
+            pages_index_xml_floored(doc, index_rid_floor(pkg, &doc.pages_part), &page_flips)
+                .into_bytes(),
         );
         for p in &doc.pages {
             if !p.part.is_empty() && pkg.part(&p.part).is_some() {
@@ -1353,7 +1447,8 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
         if let Some(mp) = effective_masters_part(doc) {
             parts.insert(
                 mp.clone(),
-                masters_index_xml_floored(doc, index_rid_floor(pkg, &mp)).into_bytes(),
+                masters_index_xml_floored(doc, index_rid_floor(pkg, &mp), &master_flips)
+                    .into_bytes(),
             );
             // A synthesized index (the package shipped without a masters
             // part) also needs its document relationship — the fresh
@@ -1435,12 +1530,9 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
                 }
             }
         }
-        // Editing (M4) may have added or removed pages relative to the
-        // source package: materialize new page parts, drop removed ones,
-        // and keep the pages-index rels and [Content_Types].xml in sync.
-        // Pure round-trips (no page-set change) leave all three untouched.
-        reconcile_page_parts(&mut parts, doc, pkg);
-        reconcile_master_parts(&mut parts, doc, pkg);
+        // Media rides the same tail as before (the page/master
+        // reconciles ran at the top of this block, ahead of every
+        // index-part serialization — #489).
         reconcile_media(&mut parts, doc, pkg);
         embed_authored_data(&mut parts, &doc.doc_part, doc.authored_data.as_ref())?;
         ensure_visio_parts(
@@ -3333,7 +3425,7 @@ fn reconcile_page_parts(
     parts: &mut BTreeMap<String, Vec<u8>>,
     doc: &Document,
     pkg: &crate::opc::Package,
-) {
+) -> Vec<(usize, String)> {
     let index_dir = dir_of(&doc.pages_part);
     let rels_part = rels_part_of(&doc.pages_part);
 
@@ -3392,7 +3484,7 @@ fn reconcile_page_parts(
         .collect();
 
     if added.is_empty() && removed.is_empty() {
-        return;
+        return Vec::new();
     }
 
     // Parts: add new, drop removed. The insert CLAIMS the stored
@@ -3416,7 +3508,7 @@ fn reconcile_page_parts(
     // the rIds from [`page_index_rids`] over ONE floor: the sidecar once
     // floored over a narrower list of its own and bound a page the index
     // had named rId10 as rId2.
-    let rids = page_index_rids(doc, index_rid_floor(pkg, &doc.pages_part));
+    let mut rids = page_index_rids(doc, index_rid_floor(pkg, &doc.pages_part));
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
         // External relationships stay whatever their target says: one
@@ -3435,6 +3527,12 @@ fn reconcile_page_parts(
     // re-serialize a healthy sidecar and drop what `RelEntry` cannot
     // represent (comments, prefix spellings, extension attributes).
     let mut rels_changed = !removed.is_empty();
+    // Selections to FLIP (#489): a page whose rebind is refused because
+    // its index id stays held records (true ordinal, the id of the
+    // entry already naming its part) here; the caller hands the flips
+    // to the index serializer, which runs after this reconcile and
+    // writes the new selection.
+    let mut flips: Vec<(usize, String)> = Vec::new();
     for (i, page) in &added {
         let rid = own_rid(&page.attrs, &page.children).unwrap_or_else(|| rids[*i].clone());
         // The binding this page needs may already exist (round 10):
@@ -3464,24 +3562,39 @@ fn reconcile_page_parts(
         match entries.iter().position(|e| {
             !e.external && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&page.part)
         }) {
-            Some(i) => {
-                let held = entries[i].id.clone();
+            Some(pos) => {
+                let held = entries[pos].id.clone();
                 if rids.iter().any(|r| r != &rid && r == &held) {
                     continue;
                 }
                 // Nor onto an id another SURVIVING entry already holds
                 // for a different target: the sidecar would carry two
                 // relationships under one id, and the opener resolves
-                // the first.
+                // the first. The rebind is refused — and the INDEX
+                // flips instead (#489): the entry found above already
+                // names this page's part, and the first guard just
+                // proved no other selection points at its id, so the
+                // page's own selection moves to that id and the page
+                // reopens from the part written for it instead of
+                // silently showing the old part's contents. The
+                // sidecar keeps its bytes — the id stays where the
+                // source package held it. `rids` is updated too, so a
+                // later page's first guard sees the new selection; the
+                // flip cannot move a synthesized id (one sits past
+                // every stored entry's), and it cannot disturb the
+                // synthesis floor — both the old and the new own id
+                // are stored entry ids, at or below the floor.
                 if entries
                     .iter()
                     .enumerate()
-                    .any(|(j, e)| j != i && e.id == rid)
+                    .any(|(j, e)| j != pos && e.id == rid)
                 {
+                    rids[*i] = held.clone();
+                    flips.push((*i, held));
                     continue;
                 }
-                if entries[i].id != rid {
-                    entries[i].id = rid;
+                if entries[pos].id != rid {
+                    entries[pos].id = rid;
                     rels_changed = true;
                 }
             }
@@ -3517,20 +3630,20 @@ fn reconcile_page_parts(
     // the page parts and relationships above are the model's to write,
     // the manifest is not the writer's to rebuild from nothing.
     if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
-        let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) else {
-            return;
-        };
-        overrides.retain(|(part, _)| {
-            let name = part.trim_start_matches('/');
-            !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
-        });
-        for (_, page) in &added {
-            ensure_override(&mut overrides, &page.part, CT_PAGE);
+        if let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) {
+            overrides.retain(|(part, _)| {
+                let name = part.trim_start_matches('/');
+                !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
+            });
+            for (_, page) in &added {
+                ensure_override(&mut overrides, &page.part, CT_PAGE);
+            }
+            let built = build_content_types(&defaults, &overrides);
+            defaults.clear();
+            parts.insert("[Content_Types].xml".to_string(), built);
         }
-        let built = build_content_types(&defaults, &overrides);
-        defaults.clear();
-        parts.insert("[Content_Types].xml".to_string(), built);
     }
+    flips
 }
 
 const CT_MASTER: &str = "application/vnd.ms-visio.master+xml";
@@ -3546,9 +3659,9 @@ fn reconcile_master_parts(
     parts: &mut BTreeMap<String, Vec<u8>>,
     doc: &Document,
     pkg: &crate::opc::Package,
-) {
+) -> Vec<(usize, String)> {
     let Some(mp) = effective_masters_part(doc) else {
-        return;
+        return Vec::new();
     };
     let mp = &mp;
     let index_dir = dir_of(mp);
@@ -3600,7 +3713,7 @@ fn reconcile_master_parts(
         .collect();
 
     if added.is_empty() && removed.is_empty() {
-        return;
+        return Vec::new();
     }
 
     // Same fold-claiming materialization as the pages loop (round 9).
@@ -3616,7 +3729,7 @@ fn reconcile_master_parts(
     // Same agreement as the pages rels: rIds without their own `<Rel>`
     // child are the ones the index was serialized with, both writers
     // drawing the floor from one function.
-    let rids = master_index_rids(doc, index_rid_floor(pkg, mp));
+    let mut rids = master_index_rids(doc, index_rid_floor(pkg, mp));
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
         // External relationships stay, as in the pages loop.
@@ -3633,6 +3746,9 @@ fn reconcile_master_parts(
     // REBOUND to the id the index names (guarded as in pages,
     // round 10).
     let mut rels_changed = !removed.is_empty();
+    // Flips recorded for the index serializer, as in the pages loop
+    // (#489).
+    let mut flips: Vec<(usize, String)> = Vec::new();
     for (i, m) in &added {
         let rid = own_rid(&m.attrs, &m.children).unwrap_or_else(|| rids[*i].clone());
         // Internal entries alone, as in the pages loop (#488): the
@@ -3650,22 +3766,28 @@ fn reconcile_master_parts(
         match entries.iter().position(|e| {
             !e.external && resolve_target(&index_dir, &e.target).eq_ignore_ascii_case(&m.part)
         }) {
-            Some(i) => {
-                let held = entries[i].id.clone();
+            Some(pos) => {
+                let held = entries[pos].id.clone();
                 if rids.iter().any(|r| r != &rid && r == &held) {
                     continue;
                 }
                 // Nor onto an id another surviving entry already holds
-                // (see the pages loop).
+                // (see the pages loop) — and the INDEX flips instead,
+                // exactly as there (#489): the entry found above names
+                // this master's part and no other selection points at
+                // its id, so the master's own selection moves to that
+                // id and it reopens from its own part.
                 if entries
                     .iter()
                     .enumerate()
-                    .any(|(j, e)| j != i && e.id == rid)
+                    .any(|(j, e)| j != pos && e.id == rid)
                 {
+                    rids[*i] = held.clone();
+                    flips.push((*i, held));
                     continue;
                 }
-                if entries[i].id != rid {
-                    entries[i].id = rid;
+                if entries[pos].id != rid {
+                    entries[pos].id = rid;
                     rels_changed = true;
                 }
             }
@@ -3695,25 +3817,25 @@ fn reconcile_master_parts(
     // Same rule as the pages reconcile: a manifest the reader cannot
     // recognize is left as stored.
     if let Some(ct_bytes) = parts.get("[Content_Types].xml").cloned() {
-        let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) else {
-            return;
-        };
-        overrides.retain(|(part, _)| {
-            let name = part.trim_start_matches('/');
-            !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
-        });
-        for (_, m) in &added {
-            ensure_override(&mut overrides, &m.part, CT_MASTER);
+        if let Some((mut defaults, mut overrides)) = parse_content_types(&ct_bytes) {
+            overrides.retain(|(part, _)| {
+                let name = part.trim_start_matches('/');
+                !removed.iter().any(|r| r.eq_ignore_ascii_case(name))
+            });
+            for (_, m) in &added {
+                ensure_override(&mut overrides, &m.part, CT_MASTER);
+            }
+            // The index part's own override: the fresh path's
+            // content_types_xml writes it; a synthesized index (the
+            // package shipped without one) reaches the retained path only
+            // through here.
+            ensure_override(&mut overrides, mp, CT_MASTERS);
+            let built = build_content_types(&defaults, &overrides);
+            defaults.clear();
+            parts.insert("[Content_Types].xml".to_string(), built);
         }
-        // The index part's own override: the fresh path's
-        // content_types_xml writes it; a synthesized index (the
-        // package shipped without one) reaches the retained path only
-        // through here.
-        ensure_override(&mut overrides, mp, CT_MASTERS);
-        let built = build_content_types(&defaults, &overrides);
-        defaults.clear();
-        parts.insert("[Content_Types].xml".to_string(), built);
     }
+    flips
 }
 
 // ---------------------------------------------------------------------------
