@@ -370,6 +370,81 @@ fn a_second_shape_linking_the_same_row_keeps_rowkeyvalue_singleton() {
 }
 
 #[test]
+fn linking_a_second_row_replaces_the_shapes_binding() {
+    // The cardinality rule's other half end to end: shape 1 links
+    // key 200 (row 2), then key 100 (row 1) — the saved package
+    // carries ONE RowMap for the shape, naming row 1, and the
+    // shape's minted rows carry ROW 1's values (CodeRabbit round 1).
+    let (mut ed, tmp) = linked_doc();
+    let scope = Scope::parse("page:0/shape:1").unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "200", scope.clone()).unwrap())
+        .unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "100", scope).unwrap())
+        .unwrap();
+    let out = tmp.path().join("relinked.vsdx");
+    ed.save_as(&out).unwrap();
+    let recordsets = part_text(&out, "visio/data/recordsets.xml");
+    assert!(
+        recordsets.contains("<RowMap RowID=\"1\" PageID=\"0\" ShapeID=\"1\"/>"),
+        "{recordsets}"
+    );
+    assert!(
+        !recordsets.contains("<RowMap RowID=\"2\""),
+        "the replaced binding is gone: {recordsets}"
+    );
+    assert!(
+        recordsets.contains("<RowKeyValue RowID=\"1\" Value=\"100\"/>"),
+        "{recordsets}"
+    );
+    assert!(
+        !recordsets.contains("RowID=\"2\""),
+        "the orphaned row 2 left the PrimaryKey with its binding: {recordsets}"
+    );
+    let page = part_text(&out, "visio/pages/page1.xml");
+    assert!(
+        page.contains("<Cell N=\"Value\" V=\"100\"/>"),
+        "the minted rows carry row 1's values"
+    );
+    assert!(page.contains("<Cell N=\"Value\" V=\"Draft\" U=\"STR\"/>"));
+    // And the two steps undo independently, in reverse.
+    ed.undo().unwrap();
+    let rs = ed.doc.data_parts.as_ref().unwrap().recordsets[0].clone();
+    assert_eq!(rs.row_maps.len(), 1);
+    assert_eq!(rs.row_maps[0].row_id, 2);
+}
+
+#[test]
+fn a_failed_link_leaves_no_records_and_no_history_entry() {
+    // CodeRabbit round 1, question 2, pinned: a link onto an absent
+    // shape fails INSIDE the batch (the shape writes error after the
+    // container records applied), and the Macro's rollback plus
+    // History's push-only-on-success leave the document exactly as
+    // it was — no records, nothing to undo.
+    let (mut ed, tmp) = linked_doc();
+    let baseline = tmp.path().join("baseline.vsdx");
+    ed.save_as(&baseline).unwrap();
+    let cmd = link_data_row(&ed.doc, 1, "200", Scope::parse("page:0/shape:999").unwrap()).unwrap();
+    assert!(ed.apply(cmd).is_err(), "the absent shape fails the batch");
+    assert!(
+        !ed.history.can_undo(),
+        "no history entry for a failed apply"
+    );
+    let rs = ed.doc.data_parts.as_ref().unwrap().recordsets[0].clone();
+    assert!(rs.row_maps.is_empty(), "the rolled-back container records");
+    assert!(
+        rs.primary_key.as_ref().unwrap().row_values.is_empty(),
+        "the rolled-back RowKeyValue"
+    );
+    let out = tmp.path().join("after-failure.vsdx");
+    ed.save_as(&out).unwrap();
+    assert_eq!(
+        std::fs::read(&baseline).unwrap(),
+        std::fs::read(&out).unwrap(),
+        "the failed batch left the package byte-identical"
+    );
+}
+
+#[test]
 fn link_errors_name_the_miss() {
     let (ed, _tmp) = linked_doc();
     // Unknown recordset, key miss, non-shape scope. `.err()` over

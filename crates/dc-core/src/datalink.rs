@@ -55,7 +55,10 @@ fn attr_of<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
 /// recordset, the witness's six linked shapes each carry all five
 /// minted rows) and writes the container records. Applying it twice
 /// or re-linking the same row is idempotent: the minted cells replace
-/// in place, and no duplicate `RowMap`/`RowKeyValue` lands.
+/// in place, and no duplicate `RowMap`/`RowKeyValue` lands. Linking a
+/// DIFFERENT row onto a shape that already holds one binding of this
+/// recordset REPLACES it — the cardinality rule runs one row → many
+/// shapes, never many rows → one shape.
 ///
 /// The same-name reuse the witness recorded (the `Owner` column
 /// landing on an unprefixed `Row N='Owner'`) stays UNimplemented:
@@ -256,7 +259,8 @@ fn minted_cells(
 /// `PrimaryKey`. Both append only when absent — the cardinality rule
 /// is one row → many shapes (a second shape linking the same row adds
 /// a `RowMap`, never a second `RowKeyValue`), and re-linking the same
-/// pair adds nothing.
+/// pair adds nothing; a link of a different row onto this shape
+/// replaces its prior binding (see [`Self::apply`]).
 struct LinkRowRecords {
     recordset_id: i64,
     row_id: i64,
@@ -322,6 +326,38 @@ impl crate::Command for LinkRowRecords {
         })?;
         self.undo
             .get_or_insert_with(|| (rs.row_maps.clone(), key.row_values.clone()));
+        // The cardinality rule's other half: many rows ↛ one shape.
+        // A link of a DIFFERENT row onto this shape REPLACES the
+        // shape's existing binding (CodeRabbit round 1) — the minted
+        // Property rows this batch writes already carry the new
+        // row's values, so keeping the old RowMap would claim a
+        // binding the shape no longer shows and a later refresh
+        // (W2.6) would fight over the same rows.
+        let replaced: Vec<i64> = rs
+            .row_maps
+            .iter()
+            .filter(|m| {
+                m.page_id == self.page_id && m.shape_id == self.shape_id && m.row_id != self.row_id
+            })
+            .map(|m| m.row_id)
+            .collect();
+        if !replaced.is_empty() {
+            rs.row_maps.retain(|m| {
+                !(m.page_id == self.page_id
+                    && m.shape_id == self.shape_id
+                    && m.row_id != self.row_id)
+            });
+            // A replaced row's RowKeyValue goes with its binding —
+            // the witness lists placed rows only — unless another
+            // shape still holds the row. Only the replaced rows are
+            // touched: a foreign RowKeyValue nothing maps is not
+            // ours to drop.
+            for old in replaced {
+                if !rs.row_maps.iter().any(|m| m.row_id == old) {
+                    key.row_values.retain(|v| v.row_id != old);
+                }
+            }
+        }
         if !rs.row_maps.iter().any(|m| {
             m.row_id == self.row_id && m.page_id == self.page_id && m.shape_id == self.shape_id
         }) {
@@ -571,5 +607,48 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn linking_another_row_replaces_the_shapes_binding() {
+        // Many rows ↛ one shape: shape 5 linked to row 2, then row 1
+        // — the RowMap is REPLACED, and the orphaned row's
+        // RowKeyValue goes with it (CodeRabbit round 1).
+        let mut doc = doc_with_parts();
+        LinkRowRecords::new(1, 2, 0, 5, "200".into())
+            .apply(&mut doc)
+            .unwrap();
+        LinkRowRecords::new(1, 1, 0, 5, "100".into())
+            .apply(&mut doc)
+            .unwrap();
+        let rs = &doc.data_parts.as_ref().unwrap().recordsets[0];
+        assert_eq!(rs.row_maps.len(), 1);
+        assert_eq!(rs.row_maps[0].row_id, 1);
+        let values: Vec<_> = rs
+            .primary_key
+            .as_ref()
+            .unwrap()
+            .row_values
+            .iter()
+            .map(|v| (v.row_id, v.value.as_str()))
+            .collect();
+        assert_eq!(values, vec![(1, "100")], "the orphaned row 2 value dropped");
+        // The same replacement with another shape STILL holding row 2:
+        // its RowKeyValue stays (the row remains placed).
+        let mut doc = doc_with_parts();
+        LinkRowRecords::new(1, 2, 0, 5, "200".into())
+            .apply(&mut doc)
+            .unwrap();
+        LinkRowRecords::new(1, 2, 0, 6, "200".into())
+            .apply(&mut doc)
+            .unwrap();
+        LinkRowRecords::new(1, 1, 0, 5, "100".into())
+            .apply(&mut doc)
+            .unwrap();
+        let rs = &doc.data_parts.as_ref().unwrap().recordsets[0];
+        assert_eq!(rs.row_maps.len(), 2);
+        assert!(rs.row_maps.iter().any(|m| m.row_id == 1 && m.shape_id == 5));
+        assert!(rs.row_maps.iter().any(|m| m.row_id == 2 && m.shape_id == 6));
+        assert_eq!(rs.primary_key.as_ref().unwrap().row_values.len(), 2);
     }
 }
