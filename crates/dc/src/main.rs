@@ -241,6 +241,29 @@ enum DataCmd {
         #[arg(long = "match", value_name = "ROW")]
         match_row: String,
     },
+    /// Refresh a linked recordset from its source (#32 W2.6) — the
+    /// keyed diff: changed values write through to every bound shape
+    /// as ONE undoable step, added/removed rows keep the bindings
+    /// stable, TimeRefreshed stamped; the refreshed copy is written
+    /// to -o (the input file is untouched)
+    Refresh {
+        /// The linked package to refresh
+        file: PathBuf,
+        /// The fresh source to diff against the cached snapshot
+        /// (.csv, .json, or .db/.sqlite/.sqlite3) — the package
+        /// stores no connection, so the refresh is told the source
+        #[arg(long, value_name = "SOURCE")]
+        source: PathBuf,
+        /// The table to read (required for SQLite sources)
+        #[arg(long, value_name = "TABLE")]
+        table: Option<String>,
+        /// Write the refreshed copy here
+        #[arg(short, long, value_name = "OUT")]
+        out: PathBuf,
+        /// The recordset to refresh (default: the package's only one)
+        #[arg(long, value_name = "ID")]
+        recordset: Option<i64>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -369,6 +392,13 @@ fn main() -> Result<()> {
                 recordset,
                 match_row,
             } => data::run_link(&file, &out, recordset, &match_row),
+            DataCmd::Refresh {
+                file,
+                source,
+                table,
+                out,
+                recordset,
+            } => data::run_refresh(&file, &source, table.as_deref(), &out, recordset),
         },
         #[cfg(not(target_arch = "wasm32"))]
         Cmd::Perf {

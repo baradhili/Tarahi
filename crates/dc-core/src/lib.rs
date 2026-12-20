@@ -228,12 +228,23 @@ impl History {
 
     /// Undo the most recent command; returns its label and invalidation,
     /// or `None` when there is nothing to undo.
+    ///
+    /// A command whose undo FAILS goes back on the undo stack before
+    /// the error propagates: the command object holds its restore
+    /// delta, and dropping it on a transient failure (a missing part
+    /// the caller can put back) would strand an applied change that
+    /// can never revert. Undo is resumable by construction — a
+    /// half-undone Macro's children carry per-command deltas, and the
+    /// ones that already ran undo again as no-ops.
     pub fn undo(&mut self, doc: &mut Document) -> Result<Option<(String, TouchList)>> {
         let mut cmd = match self.undo_stack.pop() {
             Some(c) => c,
             None => return Ok(None),
         };
-        cmd.undo(doc)?;
+        if let Err(e) = cmd.undo(doc) {
+            self.undo_stack.push(cmd);
+            return Err(e);
+        }
         let label = cmd.label();
         let touched = cmd.touched(doc);
         self.redo_stack.push(cmd);
@@ -241,13 +252,18 @@ impl History {
     }
 
     /// Redo the most recently undone command; returns its label and
-    /// invalidation, or `None` when there is nothing to redo.
+    /// invalidation, or `None` when there is nothing to redo. A
+    /// failed redo returns the command to the redo stack, for the
+    /// same reason [`Self::undo`] keeps it.
     pub fn redo(&mut self, doc: &mut Document) -> Result<Option<(String, TouchList)>> {
         let mut cmd = match self.redo_stack.pop() {
             Some(c) => c,
             None => return Ok(None),
         };
-        cmd.apply(doc)?;
+        if let Err(e) = cmd.apply(doc) {
+            self.redo_stack.push(cmd);
+            return Err(e);
+        }
         let label = cmd.label();
         let touched = cmd.touched(doc);
         self.undo_stack.push(cmd);

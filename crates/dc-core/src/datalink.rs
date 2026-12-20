@@ -1,5 +1,7 @@
-//! Data linking (#32 W2.4): the binding commands. One recordset row
-//! links onto one shape as ONE undoable batch with two halves —
+//! Data linking (#32): the binding commands (W2.4's link batch,
+//! W2.5's automatic-link match) and the keyed-diff refresh (W2.6).
+//! One recordset row links onto one shape as ONE undoable batch with
+//! two halves —
 //!
 //! - the **shape side**: one minted `Row N='_VisDM_<ColumnNameID>'`
 //!   per recordset column in the shape's `Property` section, built
@@ -23,7 +25,7 @@
 //! where the witness could not discriminate.
 
 use anyhow::{bail, Context as _, Result};
-use vsdx::model::{AdoCache, CacheRow, Cell, DataParts, Document, RowKeyValue, RowMap};
+use vsdx::model::{AdoCache, Attrs, CacheRow, Cell, DataParts, Document, RowKeyValue, RowMap};
 
 use crate::commands::{Macro, RowSel, SetRowCell};
 use crate::scope::Scope;
@@ -106,11 +108,11 @@ pub fn link_data_row(
 type MintedRow = (String, Vec<(&'static str, Cell)>);
 
 /// The linkage inputs every linking path shares (W2.4's one-row
-/// resolver and W2.5's matcher below): the recordset, its columns,
-/// its `PrimaryKey` column name, and the modeled snapshot cache —
-/// with the same refusals (no data parts, unknown recordset, no
-/// DataColumns, keyless recordset, foreign key column, unresolved
-/// cache part, duplicate column names).
+/// resolver, W2.5's matcher, and W2.6's refresh differ below): the
+/// recordset, its columns, its `PrimaryKey` column name, and the
+/// modeled snapshot cache — with the same refusals (no data parts,
+/// unknown recordset, no DataColumns, keyless recordset, foreign key
+/// column, unresolved cache part, duplicate column names).
 fn recordset_link_inputs<'a>(
     doc: &'a Document,
     recordset_id: i64,
@@ -537,6 +539,750 @@ fn claimed_row_full<'a>(
     }
 }
 
+/// The fresh source for one refresh (#32 W2.6), pre-rendered: column
+/// names and each row's cell texts aligned with them by index
+/// (`None` = the ADO null, an absent cache attribute). dc-data's
+/// `Recordset` renders into this at the CLI driver; keeping dc-data
+/// out of dc-core's type surface keeps the wasm graph
+/// (dc-web → dc-ui → dc-core) building — dc-data's SQLite reader has
+/// no wasm32 build.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FreshSource {
+    /// The source's column names. Their SET must equal the
+    /// recordset's `DataColumns` names — refresh diffs values, not
+    /// schemas (order may differ; membership may not).
+    pub columns: Vec<String>,
+    /// The rows, each aligned with `columns` by index.
+    pub rows: Vec<Vec<Option<String>>>,
+}
+
+/// One changed column of a refreshed row — the report's unit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshChange {
+    /// The column's `ColumnNameID`.
+    pub column: String,
+    /// The cached value before the refresh (`None` = the ADO null).
+    pub from: Option<String>,
+    /// The fresh value (`None` = the fresh cell is the ADO null).
+    pub to: Option<String>,
+}
+
+/// One row the refresh updated: both halves — the cache rewrite and
+/// the value writes every bound shape took.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshUpdated {
+    pub row_id: i64,
+    /// The row's primary-key value (how the diff found it).
+    pub key: String,
+    /// The changed columns, in `DataColumns` order.
+    pub changes: Vec<RefreshChange>,
+    /// How many shapes carry this row's binding (and so its new
+    /// values).
+    pub shapes: usize,
+}
+
+/// One row the fresh source added: appended to the cache with a
+/// fresh RowID, PLACED ON NOTHING — the witness's placed-rows
+/// asymmetry (binding records list linked rows only; linking is
+/// W2.4/W2.5's act, never the refresh's).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshAdded {
+    pub row_id: i64,
+    pub key: String,
+}
+
+/// One row the fresh source no longer carries: dropped from the
+/// cache. Its binding records SURVIVE — the keyed diff's stability
+/// contract (`RowMap`/`RowKeyValue` are the linking paths' records,
+/// and "added/removed rows keep existing shapes' bindings stable" is
+/// the wave's acceptance); the shape keeps the last-written values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshRemoved {
+    pub row_id: i64,
+    pub key: String,
+}
+
+/// What [`refresh`] planned: the one batch to apply and the diff
+/// report the driver prints (#32 W2.6).
+pub struct Refresh {
+    /// ONE undoable batch — the snapshot rewrite plus every bound
+    /// shape's value writes. Visio's refresh is one operation, so one
+    /// undo reverts the whole diff.
+    pub cmd: Macro,
+    /// The `PrimaryKey` column the diff ran by.
+    pub key_column: String,
+    /// Rows whose values changed, in cache order.
+    pub updated: Vec<RefreshUpdated>,
+    /// Rows the fresh source added, in source order.
+    pub added: Vec<RefreshAdded>,
+    /// Rows the fresh source dropped, in cache order.
+    pub removed: Vec<RefreshRemoved>,
+    /// Keyed cache rows the diff left untouched.
+    pub unchanged: usize,
+    /// Cached rows carrying no key (the ADO null or empty) — outside
+    /// the diff, riding through verbatim.
+    pub unkeyed_cache: usize,
+    /// Fresh rows carrying no key — outside the diff, applied
+    /// nowhere, REPORTED (the anti-silent-failure stance).
+    pub unkeyed_fresh: usize,
+}
+
+/// The keyed-diff refresh (#32 W2.6): source → diagram only. The
+/// fresh source is diffed against the cached snapshot by the
+/// recordset's `PrimaryKey` — text equality, the same keying every
+/// other linking path resolves by — and the batch carries:
+///
+/// - **changed** rows: the cache row rewritten (surgically — each
+///   cell's attribute updated in place, an ADO-null-to-value cell
+///   appended, a value-to-null cell removed, foreign attributes kept)
+///   and the new values written through to EVERY shape the row's
+///   `RowMap` binds, one [`SetRowCell`] per changed column per shape
+///   (the same write that minted the row — the anatomy stays stable:
+///   strings `U='STR'`, the declared `DataType` governs the unit);
+/// - **added** rows: appended to the cache with fresh RowIDs
+///   (`NextRowID` bumped past every cached RowID), placed on nothing;
+/// - **removed** rows: dropped from the cache, their binding records
+///   untouched (see [`RefreshRemoved`]);
+/// - the `TimeRefreshed` stamp — the snapshot's "when", on every
+///   refresh, changed or not.
+///
+/// `time_refreshed` lands in `DataRecordSet@TimeRefreshed` (the
+/// driver passes the wall clock; tests pin a fixed value). Authored
+/// calls where the witness could not discriminate: the binding tables
+/// are never the refresh's business (stability contract above); the
+/// minted cell's unit follows the RECORDSET's declared `DataType`,
+/// not the fresh read's inference (a value that stops parsing as a
+/// number still writes bare into a numeric-declared column — the
+/// shape's row anatomy is the document's schema, not one read's
+/// guess); a string column's cache `dt:maxLength` widens past 255
+/// when a fresh value runs beyond it, keeping the author's
+/// schema-never-promises-less rule true through refreshes. And the
+/// keying is RENDERED TEXT, like every linking path's: a fresh source
+/// whose key renders differently than the cached one (`"001"` from a
+/// JSON string against `1` from a CSV field) is a different row — a
+/// removal and an addition, reported as such, never a numeric
+/// key coercion.
+pub fn refresh(
+    doc: &Document,
+    recordset_id: i64,
+    source: &FreshSource,
+    time_refreshed: &str,
+) -> Result<Refresh> {
+    let (rs, columns, key_col, cache) = recordset_link_inputs(doc, recordset_id)?;
+    // The schema contract: same column SET, any order. A source that
+    // dropped or gained a column is a schema change — silently
+    // keeping stale values (dropped) or never-linked rows (gained)
+    // lies about what the diagram shows; Visio's own behavior is
+    // unwitnessed, and the refusal names both sides.
+    let missing: Vec<&str> = columns
+        .columns
+        .iter()
+        .map(|c| c.column_name_id.as_str())
+        .filter(|n| !source.columns.iter().any(|s| s == n))
+        .collect();
+    let extra: Vec<&str> = source
+        .columns
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !columns.columns.iter().any(|c| c.column_name_id == *n))
+        .collect();
+    if !missing.is_empty() || !extra.is_empty() {
+        bail!(
+            "the fresh source's columns do not match recordset {recordset_id} — \
+             missing: [{}], extra: [{}] (refresh diffs values, not schemas)",
+            missing.join(", "),
+            extra.join(", ")
+        );
+    }
+    // A duplicated fresh column name would pass the SET check and
+    // silently fold two cells onto one recordset column (the index
+    // below takes the first spelling) — dc-data's builder rejects
+    // duplicates, but `FreshSource` is public and hand-buildable.
+    {
+        let mut seen: std::collections::HashSet<&str> =
+            std::collections::HashSet::with_capacity(source.columns.len());
+        for name in &source.columns {
+            if !seen.insert(name.as_str()) {
+                bail!(
+                    "the fresh source carries the column {name:?} twice — \
+                     columns must be distinct to refresh"
+                );
+            }
+        }
+    }
+    // Ragged rows would index-panic below — a driver bug, but the
+    // refusal is cheaper than the panic.
+    if let Some((row, width)) = source
+        .rows
+        .iter()
+        .enumerate()
+        .find(|(_, r)| r.len() != source.columns.len())
+        .map(|(i, r)| (i, r.len()))
+    {
+        bail!(
+            "the fresh source's row {row} carries {width} cells for {} \
+             columns — rows must align with the columns",
+            source.columns.len()
+        );
+    }
+    // A fresh value rides the cache part's XML verbatim — a
+    // character XML 1.0 refuses in any position would corrupt the
+    // saved package. The import authoring path refuses the same
+    // text at `dc data import` time; a refresh source is the same
+    // data by another door (a JSON reader happily decodes
+    // `"a\u{1}b"`), so the boundary checks it here too (CodeRabbit
+    // round 5 on the W2.6 PR). Tab, newline and carriage return are
+    // legal — the writer escapes them.
+    for (i, row) in source.rows.iter().enumerate() {
+        for (c, value) in row.iter().enumerate() {
+            if let Some(bad) = value
+                .as_deref()
+                .into_iter()
+                .flat_map(str::chars)
+                .find(|ch| xml_illegal_text(*ch))
+            {
+                bail!(
+                    "the fresh source's row {i} column {:?} carries a value \
+                     with the character U+{:04X} — XML 1.0 cannot carry it \
+                     in any position (import authoring refuses the same text)",
+                    source.columns[c],
+                    bad as u32
+                );
+            }
+        }
+    }
+    // Each recordset column's index into the fresh source (set
+    // equality checked above makes these total).
+    let source_ix: Vec<usize> = columns
+        .columns
+        .iter()
+        .map(|c| {
+            source
+                .columns
+                .iter()
+                .position(|s| s == &c.column_name_id)
+                .expect("the schema contract check passed")
+        })
+        .collect();
+    // The fresh key map: key text → row index. Built in row order so
+    // the duplicate refusal names the FIRST duplicated value
+    // deterministically — the same stance and error shape as
+    // [`auto_link`]: the PrimaryKey is the recordset's identity, and
+    // an ambiguous one is broken for every consumer. Rows whose key
+    // cell is the ADO null or empty do not participate — an empty
+    // value is not a key.
+    let key_ix = source_ix[columns
+        .columns
+        .iter()
+        .position(|c| c.column_name_id == key_col)
+        .expect("recordset_link_inputs checked the key among the columns")];
+    let mut fresh_keys: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::with_capacity(source.rows.len());
+    let mut unkeyed_fresh = 0usize;
+    for (i, row) in source.rows.iter().enumerate() {
+        let Some(key) = row[key_ix].as_deref().filter(|k| !k.is_empty()) else {
+            unkeyed_fresh += 1;
+            continue;
+        };
+        if fresh_keys.insert(key, i).is_some() {
+            bail!(
+                "the fresh source keys {key_col}={key:?} twice — \
+                 the PrimaryKey column is not unique"
+            );
+        }
+    }
+    // The cache key map, same keying and same duplicate refusal — the
+    // diff must be a function on both sides.
+    let mut cache_keys: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::with_capacity(cache.rows.len());
+    let mut unkeyed_cache = 0usize;
+    for (i, row) in cache.rows.iter().enumerate() {
+        let Some(key) = attr_of(&row.attrs, key_col).filter(|k| !k.is_empty()) else {
+            unkeyed_cache += 1;
+            continue;
+        };
+        if cache_keys.insert(key, i).is_some() {
+            bail!(
+                "recordset {recordset_id}'s cache keys {key_col}={key:?} twice — \
+                 the PrimaryKey column is not unique"
+            );
+        }
+    }
+    // What each bound row's writes target, by RowID (document order).
+    let mut bound_shapes: std::collections::HashMap<i64, Vec<(i64, i64)>> =
+        std::collections::HashMap::new();
+    for map in &rs.row_maps {
+        bound_shapes
+            .entry(map.row_id)
+            .or_default()
+            .push((map.page_id, map.shape_id));
+    }
+    // The diff, over the cache in row order. Every plan entry
+    // records the RowID it was planned against — the apply-time
+    // staleness check replays it (a plan held across another
+    // mutation of the cache must refuse, not land its recorded
+    // attributes on whatever row now sits at the index).
+    let mut rewritten: Vec<RowRewrite> = Vec::new();
+    let mut removed_rows: Vec<RemovedRow> = Vec::new();
+    let mut updated = Vec::new();
+    let mut removed = Vec::new();
+    let mut unchanged = 0usize;
+    for (i, row) in cache.rows.iter().enumerate() {
+        let Some(key) = attr_of(&row.attrs, key_col).filter(|k| !k.is_empty()) else {
+            continue; // unkeyed — outside the diff
+        };
+        let row_id: i64 = attr_of(&row.attrs, ROWID_ATTR)
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "a cached row keying {key_col}={key:?} carries no readable \
+                     RowID attribute ({ROWID_ATTR})"
+                )
+            })?;
+        let Some(&fresh_i) = fresh_keys.get(key) else {
+            removed_rows.push(RemovedRow { index: i });
+            removed.push(RefreshRemoved {
+                row_id,
+                key: key.to_string(),
+            });
+            continue;
+        };
+        let fresh_cells = &source.rows[fresh_i];
+        let mut changes = Vec::new();
+        for (ci, column) in columns.columns.iter().enumerate() {
+            let name = column.column_name_id.as_str();
+            let old = attr_of(&row.attrs, name).map(str::to_string);
+            let new = fresh_cells[source_ix[ci]].clone();
+            if old != new {
+                changes.push(RefreshChange {
+                    column: name.to_string(),
+                    from: old,
+                    to: new,
+                });
+            }
+        }
+        if changes.is_empty() {
+            unchanged += 1;
+            continue;
+        }
+        updated.push(RefreshUpdated {
+            row_id,
+            key: key.to_string(),
+            shapes: bound_shapes.get(&row_id).map(Vec::len).unwrap_or(0),
+            changes: changes.clone(),
+        });
+        rewritten.push(RowRewrite {
+            index: i,
+            attrs: refreshed_attrs(&row.attrs, &source_ix, columns, fresh_cells),
+        });
+    }
+    // The appended rows: fresh keys the cache does not carry, in
+    // source order, with RowIDs past every cached one — see
+    // [`first_free_row_id`] for how "past every" is computed (the
+    // binding tables' surviving references included) and why a stale
+    // stored marker is never lowered.
+    let first_free = first_free_row_id(rs, cache);
+    let mut next_row_id = first_free;
+    let mut appended: Vec<Attrs> = Vec::new();
+    let mut added = Vec::new();
+    for cells in &source.rows {
+        let Some(key) = cells[key_ix].as_deref().filter(|k| !k.is_empty()) else {
+            continue;
+        };
+        if cache_keys.contains_key(key) {
+            continue;
+        }
+        appended.push(appended_attrs(next_row_id, &source_ix, columns, cells));
+        added.push(RefreshAdded {
+            row_id: next_row_id,
+            key: key.to_string(),
+        });
+        // Checked, not saturating: an id clamped to i64::MAX would be
+        // issued twice (two appended rows sharing one RowID) and
+        // would leave no representable marker past it — refuse the
+        // plan instead.
+        next_row_id = next_row_id.checked_add(1).ok_or_else(|| {
+            anyhow::anyhow!("the recordset's RowIDs are exhausted — no id left to append under")
+        })?;
+    }
+    let next_stamp = if appended.is_empty() {
+        first_free
+    } else {
+        next_row_id
+    };
+    // The schema bound: a string column's dt:maxLength must not
+    // promise less than the refreshed rows store (the author's rule,
+    // kept true through refreshes).
+    let widened = widened_datatypes(cache, columns, &rewritten, &removed_rows, &appended);
+    // The batch: the snapshot rewrite first, then every bound shape's
+    // value writes (disjoint state — undo order is free). The
+    // snapshot command carries the planning baselines it validates at
+    // apply: every KEYED row's (index, RowID, attribute fingerprint)
+    // — unchanged rows included, so a plan held across another
+    // mutation of the cache refuses however the mutation landed — the
+    // first-free RowID (re-derived and compared, so two append-only
+    // plans against one cache cannot both issue the same id), and,
+    // when the plan writes values, the binding table it targeted.
+    let baselines = row_baselines(cache);
+    // The binding baseline rides whenever the plan UPDATES rows, not
+    // only when some update already has a target: a row unbound at
+    // planning can be linked before the apply, and the plan's writes
+    // were decided against the binding table it saw (CodeRabbit
+    // round 3 on the W2.6 PR).
+    let captures_bindings = !updated.is_empty();
+    let mut cmds: Vec<Box<dyn crate::Command>> = vec![Box::new(RefreshSnapshot {
+        recordset_id,
+        cache_part: cache.part.clone(),
+        rewritten,
+        removed: removed_rows,
+        appended,
+        time_refreshed: time_refreshed.to_string(),
+        next_row_id: next_stamp,
+        first_free,
+        widened,
+        baselines,
+        bindings_at_planning: captures_bindings.then(|| rs.row_maps.clone()),
+        undo: None,
+    })];
+    // The value writes, conflict-checked: a foreign recordset can
+    // bind two rows to one shape (the parser keeps both), and two
+    // changed rows writing DIFFERENT values to the same shape's same
+    // cell would race — last write silently winning while the report
+    // counted both as delivered. Refuse the pair instead; equal
+    // values are idempotent and ride.
+    let mut delivered: std::collections::HashMap<(i64, i64, String), Cell> =
+        std::collections::HashMap::new();
+    for up in &updated {
+        let Some(targets) = bound_shapes.get(&up.row_id) else {
+            continue;
+        };
+        for &(page, shape) in targets {
+            for change in &up.changes {
+                let column = columns
+                    .columns
+                    .iter()
+                    .find(|c| c.column_name_id == change.column)
+                    .expect("the change came from a column");
+                let numeric = column.data_type.as_deref() == Some("2");
+                let new = change.to.clone().unwrap_or_default();
+                let row_name = format!("_VisDM_{}", column.column_name_id);
+                let cell = Cell {
+                    v: Some(new),
+                    u: if numeric {
+                        None
+                    } else {
+                        Some("STR".to_string())
+                    },
+                    ..Cell::default()
+                };
+                let key = (page, shape, row_name.clone());
+                if let Some(seen) = delivered.get(&key) {
+                    if seen != &cell {
+                        bail!(
+                            "rows {row_id} and another updated row both bind \
+                             page:{page}/shape:{shape} and disagree on {row_name}'s \
+                             new value — a shape multi-bound by a foreign recordset \
+                             cannot take two different values",
+                            row_id = up.row_id,
+                        );
+                    }
+                    continue; // the same value from two rows: one write
+                }
+                delivered.insert(key, cell.clone());
+                let (section, section_ix) = value_write_target(doc, page, shape, &row_name);
+                cmds.push(Box::new(SetRowCell::new(
+                    Scope::Shape { page, shape },
+                    section,
+                    section_ix,
+                    RowSel::Named(row_name),
+                    "Value",
+                    cell,
+                )));
+            }
+        }
+    }
+    Ok(Refresh {
+        cmd: Macro::new(
+            format!(
+                "refresh recordset {recordset_id} ({} updated, {} added, {} removed)",
+                updated.len(),
+                added.len(),
+                removed.len()
+            ),
+            cmds,
+        ),
+        key_column: key_col.to_string(),
+        updated,
+        added,
+        removed,
+        unchanged,
+        unkeyed_cache,
+        unkeyed_fresh,
+    })
+}
+
+/// A kept row's refreshed attribute list — SURGICAL: each recordset
+/// column's entry is updated in place, an ADO-null-to-value cell
+/// appends its attribute, a value-to-null cell removes it, and
+/// everything else the row carries (the `c0` RowID, foreign
+/// attributes) keeps its position verbatim. A whole-list rebuild
+/// from the columns alone would drop foreign attributes a foreign
+/// cache legitimately carries.
+fn refreshed_attrs(
+    original: &[(String, String)],
+    source_ix: &[usize],
+    columns: &vsdx::model::DataColumns,
+    fresh_cells: &[Option<String>],
+) -> Attrs {
+    let mut attrs = original.to_vec();
+    for (ci, column) in columns.columns.iter().enumerate() {
+        let name = column.column_name_id.as_str();
+        let pos = attrs.iter().position(|(k, _)| k == name);
+        match (pos, &fresh_cells[source_ix[ci]]) {
+            (Some(i), Some(v)) => attrs[i].1 = v.clone(),
+            (Some(i), None) => {
+                attrs.remove(i);
+            }
+            (None, Some(v)) => attrs.push((name.to_string(), v.clone())),
+            (None, None) => {}
+        }
+    }
+    attrs
+}
+
+/// An appended row's attribute list, in the author's shape: the
+/// synthetic RowID first, then every column in `DataColumns` order,
+/// the ADO null omitted.
+fn appended_attrs(
+    row_id: i64,
+    source_ix: &[usize],
+    columns: &vsdx::model::DataColumns,
+    cells: &[Option<String>],
+) -> Attrs {
+    let mut attrs = Vec::with_capacity(columns.columns.len() + 1);
+    attrs.push((ROWID_ATTR.to_string(), row_id.to_string()));
+    for (ci, column) in columns.columns.iter().enumerate() {
+        if let Some(v) = &cells[source_ix[ci]] {
+            attrs.push((column.column_name_id.clone(), v.clone()));
+        }
+    }
+    attrs
+}
+
+/// A cached row's RowID, when its `c0` reads as one.
+fn parse_row_id(row: &CacheRow) -> Option<i64> {
+    attr_of(&row.attrs, ROWID_ATTR).and_then(|v| v.parse().ok())
+}
+
+/// The FIRST FREE RowID for an append — the first id a refresh may
+/// issue: the stored `NextRowID` (authored one-past-the-highest, so
+/// it is the next id to issue), max cached RowID + 1, or the highest
+/// RowID the BINDING TABLES still reference + 1, whichever is later.
+/// The binding clause matters exactly because a refresh can REMOVE a
+/// row whose `RowMap` survives (the stability contract): reissuing
+/// its id to an appended row would aim a later refresh's value
+/// writes at the dead row's shape. A stale stored marker above all of
+/// those marks ids history removed — not ours to reissue. Shared by
+/// the planning pass and [`RefreshSnapshot`]'s apply-time staleness
+/// gate, which re-derives it and refuses a plan whose allocation the
+/// document has since moved (two append-only plans against one cache
+/// must not both issue the same id).
+fn first_free_row_id(rs: &vsdx::model::DataRecordSet, cache: &AdoCache) -> i64 {
+    let max_row_id = cache
+        .rows
+        .iter()
+        .filter_map(parse_row_id)
+        .max()
+        .unwrap_or(0);
+    let max_referenced = rs
+        .row_maps
+        .iter()
+        .map(|m| m.row_id)
+        .chain(
+            rs.primary_key
+                .as_ref()
+                .into_iter()
+                .flat_map(|key| key.row_values.iter().map(|v| v.row_id)),
+        )
+        .max()
+        .unwrap_or(0);
+    rs.next_row_id
+        .unwrap_or(0)
+        .max(max_row_id.saturating_add(1))
+        .max(max_referenced.saturating_add(1))
+}
+
+/// A character a fresh value cannot carry into the cache part's
+/// XML: the C0 controls other than tab/newline/carriage-return
+/// (those three stay — the writer escapes them, as import authoring
+/// keeps them) and the two noncharacters U+FFFE/U+FFFF. The same
+/// rule dc-data's authoring enforces (`dc-data/src/author.rs`),
+/// restated here because dc-core's [`FreshSource`] is public and
+/// hand-buildable — no import path has vetted its values — and
+/// dc-data itself stays out of dc-core's dependency graph (the
+/// wasm build).
+fn xml_illegal_text(c: char) -> bool {
+    let u = c as u32;
+    (u < 0x20 && !matches!(u, 0x9 | 0xA | 0xD)) || matches!(u, 0xFFFE | 0xFFFF)
+}
+
+/// Every cached row's planning baseline: its index, its RowID when
+/// readable, and a fingerprint of its attribute list — what an
+/// apply-time staleness gate replays to prove each row is exactly
+/// the row the plan diffed. UNKEYED rows are baselined too: a row
+/// outside the keyed diff still feeds the widening computation, and
+/// one that ACQUIRES a key after planning would collide with a
+/// planned append — the fingerprint catches either drift (a RowID
+/// alone misses in-place rewrites; a keyed-only list misses the
+/// unkeyed row's changes).
+fn row_baselines(cache: &AdoCache) -> Vec<(usize, Option<i64>, u64)> {
+    cache
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (i, parse_row_id(row), attrs_fingerprint(&row.attrs)))
+        .collect()
+}
+
+/// An attribute list's order-sensitive fingerprint.
+fn attrs_fingerprint(attrs: &[(String, String)]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for (k, v) in attrs {
+        k.hash(&mut hasher);
+        v.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// The (section, IX) a minted-row value write targets on one shape —
+/// the Shape Data dialog's rule (#433): the section the named row
+/// actually LIVES in (canonical `Property` before legacy `Prop`, the
+/// instance before its master's roots), else the sheet's existing
+/// shape-data spelling, else canonical at IX 0 (the write
+/// materializes there). Hardcoding `Property` would seed-shadow a
+/// live legacy row instead of updating it in place (CodeRabbit
+/// round 2 on the W2.6 PR). An unresolvable shape falls through to
+/// the canonical default — the `SetRowCell` then errors with the
+/// scope, which is the honest refusal.
+fn value_write_target(doc: &Document, page: i64, shape: i64, row_name: &str) -> (String, i64) {
+    let sh = doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .and_then(|p| crate::scope::find_shape(&p.shapes, shape));
+    let Some(sh) = sh else {
+        return ("Property".to_string(), 0);
+    };
+    if let Some((name, ix)) = sh.sheet.shape_data_row_origin(row_name) {
+        return (name, ix);
+    }
+    if let Some(mid) = sh.master {
+        if let Some(master) = doc.master(mid) {
+            for root in &master.shapes {
+                if let Some((name, ix)) = root.sheet.shape_data_row_origin(row_name) {
+                    return (name, ix);
+                }
+            }
+        }
+    }
+    (sh.sheet.shape_data_section_for_write().to_string(), 0)
+}
+
+/// The `s:datatype` re-writes a refresh needs: for every column the
+/// cache schema declares `dt:type="string"` with a `dt:maxLength`,
+/// the bound the RESULTING rows (rewritten in place, untouched,
+/// appended; removed rows no longer store anything) would break —
+/// nothing when every value fits. Length is counted in UTF-16 code
+/// units, the unit the author's `maxLength` uses.
+/// One planned cache-row rewrite: the row's original index and its
+/// new attribute list (the apply-time staleness check runs off the
+/// baselines, which carry the RowIDs).
+struct RowRewrite {
+    index: usize,
+    attrs: Attrs,
+}
+
+/// One planned cache-row removal: the original index (the baselines
+/// carry the staleness check).
+struct RemovedRow {
+    index: usize,
+}
+
+/// The `s:datatype` re-writes a refresh needs: for every column the
+/// cache schema declares `dt:type="string"` with a `dt:maxLength`,
+/// the bound the RESULTING rows (rewritten in place, untouched,
+/// appended; removed rows no longer store anything) would break —
+/// nothing when every value fits. Length is counted in UTF-16 code
+/// units, the unit the author's `maxLength` uses. The change lists
+/// are indexed ONCE up front — a refresh rewriting most of a large
+/// cache must not rescan them per column per row.
+fn widened_datatypes(
+    cache: &AdoCache,
+    columns: &vsdx::model::DataColumns,
+    rewritten: &[RowRewrite],
+    removed: &[RemovedRow],
+    appended: &[Attrs],
+) -> Vec<(String, Attrs)> {
+    // The resulting attribute list per original row index, in one
+    // pass: removed → gone, rewritten → the planned list, else the
+    // row as it stands.
+    let removed_set: std::collections::HashSet<usize> = removed.iter().map(|r| r.index).collect();
+    let rewrites: std::collections::HashMap<usize, &Attrs> =
+        rewritten.iter().map(|r| (r.index, &r.attrs)).collect();
+    let resulting: Vec<Option<&Attrs>> = (0..cache.rows.len())
+        .map(|i| {
+            if removed_set.contains(&i) {
+                None
+            } else {
+                Some(rewrites.get(&i).copied().unwrap_or(&cache.rows[i].attrs))
+            }
+        })
+        .collect();
+    let mut out = Vec::new();
+    for column in &columns.columns {
+        let Some(at) = cache
+            .attribute_types
+            .iter()
+            .find(|at| attr_of(&at.attrs, "name") == Some(column.column_name_id.as_str()))
+        else {
+            continue;
+        };
+        let Some(datatype) = &at.datatype else {
+            continue;
+        };
+        if attr_of(datatype, "dt:type") != Some("string") {
+            continue;
+        }
+        let Some(declared) =
+            attr_of(datatype, "dt:maxLength").and_then(|v| v.parse::<usize>().ok())
+        else {
+            continue; // no bound promised — nothing to keep true
+        };
+        let mut longest = 0usize;
+        for attrs in resulting.iter().flatten() {
+            if let Some(v) = attr_of(attrs, &column.column_name_id) {
+                longest = longest.max(v.encode_utf16().count());
+            }
+        }
+        for attrs in appended {
+            if let Some(v) = attr_of(attrs, &column.column_name_id) {
+                longest = longest.max(v.encode_utf16().count());
+            }
+        }
+        if longest > declared {
+            let mut widened = datatype.clone();
+            let entry = widened
+                .iter_mut()
+                .find(|(k, _)| k == "dt:maxLength")
+                .expect("the declared length parsed from this entry");
+            entry.1 = longest.to_string();
+            out.push((column.column_name_id.clone(), widened));
+        }
+    }
+    out
+}
+
 /// The container-side half of one link (#32 W2.4): the `RowMap`
 /// binding record and the placed row's `RowKeyValue` on the
 /// `PrimaryKey`. Both append only when absent — the cardinality rule
@@ -742,6 +1488,390 @@ impl crate::Command for LinkRowRecords {
             }
         }
         Ok(())
+    }
+}
+
+/// The container-side half of one refresh (#32 W2.6): rewrite the
+/// ADO snapshot cache to the fresh source's rows and stamp
+/// `TimeRefreshed` / `NextRowID`. The BINDING tables
+/// (`RowMap`/`RowKeyValue`) are never touched — the keyed diff's
+/// stability contract (see [`RefreshRemoved`]).
+///
+/// Apply validates its WHOLE baseline before mutating anything — the
+/// planned indices still in bounds with the RowIDs they were planned
+/// against still on them (a plan held across another mutation of the
+/// cache refuses as stale instead of landing its recorded attributes
+/// on whatever row now sits at the index), the cache present, every
+/// widened schema entry resolvable — so a refusal leaves the
+/// document exactly as it was. Like [`LinkRowRecords`]'s, the undo
+/// is a DELTA captured at first apply (the original attribute lists
+/// of rewritten rows, the removed rows themselves, the appended
+/// count, the recordset's original attribute list — a handful of
+/// entries, not row-scaled — and the widened datatypes), and undo
+/// resolves its targets BEFORE taking the delta, so a failed undo
+/// can be retried. A re-apply after an undo re-captures; a bare
+/// second apply is a no-op (the state is already the applied one —
+/// `History` reaches it only through `undo`, which resets the
+/// delta).
+struct RefreshSnapshot {
+    recordset_id: i64,
+    /// The cache part the rewrite targets (resolved at planning).
+    cache_part: String,
+    /// Rewritten rows (ascending — the diff walks the cache in
+    /// order), each with the RowID it was planned against.
+    rewritten: Vec<RowRewrite>,
+    /// Removed rows (ascending), each with the RowID it was planned
+    /// against.
+    removed: Vec<RemovedRow>,
+    /// Appended rows' attribute lists, in source order.
+    appended: Vec<Attrs>,
+    /// The `TimeRefreshed` stamp.
+    time_refreshed: String,
+    /// The post-refresh `NextRowID` (one past the highest RowID the
+    /// resulting cache carries).
+    next_row_id: i64,
+    /// The first free RowID the plan allocated from — re-derived and
+    /// compared at apply so two append-only plans against one cache
+    /// cannot both issue the same id.
+    first_free: i64,
+    /// Schema-bound widenings: AttributeType name → new `s:datatype`
+    /// attribute list.
+    widened: Vec<(String, Attrs)>,
+    /// Every row's planning baseline (index, RowID when readable,
+    /// attribute fingerprint) — unchanged and unkeyed rows included.
+    baselines: Vec<(usize, Option<i64>, u64)>,
+    /// The binding table as it stood when a plan that WRITES values
+    /// targeted it; `None` for stamp-only plans. A relink between
+    /// planning and apply must refuse the plan — its writes name
+    /// shapes by the bindings it diffed against.
+    bindings_at_planning: Option<Vec<RowMap>>,
+    undo: Option<RefreshUndo>,
+}
+
+/// The undo half of [`RefreshSnapshot`].
+struct RefreshUndo {
+    /// The rewritten rows' original attribute lists (same indices).
+    originals: Vec<(usize, Attrs)>,
+    /// The removed rows themselves, at their original indices
+    /// (ascending).
+    removed: Vec<(usize, CacheRow)>,
+    /// How many rows this apply appended.
+    appended: usize,
+    /// The recordset's whole original attribute list (attribute
+    /// count-sized, not row-scaled) and its typed stamp fields.
+    rs_attrs: Attrs,
+    time_before: Option<String>,
+    next_before: Option<i64>,
+    /// The widened entries' original `s:datatype` lists.
+    widened: Vec<(String, Option<Attrs>)>,
+}
+
+/// Set (or insert) one attribute of a parsed element's stored list —
+/// the list a save replays verbatim, so the stamp must edit THE LIST,
+/// not just the typed field (kept in sync for model readers). An
+/// attribute a foreign recordset lacked lands appended: attribute
+/// order carries no schema meaning, and the authored shape (leading
+/// position) is the one dc's own authoring writes.
+fn set_stored_attr(attrs: &mut Attrs, name: &str, value: &str) {
+    match attrs.iter_mut().find(|(k, _)| k == name) {
+        Some(entry) => entry.1 = value.to_string(),
+        None => attrs.push((name.to_string(), value.to_string())),
+    }
+}
+
+impl crate::Command for RefreshSnapshot {
+    fn label(&self) -> String {
+        format!(
+            "refresh recordset {} snapshot ({} rewritten, {} removed, {} appended)",
+            self.recordset_id,
+            self.rewritten.len(),
+            self.removed.len(),
+            self.appended.len()
+        )
+    }
+
+    /// The snapshot records change no ink — the value writes (the
+    /// batch's other half) are what the canvas sees.
+    fn touched(&self, _doc: &Document) -> crate::TouchList {
+        crate::TouchList::none()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        if self.undo.is_some() {
+            return Ok(()); // already applied — redo goes through undo
+        }
+        let data = doc
+            .data_parts
+            .as_mut()
+            .context("the document carries no data-linking parts")?;
+        // The staleness gate: EVERY row must still be exactly the row
+        // the plan diffed (index, RowID, and attribute fingerprint —
+        // unchanged and unkeyed rows included, so an in-place value
+        // rewrite, a key acquired by a retained row, or a widened
+        // bound's input growing all refuse), the row COUNT must
+        // still match (per-row checks cannot see a row appended
+        // since planning), the append allocation
+        // must still be the first free
+        // id (two append-only plans cannot both issue it), the
+        // binding table a value-writing plan targeted must be
+        // unchanged, the cache present, and every widened schema
+        // entry resolvable — all BEFORE any mutation, so a refusal
+        // (a stale plan, a diverged document) leaves the document
+        // exactly as it was.
+        {
+            let cache = data
+                .caches
+                .iter()
+                .find(|c| c.part == self.cache_part)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("the snapshot cache {} is not modeled", self.cache_part)
+                })?;
+            // The count FIRST: per-row checks below only reach rows
+            // that existed at planning, so a row APPENDED through the
+            // public model in between slips past them whenever a high
+            // stored NextRowID keeps the re-derived first free id
+            // unchanged — and an appended row keying a value the plan
+            // also appends would duplicate the key in the cache
+            // (CodeRabbit round 5 on the W2.6 PR).
+            if cache.rows.len() != self.baselines.len() {
+                bail!(
+                    "stale refresh plan: the cache carries {} rows against \
+                     the plan's {} — rows were added or removed since \
+                     planning; re-plan against the current document",
+                    cache.rows.len(),
+                    self.baselines.len()
+                );
+            }
+            for (index, row_id, fingerprint) in &self.baselines {
+                let row = cache.rows.get(*index).with_context(|| {
+                    format!(
+                        "stale refresh plan: cache row {index} is gone — \
+                         re-plan against the current document"
+                    )
+                })?;
+                let found = parse_row_id(row);
+                if found.as_ref() != row_id.as_ref() {
+                    bail!(
+                        "stale refresh plan: cache row {index} is not row \
+                         {row_id:?} anymore (it holds {found:?}) — re-plan \
+                         against the current document"
+                    );
+                }
+                if attrs_fingerprint(&row.attrs) != *fingerprint {
+                    bail!(
+                        "stale refresh plan: cache row {index} (row {row_id:?}) \
+                         changed since planning — re-plan against the current document"
+                    );
+                }
+            }
+            for (name, _) in &self.widened {
+                if !cache
+                    .attribute_types
+                    .iter()
+                    .any(|at| attr_of(&at.attrs, "name") == Some(name.as_str()))
+                {
+                    bail!("the cache schema lost the {name:?} column");
+                }
+            }
+        }
+        // The recordset-side checks need the recordset borrow: the
+        // append allocation re-derived, and the binding baseline a
+        // value-writing plan targeted. Read-only, like the gate
+        // above.
+        {
+            let rs = data
+                .recordsets
+                .iter()
+                .find(|r| r.id == self.recordset_id)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("no data recordset with ID {}", self.recordset_id)
+                })?;
+            let cache = data
+                .caches
+                .iter()
+                .find(|c| c.part == self.cache_part)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("the snapshot cache {} is not modeled", self.cache_part)
+                })?;
+            let current = first_free_row_id(rs, cache);
+            if current != self.first_free {
+                bail!(
+                    "stale refresh plan: the first free RowID moved from {} to \
+                     {current} — re-plan against the current document",
+                    self.first_free
+                );
+            }
+            if let Some(expected) = &self.bindings_at_planning {
+                if rs.row_maps != *expected {
+                    bail!(
+                        "stale refresh plan: the binding table changed since \
+                         planning — re-plan against the current document"
+                    );
+                }
+            }
+        }
+        // The stamps — stored attribute list (what a save replays)
+        // and typed fields in sync.
+        let rs = Self::recordset(data, self.recordset_id)?;
+        let rs_attrs = rs.attrs.clone();
+        let time_before = rs.time_refreshed.clone();
+        let next_before = rs.next_row_id;
+        set_stored_attr(&mut rs.attrs, "TimeRefreshed", &self.time_refreshed);
+        set_stored_attr(&mut rs.attrs, "NextRowID", &self.next_row_id.to_string());
+        rs.time_refreshed = Some(self.time_refreshed.clone());
+        rs.next_row_id = Some(self.next_row_id);
+        let cache = data
+            .caches
+            .iter_mut()
+            .find(|c| c.part == self.cache_part)
+            .ok_or_else(|| {
+                anyhow::anyhow!("the snapshot cache {} is not modeled", self.cache_part)
+            })?;
+        // ONE pass over the drained rows: removals capture their row,
+        // rewrites install the planned list (capturing the original)
+        // through an ADVANCING cursor — both change lists are
+        // ascending, so no per-row rescan — and everything else
+        // rides through. No index shifting.
+        let removed: std::collections::HashSet<usize> =
+            self.removed.iter().map(|r| r.index).collect();
+        let mut rewrites = self.rewritten.iter();
+        let mut next_rewrite = rewrites.next();
+        let mut originals = Vec::with_capacity(self.rewritten.len());
+        let mut removed_rows = Vec::with_capacity(self.removed.len());
+        let mut rows =
+            Vec::with_capacity(cache.rows.len() - self.removed.len() + self.appended.len());
+        for (i, mut row) in cache.rows.drain(..).enumerate() {
+            if removed.contains(&i) {
+                removed_rows.push((i, row));
+                continue;
+            }
+            if next_rewrite.is_some_and(|plan| plan.index == i) {
+                let plan = next_rewrite.expect("peeked");
+                next_rewrite = rewrites.next();
+                originals.push((i, std::mem::replace(&mut row.attrs, plan.attrs.clone())));
+            }
+            rows.push(row);
+        }
+        for attrs in &self.appended {
+            rows.push(CacheRow {
+                attrs: attrs.clone(),
+            });
+        }
+        cache.rows = rows;
+        let widened = self
+            .widened
+            .iter()
+            .map(|(name, new)| {
+                let at = cache
+                    .attribute_types
+                    .iter_mut()
+                    .find(|at| attr_of(&at.attrs, "name") == Some(name.as_str()))
+                    .with_context(|| format!("the cache schema lost the {name:?} column"))?;
+                Ok((name.clone(), at.datatype.replace(new.clone())))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.undo = Some(RefreshUndo {
+            originals,
+            removed: removed_rows,
+            appended: self.appended.len(),
+            rs_attrs,
+            time_before,
+            next_before,
+            widened,
+        });
+        Ok(())
+    }
+
+    fn undo(&mut self, doc: &mut Document) -> Result<()> {
+        // Resolve the targets BEFORE taking the delta: a failed
+        // resolution (no recordset, no cache) must leave the delta in
+        // place so the undo can be retried, not strand an applied
+        // command that can never revert.
+        {
+            let data = doc
+                .data_parts
+                .as_ref()
+                .context("the document carries no data-linking parts")?;
+            Self::recordset_ref(data, self.recordset_id)?;
+            if !data.caches.iter().any(|c| c.part == self.cache_part) {
+                bail!("the snapshot cache {} is not modeled", self.cache_part);
+            }
+        }
+        let Some(delta) = self.undo.take() else {
+            return Ok(());
+        };
+        let data = doc
+            .data_parts
+            .as_mut()
+            .context("the document carries no data-linking parts")?;
+        let rs = Self::recordset(data, self.recordset_id)?;
+        rs.attrs = delta.rs_attrs;
+        rs.time_refreshed = delta.time_before;
+        rs.next_row_id = delta.next_before;
+        let cache = data
+            .caches
+            .iter_mut()
+            .find(|c| c.part == self.cache_part)
+            .ok_or_else(|| {
+                anyhow::anyhow!("the snapshot cache {} is not modeled", self.cache_part)
+            })?;
+        // Reverse of the apply pass, in the order that keeps every
+        // recorded index original: drop the appended tail, then
+        // rebuild in ONE merge pass — survivors and saved removals
+        // interleave by original index (both lists hold original
+        // order), instead of shifting the survivors once per
+        // reinsertion — then restore the rewritten rows' original
+        // lists by the now-original indices, then the widened schema
+        // bounds.
+        let keep = cache.rows.len().saturating_sub(delta.appended);
+        cache.rows.truncate(keep);
+        let total = cache.rows.len() + delta.removed.len();
+        let mut removals = delta.removed.into_iter().peekable();
+        let mut survivors = std::mem::take(&mut cache.rows).into_iter();
+        let mut restored = Vec::with_capacity(total);
+        for i in 0..total {
+            if removals.peek().is_some_and(|(ri, _)| *ri == i) {
+                restored.push(removals.next().expect("peeked").1);
+            } else if let Some(row) = survivors.next() {
+                restored.push(row);
+            }
+        }
+        cache.rows = restored;
+        for (i, attrs) in delta.originals {
+            if let Some(row) = cache.rows.get_mut(i) {
+                row.attrs = attrs;
+            }
+        }
+        for (name, original) in delta.widened {
+            if let Some(at) = cache
+                .attribute_types
+                .iter_mut()
+                .find(|at| attr_of(&at.attrs, "name") == Some(name.as_str()))
+            {
+                at.datatype = original;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl RefreshSnapshot {
+    /// The recordset the command writes, with a shared error shape.
+    fn recordset(data: &mut DataParts, id: i64) -> Result<&mut vsdx::model::DataRecordSet> {
+        data.recordsets
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or_else(|| anyhow::anyhow!("no data recordset with ID {id}"))
+    }
+
+    /// [`Self::recordset`]'s immutable twin — the undo's
+    /// resolve-before-take probe.
+    fn recordset_ref(data: &DataParts, id: i64) -> Result<()> {
+        data.recordsets
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| anyhow::anyhow!("no data recordset with ID {id}"))
+            .map(|_| ())
     }
 }
 
@@ -1435,5 +2565,1129 @@ mod tests {
             "{err}"
         );
         assert!(err.contains("not unique"), "{err}");
+    }
+
+    /// A fresh source for the two-column fixture: (Step_ID, Name)
+    /// pairs, `None` cells spelled per row.
+    fn fresh(rows: &[(&str, Option<&str>)]) -> FreshSource {
+        FreshSource {
+            columns: vec!["Step_ID".into(), "Name".into()],
+            rows: rows
+                .iter()
+                .map(|(k, n)| vec![Some(k.to_string()), n.map(str::to_string)])
+                .collect(),
+        }
+    }
+
+    /// The W2.6 diff, end to end on the code-built fixture (no
+    /// bindings — the write-through half has its own test): changed
+    /// rows rewrite surgically, added rows append past every RowID,
+    /// removed rows drop, unkeyed rows ride through on both sides,
+    /// the stamp lands in the stored attribute list AND the typed
+    /// field, and one undo restores the cache exactly.
+    #[test]
+    fn refresh_diffs_by_key_and_undo_restores_the_cache() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // An unkeyed cached row (no Step_ID attr) and a stale stored
+        // NextRowID above the ids on the ground.
+        let data = ed.doc.data_parts.as_mut().unwrap();
+        data.caches[0].rows.push(CacheRow {
+            attrs: vec![("c0".into(), "9".into()), ("Foreign".into(), "kept".into())],
+        });
+        data.recordsets[0].next_row_id = Some(11);
+        let data = ed.doc.data_parts.as_ref().unwrap();
+        let before: Vec<Vec<(String, String)>> = data.caches[0]
+            .rows
+            .iter()
+            .map(|r| r.attrs.clone())
+            .collect();
+        let attrs_before = data.recordsets[0].attrs.clone();
+
+        // 100 removed, 200's Name minted (was the ADO null), 300
+        // added, one fresh row keyless.
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[
+                ("200", Some("Reviewed")),
+                ("300", Some("Added")),
+                ("", Some("no key")),
+            ]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        assert_eq!(plan.key_column, "Step_ID");
+        assert!(plan.removed.iter().any(|r| r.row_id == 1 && r.key == "100"));
+        assert_eq!(plan.updated.len(), 1);
+        assert_eq!(plan.updated[0].row_id, 2);
+        assert_eq!(plan.updated[0].key, "200");
+        assert_eq!(plan.updated[0].shapes, 0, "no bindings in this fixture");
+        assert_eq!(plan.updated[0].changes.len(), 1);
+        assert_eq!(plan.updated[0].changes[0].column, "Name");
+        assert_eq!(plan.updated[0].changes[0].from, None);
+        assert_eq!(plan.updated[0].changes[0].to.as_deref(), Some("Reviewed"));
+        assert_eq!(plan.added.len(), 1);
+        assert_eq!(plan.added[0].key, "300");
+        assert_eq!(
+            plan.added[0].row_id, 11,
+            "the stored NextRowID=11 marks the first free id — past the unkeyed row's c0=9"
+        );
+        assert_eq!(plan.unchanged, 0);
+        assert_eq!(plan.unkeyed_cache, 1);
+        assert_eq!(plan.unkeyed_fresh, 1);
+        let (label, _) = ed.apply(plan.cmd).unwrap();
+        assert!(label.contains("refresh recordset 1"), "{label}");
+        {
+            let data = ed.doc.data_parts.as_ref().unwrap();
+            let rs = &data.recordsets[0];
+            // The stamp: stored attribute list (what a save replays)
+            // and typed field in sync; NextRowID one past the last
+            // appended id, never below the stale stored 11.
+            assert_eq!(rs.time_refreshed.as_deref(), Some("2026-12-20T00:00:00"));
+            assert_eq!(rs.next_row_id, Some(12));
+            assert!(rs
+                .attrs
+                .contains(&("TimeRefreshed".into(), "2026-12-20T00:00:00".into())));
+            assert!(rs.attrs.contains(&("NextRowID".into(), "12".into())));
+            // The cache: kept row rewritten in place (c0 and the
+            // foreign attr untouched, the Name attr APPENDED — the
+            // ADO-null-to-value transition), removed row gone,
+            // appended row last, unkeyed row verbatim.
+            let rows = &data.caches[0].rows;
+            assert_eq!(rows.len(), 3);
+            assert_eq!(
+                rows[0].attrs,
+                vec![
+                    ("c0".into(), "2".into()),
+                    ("Step_ID".into(), "200".into()),
+                    ("Name".into(), "Reviewed".into()),
+                ]
+            );
+            assert_eq!(
+                rows[1].attrs,
+                vec![("c0".into(), "9".into()), ("Foreign".into(), "kept".into()),],
+                "the unkeyed row rides through verbatim"
+            );
+            assert_eq!(
+                rows[2].attrs,
+                vec![
+                    ("c0".into(), "11".into()),
+                    ("Step_ID".into(), "300".into()),
+                    ("Name".into(), "Added".into()),
+                ],
+                "the appended row takes the author's shape"
+            );
+        }
+        // ONE undo restores the cache and the stamp exactly.
+        let undone = ed.undo().unwrap().map(|(l, _)| l).unwrap();
+        assert!(undone.contains("refresh recordset 1"), "{undone}");
+        assert!(!ed.history.can_undo());
+        let data = ed.doc.data_parts.as_ref().unwrap();
+        let after: Vec<Vec<(String, String)>> = data.caches[0]
+            .rows
+            .iter()
+            .map(|r| r.attrs.clone())
+            .collect();
+        assert_eq!(before, after, "the cache restored member-for-member");
+        assert_eq!(data.recordsets[0].attrs, attrs_before);
+        assert_eq!(data.recordsets[0].time_refreshed, None);
+        assert_eq!(data.recordsets[0].next_row_id, Some(11));
+    }
+
+    /// The write-through half: a changed row's new values reach every
+    /// shape its `RowMap` binds — the same `SetRowCell` write that
+    /// minted the row, unit per the DECLARED type — and the binding
+    /// records are the same records after the refresh (the stability
+    /// contract; the refresh never touches them).
+    #[test]
+    fn refresh_writes_changed_values_through_to_bound_shapes() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[])],
+            ..Default::default()
+        });
+        let scope = Scope::Shape { page: 0, shape: 5 };
+        ed.apply(link_data_row(&ed.doc, 1, "200", scope.clone()).unwrap())
+            .unwrap();
+        let bindings_before = {
+            let rs = &ed.doc.data_parts.as_ref().unwrap().recordsets[0];
+            (
+                rs.row_maps.clone(),
+                rs.primary_key.as_ref().unwrap().row_values.clone(),
+            )
+        };
+        // Row 2's Name mints; its Step_ID (the key) cannot change.
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        assert_eq!(plan.updated[0].shapes, 1);
+        ed.apply(plan.cmd).unwrap();
+        {
+            let shape = &ed.doc.pages[0].shapes[0];
+            let sec = shape.sheet.section("Property", 0).unwrap();
+            let name = sec
+                .rows
+                .iter()
+                .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+                .unwrap();
+            assert_eq!(name.cell("Value").unwrap().v.as_deref(), Some("Reviewed"));
+            assert_eq!(name.cell("Value").unwrap().u.as_deref(), Some("STR"));
+            let id = sec
+                .rows
+                .iter()
+                .find(|r| r.n.as_deref() == Some("_VisDM_Step_ID"))
+                .unwrap();
+            assert_eq!(id.cell("Value").unwrap().v.as_deref(), Some("200"));
+        }
+        // The refresh left the binding records alone.
+        let rs = &ed.doc.data_parts.as_ref().unwrap().recordsets[0];
+        assert_eq!(rs.row_maps, bindings_before.0);
+        assert_eq!(
+            rs.primary_key.as_ref().unwrap().row_values,
+            bindings_before.1
+        );
+        // Undo reverts the value write AND the cache rewrite; the
+        // binding records were never the refresh's to touch.
+        ed.undo().unwrap();
+        let shape = &ed.doc.pages[0].shapes[0];
+        let sec = shape.sheet.section("Property", 0).unwrap();
+        let name = sec
+            .rows
+            .iter()
+            .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+            .unwrap();
+        assert_eq!(name.cell("Value").unwrap().v.as_deref(), Some(""));
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(cache.rows.len(), 2);
+        assert_eq!(attr_of(&cache.rows[1].attrs, "Name"), None);
+    }
+
+    /// The refresh refusals: schema drift names both sides, duplicate
+    /// keys refuse on either side, ragged rows refuse, and the
+    /// keyless-recordset / no-parts refusals ride
+    /// `recordset_link_inputs` unchanged.
+    #[test]
+    fn refresh_refusals_name_the_miss() {
+        let doc = doc_with_parts();
+        // Schema drift: a missing and an extra column.
+        let drifted = FreshSource {
+            columns: vec!["Step_ID".into(), "Owner".into()],
+            rows: vec![vec![Some("100".into()), Some("x".into())]],
+        };
+        let err = refresh(&doc, 1, &drifted, "t").err().unwrap().to_string();
+        assert!(err.contains("missing: [Name]"), "{err}");
+        assert!(err.contains("extra: [Owner]"), "{err}");
+        // Ragged rows.
+        let ragged = FreshSource {
+            columns: vec!["Step_ID".into(), "Name".into()],
+            rows: vec![vec![Some("100".into())]],
+        };
+        let err = refresh(&doc, 1, &ragged, "t").err().unwrap().to_string();
+        assert!(err.contains("row 0 carries 1 cells"), "{err}");
+        // A duplicated fresh column name — the SET check alone would
+        // fold two cells onto one recordset column (CodeRabbit round
+        // on the W2.6 PR).
+        let dup_column = FreshSource {
+            columns: vec!["Step_ID".into(), "Name".into(), "Name".into()],
+            rows: vec![vec![
+                Some("100".into()),
+                Some("Draft".into()),
+                Some("shadowed".into()),
+            ]],
+        };
+        let err = refresh(&doc, 1, &dup_column, "t")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("column \"Name\" twice"), "{err}");
+        // A value XML 1.0 cannot carry in any position — it would
+        // ride the cache part verbatim and corrupt the saved
+        // package; import authoring refuses the same text
+        // (CodeRabbit round 5 on the W2.6 PR). Legal whitespace
+        // (tab/newline/CR — the writer escapes those) still rides.
+        let illegal = FreshSource {
+            columns: vec!["Step_ID".into(), "Name".into()],
+            rows: vec![vec![Some("100".into()), Some("a\u{1}b".into())]],
+        };
+        let err = refresh(&doc, 1, &illegal, "t").err().unwrap().to_string();
+        assert!(err.contains("U+0001"), "{err}");
+        assert!(err.contains("column \"Name\""), "{err}");
+        let mut nonchar = fresh(&[("100", Some("x"))]);
+        nonchar.rows[0][1] = Some("end\u{FFFF}".into());
+        let err = refresh(&doc, 1, &nonchar, "t").err().unwrap().to_string();
+        assert!(err.contains("U+FFFF"), "{err}");
+        let whitespace = fresh(&[("100", Some("a\tb\nc\r\n"))]);
+        assert!(refresh(&doc, 1, &whitespace, "t").is_ok());
+        // Duplicate fresh keys.
+        let dup_fresh = fresh(&[("100", Some("a")), ("100", Some("b"))]);
+        let err = refresh(&doc, 1, &dup_fresh, "t").err().unwrap().to_string();
+        assert!(
+            err.contains("fresh source keys Step_ID=\"100\" twice"),
+            "{err}"
+        );
+        // Duplicate cache keys.
+        let mut dup_cache = doc_with_parts();
+        dup_cache.data_parts.as_mut().unwrap().caches[0]
+            .rows
+            .push(CacheRow {
+                attrs: vec![("c0".into(), "3".into()), ("Step_ID".into(), "100".into())],
+            });
+        let err = refresh(&dup_cache, 1, &fresh(&[("100", Some("a"))]), "t")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("cache keys Step_ID=\"100\" twice"), "{err}");
+        assert!(err.contains("not unique"), "{err}");
+        // The shared refusals.
+        assert!(refresh(&Document::default(), 1, &fresh(&[]), "t").is_err());
+        let mut no_key = doc_with_parts();
+        no_key.data_parts.as_mut().unwrap().recordsets[0].primary_key = None;
+        assert!(refresh(&no_key, 1, &fresh(&[]), "t").is_err());
+    }
+
+    /// A refresh whose source matches the cache changes nothing but
+    /// the stamp — and a SECOND refresh of the already-refreshed
+    /// document diffs to zero (the idempotence the CLI's relink-style
+    /// flows rely on).
+    #[test]
+    fn refresh_of_an_unchanged_source_diffs_to_zero() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // The fixture's own rows, Name spelled as cached (row 2's is
+        // the ADO null).
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None)]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        assert!(plan.updated.is_empty());
+        assert!(plan.added.is_empty());
+        assert!(plan.removed.is_empty());
+        assert_eq!(plan.unchanged, 2);
+        ed.apply(plan.cmd).unwrap();
+        let again = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None)]),
+            "2026-12-21T00:00:00",
+        )
+        .unwrap();
+        assert!(again.updated.is_empty());
+        assert!(again.added.is_empty());
+        assert!(again.removed.is_empty());
+        // The second stamp still lands (it IS the refresh time).
+        ed.apply(again.cmd).unwrap();
+        assert_eq!(
+            ed.doc.data_parts.as_ref().unwrap().recordsets[0]
+                .time_refreshed
+                .as_deref(),
+            Some("2026-12-21T00:00:00")
+        );
+    }
+
+    /// A refresh whose value writes cannot land (a `RowMap` targeting
+    /// a shape the page does not carry — a foreign dangling binding)
+    /// refuses WHOLE: the Macro rolls its children back, so the
+    /// cache, the stamps, and any earlier shape's write all return to
+    /// their pre-refresh state, and the failed step never enters the
+    /// history (CodeRabbit round on the W2.6 PR — pinned here so the
+    /// rollback contract stays evidenced).
+    #[test]
+    fn a_failed_refresh_leaves_no_state_and_no_history_entry() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[])],
+            ..Default::default()
+        });
+        // Row 2 bound TWICE: to live shape 5 and to missing shape 99
+        // (a foreign dangling record the linker would never write).
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 99,
+                attrs: Vec::new(),
+            },
+        ];
+        let snapshot_before = format!(
+            "{:?}",
+            (
+                ed.doc.data_parts.as_ref().unwrap().caches[0].rows.clone(),
+                ed.doc.data_parts.as_ref().unwrap().recordsets[0]
+                    .attrs
+                    .clone(),
+                ed.doc.data_parts.as_ref().unwrap().recordsets[0]
+                    .time_refreshed
+                    .clone(),
+            )
+        );
+        let result = ed.apply(
+            refresh(
+                &ed.doc,
+                1,
+                &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+                "2026-12-20T00:00:00",
+            )
+            .unwrap()
+            .cmd,
+        );
+        let err = result
+            .expect_err("the dangling target must fail the batch")
+            .to_string();
+        assert!(err.contains("shape 99 not found on page 0"), "{err}");
+        assert!(
+            !ed.history.can_undo(),
+            "the failed step never entered the history"
+        );
+        let snapshot_after = format!(
+            "{:?}",
+            (
+                ed.doc.data_parts.as_ref().unwrap().caches[0].rows.clone(),
+                ed.doc.data_parts.as_ref().unwrap().recordsets[0]
+                    .attrs
+                    .clone(),
+                ed.doc.data_parts.as_ref().unwrap().recordsets[0]
+                    .time_refreshed
+                    .clone(),
+            )
+        );
+        assert_eq!(
+            snapshot_before, snapshot_after,
+            "the rollback restored the cache and the stamps exactly"
+        );
+        // And the LIVE target of the same row was rolled back too —
+        // shape 5 carries no minted rows at all.
+        let shape = &ed.doc.pages[0].shapes[0];
+        assert!(shape.sheet.section("Property", 0).is_none());
+    }
+
+    /// A plan held across another mutation of the cache refuses as
+    /// STALE instead of landing its recorded attributes on whatever
+    /// row now sits at the planned index — the apply-time RowID
+    /// check (CodeRabbit round on the W2.6 PR).
+    #[test]
+    fn a_stale_refresh_plan_refuses_instead_of_crosswriting() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // Plan A: rewrite row index 1 (row 2, key 200).
+        let plan_a = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        // Mutation B between planning and apply: row 1 leaves, so the
+        // cache shrinks and index 1 now holds a different row — here,
+        // nothing (a one-row cache).
+        let plan_b = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("200", Some("Reviewed"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        ed.apply(plan_b.cmd).unwrap();
+        let err = ed
+            .apply(plan_a.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        // The row-count check fires first (the cache shrank to one
+        // row); the per-row baseline behind it is pinned by its own
+        // tests below.
+        assert!(err.contains("carries 1 rows against the plan's 2"), "{err}");
+        // The cache is exactly plan B's result — A wrote nothing.
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(cache.rows.len(), 1);
+        assert_eq!(attr_of(&cache.rows[0].attrs, "Name"), Some("Reviewed"));
+    }
+
+    /// Appended RowIDs skip past the ids the BINDING TABLES still
+    /// reference, not just the cache's own: a refresh may remove a
+    /// row whose `RowMap` survives (the stability contract), and
+    /// reissuing its id to an appended row would aim a later
+    /// refresh's value writes at the dead row's shape (CodeRabbit
+    /// round on the W2.6 PR).
+    #[test]
+    fn appended_rowids_reserve_what_bindings_still_reference() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // A foreign shape: the cache lost row 2 (only row 1 remains),
+        // NextRowID is absent, but row 2's binding survives.
+        let data = ed.doc.data_parts.as_mut().unwrap();
+        data.caches[0].rows.truncate(1);
+        data.recordsets[0].next_row_id = None;
+        data.recordsets[0].row_maps = vec![RowMap {
+            row_id: 2,
+            page_id: 0,
+            shape_id: 5,
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("300", Some("Added"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        assert_eq!(plan.added.len(), 1);
+        assert_eq!(
+            plan.added[0].row_id, 3,
+            "row 2 stays reserved for the surviving binding"
+        );
+        ed.apply(plan.cmd).unwrap();
+        assert_eq!(
+            ed.doc.data_parts.as_ref().unwrap().recordsets[0].next_row_id,
+            Some(4)
+        );
+    }
+
+    /// A value write targets the section the named row LIVES in —
+    /// the Shape Data dialog's #433 rule, not a hardcoded canonical
+    /// spelling: a foreign shape whose live `_VisDM_Name` row sits in
+    /// a legacy `Prop` section is updated IN PLACE, and no canonical
+    /// `Property` section is materialized to shadow it (CodeRabbit
+    /// round 2 on the W2.6 PR).
+    #[test]
+    fn value_writes_update_a_legacy_prop_row_in_place() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // The bound shape's linked row lives under the legacy
+        // spelling only, with sibling cells a seed would lose.
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[(
+                    "Prop",
+                    vec![
+                        prop_row("_VisDM_Name", "", false),
+                        prop_row("Foreign", "sibling", false),
+                    ],
+                )],
+            )],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 2,
+            page_id: 0,
+            shape_id: 5,
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        ed.apply(plan.cmd).unwrap();
+        let shape = &ed.doc.pages[0].shapes[0];
+        // No canonical section appeared; the legacy row updated in
+        // place with its sibling intact.
+        assert!(
+            shape.sheet.section("Property", 0).is_none(),
+            "no canonical section materialized to shadow the legacy row"
+        );
+        let sec = shape.sheet.section("Prop", 0).unwrap();
+        let name = sec
+            .rows
+            .iter()
+            .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+            .unwrap();
+        assert_eq!(name.cell("Value").unwrap().v.as_deref(), Some("Reviewed"));
+        assert!(sec.rows.iter().any(|r| r.n.as_deref() == Some("Foreign")));
+    }
+
+    /// A foreign recordset multi-binding one shape to two rows whose
+    /// changed values DISAGREE refuses the refresh — a silent
+    /// last-write-wins would report both as delivered (CodeRabbit
+    /// round 2 on the W2.6 PR). The same value from both rows rides
+    /// (idempotent).
+    #[test]
+    fn disagreeing_multi_bound_writes_are_refused() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[])],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![
+            RowMap {
+                row_id: 1,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+        ];
+        // Both rows change Name, differently.
+        let err = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Left")), ("200", Some("Right"))]),
+            "t",
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(err.contains("disagree on _VisDM_Name"), "{err}");
+        assert!(err.contains("page:0/shape:5"), "{err}");
+        // The same value from both rows rides as ONE write.
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Same")), ("200", Some("Same"))]),
+            "t",
+        )
+        .unwrap();
+        let (label, _) = ed.apply(plan.cmd).unwrap();
+        assert!(label.contains("2 updated"), "{label}");
+        let shape = &ed.doc.pages[0].shapes[0];
+        let sec = shape.sheet.section("Property", 0).unwrap();
+        let name = sec
+            .rows
+            .iter()
+            .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+            .unwrap();
+        assert_eq!(name.cell("Value").unwrap().v.as_deref(), Some("Same"));
+    }
+
+    /// The fingerprint baseline catches drift on a row the plan
+    /// classified UNCHANGED — the case the RowID-only gate misses
+    /// (CodeRabbit round 2 on the W2.6 PR): plan A sees row 2 with
+    /// no Name (nothing to do), plan B mints one, and A applied after
+    /// B must refuse instead of stamping over the drift.
+    #[test]
+    fn a_plan_refuses_when_an_unchanged_row_drifted() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // A: nothing to do for row 2 (its source also has no Name).
+        let plan_a = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None)]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        assert!(plan_a.updated.is_empty());
+        // B mints row 2's Name in place — same index, same RowID.
+        let plan_b = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        ed.apply(plan_b.cmd).unwrap();
+        let err = ed
+            .apply(plan_a.cmd)
+            .expect_err("the drifted plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("changed since planning"), "{err}");
+        // B's result stands untouched.
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(attr_of(&cache.rows[1].attrs, "Name"), Some("Reviewed"));
+    }
+
+    /// Two append-only plans against one cache: the second refuses —
+    /// the first-free gate re-derives the allocation and finds it
+    /// moved (CodeRabbit round 2 on the W2.6 PR; no index checks
+    /// exist for appends, so the allocation IS the check).
+    #[test]
+    fn a_second_append_only_plan_refuses() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        let plan_a = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None), ("300", Some("A"))]),
+            "t",
+        )
+        .unwrap();
+        let plan_b = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None), ("400", Some("B"))]),
+            "t",
+        )
+        .unwrap();
+        assert_eq!(plan_a.added[0].row_id, 3);
+        assert_eq!(
+            plan_b.added[0].row_id, 3,
+            "both planned against the same cache"
+        );
+        ed.apply(plan_a.cmd).unwrap();
+        let err = ed
+            .apply(plan_b.cmd)
+            .expect_err("the second append plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        // The row-count check fires first (A's append grew the
+        // cache); the first-free re-derivation behind it is pinned
+        // by the grew-after-planning and unkeyed-drift tests.
+        assert!(err.contains("carries 3 rows against the plan's 2"), "{err}");
+        // A's row 3 stands; B's key never landed.
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert!(cache
+            .rows
+            .iter()
+            .any(|r| attr_of(&r.attrs, "Step_ID") == Some("300")));
+        assert!(!cache
+            .rows
+            .iter()
+            .any(|r| attr_of(&r.attrs, "Step_ID") == Some("400")));
+    }
+
+    /// A cache that GREW after planning refuses the apply even when
+    /// a high stored NextRowID keeps the re-derived first free id
+    /// unchanged — the per-row baselines only reach rows that
+    /// existed at planning, so a hand-appended row keying the value
+    /// the plan also appends would duplicate the key in the cache
+    /// (CodeRabbit round 5 on the W2.6 PR).
+    #[test]
+    fn a_cache_that_grew_after_planning_refuses() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // The stored marker sits high: the append below is planned
+        // to issue RowID 11, and a row appended with RowID 9
+        // afterwards does not move the first free id.
+        ed.doc.data_parts.as_mut().unwrap().recordsets[0].next_row_id = Some(11);
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[
+                ("100", Some("Draft")),
+                ("200", None),
+                ("300", Some("Added")),
+            ]),
+            "t",
+        )
+        .unwrap();
+        assert_eq!(plan.added[0].row_id, 11);
+        // A row keying 300 joins the cache through the public model
+        // after planning — under the plan's issued id, so the first
+        // free id the gate re-derives is still 11.
+        ed.doc.data_parts.as_mut().unwrap().caches[0]
+            .rows
+            .push(CacheRow {
+                attrs: vec![
+                    ("c0".into(), "9".into()),
+                    ("Step_ID".into(), "300".into()),
+                    ("Name".into(), "Added".into()),
+                ],
+            });
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the grown cache must refuse the plan")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("carries 3 rows against the plan's 2"), "{err}");
+        // Exactly one row keys 300 — the hand-appended one; the
+        // plan's duplicate never landed.
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(
+            cache
+                .rows
+                .iter()
+                .filter(|r| attr_of(&r.attrs, "Step_ID") == Some("300"))
+                .count(),
+            1
+        );
+    }
+
+    /// A value-writing plan refuses when the BINDING TABLE moved —
+    /// a relink between planning and apply would otherwise write row
+    /// 2's values to a shape no longer bound to it (CodeRabbit round
+    /// 2 on the W2.6 PR).
+    #[test]
+    fn a_plan_refuses_when_the_binding_table_changed() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[]), shape_with(6, None, &[])],
+            ..Default::default()
+        });
+        let scope5 = Scope::Shape { page: 0, shape: 5 };
+        ed.apply(link_data_row(&ed.doc, 1, "200", scope5).unwrap())
+            .unwrap();
+        // The plan writes row 2's new Name to shape 5...
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        // ...then a relink moves the binding to shape 6 first.
+        let scope6 = Scope::Shape { page: 0, shape: 6 };
+        ed.apply(link_data_row(&ed.doc, 1, "200", scope6).unwrap())
+            .unwrap();
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the plan with moved bindings must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("binding table changed"), "{err}");
+        // Shape 6's minted value is the LINK's, not the refused
+        // refresh's.
+        let shape6 = &ed.doc.pages[0].shapes[1];
+        let sec6 = shape6.sheet.section("Property", 0).unwrap();
+        assert_eq!(
+            sec6.rows
+                .iter()
+                .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+                .unwrap()
+                .cell("Value")
+                .unwrap()
+                .v
+                .as_deref(),
+            Some("")
+        );
+    }
+
+    /// A failed UNDO keeps its command for a retry: the History puts
+    /// the command back when its undo errors, so a transient failure
+    /// (here: the cache part model temporarily gone) does not strand
+    /// an applied refresh that can never revert (CodeRabbit round 2
+    /// on the W2.6 PR).
+    #[test]
+    fn a_failed_undo_is_retryable() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[])],
+            ..Default::default()
+        });
+        let scope = Scope::Shape { page: 0, shape: 5 };
+        ed.apply(link_data_row(&ed.doc, 1, "200", scope).unwrap())
+            .unwrap();
+        ed.apply(
+            refresh(
+                &ed.doc,
+                1,
+                &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+                "2026-12-20T00:00:00",
+            )
+            .unwrap()
+            .cmd,
+        )
+        .unwrap();
+        // The transient failure: the cache model disappears.
+        let saved = ed.doc.data_parts.as_ref().unwrap().caches.clone();
+        ed.doc.data_parts.as_mut().unwrap().caches.clear();
+        assert!(ed.undo().is_err(), "the missing cache fails the undo");
+        // The command survived on the undo stack — not dropped.
+        assert!(ed.history.can_undo());
+        // Restore, retry: the whole refresh reverts.
+        ed.doc.data_parts.as_mut().unwrap().caches = saved;
+        let undone = ed.undo().unwrap().map(|(l, _)| l).unwrap();
+        assert!(undone.contains("refresh recordset 1"), "{undone}");
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(attr_of(&cache.rows[1].attrs, "Name"), None);
+        let shape = &ed.doc.pages[0].shapes[0];
+        let sec = shape.sheet.section("Property", 0).unwrap();
+        assert_eq!(
+            sec.rows
+                .iter()
+                .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+                .unwrap()
+                .cell("Value")
+                .unwrap()
+                .v
+                .as_deref(),
+            Some(""),
+            "the shape write reverted with the retried undo"
+        );
+        // The link step below it survives — the history is whole.
+        assert!(ed.history.can_undo());
+    }
+
+    /// A retained UNKEYED row that changes after planning refuses
+    /// the apply — both halves of the round-3 concern in one: a row
+    /// that ACQUIRES the key a plan appends would collide (two
+    /// cached rows keying one value), and a value that grows feeds
+    /// the widening computation the plan already made (CodeRabbit
+    /// round 3 on the W2.6 PR). Unkeyed rows are baselined like
+    /// keyed ones.
+    #[test]
+    fn a_retained_unkeyed_row_that_changed_refuses_the_plan() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // An unkeyed cached row rides through every plan.
+        ed.doc.data_parts.as_mut().unwrap().caches[0]
+            .rows
+            .push(CacheRow {
+                attrs: vec![("c0".into(), "9".into())],
+            });
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[
+                ("100", Some("Draft")),
+                ("200", None),
+                ("300", Some("Added")),
+            ]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        assert_eq!(plan.unkeyed_cache, 1);
+        assert_eq!(plan.added[0].key, "300");
+        // The retained row acquires key 300 before the apply — the
+        // collision the gate must catch.
+        let cache = &mut ed.doc.data_parts.as_mut().unwrap().caches[0];
+        cache.rows[2].attrs.push(("Step_ID".into(), "300".into()));
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the drifted unkeyed row must refuse the plan")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("changed since planning"), "{err}");
+        // And the 300 append never landed beside the acquired key.
+        let rows = &ed.doc.data_parts.as_ref().unwrap().caches[0].rows;
+        assert_eq!(
+            rows.iter()
+                .filter(|r| attr_of(&r.attrs, "Step_ID") == Some("300"))
+                .count(),
+            1
+        );
+    }
+
+    /// A plan that updates an UNBOUND row captures the binding table
+    /// too: a link between planning and apply must refuse the apply —
+    /// the plan decided its writes against the binding table it saw,
+    /// and applying after a fresh link would update the cache but
+    /// leave the newly bound shape stale (CodeRabbit round 3 on the
+    /// W2.6 PR).
+    #[test]
+    fn a_link_after_planning_an_unbound_update_refuses() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[])],
+            ..Default::default()
+        });
+        // Row 2 is unbound; the plan changes its Name.
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        assert_eq!(plan.updated[0].shapes, 0);
+        // A link binds row 2 to shape 5 before the apply.
+        let scope = Scope::Shape { page: 0, shape: 5 };
+        ed.apply(link_data_row(&ed.doc, 1, "200", scope).unwrap())
+            .unwrap();
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the plan with a fresh binding must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("binding table changed"), "{err}");
+        // The cache still holds the LINK's snapshot; shape 5 carries
+        // the link's minted value.
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(attr_of(&cache.rows[1].attrs, "Name"), None);
+    }
+
+    /// A value write onto a shape whose `_VisDM_Name` row is
+    /// INHERITED (a grouped child carrying only `MasterShape`, the
+    /// row living on the master's root under legacy `Prop`)
+    /// materializes locally SEEDED with the inherited cells — the
+    /// #196/#433 machinery every shape-data write rides — so the
+    /// refresh's write preserves Label, Type, DataLinked, and the
+    /// sibling rows instead of shadowing them with a Value-only row
+    /// (CodeRabbit round 3's question, pinned as evidence).
+    #[test]
+    fn inherited_master_rows_seed_the_refresh_write() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // Master 7's root carries the linked row under legacy Prop,
+        // with the full minted anatomy.
+        let mut inherited = prop_row("_VisDM_Name", "", false);
+        inherited.cells.push((
+            "DataLinked".into(),
+            Cell {
+                v: Some("1".into()),
+                ..Cell::default()
+            },
+        ));
+        let master_root = shape_with(0, None, &[("Prop", vec![inherited])]);
+        ed.doc.masters.push(vsdx::model::Master {
+            id: 7,
+            shapes: vec![master_root],
+            ..Default::default()
+        });
+        // The page: a group instantiating master 7, its child
+        // carrying only MasterShape=0 — the inheritance form the
+        // matcher reads through `instance_source`.
+        let mut child = shape_with(2, None, &[]);
+        child.master_shape = Some(0);
+        let mut group = shape_with(1, Some(7), &[]);
+        group.sub_shapes.push(child);
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![group],
+            ..Default::default()
+        });
+        // The child is bound to row 2 (a foreign binding naming it).
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 2,
+            page_id: 0,
+            shape_id: 2,
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+            "2026-12-20T00:00:00",
+        )
+        .unwrap();
+        ed.apply(plan.cmd).unwrap();
+        let child = &ed.doc.pages[0].shapes[0].sub_shapes[0];
+        let sec = child
+            .sheet
+            .section("Property", 0)
+            .expect("the write materialized the canonical section on the instance");
+        let name = sec
+            .rows
+            .iter()
+            .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+            .unwrap();
+        assert_eq!(name.cell("Value").unwrap().v.as_deref(), Some("Reviewed"));
+        assert_eq!(
+            name.cell("DataLinked").unwrap().v.as_deref(),
+            Some("1"),
+            "the seed carried the inherited cells, not a Value-only shadow"
+        );
+        // The master root's inherited row is untouched — the edit
+        // materialized on the instance, Visio's first-edit rule.
+        let master_root = &ed.doc.masters[0].shapes[0];
+        let master_sec = master_root.sheet.section("Prop", 0).unwrap();
+        assert_eq!(
+            master_sec
+                .rows
+                .iter()
+                .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+                .unwrap()
+                .cell("Value")
+                .unwrap()
+                .v
+                .as_deref(),
+            Some("")
+        );
+    }
+
+    /// A refresh undo that failed part-way RESUMES at the failed
+    /// child on retry: the value writes' `SetRowCell` children
+    /// already undid (one of them removing a section it
+    /// MATERIALIZED — an undo not safe to repeat, the rerun finds
+    /// the section gone and errors), so the retried undo must skip
+    /// them and still reach the snapshot's restore (CodeRabbit
+    /// round 5 on the W2.6 PR). The earlier retry test's link step
+    /// pre-created the local section, which is why it could not
+    /// catch this.
+    #[test]
+    fn a_failed_undo_resumes_at_the_failed_child() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // The inherited-write setup: master 7's root carries the
+        // linked row, the bound child carries only MasterShape=0.
+        let mut inherited = prop_row("_VisDM_Name", "", false);
+        inherited.cells.push((
+            "DataLinked".into(),
+            Cell {
+                v: Some("1".into()),
+                ..Cell::default()
+            },
+        ));
+        let master_root = shape_with(0, None, &[("Prop", vec![inherited])]);
+        ed.doc.masters.push(vsdx::model::Master {
+            id: 7,
+            shapes: vec![master_root],
+            ..Default::default()
+        });
+        let mut child = shape_with(2, None, &[]);
+        child.master_shape = Some(0);
+        let mut group = shape_with(1, Some(7), &[]);
+        group.sub_shapes.push(child);
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![group],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 2,
+            page_id: 0,
+            shape_id: 2,
+            attrs: Vec::new(),
+        }];
+        // No link step — the refresh's own write materializes the
+        // local section on the instance.
+        ed.apply(
+            refresh(
+                &ed.doc,
+                1,
+                &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+                "t",
+            )
+            .unwrap()
+            .cmd,
+        )
+        .unwrap();
+        let child = &ed.doc.pages[0].shapes[0].sub_shapes[0];
+        assert!(
+            child.sheet.section("Property", 0).is_some(),
+            "the refresh materialized the local section"
+        );
+        // The transient failure: the cache model disappears. The
+        // snapshot's undo (LAST in the undo pass) errors after the
+        // value write's undo already removed its section.
+        let saved = ed.doc.data_parts.as_ref().unwrap().caches.clone();
+        ed.doc.data_parts.as_mut().unwrap().caches.clear();
+        assert!(ed.undo().is_err(), "the missing cache fails the undo");
+        assert!(ed.history.can_undo(), "the command is retained for retry");
+        // Restore, retry: the undo resumes — it must not rerun the
+        // value write's undo (the section it created is already
+        // gone) and must still complete the snapshot's restore.
+        ed.doc.data_parts.as_mut().unwrap().caches = saved;
+        let undone = ed.undo().unwrap().map(|(l, _)| l).unwrap();
+        assert!(undone.contains("refresh recordset 1"), "{undone}");
+        assert!(
+            ed.history.can_redo(),
+            "the undo completed — the command moved to the redo stack"
+        );
+        let child = &ed.doc.pages[0].shapes[0].sub_shapes[0];
+        assert!(
+            child.sheet.section("Property", 0).is_none(),
+            "the materialized section is gone (removed by the first \
+             attempt; the retry did not rerun it)"
+        );
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(
+            attr_of(&cache.rows[1].attrs, "Name"),
+            None,
+            "the snapshot restore completed on the resumed undo"
+        );
     }
 }

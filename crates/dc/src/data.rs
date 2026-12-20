@@ -23,12 +23,52 @@
 //! whose shape-data row (`--match`) carries a Value keying exactly
 //! one cached row of the recordset gets the W2.4 binding batch, all
 //! as one undoable step, and the linked copy lands at `-o`.
+//!
+//! `dc data refresh` (W2.6) is the keyed-diff refresh: the fresh
+//! `--source` is diffed against the cached snapshot by the
+//! recordset's primary key — changed values write through to every
+//! bound shape as one undoable step, added/removed rows keep the
+//! bindings stable, `TimeRefreshed` is stamped — and the refreshed
+//! copy lands at `-o`.
 
 use anyhow::{bail, Context as _, Result};
 use dc_core::Editor;
 use dc_data::Recordset;
 use std::path::Path;
 use vsdx::AuthoredDataParts;
+
+/// Read one tier-1 source as a snapshot recordset — the reader the
+/// source's extension selects (`import` and `refresh` share it). A
+/// `--table` against a non-SQLite source is an error, not a silent
+/// ignore; a SQLite source without one names the flag it needs.
+fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
+    let ext = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match ext.as_deref() {
+        Some("csv") => {
+            reject_table(source, table, "CSV")?;
+            dc_data::from_csv(source)
+        }
+        Some("json") => {
+            reject_table(source, table, "JSON")?;
+            dc_data::from_json(source)
+        }
+        Some("db" | "sqlite" | "sqlite3") => match table {
+            Some(table) => dc_data::from_sqlite(source, table),
+            None => bail!(
+                "a SQLite source needs --table to pick its recordset: {}",
+                source.display()
+            ),
+        },
+        _ => bail!(
+            "cannot infer a source format from {} — use .csv, .json or .db/.sqlite/.sqlite3",
+            source.display()
+        ),
+    }
+    .with_context(|| format!("importing {}", source.display()))
+}
 
 /// `dc data import <source>` — import one tier-1 source as a
 /// snapshot recordset, report it (W2.1), and with `-o` embed it in a
@@ -52,32 +92,7 @@ pub fn run_import(
     base: Option<&Path>,
     key: Option<&str>,
 ) -> Result<()> {
-    let ext = source
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    let recordset = match ext.as_deref() {
-        Some("csv") => {
-            reject_table(source, table, "CSV")?;
-            dc_data::from_csv(source)
-        }
-        Some("json") => {
-            reject_table(source, table, "JSON")?;
-            dc_data::from_json(source)
-        }
-        Some("db" | "sqlite" | "sqlite3") => match table {
-            Some(table) => dc_data::from_sqlite(source, table),
-            None => bail!(
-                "a SQLite source needs --table to pick its recordset: {}",
-                source.display()
-            ),
-        },
-        _ => bail!(
-            "cannot infer a source format from {} — use .csv, .json or .db/.sqlite/.sqlite3",
-            source.display()
-        ),
-    }
-    .with_context(|| format!("importing {}", source.display()))?;
+    let recordset = read_source(source, table)?;
     report(&recordset);
     if let Some(out) = out {
         embed(&recordset, out, base, key)?;
@@ -176,6 +191,186 @@ pub fn run_link(file: &Path, out: &Path, recordset: Option<i64>, match_row: &str
     ed.save_as(out)?;
     println!("wrote: {}", out.display());
     Ok(())
+}
+
+/// `dc data refresh <file> --source <src> -o <out> [--recordset ID]`
+/// (#32 W2.6) — the keyed-diff refresh, source → diagram only. The
+/// snapshot contract means the package carries no live connection
+/// (`connections.xml` is the exchange layer's, #605 W3.3), so the
+/// refresh is TOLD the fresh source — read once here, never stored
+/// as a connection. The recordset is `--recordset`'s, or the
+/// package's only one. The whole diff applies as ONE undoable step
+/// and the refreshed copy lands at `-o`; the input file is untouched.
+///
+/// The report is the diff's story (the spec's anti-silent-failure
+/// stance — a row the refresh could not key is REPORTED, never
+/// silently dropped):
+///
+/// ```text
+/// recordset: 1
+/// key: Step_ID
+/// source: edited.csv
+/// rows: 8 cached, 8 fresh
+/// updated: 1 of 8 rows
+///   row 2 (Step_ID=200): Name: "" -> "Reviewed" (1 shape)
+/// added: 1 row
+///   row 9 (Step_ID=900)
+/// removed: 1 row
+///   row 8 (Step_ID=800)
+/// unchanged: 6 rows
+/// wrote: out.vsdx
+/// ```
+pub fn run_refresh(
+    file: &Path,
+    source: &Path,
+    table: Option<&str>,
+    out: &Path,
+    recordset: Option<i64>,
+) -> Result<()> {
+    // The copy contract, same as `link`'s: `-o` may not name the
+    // input (or an alias of it). Resolved before anything opens.
+    if same_file::is_same_file(file, out).unwrap_or(false) {
+        bail!(
+            "-o {} names the input file itself — the refresh writes a \
+             copy; pick a different -o path",
+            out.display()
+        );
+    }
+    // And the source is not the package either — a `.vsdx` "source"
+    // is a format confusion the reader selection would refuse anyway,
+    // but naming it as a copy-contract breach reads truer.
+    if same_file::is_same_file(file, source).unwrap_or(false) {
+        bail!(
+            "--source {} names the input file itself — the fresh source \
+             is the recordset's origin (a .csv/.json/.db), not the package",
+            source.display()
+        );
+    }
+    // Nor may `-o` name the source: the command reads the CSV, then
+    // saves a VSDX package — over the very file it read — destroying
+    // the source the next refresh needs. The three-way check runs
+    // before anything opens.
+    if same_file::is_same_file(source, out).unwrap_or(false) {
+        bail!(
+            "-o {} names the source file itself — the refresh reads the \
+             source and writes a package; pick a different -o path",
+            out.display()
+        );
+    }
+    let fresh = read_source(source, table)?;
+    let mut ed = Editor::open(file).with_context(|| format!("opening {}", file.display()))?;
+    let id = resolve_recordset_id(ed.doc.data_parts.as_ref(), recordset, file)?;
+    let plan = dc_core::datalink::refresh(
+        &ed.doc,
+        id,
+        &fresh_source(&fresh),
+        &dc_data::timestamp_now(),
+    )?;
+    let keyed_cache = plan.updated.len() + plan.removed.len() + plan.unchanged;
+    println!("recordset: {id}");
+    println!("key: {}", escape_name(&plan.key_column));
+    // The paths escape like the names do: a filename carrying a
+    // control character must not forge extra report lines in the
+    // surface the tests grep.
+    println!("source: {}", escape_name(&source.display().to_string()));
+    println!(
+        "rows: {} cached, {} fresh",
+        keyed_cache + plan.unkeyed_cache,
+        fresh.rows.len()
+    );
+    println!("updated: {} of {keyed_cache} rows", plan.updated.len());
+    for up in &plan.updated {
+        let changes = up
+            .changes
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}: {} -> {}",
+                    escape_name(&c.column),
+                    escape_name(c.from.as_deref().unwrap_or("")),
+                    escape_name(c.to.as_deref().unwrap_or(""))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "  row {} ({}={}): {changes} ({} shape(s))",
+            up.row_id,
+            escape_name(&plan.key_column),
+            escape_name(&up.key),
+            up.shapes
+        );
+    }
+    if !plan.added.is_empty() {
+        println!("added: {} row(s)", plan.added.len());
+        for add in &plan.added {
+            println!(
+                "  row {} ({}={})",
+                add.row_id,
+                escape_name(&plan.key_column),
+                escape_name(&add.key)
+            );
+        }
+    }
+    if !plan.removed.is_empty() {
+        println!("removed: {} row(s)", plan.removed.len());
+        for rm in &plan.removed {
+            println!(
+                "  row {} ({}={})",
+                rm.row_id,
+                escape_name(&plan.key_column),
+                escape_name(&rm.key)
+            );
+        }
+    }
+    println!("unchanged: {} rows", plan.unchanged);
+    if plan.unkeyed_fresh > 0 {
+        println!(
+            "unkeyed: {} fresh row(s) carry no {} — outside the diff",
+            plan.unkeyed_fresh,
+            escape_name(&plan.key_column)
+        );
+    }
+    // The cache side of the same story: rows already sitting in the
+    // snapshot without a key ride through verbatim — said so the
+    // retained count cannot read as skipped fresh rows (CodeRabbit
+    // round 2 on the W2.6 PR).
+    if plan.unkeyed_cache > 0 {
+        println!(
+            "retained: {} cached row(s) carry no {} — outside the diff, kept as cached",
+            plan.unkeyed_cache,
+            escape_name(&plan.key_column)
+        );
+    }
+    // The batch always applies — even a zero diff stamps
+    // `TimeRefreshed`, which is the refresh's own meaning.
+    ed.apply(plan.cmd)?;
+    ed.save_as(out)?;
+    println!("wrote: {}", escape_name(&out.display().to_string()));
+    Ok(())
+}
+
+/// One read recordset as the refresh engine's input: columns and
+/// rendered cells, `Value::Empty` (the reader's absent cell) mapping
+/// to the ADO null and every other value to its rendered text — the
+/// same mapping the embed authoring writes, so a fresh cell and its
+/// cached form compare as texts.
+fn fresh_source(recordset: &Recordset) -> dc_core::datalink::FreshSource {
+    dc_core::datalink::FreshSource {
+        columns: recordset.columns.iter().map(|c| c.name.clone()).collect(),
+        rows: recordset
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| match cell {
+                        dc_data::Value::Empty => None,
+                        v => Some(v.render()),
+                    })
+                    .collect()
+            })
+            .collect(),
+    }
 }
 
 /// The recordset `--recordset` names, or the package's only one —

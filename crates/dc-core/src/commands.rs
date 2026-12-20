@@ -5417,6 +5417,15 @@ pub use crate::layers::{AddLayer, RemoveLayer, RenameLayer};
 pub struct Macro {
     pub label: String,
     pub cmds: Vec<Box<dyn crate::Command>>,
+    /// How many of the TRAILING children are already undone. A
+    /// command whose undo failed part-way is retained for retry
+    /// (History keeps it on the undo stack), and the retry must
+    /// resume at the child that failed — a completed child's undo
+    /// is not always safe to repeat (`SetRowCell::undo` removes a
+    /// section it materialized; the rerun finds nothing and
+    /// errors). `apply` resets it: applying is transactional, so a
+    /// retried apply starts every child from scratch.
+    undone: usize,
 }
 
 impl Macro {
@@ -5424,6 +5433,7 @@ impl Macro {
         Macro {
             label: label.into(),
             cmds,
+            undone: 0,
         }
     }
 }
@@ -5443,7 +5453,9 @@ impl crate::Command for Macro {
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
         // Transactional: a failing child rolls back the children that
         // already ran (reverse order), so no partial changes stick
-        // outside the undo history.
+        // outside the undo history — and a retry of the whole apply
+        // starts every child from scratch.
+        self.undone = 0;
         for i in 0..self.cmds.len() {
             if let Err(e) = self.cmds[i].apply(doc) {
                 for c in self.cmds[..i].iter_mut().rev() {
@@ -5456,8 +5468,12 @@ impl crate::Command for Macro {
     }
     fn undo(&mut self, doc: &mut Document) -> Result<()> {
         // Reverse order: later commands may depend on earlier state.
-        for c in self.cmds.iter_mut().rev() {
-            c.undo(doc)?;
+        // The trailing `undone` children are skipped, so an undo
+        // retried after a failure resumes at the child that failed
+        // instead of rerunning child undos that already ran.
+        for i in (0..self.cmds.len() - self.undone).rev() {
+            self.cmds[i].undo(doc)?;
+            self.undone = self.cmds.len() - i;
         }
         Ok(())
     }
