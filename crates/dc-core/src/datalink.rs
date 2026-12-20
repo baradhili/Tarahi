@@ -661,19 +661,27 @@ impl crate::Command for LinkRowRecords {
             // shape still holds the row. Only the replaced rows are
             // touched: a foreign RowKeyValue nothing maps is not
             // ours to drop.
-            for old in replaced {
-                if !rs.row_maps.iter().any(|m| m.row_id == old) {
-                    if let Some((i, v)) = key
-                        .row_values
-                        .iter()
-                        .enumerate()
-                        .find(|(_, v)| v.row_id == old)
-                    {
-                        dropped_values.push((i, v.clone()));
-                    }
-                    key.row_values.retain(|v| v.row_id != old);
-                }
-            }
+            //
+            // The orphans are captured in ONE ascending pass over
+            // the ORIGINAL list — every record of every orphaned row: a
+            // foreign package can bind one shape to several rows
+            // and can repeat a RowKeyValue (the parser keeps both),
+            // and a capture that walked the shortening list recorded
+            // shifted indices (an undo panic) while a first-match
+            // lookup dropped the repeat records (CodeRabbit round
+            // on PR #607).
+            let orphaned: Vec<i64> = replaced
+                .into_iter()
+                .filter(|old| !rs.row_maps.iter().any(|m| m.row_id == *old))
+                .collect();
+            dropped_values = key
+                .row_values
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| orphaned.contains(&v.row_id))
+                .map(|(i, v)| (i, v.clone()))
+                .collect();
+            key.row_values.retain(|v| !orphaned.contains(&v.row_id));
         }
         let pushed_map = !rs.row_maps.iter().any(|m| {
             m.row_id == self.row_id && m.page_id == self.page_id && m.shape_id == self.shape_id
@@ -1068,6 +1076,93 @@ mod tests {
             .map(|v| (v.row_id, v.value.as_str()))
             .collect();
         assert_eq!(values, vec![(9, "900"), (2, "200")]);
+    }
+
+    /// A FOREIGN table can bind one shape to several rows and can
+    /// repeat a `RowKeyValue` (the parser keeps both verbatim). The
+    /// replacement's orphan capture must record every removed record
+    /// at its ORIGINAL index — captured while the list shortens, the
+    /// indices shift (undo panics or reorders) and a first-match
+    /// lookup drops the repeats (CodeRabbit round on PR #607).
+    #[test]
+    fn multi_binding_imports_undo_exactly() {
+        let mut doc = doc_with_parts();
+        // Shape 5 bound to BOTH rows 2 and 3; the key values are in
+        // descending order and row 2 carries a REPEAT record — the
+        // worst case for an incremental capture.
+        let rs = doc.data_parts.as_mut().unwrap();
+        let recordset = &mut rs.recordsets[0];
+        recordset.row_maps = vec![
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+            RowMap {
+                row_id: 3,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+        ];
+        recordset.primary_key.as_mut().unwrap().row_values = vec![
+            RowKeyValue {
+                row_id: 3,
+                value: "300".into(),
+                attrs: vec![("Foreign".into(), "kept-3".into())],
+            },
+            RowKeyValue {
+                row_id: 2,
+                value: "200".into(),
+                attrs: Vec::new(),
+            },
+            RowKeyValue {
+                row_id: 2,
+                value: "200".into(),
+                attrs: vec![("Repeat".into(), "kept-2b".into())],
+            },
+        ];
+        let mut cmd = LinkRowRecords::new(1, 1, 0, 5, "100".into());
+        cmd.apply(&mut doc).unwrap();
+        {
+            let rs = &doc.data_parts.as_ref().unwrap().recordsets[0];
+            assert_eq!(rs.row_maps.len(), 1, "the shape's bindings replaced");
+            let values: Vec<(i64, &str)> = rs
+                .primary_key
+                .as_ref()
+                .unwrap()
+                .row_values
+                .iter()
+                .map(|v| (v.row_id, v.value.as_str()))
+                .collect();
+            assert_eq!(values, vec![(1, "100")], "every orphaned record removed");
+        }
+        // Undo restores ALL THREE records, in the original order,
+        // with their attrs — and does not panic on shifted indices.
+        cmd.undo(&mut doc).unwrap();
+        let rs = &doc.data_parts.as_ref().unwrap().recordsets[0];
+        let maps: Vec<(i64, i64)> = rs.row_maps.iter().map(|m| (m.row_id, m.shape_id)).collect();
+        assert_eq!(maps, vec![(2, 5), (3, 5)]);
+        let values: Vec<(i64, &str, &str)> = rs
+            .primary_key
+            .as_ref()
+            .unwrap()
+            .row_values
+            .iter()
+            .map(|v| {
+                (
+                    v.row_id,
+                    v.value.as_str(),
+                    v.attrs.first().map(|(_, v)| v.as_str()).unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(
+            values,
+            vec![(3, "300", "kept-3"), (2, "200", ""), (2, "200", "kept-2b")],
+            "every record back, original order, attrs intact"
+        );
     }
 
     /// A shape-data row for the claim-order tests: name, Value cell,
