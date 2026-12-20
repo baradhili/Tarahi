@@ -1331,6 +1331,32 @@ mod tests {
         assert_eq!(plan.linked[0].shape, 1);
         assert_eq!(plan.linked[1].shape, 2);
         assert_eq!(plan.linked[1].key_value, "200");
+
+        // The explicit-MasterShape branch resolves a NESTED master
+        // child as well — `find_shape_by_id` is recursive, so
+        // Master=9 + MasterShape=5 names the shape 5 INSIDE master
+        // 9's root, not a top-level sibling (the local round's
+        // question; pinned here so the evidence lives in the
+        // harness).
+        let mut nested_root = shape_with(0, None, &[]);
+        nested_root.sub_shapes.push(shape_with(
+            5,
+            None,
+            &[("Property", vec![prop_row("Step_ID", "200", false)])],
+        ));
+        doc.masters.push(vsdx::model::Master {
+            id: 9,
+            shapes: vec![nested_root],
+            ..Default::default()
+        });
+        let mut instance = shape_with(4, Some(9), &[]);
+        instance.master_shape = Some(5);
+        doc.pages[0].shapes.push(instance);
+        let plan = auto_link(&doc, 1, "Step_ID").unwrap();
+        assert!(plan
+            .linked
+            .iter()
+            .any(|h| h.shape == 4 && h.key_value == "200"));
     }
 
     /// A top-level instance with `Master` but no `MasterShape` claims
