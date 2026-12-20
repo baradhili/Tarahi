@@ -10,6 +10,7 @@
 //! --base` flow the W2.5 CLI will drive.
 
 use dc_core::datalink::link_data_row;
+use dc_core::datalink::refresh;
 use dc_core::scope::Scope;
 use dc_core::Editor;
 
@@ -759,4 +760,244 @@ fn auto_link_errors_name_the_miss() {
     let plan = dc_core::datalink::auto_link(&ed.doc, 1, "Nope").unwrap();
     assert!(plan.linked.is_empty());
     assert_eq!(plan.unmatched.len(), 9);
+}
+
+/// A fresh source for the fixture's two-column recordset: (Step_ID,
+/// Name) pairs, `None` spelling the ADO null — the same mapping the
+/// CLI driver renders dc-data rows into.
+fn fresh(rows: &[(&str, Option<&str>)]) -> dc_core::datalink::FreshSource {
+    dc_core::datalink::FreshSource {
+        columns: vec!["Step_ID".into(), "Name".into()],
+        rows: rows
+            .iter()
+            .map(|(k, n)| vec![Some((*k).into()), n.map(str::to_string)])
+            .collect(),
+    }
+}
+
+/// The W2.6 acceptance: edit the source → refresh updates the values
+/// (cache AND every bound shape) → ONE undo reverts the batch
+/// byte-identically; added/removed rows keep the bindings stable.
+///
+/// The scenario binds BOTH cached rows (shape 1 ← 200, shape 2 ←
+/// 100), then refreshes with a source that changes 100, REMOVES 200
+/// (a bound row — the stability contract's sharpest case), and adds
+/// 300: the removed row's binding survives, its shape keeps the
+/// last-written values, and the appended row lands on nothing.
+#[test]
+fn refresh_updates_values_and_undo_reverts_the_batch() {
+    let (mut ed, tmp) = linked_doc();
+    let scope1 = Scope::parse("page:0/shape:1").unwrap();
+    let scope2 = Scope::parse("page:0/shape:2").unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "200", scope1).unwrap())
+        .unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "100", scope2).unwrap())
+        .unwrap();
+    // The linked baseline — what an undone refresh must reproduce
+    // byte for byte.
+    let linked = tmp.path().join("linked-baseline.vsdx");
+    ed.save_as(&linked).unwrap();
+    // Both binding tables, captured whole — the refresh must leave
+    // them member-for-member identical (the stability contract), not
+    // merely same-counted.
+    let bindings_before = {
+        let rs = &ed.doc.data_parts.as_ref().unwrap().recordsets[0];
+        (
+            rs.row_maps.clone(),
+            rs.primary_key.as_ref().unwrap().row_values.clone(),
+        )
+    };
+
+    let plan = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft2")), ("300", Some("Added"))]),
+        "2026-12-20T00:00:00",
+    )
+    .unwrap();
+    // The diff's story: row 1 changed on one shape, row 2 removed,
+    // row 3 appended, nothing unchanged.
+    assert_eq!(plan.updated.len(), 1);
+    assert_eq!(plan.updated[0].row_id, 1);
+    assert_eq!(plan.updated[0].key, "100");
+    assert_eq!(plan.updated[0].shapes, 1);
+    assert_eq!(plan.removed.len(), 1);
+    assert_eq!(
+        (plan.removed[0].row_id, plan.removed[0].key.as_str()),
+        (2, "200")
+    );
+    assert_eq!(plan.added.len(), 1);
+    assert_eq!(plan.added[0].row_id, 3);
+    assert_eq!(plan.unchanged, 0);
+    let (label, _) = ed.apply(plan.cmd).unwrap();
+    assert!(label.contains("refresh recordset 1"), "{label}");
+
+    // The cache: kept row rewritten in place, removed row gone,
+    // appended row last with the author's shape.
+    {
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(cache.rows.len(), 2);
+        assert_eq!(
+            cache.rows[0].attrs,
+            vec![
+                ("c0".into(), "1".into()),
+                ("Step_ID".into(), "100".into()),
+                ("Name".into(), "Draft2".into()),
+            ]
+        );
+        assert_eq!(
+            cache.rows[1].attrs,
+            vec![
+                ("c0".into(), "3".into()),
+                ("Step_ID".into(), "300".into()),
+                ("Name".into(), "Added".into()),
+            ]
+        );
+    }
+    // The stamp: typed field AND the stored attribute list a save
+    // replays, NextRowID one past the appended id.
+    {
+        let rs = &ed.doc.data_parts.as_ref().unwrap().recordsets[0];
+        assert_eq!(rs.time_refreshed.as_deref(), Some("2026-12-20T00:00:00"));
+        assert_eq!(rs.next_row_id, Some(4));
+        assert!(rs
+            .attrs
+            .contains(&("TimeRefreshed".into(), "2026-12-20T00:00:00".into())));
+        assert!(rs.attrs.contains(&("NextRowID".into(), "4".into())));
+    }
+    // The bindings SURVIVED the row remove — the tables are
+    // member-for-member what the links wrote, including the REMOVED
+    // row's own records with their values intact (the stability
+    // contract; the refresh never touches the binding tables).
+    {
+        let rs = &ed.doc.data_parts.as_ref().unwrap().recordsets[0];
+        assert_eq!(rs.row_maps, bindings_before.0);
+        assert_eq!(
+            rs.primary_key.as_ref().unwrap().row_values,
+            bindings_before.1
+        );
+        assert!(rs.row_maps.iter().any(|m| m.row_id == 2));
+        assert!(rs
+            .primary_key
+            .as_ref()
+            .unwrap()
+            .row_values
+            .iter()
+            .any(|v| v.row_id == 2 && v.value == "200"));
+    }
+    // The value writes: shape 2 (bound to the CHANGED row) took the
+    // new Name; shape 1 (bound to the REMOVED row) kept its values.
+    {
+        let value_of = |shape_id: i64, row: &str| -> Option<String> {
+            let shape = ed
+                .doc
+                .pages
+                .iter()
+                .find(|p| p.id == 0)
+                .unwrap()
+                .shapes
+                .iter()
+                .find(|s| s.id == shape_id)
+                .unwrap();
+            shape
+                .sheet
+                .section("Property", 0)
+                .unwrap()
+                .rows
+                .iter()
+                .find(|r| r.n.as_deref() == Some(row))
+                .unwrap()
+                .cell("Value")
+                .unwrap()
+                .v
+                .clone()
+        };
+        assert_eq!(
+            value_of(2, "_VisDM_Name").as_deref(),
+            Some("Draft2"),
+            "the bound shape took the changed value"
+        );
+        assert_eq!(
+            value_of(1, "_VisDM_Name").as_deref(),
+            Some(""),
+            "the removed row's shape keeps the last-written value"
+        );
+        assert_eq!(
+            value_of(1, "_VisDM_Step_ID").as_deref(),
+            Some("200"),
+            "the removed row's shape keeps its key"
+        );
+    }
+    // Both halves reach the SAVED package.
+    let refreshed = tmp.path().join("refreshed.vsdx");
+    ed.save_as(&refreshed).unwrap();
+    let page = part_text(&refreshed, "visio/pages/page1.xml");
+    assert!(page.contains("V=\"Draft2\""), "{page}");
+    let cache = part_text(&refreshed, "visio/data/recordset1.xml");
+    assert!(cache.contains("Step_ID=\"300\""), "{cache}");
+    assert!(!cache.contains("Step_ID=\"200\""), "{cache}");
+    let recordsets = part_text(&refreshed, "visio/data/recordsets.xml");
+    assert!(
+        recordsets.contains("TimeRefreshed=\"2026-12-20T00:00:00\""),
+        "{recordsets}"
+    );
+    assert_eq!(recordsets.matches("<RowMap").count(), 2);
+    // The removed row's retained binding, serialized with its value —
+    // RowID=2 on shape 1, key 200.
+    assert!(
+        recordsets.contains("<RowMap RowID=\"2\" PageID=\"0\" ShapeID=\"1\"/>"),
+        "{recordsets}"
+    );
+    assert!(
+        recordsets.contains("<RowKeyValue RowID=\"2\" Value=\"200\"/>"),
+        "{recordsets}"
+    );
+
+    // ONE undo reverts the whole batch — cache, stamp, and value
+    // writes — byte-identically to the linked baseline.
+    let undone = ed.undo().unwrap().map(|(l, _)| l).unwrap();
+    assert!(undone.contains("refresh recordset 1"), "{undone}");
+    let undone_path = tmp.path().join("undone.vsdx");
+    ed.save_as(&undone_path).unwrap();
+    assert_eq!(
+        std::fs::read(&linked).unwrap(),
+        std::fs::read(&undone_path).unwrap(),
+        "one undo restored the pre-refresh package byte for byte"
+    );
+    // The two LINK steps remain in the history below it.
+    assert!(ed.history.can_undo());
+}
+
+/// A string column's cache `dt:maxLength` widens when a refreshed
+/// value runs past the declared bound — the author's
+/// schema-never-promises-less rule, kept true through refreshes —
+/// and undo restores the declared bound.
+#[test]
+fn refresh_widens_the_cache_schema_bound_for_longer_values() {
+    let (mut ed, tmp) = linked_doc();
+    let long = "x".repeat(300);
+    let plan = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft")), ("200", Some(&long))]),
+        "2026-12-20T00:00:00",
+    )
+    .unwrap();
+    assert_eq!(plan.updated.len(), 1);
+    ed.apply(plan.cmd).unwrap();
+    let refreshed = tmp.path().join("refreshed.vsdx");
+    ed.save_as(&refreshed).unwrap();
+    let cache = part_text(&refreshed, "visio/data/recordset1.xml");
+    assert!(
+        cache.contains("dt:type=\"string\" dt:maxLength=\"300\""),
+        "the string bound widened past 255: {cache}"
+    );
+    ed.undo().unwrap();
+    let undone = tmp.path().join("undone.vsdx");
+    ed.save_as(&undone).unwrap();
+    let cache = part_text(&undone, "visio/data/recordset1.xml");
+    assert!(
+        cache.contains("dt:type=\"string\" dt:maxLength=\"255\""),
+        "undo restored the declared bound: {cache}"
+    );
 }
