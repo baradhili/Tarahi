@@ -18,8 +18,14 @@
 //! minimal one, or a copy of `--base` — the parts authored in the
 //! W0-pinned schema (`recordsets.xml` + the ADO snapshot cache),
 //! with content types and the two-level rel wiring.
+//!
+//! `dc data link` (W2.5) is the Automatic Link analog: every shape
+//! whose shape-data row (`--match`) carries a Value keying exactly
+//! one cached row of the recordset gets the W2.4 binding batch, all
+//! as one undoable step, and the linked copy lands at `-o`.
 
 use anyhow::{bail, Context as _, Result};
+use dc_core::Editor;
 use dc_data::Recordset;
 use std::path::Path;
 use vsdx::AuthoredDataParts;
@@ -89,6 +95,129 @@ pub fn run_import(
         }
     }
     Ok(())
+}
+
+/// `dc data link <file> -o <out> --match <ROW>` (#32 W2.5) — the
+/// Automatic Link analog. The recordset is `--recordset`'s, or the
+/// package's only one (an ambiguous count is an error naming the
+/// candidates, never a silent pick); `--match` names the shape-data
+/// row whose Value is matched against the recordset's primary key.
+/// The whole match applies as ONE undoable step and the linked copy
+/// is written to `out` — the input file is untouched.
+///
+/// The report is the match's story, shapes that matched no row
+/// included (the spec's Visio risk is SILENT link failures):
+///
+/// ```text
+/// recordset: 1
+/// key: Step_ID
+/// match: Step_ID
+/// linked: 1 of 2 shapes
+///   page:0/shape:1 <- row 1 (Step_ID=100)
+/// unlinked: 1 of 2 shapes
+///   page:0/shape:2 (Step_ID=999 matches no row)
+/// wrote: out.vsdx
+/// ```
+pub fn run_link(file: &Path, out: &Path, recordset: Option<i64>, match_row: &str) -> Result<()> {
+    // The copy contract, same as `import`'s embed: `-o` may not name
+    // the input itself (or an alias of it) — the link writes a COPY
+    // and the input stays untouched. `save_as`'s atomic rename
+    // replaces the destination's own directory entry, so a same-path
+    // `-o` would make the linked copy BE the input; the identity
+    // check (dev/ino, the Windows file index) catches every true
+    // alias. Resolved before the document is even opened — an alias
+    // is a flag problem, not a package one. A missing `-o` target is
+    // simply not the input yet.
+    if same_file::is_same_file(file, out).unwrap_or(false) {
+        bail!(
+            "-o {} names the input file itself — the link writes a \
+             copy; pick a different -o path",
+            out.display()
+        );
+    }
+    let mut ed = Editor::open(file).with_context(|| format!("opening {}", file.display()))?;
+    let id = resolve_recordset_id(ed.doc.data_parts.as_ref(), recordset, file)?;
+    let plan = dc_core::datalink::auto_link(&ed.doc, id, match_row)?;
+    let examined = plan.linked.len() + plan.unmatched.len();
+    println!("recordset: {id}");
+    println!("key: {}", escape_name(&plan.key_column));
+    println!("match: {}", escape_name(match_row));
+    println!("linked: {} of {examined} shapes", plan.linked.len());
+    for hit in &plan.linked {
+        println!(
+            "  page:{}/shape:{} <- row {} ({}={})",
+            hit.page,
+            hit.shape,
+            hit.row_id,
+            escape_name(&plan.key_column),
+            escape_name(&hit.key_value)
+        );
+    }
+    if !plan.unmatched.is_empty() {
+        println!("unlinked: {} of {examined} shapes", plan.unmatched.len());
+        for (page, shape, value) in &plan.unmatched {
+            let why = match value {
+                None => format!("(no {} row)", escape_name(match_row)),
+                Some(v) if v.is_empty() => format!("(empty {})", escape_name(match_row)),
+                Some(v) => format!(
+                    "({}={} matches no row)",
+                    escape_name(match_row),
+                    escape_name(v)
+                ),
+            };
+            println!("  page:{page}/shape:{shape} {why}");
+        }
+    }
+    // An empty match applies nothing — a no-op history entry would be
+    // an undo step that does nothing.
+    if !plan.linked.is_empty() {
+        ed.apply(plan.cmd)?;
+    }
+    ed.save_as(out)?;
+    println!("wrote: {}", out.display());
+    Ok(())
+}
+
+/// The recordset `--recordset` names, or the package's only one —
+/// an ambiguous count is an error naming every candidate, never a
+/// silent pick.
+fn resolve_recordset_id(
+    data: Option<&vsdx::model::DataParts>,
+    recordset: Option<i64>,
+    file: &Path,
+) -> Result<i64> {
+    if let Some(id) = recordset {
+        return Ok(id);
+    }
+    let data = data.ok_or_else(|| {
+        anyhow::anyhow!(
+            "{} carries no data-linking parts — import a recordset first \
+             (dc data import -o)",
+            file.display()
+        )
+    })?;
+    match data.recordsets.as_slice() {
+        [one] => Ok(one.id),
+        [] => bail!(
+            "{} carries data parts but no recordset — re-import it",
+            file.display()
+        ),
+        many => bail!(
+            "{} carries {} recordsets — pass --recordset ID (one of: {})",
+            file.display(),
+            many.len(),
+            many.iter()
+                .map(|r| {
+                    format!(
+                        "{}: {}",
+                        r.id,
+                        escape_name(r.name.as_deref().unwrap_or("(unnamed)"))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }
 
 /// Author the recordset's two data parts and save them into `out` —
@@ -265,4 +394,61 @@ fn escape_name(name: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recordset(id: i64, name: Option<&str>) -> vsdx::model::DataRecordSet {
+        vsdx::model::DataRecordSet {
+            id,
+            name: name.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    fn parts(recordsets: Vec<vsdx::model::DataRecordSet>) -> vsdx::model::DataParts {
+        vsdx::model::DataParts {
+            recordsets,
+            ..Default::default()
+        }
+    }
+
+    /// The `--recordset` default: the ONLY recordset is picked, an
+    /// ambiguous count is refused naming every candidate, and a
+    /// package without data parts says so naming the import step.
+    #[test]
+    fn recordset_default_picks_the_only_one_or_refuses() {
+        let file = std::path::Path::new("pkg.vsdx");
+        // --recordset always wins.
+        let one = parts(vec![recordset(1, None)]);
+        assert_eq!(resolve_recordset_id(Some(&one), Some(9), file).unwrap(), 9);
+        // The only one is the default.
+        let four = parts(vec![recordset(4, None)]);
+        assert_eq!(resolve_recordset_id(Some(&four), None, file).unwrap(), 4);
+        // No parts at all.
+        let err = resolve_recordset_id(None, None, file)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("carries no data-linking parts"), "{err}");
+        assert!(err.contains("dc data import -o"), "{err}");
+        // An ambiguous count names every candidate, by ID and name.
+        let two = parts(vec![recordset(1, Some("first")), recordset(2, None)]);
+        let err = resolve_recordset_id(Some(&two), None, file)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("carries 2 recordsets"), "{err}");
+        assert!(err.contains("1: first"), "{err}");
+        assert!(err.contains("2: (unnamed)"), "{err}");
+        // The empty case too.
+        let none = parts(vec![]);
+        let err = resolve_recordset_id(Some(&none), None, file)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("no recordset"), "{err}");
+    }
 }
