@@ -725,6 +725,32 @@ pub fn refresh(
             source.columns.len()
         );
     }
+    // A fresh value rides the cache part's XML verbatim — a
+    // character XML 1.0 refuses in any position would corrupt the
+    // saved package. The import authoring path refuses the same
+    // text at `dc data import` time; a refresh source is the same
+    // data by another door (a JSON reader happily decodes
+    // `"a\u{1}b"`), so the boundary checks it here too (CodeRabbit
+    // round 5 on the W2.6 PR). Tab, newline and carriage return are
+    // legal — the writer escapes them.
+    for (i, row) in source.rows.iter().enumerate() {
+        for (c, value) in row.iter().enumerate() {
+            if let Some(bad) = value
+                .as_deref()
+                .into_iter()
+                .flat_map(str::chars)
+                .find(|ch| xml_illegal_text(*ch))
+            {
+                bail!(
+                    "the fresh source's row {i} column {:?} carries a value \
+                     with the character U+{:04X} — XML 1.0 cannot carry it \
+                     in any position (import authoring refuses the same text)",
+                    source.columns[c],
+                    bad as u32
+                );
+            }
+        }
+    }
     // Each recordset column's index into the fresh source (set
     // equality checked above makes these total).
     let source_ix: Vec<usize> = columns
@@ -1084,6 +1110,20 @@ fn first_free_row_id(rs: &vsdx::model::DataRecordSet, cache: &AdoCache) -> i64 {
         .unwrap_or(0)
         .max(max_row_id.saturating_add(1))
         .max(max_referenced.saturating_add(1))
+}
+
+/// A character a fresh value cannot carry into the cache part's
+/// XML: the C0 controls other than tab/newline/carriage-return
+/// (those three stay — the writer escapes them, as import authoring
+/// keeps them) and the two noncharacters U+FFFE/U+FFFF. The same
+/// rule dc-data's authoring enforces (`dc-data/src/author.rs`),
+/// restated here because dc-core's [`FreshSource`] is public and
+/// hand-buildable — no import path has vetted its values — and
+/// dc-data itself stays out of dc-core's dependency graph (the
+/// wasm build).
+fn xml_illegal_text(c: char) -> bool {
+    let u = c as u32;
+    (u < 0x20 && !matches!(u, 0x9 | 0xA | 0xD)) || matches!(u, 0xFFFE | 0xFFFF)
 }
 
 /// Every cached row's planning baseline: its index, its RowID when
@@ -1568,7 +1608,9 @@ impl crate::Command for RefreshSnapshot {
         // the plan diffed (index, RowID, and attribute fingerprint —
         // unchanged and unkeyed rows included, so an in-place value
         // rewrite, a key acquired by a retained row, or a widened
-        // bound's input growing all refuse), the append allocation
+        // bound's input growing all refuse), the row COUNT must
+        // still match (per-row checks cannot see a row appended
+        // since planning), the append allocation
         // must still be the first free
         // id (two append-only plans cannot both issue it), the
         // binding table a value-writing plan targeted must be
@@ -1584,6 +1626,22 @@ impl crate::Command for RefreshSnapshot {
                 .ok_or_else(|| {
                     anyhow::anyhow!("the snapshot cache {} is not modeled", self.cache_part)
                 })?;
+            // The count FIRST: per-row checks below only reach rows
+            // that existed at planning, so a row APPENDED through the
+            // public model in between slips past them whenever a high
+            // stored NextRowID keeps the re-derived first free id
+            // unchanged — and an appended row keying a value the plan
+            // also appends would duplicate the key in the cache
+            // (CodeRabbit round 5 on the W2.6 PR).
+            if cache.rows.len() != self.baselines.len() {
+                bail!(
+                    "stale refresh plan: the cache carries {} rows against \
+                     the plan's {} — rows were added or removed since \
+                     planning; re-plan against the current document",
+                    cache.rows.len(),
+                    self.baselines.len()
+                );
+            }
             for (index, row_id, fingerprint) in &self.baselines {
                 let row = cache.rows.get(*index).with_context(|| {
                     format!(
@@ -2747,6 +2805,24 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(err.contains("column \"Name\" twice"), "{err}");
+        // A value XML 1.0 cannot carry in any position — it would
+        // ride the cache part verbatim and corrupt the saved
+        // package; import authoring refuses the same text
+        // (CodeRabbit round 5 on the W2.6 PR). Legal whitespace
+        // (tab/newline/CR — the writer escapes those) still rides.
+        let illegal = FreshSource {
+            columns: vec!["Step_ID".into(), "Name".into()],
+            rows: vec![vec![Some("100".into()), Some("a\u{1}b".into())]],
+        };
+        let err = refresh(&doc, 1, &illegal, "t").err().unwrap().to_string();
+        assert!(err.contains("U+0001"), "{err}");
+        assert!(err.contains("column \"Name\""), "{err}");
+        let mut nonchar = fresh(&[("100", Some("x"))]);
+        nonchar.rows[0][1] = Some("end\u{FFFF}".into());
+        let err = refresh(&doc, 1, &nonchar, "t").err().unwrap().to_string();
+        assert!(err.contains("U+FFFF"), "{err}");
+        let whitespace = fresh(&[("100", Some("a\tb\nc\r\n"))]);
+        assert!(refresh(&doc, 1, &whitespace, "t").is_ok());
         // Duplicate fresh keys.
         let dup_fresh = fresh(&[("100", Some("a")), ("100", Some("b"))]);
         let err = refresh(&doc, 1, &dup_fresh, "t").err().unwrap().to_string();
@@ -2930,10 +3006,10 @@ mod tests {
             .expect_err("the stale plan must refuse")
             .to_string();
         assert!(err.contains("stale refresh plan"), "{err}");
-        assert!(
-            err.contains("cache row 0 is not row Some(1) anymore"),
-            "{err}"
-        );
+        // The row-count check fires first (the cache shrank to one
+        // row); the per-row baseline behind it is pinned by its own
+        // tests below.
+        assert!(err.contains("carries 1 rows against the plan's 2"), "{err}");
         // The cache is exactly plan B's result — A wrote nothing.
         let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
         assert_eq!(cache.rows.len(), 1);
@@ -3166,7 +3242,10 @@ mod tests {
             .expect_err("the second append plan must refuse")
             .to_string();
         assert!(err.contains("stale refresh plan"), "{err}");
-        assert!(err.contains("first free RowID moved from 3 to 4"), "{err}");
+        // The row-count check fires first (A's append grew the
+        // cache); the first-free re-derivation behind it is pinned
+        // by the grew-after-planning and unkeyed-drift tests.
+        assert!(err.contains("carries 3 rows against the plan's 2"), "{err}");
         // A's row 3 stands; B's key never landed.
         let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
         assert!(cache
@@ -3177,6 +3256,62 @@ mod tests {
             .rows
             .iter()
             .any(|r| attr_of(&r.attrs, "Step_ID") == Some("400")));
+    }
+
+    /// A cache that GREW after planning refuses the apply even when
+    /// a high stored NextRowID keeps the re-derived first free id
+    /// unchanged — the per-row baselines only reach rows that
+    /// existed at planning, so a hand-appended row keying the value
+    /// the plan also appends would duplicate the key in the cache
+    /// (CodeRabbit round 5 on the W2.6 PR).
+    #[test]
+    fn a_cache_that_grew_after_planning_refuses() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // The stored marker sits high: the append below is planned
+        // to issue RowID 11, and a row appended with RowID 9
+        // afterwards does not move the first free id.
+        ed.doc.data_parts.as_mut().unwrap().recordsets[0].next_row_id = Some(11);
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[
+                ("100", Some("Draft")),
+                ("200", None),
+                ("300", Some("Added")),
+            ]),
+            "t",
+        )
+        .unwrap();
+        assert_eq!(plan.added[0].row_id, 11);
+        // A row keying 300 joins the cache through the public model
+        // after planning — under the plan's issued id, so the first
+        // free id the gate re-derives is still 11.
+        ed.doc.data_parts.as_mut().unwrap().caches[0]
+            .rows
+            .push(CacheRow {
+                attrs: vec![
+                    ("c0".into(), "9".into()),
+                    ("Step_ID".into(), "300".into()),
+                    ("Name".into(), "Added".into()),
+                ],
+            });
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the grown cache must refuse the plan")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("carries 3 rows against the plan's 2"), "{err}");
+        // Exactly one row keys 300 — the hand-appended one; the
+        // plan's duplicate never landed.
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(
+            cache
+                .rows
+                .iter()
+                .filter(|r| attr_of(&r.attrs, "Step_ID") == Some("300"))
+                .count(),
+            1
+        );
     }
 
     /// A value-writing plan refuses when the BINDING TABLE moved —
@@ -3460,6 +3595,99 @@ mod tests {
                 .v
                 .as_deref(),
             Some("")
+        );
+    }
+
+    /// A refresh undo that failed part-way RESUMES at the failed
+    /// child on retry: the value writes' `SetRowCell` children
+    /// already undid (one of them removing a section it
+    /// MATERIALIZED — an undo not safe to repeat, the rerun finds
+    /// the section gone and errors), so the retried undo must skip
+    /// them and still reach the snapshot's restore (CodeRabbit
+    /// round 5 on the W2.6 PR). The earlier retry test's link step
+    /// pre-created the local section, which is why it could not
+    /// catch this.
+    #[test]
+    fn a_failed_undo_resumes_at_the_failed_child() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // The inherited-write setup: master 7's root carries the
+        // linked row, the bound child carries only MasterShape=0.
+        let mut inherited = prop_row("_VisDM_Name", "", false);
+        inherited.cells.push((
+            "DataLinked".into(),
+            Cell {
+                v: Some("1".into()),
+                ..Cell::default()
+            },
+        ));
+        let master_root = shape_with(0, None, &[("Prop", vec![inherited])]);
+        ed.doc.masters.push(vsdx::model::Master {
+            id: 7,
+            shapes: vec![master_root],
+            ..Default::default()
+        });
+        let mut child = shape_with(2, None, &[]);
+        child.master_shape = Some(0);
+        let mut group = shape_with(1, Some(7), &[]);
+        group.sub_shapes.push(child);
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![group],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 2,
+            page_id: 0,
+            shape_id: 2,
+            attrs: Vec::new(),
+        }];
+        // No link step — the refresh's own write materializes the
+        // local section on the instance.
+        ed.apply(
+            refresh(
+                &ed.doc,
+                1,
+                &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
+                "t",
+            )
+            .unwrap()
+            .cmd,
+        )
+        .unwrap();
+        let child = &ed.doc.pages[0].shapes[0].sub_shapes[0];
+        assert!(
+            child.sheet.section("Property", 0).is_some(),
+            "the refresh materialized the local section"
+        );
+        // The transient failure: the cache model disappears. The
+        // snapshot's undo (LAST in the undo pass) errors after the
+        // value write's undo already removed its section.
+        let saved = ed.doc.data_parts.as_ref().unwrap().caches.clone();
+        ed.doc.data_parts.as_mut().unwrap().caches.clear();
+        assert!(ed.undo().is_err(), "the missing cache fails the undo");
+        assert!(ed.history.can_undo(), "the command is retained for retry");
+        // Restore, retry: the undo resumes — it must not rerun the
+        // value write's undo (the section it created is already
+        // gone) and must still complete the snapshot's restore.
+        ed.doc.data_parts.as_mut().unwrap().caches = saved;
+        let undone = ed.undo().unwrap().map(|(l, _)| l).unwrap();
+        assert!(undone.contains("refresh recordset 1"), "{undone}");
+        assert!(
+            ed.history.can_redo(),
+            "the undo completed — the command moved to the redo stack"
+        );
+        let child = &ed.doc.pages[0].shapes[0].sub_shapes[0];
+        assert!(
+            child.sheet.section("Property", 0).is_none(),
+            "the materialized section is gone (removed by the first \
+             attempt; the retry did not rerun it)"
+        );
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        assert_eq!(
+            attr_of(&cache.rows[1].attrs, "Name"),
+            None,
+            "the snapshot restore completed on the resumed undo"
         );
     }
 }
