@@ -160,9 +160,28 @@ fn recordset_link_inputs<'a>(
     // Duplicate column names would mint two rows of one name — the
     // second write silently landing in the first's row. Import-time
     // authoring rejects them; a foreign package carrying them is
-    // refused here rather than merged.
+    // refused here rather than merged. A `DataColumn@Name` other
+    // than the canonical `_VisDM_<ColumnNameID>` spelling is refused
+    // the same way: the minting path names rows canonically (the W0
+    // D1 decision's recorded scope) while the refresh's resolver
+    // honors the declared mapping, and the two agreeing on anything
+    // but the canonical spelling is unwitnessed — a foreign
+    // `Name='CustomName'` would mint `_VisDM_<col>` at link time
+    // and then read and write `CustomName` at refresh time
+    // (CodeRabbit round 3 on the W2.7 PR).
     let mut seen: Vec<&str> = Vec::new();
     for column in &columns.columns {
+        if let Some(name) = column.name.as_deref() {
+            if name != format!("_VisDM_{}", column.column_name_id) {
+                bail!(
+                    "recordset {recordset_id}'s column {:?} maps its values to \
+                     row name {name:?} — only the witnessed \
+                     `_VisDM_<ColumnNameID>` mapping is supported; the linking \
+                     and refresh paths cannot disagree on where a column lives",
+                    column.column_name_id
+                );
+            }
+        }
         if seen.contains(&column.column_name_id.as_str()) {
             bail!(
                 "the recordset carries duplicate column name {:?} — \
@@ -1351,15 +1370,6 @@ pub fn refresh(
     // instead of clobbering what it decided to protect), and, when
     // the plan writes values, the binding table it targeted.
     let baselines = row_baselines(cache);
-    // The binding baseline rides whenever the plan's effect was
-    // decided against the binding table — writes and the conflict
-    // records alike, and an UNBOUND update too (W2.6's own case: a
-    // link landing before the apply would bind a shape the plan
-    // never wrote, silently missing the fresh values): a RowMap
-    // added or removed between planning and apply must refuse the
-    // plan (CodeRabbit round 2 on the W2.7 PR, subsuming W2.6's
-    // writes-only clause).
-    let captures_bindings = !updated.is_empty() || !value_reads.is_empty();
     let mut cmds: Vec<Box<dyn crate::Command>> = vec![Box::new(RefreshSnapshot {
         recordset_id,
         cache_part: cache.part.clone(),
@@ -1371,7 +1381,14 @@ pub fn refresh(
         first_free,
         widened,
         baselines,
-        bindings_at_planning: captures_bindings.then(|| rs.row_maps.clone()),
+        // The binding table is ALWAYS captured: the plan's writes,
+        // its conflict records, and the very emptiness of its
+        // no-change report were all decided against this table, so
+        // any RowMap added or removed between planning and apply
+        // must refuse the plan (W2.6's unbound-update case, the W2.7
+        // record-only case, and the empty-table case alike —
+        // CodeRabbit rounds 2 and 3 on the W2.7 PR).
+        bindings_at_planning: rs.row_maps.clone(),
         absent_shapes,
         conflicts: flagged,
         mode_stamp: mode_override.map(|m| matches!(m, RefreshMode::OverwriteAll)),
@@ -2031,11 +2048,13 @@ struct RefreshSnapshot {
     /// Every row's planning baseline (index, RowID when readable,
     /// attribute fingerprint) — unchanged and unkeyed rows included.
     baselines: Vec<(usize, Option<i64>, u64)>,
-    /// The binding table as it stood when a plan that WRITES values
-    /// targeted it; `None` for stamp-only plans. A relink between
-    /// planning and apply must refuse the plan — its writes name
-    /// shapes by the bindings it diffed against.
-    bindings_at_planning: Option<Vec<RowMap>>,
+    /// The binding table as it stood at planning — ALWAYS captured
+    /// (the plan's writes, records, and no-change report were all
+    /// decided against it). A relink between planning and apply
+    /// refuses the plan: its writes name shapes by the bindings it
+    /// diffed against, and its records were recomputed over the
+    /// bindings it read.
+    bindings_at_planning: Vec<RowMap>,
     /// The recomputed `RefreshConflict` list (#32 W2.7) — the
     /// recordset's FULL post-refresh divergence report, replacing
     /// whatever it carries (see [`refresh`]'s doc).
@@ -2302,13 +2321,11 @@ impl crate::Command for RefreshSnapshot {
                     self.first_free
                 );
             }
-            if let Some(expected) = &self.bindings_at_planning {
-                if rs.row_maps != *expected {
-                    bail!(
-                        "stale refresh plan: the binding table changed since \
-                         planning — re-plan against the current document"
-                    );
-                }
+            if rs.row_maps != self.bindings_at_planning {
+                bail!(
+                    "stale refresh plan: the binding table changed since \
+                     planning — re-plan against the current document"
+                );
             }
         }
         // The stamps — stored attribute list (what a save replays)
@@ -4778,6 +4795,78 @@ mod tests {
         ed.doc.data_parts.as_mut().unwrap().recordsets[0]
             .row_maps
             .clear();
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("binding table changed"), "{err}");
+    }
+    /// A foreign `DataColumn@Name` other than the canonical
+    /// `_VisDM_<ColumnNameID>` spelling refuses at the shared inputs
+    /// gate: the minting path names rows canonically (the W0 D1
+    /// decision's recorded scope) while the refresh's resolver honors
+    /// the declared mapping — the two paths must never disagree on
+    /// where a column lives (CodeRabbit round 3 on the W2.7 PR).
+    #[test]
+    fn a_foreign_row_name_mapping_is_refused() {
+        let mut doc = doc_with_parts();
+        doc.data_parts.as_mut().unwrap().recordsets[0]
+            .columns
+            .as_mut()
+            .unwrap()
+            .columns[1]
+            .name = Some("CustomName".into());
+        let err = resolve_row(&doc, 1, "100").err().unwrap().to_string();
+        assert!(err.contains("maps its values to row name"), "{err}");
+        assert!(err.contains("CustomName"), "{err}");
+        // The refresh's inputs gate shares the refusal.
+        let err = match refresh(
+            &doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None)]),
+            "t",
+            None,
+        ) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("the foreign mapping must refuse"),
+        };
+        assert!(err.contains("CustomName"), "{err}");
+    }
+
+    /// The binding table is captured even for a no-change,
+    /// no-binding plan: a link landing before the apply refuses
+    /// instead of installing the empty conflict report over a
+    /// binding the read pass never saw (CodeRabbit round 3 on the
+    /// W2.7 PR).
+    #[test]
+    fn a_link_after_a_bindingless_nochange_plan_refuses() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Draft", false)])],
+            )],
+            ..Default::default()
+        });
+        // No bindings at planning; the source matches the cache.
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.updated.len(), 0);
+        assert!(plan.conflicts.is_empty());
+        // A link lands before the apply.
+        ed.apply(
+            link_data_row(&ed.doc, 1, "100", Scope::parse("page:0/shape:5").unwrap()).unwrap(),
+        )
+        .unwrap();
         let err = ed
             .apply(plan.cmd)
             .expect_err("the stale plan must refuse")
