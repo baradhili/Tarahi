@@ -478,6 +478,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "autolink-after-refresh",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "autolink-after-refresh-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "automatic-resize",
         attribute: None,
         vars: &[],
@@ -1409,6 +1423,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "custom-import-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "cut",
         attribute: None,
         vars: &[],
@@ -1451,6 +1472,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "data-drag-rows-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-first-row",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "data-graphics",
         attribute: None,
         vars: &[],
@@ -1465,7 +1500,140 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "data-last-row",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "data-linking-m6",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-next-row",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-no-recordsets",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-previous-row",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refresh-all-done",
+        attribute: None,
+        vars: &["done", "total"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refresh-all-failed",
+        attribute: None,
+        vars: &["name", "e"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refresh-all-no-sources",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refresh-all-skipped",
+        attribute: None,
+        vars: &["skipped"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refresh-conflict-row",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refresh-failed-e",
+        attribute: None,
+        vars: &["e"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refresh-stale",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refreshed-summary",
+        attribute: None,
+        vars: &["updated", "added", "removed", "conflicts"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-refreshing",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-source-files",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-source-label",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-source-missing",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-table-label",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-table-missing",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "data-web-refresh",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -1837,6 +2005,300 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "drawings-you-open-will-appear-he",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-all-columns",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-all-data",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-back",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-check-all",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-check-column-hint",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-click-finish",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-column-name",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-columns-include",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-connect-data",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-connect-excel",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-done",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-filter-hint",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-filter-rows-title",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-finish",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-first-row-headings",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-identified-by",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-identify-changes",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-next",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-no-unique-id",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-rows-include",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-sample-values",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-select-columns",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-select-columns-rows",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-select-columns-title",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-select-custom-range",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-select-rows",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-select-workbook",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-sharepoint-note",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-source-access",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-source-excel",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-source-oledb",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-source-previous",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-source-sharepoint",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-source-sqlserver",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-success",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-title",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-uncheck-all",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-unique-id-intro",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-unique-id-title",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-what-data",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-what-workbook",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "ds-what-worksheet",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -2319,6 +2781,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "key-column-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "line-ends",
         attribute: None,
         vars: &[],
@@ -2529,6 +2998,48 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "quick-import-graphics",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-identifying",
+        attribute: None,
+        vars: &["file"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-importing-rows",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-linking",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-title",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "record-macro",
         attribute: None,
         vars: &[],
@@ -2551,6 +3062,34 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "rectangle-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "refresh-all-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "refresh-data",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "refresh-data-ellipsis",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "refresh-data-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -2754,13 +3293,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "external-data-window",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "external-data-window-m6",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8036,14 +8568,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..56743,
-            Self::En => 56743..111712,
-            Self::Es => 111712..171638,
-            Self::Fa => 171638..243122,
-            Self::Ja => 243122..304313,
-            Self::Ko => 304313..360417,
-            Self::Ru => 360417..441532,
-            Self::ZhHans => 441532..490410,
+            Self::De => 0..61996,
+            Self::En => 61996..121860,
+            Self::Es => 121860..186840,
+            Self::Fa => 186840..265002,
+            Self::Ja => 265002..331756,
+            Self::Ko => 331756..393079,
+            Self::Ru => 393079..481357,
+            Self::ZhHans => 481357..534458,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8334,6 +8866,12 @@ impl L10nLanguage {
     }
     pub fn msg_autocorrect_options_planned(&self) -> String {
         self.0.msg("autocorrect-options-planned", None).unwrap()
+    }
+    pub fn msg_autolink_after_refresh(&self) -> String {
+        self.0.msg("autolink-after-refresh", None).unwrap()
+    }
+    pub fn msg_autolink_after_refresh_tip(&self) -> String {
+        self.0.msg("autolink-after-refresh-tip", None).unwrap()
     }
     pub fn msg_automatic_resize(&self) -> String {
         self.0.msg("automatic-resize", None).unwrap()
@@ -8893,6 +9431,9 @@ impl L10nLanguage {
     pub fn msg_custom_import(&self) -> String {
         self.0.msg("custom-import", None).unwrap()
     }
+    pub fn msg_custom_import_tip(&self) -> String {
+        self.0.msg("custom-import-tip", None).unwrap()
+    }
     pub fn msg_cut(&self) -> String {
         self.0.msg("cut", None).unwrap()
     }
@@ -8911,14 +9452,121 @@ impl L10nLanguage {
     pub fn msg_data(&self) -> String {
         self.0.msg("data", None).unwrap()
     }
+    pub fn msg_data_drag_rows_tip(&self) -> String {
+        self.0.msg("data-drag-rows-tip", None).unwrap()
+    }
+    pub fn msg_data_first_row(&self) -> String {
+        self.0.msg("data-first-row", None).unwrap()
+    }
     pub fn msg_data_graphics(&self) -> String {
         self.0.msg("data-graphics", None).unwrap()
     }
     pub fn msg_data_graphics_m6(&self) -> String {
         self.0.msg("data-graphics-m6", None).unwrap()
     }
+    pub fn msg_data_last_row(&self) -> String {
+        self.0.msg("data-last-row", None).unwrap()
+    }
     pub fn msg_data_linking_m6(&self) -> String {
         self.0.msg("data-linking-m6", None).unwrap()
+    }
+    pub fn msg_data_next_row(&self) -> String {
+        self.0.msg("data-next-row", None).unwrap()
+    }
+    pub fn msg_data_no_recordsets(&self) -> String {
+        self.0.msg("data-no-recordsets", None).unwrap()
+    }
+    pub fn msg_data_previous_row(&self) -> String {
+        self.0.msg("data-previous-row", None).unwrap()
+    }
+    /// $done (Number) - recordsets refreshed
+    /// $total (Number) - recordsets the document carries
+    pub fn msg_data_refresh_all_done<F0: Into<FluentNumber>, F1: Into<FluentNumber>>(
+        &self,
+        done: F0,
+        total: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("done", done.into());
+        _args.set("total", total.into());
+        self.0.msg("data-refresh-all-done", Some(_args)).unwrap()
+    }
+    /// $name (String) - the recordset's name
+    /// $e (String) - the failure's error text
+    pub fn msg_data_refresh_all_failed<F0: AsRef<str>, F1: AsRef<str>>(
+        &self,
+        name: F0,
+        e: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        _args.set("e", e.as_ref());
+        self.0.msg("data-refresh-all-failed", Some(_args)).unwrap()
+    }
+    pub fn msg_data_refresh_all_no_sources(&self) -> String {
+        self.0.msg("data-refresh-all-no-sources", None).unwrap()
+    }
+    /// $skipped (Number) - recordsets left unrefreshed
+    pub fn msg_data_refresh_all_skipped<F0: Into<FluentNumber>>(&self, skipped: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("skipped", skipped.into());
+        self.0.msg("data-refresh-all-skipped", Some(_args)).unwrap()
+    }
+    pub fn msg_data_refresh_conflict_row(&self) -> String {
+        self.0.msg("data-refresh-conflict-row", None).unwrap()
+    }
+    /// $e (String) - the failure's error text
+    pub fn msg_data_refresh_failed_e<F0: AsRef<str>>(&self, e: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("e", e.as_ref());
+        self.0.msg("data-refresh-failed-e", Some(_args)).unwrap()
+    }
+    pub fn msg_data_refresh_stale(&self) -> String {
+        self.0.msg("data-refresh-stale", None).unwrap()
+    }
+    /// $updated (Number) - changed rows written through
+    /// $added (Number) - rows the source added
+    /// $removed (Number) - rows the source dropped
+    /// $conflicts (Number) - bindings flagged RefreshConflict
+    pub fn msg_data_refreshed_summary<
+        F0: Into<FluentNumber>,
+        F1: Into<FluentNumber>,
+        F2: Into<FluentNumber>,
+        F3: Into<FluentNumber>,
+    >(
+        &self,
+        updated: F0,
+        added: F1,
+        removed: F2,
+        conflicts: F3,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("updated", updated.into());
+        _args.set("added", added.into());
+        _args.set("removed", removed.into());
+        _args.set("conflicts", conflicts.into());
+        self.0.msg("data-refreshed-summary", Some(_args)).unwrap()
+    }
+    pub fn msg_data_refreshing(&self) -> String {
+        self.0.msg("data-refreshing", None).unwrap()
+    }
+    pub fn msg_data_source_files(&self) -> String {
+        self.0.msg("data-source-files", None).unwrap()
+    }
+    pub fn msg_data_source_label(&self) -> String {
+        self.0.msg("data-source-label", None).unwrap()
+    }
+    pub fn msg_data_source_missing(&self) -> String {
+        self.0.msg("data-source-missing", None).unwrap()
+    }
+    pub fn msg_data_table_label(&self) -> String {
+        self.0.msg("data-table-label", None).unwrap()
+    }
+    pub fn msg_data_table_missing(&self) -> String {
+        self.0.msg("data-table-missing", None).unwrap()
+    }
+    pub fn msg_data_web_refresh(&self) -> String {
+        self.0.msg("data-web-refresh", None).unwrap()
     }
     pub fn msg_date_time(&self) -> String {
         self.0.msg("date-time", None).unwrap()
@@ -9105,6 +9753,132 @@ impl L10nLanguage {
         self.0
             .msg("drawings-you-open-will-appear-he", None)
             .unwrap()
+    }
+    pub fn msg_ds_all_columns(&self) -> String {
+        self.0.msg("ds-all-columns", None).unwrap()
+    }
+    pub fn msg_ds_all_data(&self) -> String {
+        self.0.msg("ds-all-data", None).unwrap()
+    }
+    pub fn msg_ds_back(&self) -> String {
+        self.0.msg("ds-back", None).unwrap()
+    }
+    pub fn msg_ds_check_all(&self) -> String {
+        self.0.msg("ds-check-all", None).unwrap()
+    }
+    pub fn msg_ds_check_column_hint(&self) -> String {
+        self.0.msg("ds-check-column-hint", None).unwrap()
+    }
+    pub fn msg_ds_click_finish(&self) -> String {
+        self.0.msg("ds-click-finish", None).unwrap()
+    }
+    pub fn msg_ds_column_name(&self) -> String {
+        self.0.msg("ds-column-name", None).unwrap()
+    }
+    pub fn msg_ds_columns_include(&self) -> String {
+        self.0.msg("ds-columns-include", None).unwrap()
+    }
+    pub fn msg_ds_connect_data(&self) -> String {
+        self.0.msg("ds-connect-data", None).unwrap()
+    }
+    pub fn msg_ds_connect_excel(&self) -> String {
+        self.0.msg("ds-connect-excel", None).unwrap()
+    }
+    pub fn msg_ds_done(&self) -> String {
+        self.0.msg("ds-done", None).unwrap()
+    }
+    pub fn msg_ds_filter_hint(&self) -> String {
+        self.0.msg("ds-filter-hint", None).unwrap()
+    }
+    pub fn msg_ds_filter_rows_title(&self) -> String {
+        self.0.msg("ds-filter-rows-title", None).unwrap()
+    }
+    pub fn msg_ds_finish(&self) -> String {
+        self.0.msg("ds-finish", None).unwrap()
+    }
+    pub fn msg_ds_first_row_headings(&self) -> String {
+        self.0.msg("ds-first-row-headings", None).unwrap()
+    }
+    pub fn msg_ds_identified_by(&self) -> String {
+        self.0.msg("ds-identified-by", None).unwrap()
+    }
+    pub fn msg_ds_identify_changes(&self) -> String {
+        self.0.msg("ds-identify-changes", None).unwrap()
+    }
+    pub fn msg_ds_next(&self) -> String {
+        self.0.msg("ds-next", None).unwrap()
+    }
+    pub fn msg_ds_no_unique_id(&self) -> String {
+        self.0.msg("ds-no-unique-id", None).unwrap()
+    }
+    pub fn msg_ds_rows_include(&self) -> String {
+        self.0.msg("ds-rows-include", None).unwrap()
+    }
+    pub fn msg_ds_sample_values(&self) -> String {
+        self.0.msg("ds-sample-values", None).unwrap()
+    }
+    pub fn msg_ds_select_columns(&self) -> String {
+        self.0.msg("ds-select-columns", None).unwrap()
+    }
+    pub fn msg_ds_select_columns_rows(&self) -> String {
+        self.0.msg("ds-select-columns-rows", None).unwrap()
+    }
+    pub fn msg_ds_select_columns_title(&self) -> String {
+        self.0.msg("ds-select-columns-title", None).unwrap()
+    }
+    pub fn msg_ds_select_custom_range(&self) -> String {
+        self.0.msg("ds-select-custom-range", None).unwrap()
+    }
+    pub fn msg_ds_select_rows(&self) -> String {
+        self.0.msg("ds-select-rows", None).unwrap()
+    }
+    pub fn msg_ds_select_workbook(&self) -> String {
+        self.0.msg("ds-select-workbook", None).unwrap()
+    }
+    pub fn msg_ds_sharepoint_note(&self) -> String {
+        self.0.msg("ds-sharepoint-note", None).unwrap()
+    }
+    pub fn msg_ds_source_access(&self) -> String {
+        self.0.msg("ds-source-access", None).unwrap()
+    }
+    pub fn msg_ds_source_excel(&self) -> String {
+        self.0.msg("ds-source-excel", None).unwrap()
+    }
+    pub fn msg_ds_source_oledb(&self) -> String {
+        self.0.msg("ds-source-oledb", None).unwrap()
+    }
+    pub fn msg_ds_source_previous(&self) -> String {
+        self.0.msg("ds-source-previous", None).unwrap()
+    }
+    pub fn msg_ds_source_sharepoint(&self) -> String {
+        self.0.msg("ds-source-sharepoint", None).unwrap()
+    }
+    pub fn msg_ds_source_sqlserver(&self) -> String {
+        self.0.msg("ds-source-sqlserver", None).unwrap()
+    }
+    pub fn msg_ds_success(&self) -> String {
+        self.0.msg("ds-success", None).unwrap()
+    }
+    pub fn msg_ds_title(&self) -> String {
+        self.0.msg("ds-title", None).unwrap()
+    }
+    pub fn msg_ds_uncheck_all(&self) -> String {
+        self.0.msg("ds-uncheck-all", None).unwrap()
+    }
+    pub fn msg_ds_unique_id_intro(&self) -> String {
+        self.0.msg("ds-unique-id-intro", None).unwrap()
+    }
+    pub fn msg_ds_unique_id_title(&self) -> String {
+        self.0.msg("ds-unique-id-title", None).unwrap()
+    }
+    pub fn msg_ds_what_data(&self) -> String {
+        self.0.msg("ds-what-data", None).unwrap()
+    }
+    pub fn msg_ds_what_workbook(&self) -> String {
+        self.0.msg("ds-what-workbook", None).unwrap()
+    }
+    pub fn msg_ds_what_worksheet(&self) -> String {
+        self.0.msg("ds-what-worksheet", None).unwrap()
     }
     pub fn msg_duplicate(&self) -> String {
         self.0.msg("duplicate", None).unwrap()
@@ -9336,6 +10110,9 @@ impl L10nLanguage {
     pub fn msg_insert_tip(&self) -> String {
         self.0.msg("insert-tip", None).unwrap()
     }
+    pub fn msg_key_column_tip(&self) -> String {
+        self.0.msg("key-column-tip", None).unwrap()
+    }
     pub fn msg_line_ends(&self) -> String {
         self.0.msg("line-ends", None).unwrap()
     }
@@ -9429,6 +10206,27 @@ impl L10nLanguage {
     pub fn msg_properties_tip(&self) -> String {
         self.0.msg("properties-tip", None).unwrap()
     }
+    pub fn msg_quick_import_graphics(&self) -> String {
+        self.0.msg("quick-import-graphics", None).unwrap()
+    }
+    /// $file (String) - the workbook file name
+    pub fn msg_quick_import_identifying<F0: AsRef<str>>(&self, file: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("file", file.as_ref());
+        self.0.msg("quick-import-identifying", Some(_args)).unwrap()
+    }
+    pub fn msg_quick_import_importing_rows(&self) -> String {
+        self.0.msg("quick-import-importing-rows", None).unwrap()
+    }
+    pub fn msg_quick_import_linking(&self) -> String {
+        self.0.msg("quick-import-linking", None).unwrap()
+    }
+    pub fn msg_quick_import_tip(&self) -> String {
+        self.0.msg("quick-import-tip", None).unwrap()
+    }
+    pub fn msg_quick_import_title(&self) -> String {
+        self.0.msg("quick-import-title", None).unwrap()
+    }
     pub fn msg_record_macro(&self) -> String {
         self.0.msg("record-macro", None).unwrap()
     }
@@ -9440,6 +10238,18 @@ impl L10nLanguage {
     }
     pub fn msg_rectangle_tip(&self) -> String {
         self.0.msg("rectangle-tip", None).unwrap()
+    }
+    pub fn msg_refresh_all_tip(&self) -> String {
+        self.0.msg("refresh-all-tip", None).unwrap()
+    }
+    pub fn msg_refresh_data(&self) -> String {
+        self.0.msg("refresh-data", None).unwrap()
+    }
+    pub fn msg_refresh_data_ellipsis(&self) -> String {
+        self.0.msg("refresh-data-ellipsis", None).unwrap()
+    }
+    pub fn msg_refresh_data_tip(&self) -> String {
+        self.0.msg("refresh-data-tip", None).unwrap()
     }
     pub fn msg_routing_appearance(&self) -> String {
         self.0.msg("routing-appearance", None).unwrap()
@@ -9541,9 +10351,6 @@ impl L10nLanguage {
     }
     pub fn msg_external_data_window(&self) -> String {
         self.0.msg("external-data-window", None).unwrap()
-    }
-    pub fn msg_external_data_window_m6(&self) -> String {
-        self.0.msg("external-data-window-m6", None).unwrap()
     }
     pub fn msg_extracting_built_in_stencils_to<
         'a,

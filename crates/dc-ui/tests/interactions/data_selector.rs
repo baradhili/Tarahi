@@ -1,0 +1,501 @@
+//! #32 W2.8: the Data Selector — Quick Import's page, the Custom
+//! Import wizard's six pages and two sub-dialogs, and the processing
+//! dialog — built to the reference, with every control that has
+//! nothing behind it disabled. The ribbon's entries are disabled too,
+//! so each surface opens through its kittest seam.
+
+use super::*;
+use egui_kittest::kittest::Queryable;
+
+fn page(h: &Harness<'_, App>) -> Option<u8> {
+    h.state().debug_data_selector_for_test()
+}
+
+fn sub(h: &Harness<'_, App>) -> Option<u8> {
+    h.state().debug_data_selector_sub_for_test()
+}
+
+/// Open wizard page `n` (1–6) through the seam.
+fn open_wizard(h: &mut Harness<'_, App>, n: u8) {
+    h.state_mut().debug_open_data_selector_for_test(false, n);
+    h.run();
+    assert_eq!(page(h), Some(n), "wizard page {n} opened");
+}
+
+/// A sub-dialog's footer button of `label`: the topmost one below the
+/// sub-dialog's title — the wizard page behind the modal carries the
+/// same button names.
+fn sub_button<'a>(h: &'a Harness<'_, App>, title: &str, label: &'a str) -> egui_kittest::Node<'a> {
+    use egui_kittest::kittest::Queryable;
+    let top = h.get_by_label(title).rect().bottom();
+    h.get_all_by_label(label)
+        .filter(|n| n.rect().top() >= top)
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap_or_else(|| panic!("the {title:?} dialog's {label:?} button"))
+}
+
+/// One more frame after a modal closed: egui's modal layer is the
+/// PREVIOUS frame's, so the surface beneath a just-closed dialog takes
+/// no input for the one frame in between — at 60 fps nothing, in a
+/// test the very next click.
+fn settle(h: &mut Harness<'_, App>) {
+    h.run();
+}
+
+/// The dialog's title-bar ✕: the "Close" beside the "Data Selector"
+/// title (the shell carries other Close buttons of the same name).
+fn title_bar_close<'a>(h: &'a Harness<'_, App>) -> egui_kittest::Node<'a> {
+    let title = h.get_by_label("Data Selector").rect();
+    h.get_all_by_label("Close")
+        .find(|n| {
+            let y = n.rect().center().y;
+            y >= title.top() && y <= title.bottom()
+        })
+        .expect("the title-bar ✕")
+}
+
+/// The wizard's choices: (source kind 1–6, first row is headings,
+/// key by row order).
+fn model(h: &Harness<'_, App>) -> (Option<u8>, bool, bool) {
+    h.state().debug_data_selector_model_for_test()
+}
+
+/// Every page carries the reference's text and the footer's four
+/// commands; the first page lists its six source kinds.
+#[test]
+fn wizard_pages_show_the_reference_text() {
+    let mut h = harness_with_blank();
+    h.run();
+    for (n, needle) in [
+        (1, "What data do you want to use?"),
+        (2, "What workbook do you want to import?"),
+        (3, "What worksheet or range do you want to use?"),
+        (4, "Select the columns and rows to include."),
+        (5, "Choose how to identify changes in the data:"),
+        (6, "Click Finish to continue."),
+    ] {
+        open_wizard(&mut h, n);
+        assert_text(&h, "Data Selector");
+        assert_text(&h, needle);
+        for button in ["< Back", "Next >", "Finish", "Cancel"] {
+            assert_text(&h, button);
+        }
+    }
+
+    // Page 1: the six source kinds, the rule's list.
+    open_wizard(&mut h, 1);
+    for kind in [
+        "Microsoft Excel workbook",
+        "Microsoft Access database",
+        "Microsoft SharePoint Foundation list",
+        "Microsoft SQL Server database",
+        "Other OLEDB or ODBC data source",
+        "Previously created connection",
+    ] {
+        assert_text(&h, kind);
+    }
+
+    // Page 2: the workbook page — the combo face and the note.
+    open_wizard(&mut h, 2);
+    assert_text(&h, "Connect to Microsoft Excel Workbook");
+    assert_text(&h, "<Select Excel Workbook>");
+    assert_text(&h, "Browse…");
+    assert_text(
+        &h,
+        "Note: to refresh the data of a drawing stored in SharePoint",
+    );
+
+    // Page 3: the worksheet page.
+    open_wizard(&mut h, 3);
+    assert_text(&h, "Select Custom Range…");
+    assert_text(&h, "First row of data contains column headings");
+
+    // Page 4: the two lists at their defaults, and their openers.
+    open_wizard(&mut h, 4);
+    assert_text(&h, "Connect to data");
+    assert_text(&h, "Columns to include:");
+    assert_text(&h, "(All Columns)");
+    assert_text(&h, "Rows to include:");
+    assert_text(&h, "(All Data)");
+    assert_text(&h, "Select Columns…");
+    assert_text(&h, "Select Rows…");
+
+    // Page 5: the unique-identifier page.
+    open_wizard(&mut h, 5);
+    assert_text(&h, "Configure Refresh Unique Identifier");
+    assert_text(
+        &h,
+        "It is possible to update your diagram if the data changes.",
+    );
+    assert_text(
+        &h,
+        "Rows in my data are uniquely identified by the value(s) in the following column(s):",
+    );
+    assert_text(
+        &h,
+        "Rows in my data do not have a unique identifier. Use the order of the rows to identify changes.",
+    );
+
+    // Page 6: the success page.
+    open_wizard(&mut h, 6);
+    assert_text(&h, "You have successfully imported your data.");
+}
+
+/// Back is navigation and walks the pages down to the first, where it
+/// is disabled; Next is lit only where it navigates without an
+/// engine (columns → unique id), and Finish only on the last page.
+#[test]
+fn wizard_back_walks_pages_and_next_stops_without_an_engine() {
+    let mut h = harness_with_blank();
+    h.run();
+    open_wizard(&mut h, 6);
+    for expect in [5, 4, 3, 2, 1] {
+        h.get_by_label("< Back").click();
+        h.run();
+        assert_eq!(page(&h), Some(expect));
+    }
+    // The first page's Back is disabled.
+    h.get_by_label("< Back").click();
+    h.run();
+    assert_eq!(page(&h), Some(1));
+    // So is its Next: no source kind has an engine behind it.
+    h.get_by_label("Next >").click();
+    h.run();
+    assert_eq!(page(&h), Some(1));
+
+    // Columns → unique id is pure navigation.
+    open_wizard(&mut h, 4);
+    h.get_by_label("Next >").click();
+    h.run();
+    assert_eq!(page(&h), Some(5));
+    // Past it nothing is behind Next or Finish.
+    h.get_by_label("Next >").click();
+    h.run();
+    assert_eq!(page(&h), Some(5));
+    h.get_by_label("Finish").click();
+    h.run();
+    assert_eq!(page(&h), Some(5));
+
+    // The workbook and worksheet pages: no reader, no Next.
+    open_wizard(&mut h, 2);
+    h.get_by_label("Next >").click();
+    h.run();
+    assert_eq!(page(&h), Some(2));
+    open_wizard(&mut h, 3);
+    h.get_by_label("Next >").click();
+    h.run();
+    assert_eq!(page(&h), Some(3));
+
+    // The success page's Finish closes the wizard.
+    open_wizard(&mut h, 6);
+    h.get_by_label("Finish").click();
+    h.run();
+    assert_eq!(page(&h), None);
+}
+
+/// Cancel, the title-bar ✕ and Esc all close the wizard.
+#[test]
+fn wizard_cancel_close_and_esc_discard() {
+    let mut h = harness_with_blank();
+    h.run();
+    open_wizard(&mut h, 2);
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(page(&h), None);
+
+    open_wizard(&mut h, 2);
+    title_bar_close(&h).click();
+    h.run();
+    assert_eq!(page(&h), None);
+
+    open_wizard(&mut h, 2);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(page(&h), None);
+}
+
+/// The two sub-dialogs open from the "Connect to data" page; Esc
+/// closes the sub-dialog alone (the page behind keeps it), and OK and
+/// Cancel both close it — there is nothing to apply yet.
+#[test]
+fn wizard_sub_dialogs_open_and_close() {
+    let mut h = harness_with_blank();
+    h.run();
+    open_wizard(&mut h, 4);
+
+    h.get_by_label("Select Columns…").click();
+    h.run();
+    assert_eq!(sub(&h), Some(1));
+    assert_eq!(page(&h), Some(4), "the page stays up behind it");
+    assert_text(&h, "Select Columns");
+    assert_text(
+        &h,
+        "To select a column, check the box next to the column name:",
+    );
+    assert_text(&h, "Column Name");
+    assert_text(&h, "Sample Values");
+    assert_text(&h, "OK");
+    // Nothing to check until the columns are read.
+    h.get_by_label("Check All").click();
+    h.run();
+    h.get_by_label("Uncheck All").click();
+    h.run();
+    assert_eq!(sub(&h), Some(1));
+    // Esc is the sub-dialog's alone.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(sub(&h), None);
+    assert_eq!(page(&h), Some(4), "the page behind kept its Esc");
+    settle(&mut h);
+
+    h.get_by_label("Select Rows…").click();
+    h.run();
+    assert_eq!(sub(&h), Some(2));
+    assert_text(&h, "Filter Rows");
+    assert_text(
+        &h,
+        "To filter by a specific criteria, click the arrow next to the column heading:",
+    );
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(sub(&h), None);
+    assert_eq!(page(&h), Some(4));
+    settle(&mut h);
+
+    h.get_by_label("Select Columns…").click();
+    h.run();
+    assert_eq!(sub(&h), Some(1));
+    sub_button(&h, "Select Columns", "Cancel").click();
+    h.run();
+    assert_eq!(sub(&h), None);
+    assert_eq!(page(&h), Some(4));
+
+    // Esc and an opener click in ONE frame: the close wins, and no
+    // sub-dialog outlives its page. (The frame's raw input carries
+    // both — the harness's queued events each get a frame of their
+    // own.)
+    open_wizard(&mut h, 4);
+    let opener = h.get_by_label("Select Rows…").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(opener),
+        egui::Event::PointerButton {
+            pos: opener,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos: opener,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.step();
+    assert_eq!(page(&h), None, "Esc closed the page");
+    assert_eq!(sub(&h), None, "and no sub-dialog outlives it");
+}
+
+/// The controls that need no engine are live dialog state: the source
+/// kind, the heading toggle and the key mode.
+/// The close confirmation owns Escape over the Data Selector — the
+/// Options dialog's rule (`close_confirmation_owns_escape_over_the_
+/// options_draft`). An OS close request on a dirty document lands the
+/// confirm modal ABOVE an open import; with the selector reading the
+/// press regardless, one Esc dismissed both. It yields the key to a
+/// confirmation; with the confirm gone, each surface takes its own
+/// press again.
+#[test]
+fn close_confirmation_owns_escape_over_the_data_selector() {
+    let mut h = harness_with_blank();
+    h.run();
+
+    // A page alone under the confirm.
+    open_wizard(&mut h, 4);
+    h.state_mut().mark_dirty_for_test();
+    h.state_mut().request_close_for_test();
+    h.run();
+    assert!(h.state().debug_close_prompt(), "the confirm modal is up");
+    assert_eq!(page(&h), Some(4), "the wizard is up under it");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().debug_close_prompt(), "Esc dismissed the confirm");
+    assert_eq!(
+        page(&h),
+        Some(4),
+        "the confirm alone — the wizard kept its press"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(page(&h), None, "the wizard takes its own Esc next");
+
+    // A sub-dialog on its page, both under the confirm: every level
+    // keeps its press.
+    open_wizard(&mut h, 4);
+    h.get_by_label("Select Columns…").click();
+    h.run();
+    assert_eq!(sub(&h), Some(1));
+    h.state_mut().mark_dirty_for_test();
+    h.state_mut().request_close_for_test();
+    h.run();
+    assert!(h.state().debug_close_prompt());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().debug_close_prompt());
+    assert_eq!(sub(&h), Some(1), "the sub-dialog kept its press");
+    assert_eq!(page(&h), Some(4), "and the page behind it");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(sub(&h), None, "the sub-dialog takes its own Esc");
+    assert_eq!(page(&h), Some(4), "the page behind keeps it");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(page(&h), None, "and the page takes its own");
+}
+
+/// The selector's Escape is its alone — the #110 audit's rule, that
+/// Esc dismisses the frontmost dialog before anything behind it sees
+/// the key. The selector rides the house's `close_front_dialog`, which
+/// consumes the closing press, so About open BEHIND the import's modal
+/// keeps its own: one Esc closes the import, the next About. (Read raw
+/// by both, one press closed the pair.)
+#[test]
+fn escape_on_the_selector_leaves_about_open_behind_it() {
+    let mut h = harness_with_blank();
+    h.run();
+    // About, then the import over it.
+    h.get_by_label("Help / About").click();
+    h.run();
+    assert!(h.state().debug_about_open_for_test());
+    h.state_mut().debug_open_data_selector_for_test(true, 0);
+    h.run();
+    assert_eq!(page(&h), Some(0), "Quick Import opened over About");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(page(&h), None, "Esc closed the import");
+    assert!(
+        h.state().debug_about_open_for_test(),
+        "the import alone — About kept its own press"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        !h.state().debug_about_open_for_test(),
+        "the next Esc is About's"
+    );
+}
+
+#[test]
+fn wizard_source_kind_heading_toggle_and_key_mode_are_live() {
+    let mut h = harness_with_blank();
+    h.run();
+    // The reference opens with Excel chosen.
+    open_wizard(&mut h, 1);
+    assert_eq!(model(&h), (Some(1), true, false));
+    h.get_by_role_and_label(egui::Role::RadioButton, "Microsoft SQL Server database")
+        .click();
+    h.run();
+    assert_eq!(model(&h).0, Some(4));
+
+    open_wizard(&mut h, 3);
+    h.get_by_label("First row of data contains column headings")
+        .click();
+    h.run();
+    assert!(!model(&h).1);
+
+    open_wizard(&mut h, 5);
+    h.get_by_role_and_label(
+        egui::Role::RadioButton,
+        "Rows in my data do not have a unique identifier. Use the order of the rows to identify changes.",
+    )
+    .click();
+    h.run();
+    assert!(model(&h).2);
+    h.get_by_role_and_label(
+        egui::Role::RadioButton,
+        "Rows in my data are uniquely identified by the value(s) in the following column(s):",
+    )
+    .click();
+    h.run();
+    assert!(!model(&h).2);
+}
+
+/// Quick Import's page: the reference's single page, with its combo,
+/// Browse… and Done disabled until a workbook reader lands.
+#[test]
+fn quick_import_page_is_built_and_waits_for_its_engine() {
+    let mut h = harness_with_blank();
+    h.run();
+    h.state_mut().debug_open_data_selector_for_test(true, 0);
+    h.run();
+    assert_eq!(page(&h), Some(0));
+    assert_text(&h, "Data Selector");
+    assert_text(&h, "Connect to Microsoft Excel Workbook");
+    assert_text(&h, "What workbook do you want to import?");
+    assert_text(&h, "<Select Excel Workbook>");
+    assert_text(&h, "Browse…");
+    assert_text(&h, "Done");
+    // Done would run the import: a click leaves the page up.
+    h.get_by_label("Done").click();
+    h.run();
+    assert_eq!(page(&h), Some(0));
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(page(&h), None);
+}
+
+/// The processing dialog: the four stages with their ticks; Cancel
+/// while a stage runs, Done once all four are ticked.
+#[test]
+fn quick_import_progress_dialog_ticks_and_buttons() {
+    let mut h = harness_with_blank();
+    h.run();
+    h.state_mut()
+        .debug_open_quick_import_progress_for_test([true, true, false, false], "flow.xlsx".into());
+    h.run();
+    assert_text(&h, "Quick Import Excel Data to Tarahi");
+    assert_text(&h, "Identifying data within flow.xlsx");
+    assert_text(&h, "Importing data rows");
+    assert_text(&h, "Linking data to the shapes in the diagram");
+    assert_text(&h, "Applying data graphics");
+    // Still running: Done is disabled.
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_some());
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_none());
+
+    // Complete: Cancel is disabled, Done closes.
+    h.state_mut()
+        .debug_open_quick_import_progress_for_test([true; 4], "flow.xlsx".into());
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_some());
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_none());
+
+    // Esc closes it too.
+    h.state_mut()
+        .debug_open_quick_import_progress_for_test([false; 4], "flow.xlsx".into());
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_none());
+}

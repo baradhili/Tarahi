@@ -144,6 +144,12 @@ impl App {
     /// confirm-close/new modals handle theirs. Returns true when one
     /// closed.
     pub(super) fn close_front_dialog(&mut self) -> bool {
+        // #32 W2.8: the Data Selector's surfaces are modal — above
+        // every dialog below — so they take the key first, frontmost
+        // first. Under a document confirmation they yield it.
+        if self.close_front_data_selector() {
+            return true;
+        }
         if self.selby_open {
             self.selby_open = false;
             return true;

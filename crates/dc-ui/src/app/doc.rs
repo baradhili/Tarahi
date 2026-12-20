@@ -427,6 +427,11 @@ impl App {
                 // draft onto it, so the window goes with its document.
                 self.hyperlink_open = None;
                 self.hyperlink_draft = None;
+                // The External Data window's sources went into the
+                // stash with their document (#32 W2.8); its shown
+                // recordset, row, report and a refresh reading for
+                // the old data are the swap's to drop.
+                self.reset_external_data_view();
                 // The Check Spelling pass is document-scoped the same
                 // way (#121): page and shape IDs collide across
                 // documents, so the session must not outlive its own.
@@ -526,21 +531,22 @@ impl App {
     /// [`App::finish_load`].
     pub(super) fn poll_loading(&mut self) -> Option<(PathBuf, web_time::Instant)> {
         let mut load = self.loading.take()?;
-        // Defer landing while an active-document decision or Save As
-        // picker is pending (#111 review):
+        // Defer landing while an active-document decision or a
+        // document-bound picker is pending (#111 review):
         // - a pending blank-New confirmation (`confirm_new`) or its
         //   Save & New continuation (`new_after_save`) must stay up
         //   until the user chooses — Cancel resumes this flight, while
         //   Discard / Save & New invalidates it on landing;
         // - an open Save As picker (or close confirmation / save-then-
-        //   close chain) belongs to the CURRENT editor — landing here
-        //   would swap `self.ed` underneath the picker so Save As writes
-        //   the incoming document over the chosen file.
+        //   close chain, or the External Data window's source browse,
+        //   #32 W2.8) belongs to the CURRENT editor — landing here
+        //   would swap `self.ed` underneath the picker so the pick
+        //   lands on the incoming document.
         // Still drain a finished worker result into `load.result` so the
         // channel never drops it, suppress the scrim (`None`) so modals
         // remain interactive, and leave `self.status` undisturbed.
         let deferred = (load.new_name.is_some() && (self.confirm_new || self.new_after_save))
-            || matches!(self.dialog, Some(PendingDialog::SaveAs(_)))
+            || self.doc_bound_picker_pending()
             || self.confirm_close.is_some()
             || self.close_after_save.is_some();
         // Drain the worker's result into the flight's own slot (#242):

@@ -201,6 +201,10 @@ impl App {
             ctx.copy_text(txt);
         }
         self.poll_os_image();
+        // #32 W2.8: a data refresh's source reads land here, on the
+        // frame they arrive.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_data_refresh(&ctx);
         self.update_drag(&ctx);
         self.poll_dialog(&ctx);
         self.poll_stencil_extraction(&ctx);
@@ -242,6 +246,11 @@ impl App {
         self.replace_window(&ctx);
         self.comment_window(&ctx);
         self.shape_data_window(&ctx);
+        // #32 W2.8: the External Data window.
+        self.external_data_window(&ctx);
+        // #32 W2.8: the Data Selector surfaces (Quick Import, the
+        // Custom Import wizard, the processing dialog).
+        self.data_selector_windows(&ctx);
         self.size_pos_window(&ctx);
         // #211: the Pan & Zoom window and the View ▸ Task Panes
         // dropdown that opens it.

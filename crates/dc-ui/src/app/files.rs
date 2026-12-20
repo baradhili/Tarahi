@@ -17,6 +17,13 @@ fn web_pick_filters(kind: PendingKind) -> (Option<String>, Vec<String>) {
         PendingKind::OpenPicture => (Some(s.msg_pictures()), &["png", "jpg", "jpeg"]),
         // Any file can be a hyperlink target (#71).
         PendingKind::HyperlinkAddress => (None, &[]),
+        // Not offered on the web — the External Data window's Refresh
+        // row is native (#32 W2.8); the filter mirrors the native
+        // dialog's.
+        PendingKind::DataSource(_) => (
+            Some(s.msg_data_source_files()),
+            &["csv", "json", "db", "sqlite", "sqlite3"],
+        ),
         // Not offered on the web (the pane's Export button downloads
         // directly); kept for symmetry with the native dialog.
         PendingKind::ExportSave(format) => {
@@ -308,9 +315,9 @@ impl App {
     /// File → New: replace the current document with a blank drawing,
     /// prompting first if it has unsaved changes.
     pub(super) fn do_new(&mut self) {
-        // Do not swap the active document while a Save As picker is
-        // pending for it (PR #558 review).
-        if matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
+        // Do not swap the active document while a document-bound
+        // picker is pending for it (PR #558 review).
+        if self.doc_bound_picker_pending() {
             return;
         }
         self.new_target = None; // a fresh blank-New supersedes any pending template target
@@ -353,6 +360,13 @@ impl App {
         // same-numbered shape.
         self.hyperlink_open = None;
         self.hyperlink_draft = None;
+        // The External Data window survives its document (#32 W2.8:
+        // Visio's window is app chrome), but its sources, row and
+        // note are the document's — a path named for one recordset
+        // must never read as another's origin, and a stale report
+        // line must not outlive the data it described.
+        self.reset_external_data_view();
+        self.external_data_sources.clear();
         self.spell.session = None;
         self.find.session.matches.clear();
         self.find.session.key = None;
@@ -442,6 +456,19 @@ impl App {
         self.comment_target = None;
         self.comment_edit = None;
         self.status = status;
+    }
+
+    /// Whether a picker that belongs to the ACTIVE document is
+    /// pending: a Save As (its write targets the active editor), or
+    /// the External Data window's source browse (#32 W2.8: its pick
+    /// names a recordset of the active document). A document swap or
+    /// a load landing under it would retarget the result, so those
+    /// sites wait the picker out.
+    pub(super) fn doc_bound_picker_pending(&self) -> bool {
+        matches!(
+            self.dialog,
+            Some(PendingDialog::SaveAs(_) | PendingDialog::DataSource(..))
+        )
     }
 
     pub(super) fn begin_dialog(&mut self, kind: PendingKind) {
@@ -552,6 +579,14 @@ impl App {
                         .pick_file(),
                     // Any file can be a hyperlink target (#71).
                     PendingKind::HyperlinkAddress => rfd::FileDialog::new().pick_file(),
+                    // The External Data window's Browse… (#32 W2.8): the
+                    // shown recordset's source file.
+                    PendingKind::DataSource(_) => rfd::FileDialog::new()
+                        .add_filter(
+                            crate::i18n::strs().msg_data_source_files(),
+                            &["csv", "json", "db", "sqlite", "sqlite3"],
+                        )
+                        .pick_file(),
                     PendingKind::ExportSave(format) => {
                         // bound so the catalog Strings outlive the call
                         let label = match format {
@@ -575,6 +610,7 @@ impl App {
             PendingKind::OpenPicture => PendingDialog::OpenPicture(rx),
             PendingKind::HyperlinkAddress => PendingDialog::HyperlinkAddress(rx),
             PendingKind::ExportSave(_) => PendingDialog::ExportSave(rx),
+            PendingKind::DataSource(id) => PendingDialog::DataSource(rx, id),
         });
     }
 
@@ -624,7 +660,8 @@ impl App {
             | PendingDialog::OpenStencil(rx)
             | PendingDialog::OpenPicture(rx)
             | PendingDialog::ExportSave(rx)
-            | PendingDialog::HyperlinkAddress(rx) => match rx.try_recv() {
+            | PendingDialog::HyperlinkAddress(rx)
+            | PendingDialog::DataSource(rx, _) => match rx.try_recv() {
                 Ok(picked) => (picked, false),
                 Err(mpsc::TryRecvError::Empty) => (None, true),
                 Err(mpsc::TryRecvError::Disconnected) => (None, false),
@@ -658,6 +695,16 @@ impl App {
                 PendingDialog::OpenPicture(_) => self.insert_picture_file(&path),
                 // The picked export target lands in the pane's path field
                 // (#35); a typed/picked extension re-targets the format.
+                // The External Data window's Browse… (#32 W2.8): the
+                // picked file lands in the recordset the Browse was
+                // opened for — recorded with the picker, so it holds
+                // whichever recordset the window shows on return.
+                PendingDialog::DataSource(_, id) => {
+                    self.external_data_sources
+                        .entry(id)
+                        .or_default()
+                        .set_picked(path);
+                }
                 PendingDialog::ExportSave(_) => self.export_pane.set_path(path.clone()),
                 // The picked target lands in the open draft's Address
                 // field (#71), stored the way the document's toggle wants
@@ -701,6 +748,8 @@ impl App {
                         d.address = stored;
                     }
                 }
+                // The source browse is native-only (#32 W2.8).
+                PendingDialog::DataSource(..) => {}
                 PendingDialog::ExportSave(_) => {
                     self.export_pane.set_path(std::path::PathBuf::from(name));
                 }

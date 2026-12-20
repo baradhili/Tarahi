@@ -421,6 +421,70 @@ pub fn shell_fixture(dir: &std::path::Path) -> std::path::PathBuf {
     shell_fixture_pages(dir, &["Page-1"])
 }
 
+/// #32 W2.8: a one-page, one-shape package carrying ONE embedded
+/// recordset, authored the way `dc data import -o` authors one (W2.2):
+/// `rows` rows keyed by `Step_ID` (`100`, `200`, … — the first row's
+/// Owner is "Draft", the rest are blank). Returns (package, the
+/// source CSV a refresh re-reads).
+pub fn recordset_fixture(
+    dir: &std::path::Path,
+    rows: usize,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    use vsdx::model::*;
+
+    let mut csv = String::from("Step_ID,Owner\n");
+    for i in 0..rows {
+        let owner = if i == 0 { "Draft" } else { "" };
+        csv.push_str(&format!("{},{}\n", 100 * (i as i64 + 1), owner));
+    }
+    let csv_path = dir.join("steps.csv");
+    std::fs::write(&csv_path, &csv).unwrap();
+
+    // A minimal one-page, one-shape base package.
+    let mut doc = Document::default();
+    let mut page_sheet = Sheet::default();
+    page_sheet.set_cell("PageWidth", Cell::value("8.5"));
+    page_sheet.set_cell("PageHeight", Cell::value("11"));
+    let mut shape = Shape {
+        id: 1,
+        type_: Some("Shape".into()),
+        ..Shape::default()
+    };
+    shape.sheet.set_cell("PinX", Cell::value("4.25"));
+    shape.sheet.set_cell("PinY", Cell::value("5.5"));
+    shape.sheet.set_cell("Width", Cell::value("2"));
+    shape.sheet.set_cell("Height", Cell::value("1"));
+    doc.pages.push(Page {
+        id: 0,
+        name: "Page-1".into(),
+        attrs: vec![("ID".into(), "0".into()), ("NameU".into(), "Page-1".into())],
+        children: vec![IndexChild::Sheet {
+            tag: "PageSheet".into(),
+            sheet: page_sheet,
+        }],
+        shapes: vec![shape],
+        part: "visio/pages/page1.xml".into(),
+        contents_attrs: vec![(
+            "xmlns".to_string(),
+            "http://schemas.microsoft.com/office/visio/2012/main".to_string(),
+        )],
+        ..Page::default()
+    });
+    let base = dir.join("base.vsdx");
+    vsdx::write::save(&doc, &base).unwrap();
+
+    let mut ed = dc_core::Editor::open(&base).unwrap();
+    let rs = dc_data::from_csv(&csv_path).unwrap();
+    let authored = dc_data::author(&rs, Some("Step_ID"), "2026-12-20T00:00:00").unwrap();
+    ed.doc.authored_data = Some(vsdx::AuthoredDataParts {
+        recordsets_xml: authored.recordsets_xml,
+        cache_xml: authored.cache_xml,
+    });
+    let package = dir.join("recordset.vsdx");
+    ed.save_as(&package).unwrap();
+    (package, csv_path)
+}
+
 /// GitHub #263: the reporter's repro shape — a minimal hand-authored
 /// package with ONE master and an EMPTY Pages index (no page parts,
 /// no page rels). Saves under the caller's filename, so the same

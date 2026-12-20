@@ -191,6 +191,10 @@ fluent-typed = { version = "0.10", features = ["build"] }
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+# The W2.8 linked fixture authors its recordset through the same
+# dc-data path `dc data import` rides — a dev-dependency only, so
+# the wasm32 lib graph never sees dc-data's SQLite reader (#32).
+dc-data = { version = "0.1.0", path = "../dc-data" }
 # egui-wgpu + pollster: the shared-device kittest setup in
 # tests/common (same versions the egui 0.38 family already pins
 # through eframe/kittest).

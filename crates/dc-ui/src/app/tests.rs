@@ -573,6 +573,143 @@ fn dialog_cancelled_is_silent() {
     assert!(!app.dirty);
 }
 
+/// #32 W2.8 (CodeRabbit round 2): a template download that finishes
+/// while a document-bound picker holds the document defers with the
+/// gallery note — never a silent drop that leaves "Downloading…" up.
+#[test]
+fn template_download_defers_under_a_document_bound_picker() {
+    let ctx = Context::default();
+    let mut app = App::with_doc_opt(None);
+    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    tx.send(Ok(())).unwrap();
+    app.tpl.download = Some(super::tpl::TplDownload {
+        name: "Flowchart".into(),
+        path: PathBuf::from("/tmp/flowchart.vsdx"),
+        rx,
+        superseded: false,
+    });
+    let (_pick_tx, pick) = mpsc::channel::<Option<crate::platform::Picked>>();
+    app.dialog = Some(PendingDialog::DataSource(pick, 7));
+    app.status = "Downloading…".into();
+    app.poll_tpl(&ctx);
+    assert!(app.tpl.download.is_none(), "the flight was consumed");
+    assert!(
+        app.status.contains("finished downloading"),
+        "the deferral is reported: {}",
+        app.status
+    );
+    assert!(app.loading.is_none(), "no load started under the picker");
+    assert!(app.dialog.is_some(), "the picker is untouched");
+}
+
+/// #32 W2.8 (CodeRabbit round 3): a picked source path is kept exactly
+/// — a path need not be UTF-8, and a refresh reads the file, not the
+/// field's display of it — until the author edits the field.
+#[cfg(unix)]
+#[test]
+fn picked_source_path_keeps_its_bytes_until_the_field_is_edited() {
+    use std::os::unix::ffi::OsStringExt;
+    let ctx = Context::default();
+    let mut app = App::with_doc_opt(None);
+    let picked = PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/caf\xe9.csv".to_vec()));
+    let (tx, rx) = mpsc::channel::<Option<crate::platform::Picked>>();
+    tx.send(Some(crate::platform::Picked::Path(picked.clone())))
+        .unwrap();
+    app.dialog = Some(PendingDialog::DataSource(rx, 7));
+    app.poll_dialog(&ctx);
+    let src = app.external_data_sources.get(&7).expect("the pick landed");
+    assert_eq!(src.read_path(), picked, "the read keeps the pick's bytes");
+    assert!(
+        src.path.contains('\u{FFFD}'),
+        "the field shows the lossy display: {}",
+        src.path
+    );
+    // An untouched field keeps the pick; an edit is the author's text.
+    let src = app.external_data_sources.get_mut(&7).unwrap();
+    let shown = src.path.clone();
+    src.field_edited(&shown);
+    assert_eq!(src.read_path(), picked, "no edit, the pick stands");
+    src.path = "/tmp/typed.csv".into();
+    src.field_edited(&shown);
+    assert_eq!(src.read_path(), PathBuf::from("/tmp/typed.csv"));
+}
+
+/// #32 W2.8 (CodeRabbit round 1): the External Data window's source
+/// browse is bound to what it was opened for — the pick lands on that
+/// recordset, whichever one the window shows on return — and, like a
+/// Save As, to the active document: a Window-menu activation and a
+/// close wait the picker out. The sources named for a document travel
+/// with it (recordset IDs collide across documents).
+#[test]
+fn data_source_picker_is_bound_to_its_recordset_and_document() {
+    let ctx = Context::default();
+    let mut app = App::with_doc_opt(None);
+    app.do_new();
+    app.path = PathBuf::from("/tmp/first.vsdx");
+    app.stash_active_doc();
+    app.do_new();
+    app.path = PathBuf::from("/tmp/second.vsdx");
+    assert_eq!(app.docs.len(), 1);
+
+    // A pending source browse holds the active document.
+    let (tx, rx) = mpsc::channel::<Option<crate::platform::Picked>>();
+    app.dialog = Some(PendingDialog::DataSource(rx, 7));
+    assert!(app.doc_bound_picker_pending());
+    app.activate_doc(0);
+    assert_eq!(
+        app.path,
+        PathBuf::from("/tmp/second.vsdx"),
+        "the activation waited for the picker"
+    );
+    app.close_doc();
+    assert_eq!(
+        app.path,
+        PathBuf::from("/tmp/second.vsdx"),
+        "so did the close"
+    );
+    assert_eq!(app.docs.len(), 1, "nothing was stashed or dropped");
+
+    // The pick lands on the recordset the Browse was opened for — not
+    // the recordset the window shows now.
+    app.external_data_rs = Some(9);
+    tx.send(Some(crate::platform::Picked::Path(PathBuf::from(
+        "/tmp/one.csv",
+    ))))
+    .unwrap();
+    app.poll_dialog(&ctx);
+    assert!(app.dialog.is_none());
+    assert!(!app.doc_bound_picker_pending());
+    assert_eq!(
+        app.debug_data_sources_for_test(),
+        vec![(7, "/tmp/one.csv".to_string())]
+    );
+
+    // Resolved, the activation goes through: the incoming document's
+    // (empty) sources come in with it, and the shown recordset was
+    // the other document's.
+    app.activate_doc(0);
+    assert_eq!(app.path, PathBuf::from("/tmp/first.vsdx"));
+    assert!(
+        app.external_data_sources.is_empty(),
+        "the outgoing document's source did not carry over"
+    );
+    assert_eq!(app.external_data_rs, None);
+    // Back again: the second document's source is where it was left.
+    app.activate_doc(0);
+    assert_eq!(app.path, PathBuf::from("/tmp/second.vsdx"));
+    assert_eq!(
+        app.debug_data_sources_for_test(),
+        vec![(7, "/tmp/one.csv".to_string())]
+    );
+    // A close promotes the other document with ITS sources.
+    app.close_doc();
+    assert_eq!(app.path, PathBuf::from("/tmp/first.vsdx"));
+    assert!(
+        app.external_data_sources.is_empty(),
+        "the closed document's sources went with it"
+    );
+}
+
 #[test]
 fn new_doc_from_nothing_creates_blank() {
     let mut app = App::with_doc_opt(None);

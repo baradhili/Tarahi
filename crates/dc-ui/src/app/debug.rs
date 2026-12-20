@@ -1128,6 +1128,137 @@ impl App {
         self.loading.is_some()
     }
 
+    /// #32 W2.8: whether the External Data window is open.
+    #[doc(hidden)]
+    pub fn debug_external_data_open_for_test(&self) -> bool {
+        self.external_data_open
+    }
+    /// kittest (#32 W2.8): the External Data window's last report
+    /// line, and its current (►) row by RowID.
+    #[doc(hidden)]
+    pub fn debug_external_data_note_for_test(&self) -> String {
+        self.external_data_note.clone()
+    }
+    #[doc(hidden)]
+    pub fn debug_external_data_row_for_test(&self) -> Option<i64> {
+        self.external_data_row
+    }
+    /// kittest (#32 W2.8): whether a refresh's source reads are in
+    /// the air — the flight polls each frame until they land, so a
+    /// test waits this out before it reads the report.
+    #[doc(hidden)]
+    pub fn debug_data_refresh_for_test(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.data_refresh.is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+    /// kittest (#32 W2.8): the sources named for the document's
+    /// recordsets, as (recordset ID, path) pairs in ID order.
+    #[doc(hidden)]
+    pub fn debug_data_sources_for_test(&self) -> Vec<(i64, String)> {
+        let mut v: Vec<(i64, String)> = self
+            .external_data_sources
+            .iter()
+            .map(|(id, src)| (*id, src.path.clone()))
+            .collect();
+        v.sort();
+        v
+    }
+    /// kittest (#32 W2.8): name a recordset's source directly — the
+    /// Browse… and the field drive the same state.
+    #[doc(hidden)]
+    pub fn debug_set_data_source_for_test(&mut self, id: i64, path: &str, table: &str) {
+        self.external_data_sources
+            .insert(id, external_data::DataSource::typed(path, table));
+    }
+    #[doc(hidden)]
+    pub fn debug_data_source_for_test(&self, id: i64) -> Option<(String, String)> {
+        self.external_data_sources
+            .get(&id)
+            .map(|s| (s.path.clone(), s.table.clone()))
+    }
+    /// kittest (#32 W2.8): open a Data Selector surface — Quick
+    /// Import's page, or Custom Import wizard page `page` (1–6).
+    #[doc(hidden)]
+    pub fn debug_open_data_selector_for_test(&mut self, quick_import: bool, page: u8) {
+        self.data_selector = Some(if quick_import {
+            data_selector::DataSelector::QuickImport
+        } else {
+            data_selector::DataSelector::Wizard(match page {
+                1 => data_selector::WizardPage::SourceKind,
+                2 => data_selector::WizardPage::Workbook,
+                3 => data_selector::WizardPage::Worksheet,
+                4 => data_selector::WizardPage::ColumnsRows,
+                5 => data_selector::WizardPage::UniqueId,
+                _ => data_selector::WizardPage::Finished,
+            })
+        });
+    }
+    /// kittest (#32 W2.8): open a wizard sub-dialog (1 = Select
+    /// Columns, 2 = Filter Rows) above the showing page.
+    #[doc(hidden)]
+    pub fn debug_open_data_selector_sub_for_test(&mut self, which: u8) {
+        self.data_selector_sub = Some(if which == 1 {
+            data_selector::SubDialog::SelectColumns
+        } else {
+            data_selector::SubDialog::FilterRows
+        });
+    }
+    /// kittest (#32 W2.8): open Quick Import's processing dialog with
+    /// its four stage ticks and the workbook it names.
+    #[doc(hidden)]
+    pub fn debug_open_quick_import_progress_for_test(&mut self, ticks: [bool; 4], file: String) {
+        self.quick_import_progress = Some((ticks, file));
+    }
+    /// kittest (#32 W2.8): what the Data Selector is showing — None,
+    /// Some(0) for Quick Import, Some(1–6) for a wizard page.
+    #[doc(hidden)]
+    pub fn debug_data_selector_for_test(&self) -> Option<u8> {
+        self.data_selector.map(|d| match d {
+            data_selector::DataSelector::QuickImport => 0,
+            data_selector::DataSelector::Wizard(page) => match page {
+                data_selector::WizardPage::SourceKind => 1,
+                data_selector::WizardPage::Workbook => 2,
+                data_selector::WizardPage::Worksheet => 3,
+                data_selector::WizardPage::ColumnsRows => 4,
+                data_selector::WizardPage::UniqueId => 5,
+                data_selector::WizardPage::Finished => 6,
+            },
+        })
+    }
+    #[doc(hidden)]
+    pub fn debug_data_selector_sub_for_test(&self) -> Option<u8> {
+        self.data_selector_sub.map(|s| match s {
+            data_selector::SubDialog::SelectColumns => 1,
+            data_selector::SubDialog::FilterRows => 2,
+        })
+    }
+    #[doc(hidden)]
+    pub fn debug_quick_import_progress_for_test(&self) -> Option<([bool; 4], String)> {
+        self.quick_import_progress.clone()
+    }
+    /// kittest (#32 W2.8): the wizard's choices — the source kind
+    /// (1–6, the first page's order), the heading toggle, and whether
+    /// the key is the row order.
+    #[doc(hidden)]
+    pub fn debug_data_selector_model_for_test(&self) -> (Option<u8>, bool, bool) {
+        let m = &self.data_selector_model;
+        let kind = m.source.map(|k| match k {
+            data_selector::SourceKind::Excel => 1,
+            data_selector::SourceKind::Access => 2,
+            data_selector::SourceKind::SharePointList => 3,
+            data_selector::SourceKind::SqlServer => 4,
+            data_selector::SourceKind::OtherOledbOdbc => 5,
+            data_selector::SourceKind::PreviousConnection => 6,
+        });
+        (kind, m.first_row_headings, m.key_by_row_order)
+    }
+
     /// #242: whether the landed document's first render is still
     /// behind the scrim.
     #[doc(hidden)]
@@ -1565,6 +1696,51 @@ impl App {
             .1
             .cell("Value")
             .and_then(|c| c.v.clone())
+    }
+    /// kittest (#32 W2.8): edit one of the shape's OWN shape-data rows
+    /// the way the Shape Data dialog commits it — one `SetRowCell` on
+    /// the row's Value through the command layer, so it is an
+    /// undoable edit that moves the revision, as a user's edit is.
+    /// False where the shape's own sheet carries no such row.
+    #[doc(hidden)]
+    pub fn debug_set_prop_value_for_test(&mut self, shape_id: i64, row: &str, value: &str) -> bool {
+        let Some(page_id) = self.page_id() else {
+            return false;
+        };
+        // The SHAPE-DATA section (by its spelling and IX) that carries
+        // the row — only those: a same-named row elsewhere (a User
+        // section's) is not shape data. The canonical spelling is
+        // searched first; it wins a name collision (#433's rule).
+        let target = self.ed.as_ref().and_then(|ed| {
+            let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
+            let sh = vsdx::model::find_shape_by_id(&page.shapes, shape_id)?;
+            vsdx::model::SHAPE_DATA_SECTIONS
+                .iter()
+                .find_map(|spelling| {
+                    sh.sheet.children.iter().find_map(|child| {
+                        let vsdx::model::SheetChild::Section(sec) = child else {
+                            return None;
+                        };
+                        (sec.name == *spelling
+                            && sec.rows.iter().any(|r| r.n.as_deref() == Some(row)))
+                        .then(|| (sec.name.clone(), sec.ix))
+                    })
+                })
+        });
+        let Some((section, ix)) = target else {
+            return false;
+        };
+        self.apply(dc_core::SetRowCell::new(
+            dc_core::scope::Scope::Shape {
+                page: page_id,
+                shape: shape_id,
+            },
+            section,
+            ix,
+            dc_core::commands::RowSel::Named(row.to_string()),
+            "Value",
+            vsdx::model::Cell::value(value.to_string()),
+        ))
     }
     /// kittest: a shape's effective cell value (#31).
     #[doc(hidden)]

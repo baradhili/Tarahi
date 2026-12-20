@@ -564,6 +564,9 @@ impl App {
             || !self.shapesheets.is_empty()
             || self.hyperlink_open.is_some()
             || self.shape_data_open.is_some()
+            || self.external_data_open
+            || self.data_selector.is_some()
+            || self.quick_import_progress.is_some()
             || self.comment_target.is_some()
             || self.about_open
             || self.winmenu_open

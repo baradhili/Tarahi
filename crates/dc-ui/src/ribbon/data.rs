@@ -1,55 +1,74 @@
 //! Data tab content (#252 fidelity sweep). Visio group order:
 //! **External Data · Shape Data · Data Graphics · Display Options**
-//! (everything M6-planned). Legend left for Insert ▸ Diagram Parts;
+//! (M6-planned, except External Data's window and Refresh All, which
+//! landed with #32 W2.8). Legend left for Insert ▸ Diagram Parts;
 //! the two window toggles fold into their owning groups.
 
-use super::{big, grid, stack, Action, Group, Icon, RibbonButton, TabCtx};
+use super::{big, grid, stack, Action, Group, Icon, MenuEntry, RibbonButton, TabCtx};
 
-pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, _ctx: &TabCtx) -> Vec<Group> {
+pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<Group> {
     vec![
-        Group::new(s.msg_external_data(), external_data_cols(s)),
+        Group::new(s.msg_external_data(), external_data_cols(s, ctx)),
         Group::new(s.msg_shape_data(), shape_data_cols(s)),
         Group::new(s.msg_data_graphics(), data_graphics_cols(s)),
         Group::new(s.msg_display_options(), display_options_cols(s)),
     ]
 }
 
-fn external_data_cols(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
+fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
+    // The web build carries no dc-data reader (#511): nothing is
+    // behind the refresh there.
+    let can_refresh = ctx.has_doc && cfg!(not(target_arch = "wasm32"));
     vec![
+        // The reference's three tall buttons, in its order (#32
+        // W2.8). Quick Import and Custom Import are Excel-first
+        // surfaces with no engine behind them yet — their dialogs are
+        // built (app/data_selector.rs) and the entries stay disabled.
         big(
             RibbonButton::new(Icon::Open, s.msg_quick_import(), Action::Macros)
                 .enabled(false)
-                .tip(s.msg_data_linking_m6()),
+                .tip(s.msg_quick_import_tip()),
+        ),
+        big(
+            RibbonButton::new(Icon::Shapes, s.msg_custom_import(), Action::Macros)
+                .enabled(false)
+                .tip(s.msg_custom_import_tip()),
+        ),
+        // Refresh All ▾. Until the ribbon's split hit zoning lands
+        // (#452) the click opens the menu and the command is its
+        // first row; Refresh Data… (the chooser) and AutoLink After
+        // Refresh have nothing behind them.
+        big(
+            RibbonButton::new(Icon::Refresh, s.msg_refresh_all(), Action::RefreshAll)
+                .enabled(can_refresh)
+                .split()
+                .menu(vec![
+                    MenuEntry::new(s.msg_refresh_all(), can_refresh, Action::RefreshAll),
+                    MenuEntry::new(s.msg_refresh_data_ellipsis(), false, Action::Macros)
+                        .tip(s.msg_refresh_data_tip()),
+                    MenuEntry::new(s.msg_autolink_after_refresh(), false, Action::Macros)
+                        .separator()
+                        .tip(s.msg_autolink_after_refresh_tip()),
+                ])
+                .tip(s.msg_refresh_all_tip()),
         ),
         grid(vec![
-            vec![
-                RibbonButton::new(Icon::Link, "", Action::Macros)
-                    .alt(s.msg_link_data_to_shapes())
-                    .enabled(false)
-                    .tip(s.msg_data_linking_m6()),
-                RibbonButton::new(Icon::Refresh, "", Action::Macros)
-                    .alt(s.msg_refresh_all())
-                    .enabled(false)
-                    .tip(s.msg_data_linking_m6()),
-            ],
-            vec![
-                RibbonButton::new(Icon::Shapes, "", Action::Macros)
-                    .alt(s.msg_custom_import())
-                    .enabled(false)
-                    .tip(s.msg_data_linking_m6()),
-                RibbonButton::new(Icon::Magnet, "", Action::Macros)
-                    .alt(s.msg_automatically_link())
-                    .enabled(false)
-                    .tip(s.msg_data_linking_m6()),
-            ],
+            vec![RibbonButton::new(Icon::Link, "", Action::Macros)
+                .alt(s.msg_link_data_to_shapes())
+                .enabled(false)
+                .tip(s.msg_data_linking_m6())],
+            vec![RibbonButton::new(Icon::Magnet, "", Action::Macros)
+                .alt(s.msg_automatically_link())
+                .enabled(false)
+                .tip(s.msg_data_linking_m6())],
         ]),
         stack(vec![RibbonButton::new(
             Icon::Units,
             s.msg_external_data_window(),
-            Action::Macros,
+            Action::ToggleExternalData,
         )
-        .enabled(false)
-        .tip(s.msg_external_data_window_m6())]),
+        .enabled(ctx.has_doc)
+        .tip(s.msg_external_data_window())]),
     ]
 }
 

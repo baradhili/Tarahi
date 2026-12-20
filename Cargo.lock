@@ -1017,6 +1017,7 @@ dependencies = [
  "craft-ui",
  "dc",
  "dc-core",
+ "dc-data",
  "eframe",
  "egui",
  "egui-wgpu",

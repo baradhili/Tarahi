@@ -189,6 +189,34 @@ pub struct App {
     show_comments: bool,
     /// The Shape Data dialog is open for this shape (#30).
     shape_data_open: Option<i64>,
+    /// #32 W2.8: the External Data window is open; the recordset it
+    /// shows (None until resolved to the first), its current (►) row
+    /// by RowID, the fresh source named per recordset this session
+    /// (the package records none), and the window's last report line.
+    /// `external_data_scroll_to` is the row a navigation step just
+    /// selected — the next grid frame reveals it, then it is spent.
+    external_data_open: bool,
+    external_data_rs: Option<i64>,
+    external_data_row: Option<i64>,
+    external_data_scroll_to: Option<i64>,
+    /// The shown recordset's row index, kept across frames and
+    /// refreshed with the document's edit revision (a table-sized
+    /// scan belongs to an edit, not to a frame).
+    external_data_row_index: external_data::RowIndex,
+    external_data_sources: std::collections::HashMap<i64, external_data::DataSource>,
+    external_data_note: String,
+    /// #32 W2.8: the refresh whose sources a worker is reading (native
+    /// only — the reader rides dc-data, which has no wasm32 build).
+    #[cfg(not(target_arch = "wasm32"))]
+    data_refresh: Option<external_data::RefreshFlight>,
+    /// #32 W2.8: the Data Selector surface showing (Quick Import's
+    /// page or a Custom Import wizard page), its open sub-dialog and
+    /// model, and Quick Import's processing dialog — its four stage
+    /// ticks and the workbook they name.
+    data_selector: Option<data_selector::DataSelector>,
+    data_selector_sub: Option<data_selector::SubDialog>,
+    data_selector_model: data_selector::DataSelectorModel,
+    quick_import_progress: Option<([bool; 4], String)>,
     /// #210: the Size & Position window, and its edit buffers keyed by
     /// the selection they belong to.
     size_pos_open: bool,
@@ -706,6 +734,11 @@ enum PendingDialog {
     HyperlinkAddress(Receiver<Option<crate::platform::Picked>>),
     /// Backstage Export page's Browse… (#35): the picked output file.
     ExportSave(Receiver<Option<crate::platform::Picked>>),
+    /// The External Data window's Browse… (#32 W2.8): the shown
+    /// recordset's source file — the recordset the Browse was for,
+    /// so the pick lands on it whichever recordset is shown when the
+    /// picker returns.
+    DataSource(Receiver<Option<crate::platform::Picked>>, i64),
 }
 
 #[derive(Clone, Copy)]
@@ -725,6 +758,9 @@ enum PendingKind {
     /// Backstage Export page's Browse… (#35): the save dialog carries
     /// the pane's format so the extension filter matches.
     ExportSave(dc::export::Format),
+    /// The External Data window's Browse… (#32 W2.8): a recordset's
+    /// source file (CSV, JSON, SQLite) — the recordset by ID.
+    DataSource(i64),
 }
 
 /// Backstage rail command.
@@ -760,6 +796,11 @@ struct DocSession {
     sel: Option<(i64, i64)>,
     sel_set: Vec<(i64, i64)>,
     group_edit: Vec<i64>,
+    /// #32 W2.8: the External Data sources named for THIS document's
+    /// recordsets. Recordset IDs collide across documents, so the map
+    /// travels with the document that owns it — a source named for
+    /// one recordset must never read as another document's.
+    external_data_sources: std::collections::HashMap<i64, external_data::DataSource>,
 }
 
 /// Backstage content page (GitHub #55: 2010 three-band rail — commands
@@ -1384,12 +1425,14 @@ mod connectors;
 mod construct;
 mod containers;
 mod ctxmenu;
+mod data_selector;
 mod debug;
 mod dialogs;
 mod doc;
 mod draw;
 mod editops;
 mod explorer;
+mod external_data;
 mod files;
 mod find;
 mod format;

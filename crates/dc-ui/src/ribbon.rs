@@ -288,6 +288,12 @@ pub enum Action {
     /// #212 (FS-044): the Show/Hide Drawing Explorer checkbox — the
     /// left-docked document tree panel.
     ToggleDrawingExplorer,
+    /// #32 W2.8: the Data tab's External Data Window toggle — the
+    /// recordset grid with its Refresh.
+    ToggleExternalData,
+    /// #32 W2.8: the Data tab's Refresh All — every recordset with a
+    /// named source, one undoable batch each.
+    RefreshAll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1757,6 +1763,12 @@ pub struct MenuEntry {
     pub label: String,
     pub enabled: bool,
     pub action: Action,
+    /// A rule above this entry — Visio's grouped menus (the Data tab's
+    /// Refresh All menu sets its option apart from its commands).
+    pub separator: bool,
+    /// The entry's tooltip — a disabled command says what it is and
+    /// what it is waiting for, the ribbon buttons' rule.
+    pub tip: Option<String>,
 }
 
 impl MenuEntry {
@@ -1765,7 +1777,19 @@ impl MenuEntry {
             label: label.into(),
             enabled,
             action,
+            separator: false,
+            tip: None,
         }
+    }
+    /// Draw a separator rule above this entry.
+    pub fn separator(mut self) -> Self {
+        self.separator = true;
+        self
+    }
+    /// Carry a tooltip (shown live, and on hover while disabled).
+    pub fn tip(mut self, tip: impl Into<String>) -> Self {
+        self.tip = Some(tip.into());
+        self
     }
 }
 
@@ -2151,10 +2175,24 @@ impl RibbonButton {
         egui::Popup::menu(resp).show(|ui| {
             ui.set_min_width(150.0);
             for e in &self.menu {
+                if e.separator {
+                    ui.separator();
+                }
                 let b = ui.add_enabled(
                     e.enabled,
                     egui::Button::new(egui::RichText::new(&e.label).size(11.5)),
                 );
+                // A disabled entry's tip reads on hover — the only
+                // way a greyed command can say what it is.
+                match (&e.tip, e.enabled) {
+                    (Some(tip), true) => {
+                        b.clone().on_hover_text(tip);
+                    }
+                    (Some(tip), false) => {
+                        b.clone().on_disabled_hover_text(tip);
+                    }
+                    (None, _) => {}
+                }
                 if b.clicked() {
                     on_action(e.action);
                 }
