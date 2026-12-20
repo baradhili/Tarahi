@@ -158,6 +158,7 @@ impl App {
             comment_edit: None,
             show_comments: true,
             shape_data_open: None,
+            popup_open_last_frame: false,
             external_data_open: false,
             external_data_rs: None,
             external_data_row: None,

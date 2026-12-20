@@ -775,5 +775,16 @@ impl App {
                 self.tellme_help = None;
             }
         }
+
+        // The frame's last word: whether a popup menu was open while
+        // it drew (a ribbon flyout, a combo, the page's context
+        // menu) — the one-frame-lag mirror the next frame's
+        // `handle_shortcuts` reads, so an open popup owns Esc (#272)
+        // and nothing behind it runs. Must sit after the drawing it
+        // mirrors; egui's pass state is cleared as each pass begins,
+        // so an earlier read would always say none. (The Help block
+        // above returns early on its own Esc — that frame keeps the
+        // prior mirror, which no open popup invalidates.)
+        self.popup_open_last_frame = ctx.any_popup_open();
     }
 }

@@ -425,6 +425,48 @@ fn refresh_all_menu_without_named_sources_says_so() {
     assert_eq!(owner(&h), Some("Draft".into()), "nothing was re-read");
 }
 
+/// #272's rule for the first ribbon flyout: an open menu owns Esc —
+/// it closes itself, and nothing behind it runs. The page's context
+/// menu got that carve-out in #272; the Data tab's Refresh All menu
+/// is the ribbon's first flyout, and the press that dismisses it
+/// must not also reset the armed tool underneath.
+#[test]
+fn refresh_all_menu_owns_escape_over_the_tool_behind_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (linked, _csv) = linked_fixture(&tmp);
+    let mut h = harness_with_blank();
+    h.run();
+    open_file(&mut h, linked);
+
+    // Home ▸ Tools ▸ Connection Point arms a tool Esc would reset.
+    h.get_by_label_contains("Home").click();
+    h.run();
+    h.get_by_label_contains("Conn Point").click();
+    h.run();
+    assert_eq!(
+        h.state().debug_tool(),
+        dc_ui::app::Tool::ConnectionPoint,
+        "the tool is armed before the flyout opens"
+    );
+
+    open_refresh_all_menu(&mut h);
+    assert!(menu_open(&h));
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!menu_open(&h), "the flyout closed on the press");
+    assert_eq!(
+        h.state().debug_tool(),
+        dc_ui::app::Tool::ConnectionPoint,
+        "the press was the flyout's alone — the tool behind it stands"
+    );
+
+    // With nothing open, the same key is the tool reset's again.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(h.state().debug_tool(), dc_ui::app::Tool::Pointer);
+}
+
 /// Refresh All re-reads every recordset with a named source — one
 /// undoable batch each — and reports to the status bar and the
 /// window.

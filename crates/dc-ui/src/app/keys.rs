@@ -188,9 +188,21 @@ impl App {
             // Esc closes the frontmost open dialog first (#110
             // tab-order audit: Visio dismisses a dialog on Esc);
             // only with none open do the tool/painter shortcuts run.
-            // An open empty-page menu owns Esc (#272): it closes
-            // itself in `page_context_menu`, and nothing behind it.
-            if i.key_pressed(egui::Key::Escape) && !kb_owned && self.page_menu.is_none() {
+            // An open popup menu owns Esc (#272): it closes itself —
+            // egui's flyouts on the raw press, the page's context
+            // menu in `page_context_menu` — and nothing behind it.
+            // Every popup counts, not just the page's: the Data
+            // tab's Refresh All flyout (#32 W2.8, the ribbon's
+            // first) took the same press as a tool reset, and a
+            // combo's popup is the same shape. egui's pass state
+            // only knows popups once drawn, so the guard reads the
+            // last frame's mirror (`popup_open_last_frame`, set at
+            // `draw`'s tail).
+            if i.key_pressed(egui::Key::Escape)
+                && !kb_owned
+                && self.page_menu.is_none()
+                && !self.popup_open_last_frame
+            {
                 let consumed = self.close_front_dialog();
                 if consumed {
                     esc_dialog = true;

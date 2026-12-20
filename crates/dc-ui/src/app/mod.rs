@@ -189,6 +189,16 @@ pub struct App {
     show_comments: bool,
     /// The Shape Data dialog is open for this shape (#30).
     shape_data_open: Option<i64>,
+    /// #272's rule for every flyout: whether a popup menu was open at
+    /// the END of the last frame — a ribbon flyout (the Data tab's
+    /// Refresh All, #32 W2.8), a combo, the page's context menu. An
+    /// open popup owns Esc (egui closes it on the raw press), and
+    /// nothing behind it runs. egui's pass state is cleared as each
+    /// pass BEGINS and filled as popups draw, so the query is only
+    /// meaningful after the frame's drawing — `draw`'s tail mirrors
+    /// it here for the NEXT frame's `handle_shortcuts`, the
+    /// one-frame-lag shape the keytip collectors use.
+    popup_open_last_frame: bool,
     /// #32 W2.8: the External Data window is open; the recordset it
     /// shows (None until resolved to the first), its current (►) row
     /// by RowID, the fresh source named per recordset this session
