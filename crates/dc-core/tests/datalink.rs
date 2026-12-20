@@ -11,6 +11,7 @@
 
 use dc_core::datalink::link_data_row;
 use dc_core::datalink::refresh;
+use dc_core::datalink::RefreshMode;
 use dc_core::scope::Scope;
 use dc_core::Editor;
 
@@ -813,6 +814,7 @@ fn refresh_updates_values_and_undo_reverts_the_batch() {
         1,
         &fresh(&[("100", Some("Draft2")), ("300", Some("Added"))]),
         "2026-12-20T00:00:00",
+        None,
     )
     .unwrap();
     // The diff's story: row 1 changed on one shape, row 2 removed,
@@ -981,6 +983,7 @@ fn refresh_widens_the_cache_schema_bound_for_longer_values() {
         1,
         &fresh(&[("100", Some("Draft")), ("200", Some(&long))]),
         "2026-12-20T00:00:00",
+        None,
     )
     .unwrap();
     assert_eq!(plan.updated.len(), 1);
@@ -999,5 +1002,373 @@ fn refresh_widens_the_cache_schema_bound_for_longer_values() {
     assert!(
         cache.contains("dt:type=\"string\" dt:maxLength=\"255\""),
         "undo restored the declared bound: {cache}"
+    );
+}
+
+/// The shape's current `Value` for one minted Property row — the
+/// read the conflict machinery runs (claim order, canonical text).
+fn linked_value(ed: &dc_core::Editor, shape_id: i64, row: &str) -> Option<String> {
+    ed.doc
+        .pages
+        .iter()
+        .find(|p| p.id == 0)
+        .unwrap()
+        .shapes
+        .iter()
+        .find(|s| s.id == shape_id)
+        .unwrap()
+        .sheet
+        .section("Property", 0)
+        .unwrap()
+        .rows
+        .iter()
+        .find(|r| r.n.as_deref() == Some(row))
+        .unwrap()
+        .cell("Value")
+        .unwrap()
+        .v
+        .clone()
+}
+
+/// The user's local edit through the Shape Data dialog's write path
+/// — one history entry of its own, exactly the edit a refresh must
+/// not silently clobber.
+fn local_edit(ed: &mut dc_core::Editor, shape_id: i64, row: &str, value: &str) {
+    ed.apply(dc_core::commands::SetRowCell::new(
+        Scope::parse(&format!("page:0/shape:{shape_id}")).unwrap(),
+        "Property",
+        0,
+        dc_core::commands::RowSel::Named(row.into()),
+        "Value",
+        vsdx::model::Cell {
+            v: Some(value.into()),
+            u: Some("STR".into()),
+            ..Default::default()
+        },
+    ))
+    .unwrap();
+}
+
+/// The W2.7 acceptance, reconcile half: a locally-edited binding +
+/// reconcile refresh (the DEFAULT — the recordset stored no
+/// `RefreshOverwriteAll`) FLAGS the row — the shape keeps its local
+/// value, the cache takes the fresh one, a `RefreshConflict` record
+/// names the binding — and one undo reverts the refresh (records
+/// included) byte-identically while the local edit, its own history
+/// entry, survives beneath. A no-change refresh keeps the flag: the
+/// recompute re-derives the standing divergence.
+#[test]
+fn reconcile_refresh_flags_locally_edited_rows() {
+    let (mut ed, tmp) = linked_doc();
+    let scope2 = Scope::parse("page:0/shape:2").unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "100", scope2).unwrap())
+        .unwrap();
+    local_edit(&mut ed, 2, "_VisDM_Name", "Edited");
+    // The locally-edited baseline — what an undone refresh must
+    // reproduce byte for byte.
+    let edited = tmp.path().join("edited-baseline.vsdx");
+    ed.save_as(&edited).unwrap();
+
+    // Reconcile is the stored default (no RefreshOverwriteAll).
+    let plan = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft2")), ("200", None)]),
+        "2026-12-20T01:00:00",
+        None,
+    )
+    .unwrap();
+    assert_eq!(plan.mode, RefreshMode::Reconcile);
+    // The row's cache rewrite is still an update — but it reached
+    // ZERO shapes (its only binding conflicted).
+    assert_eq!(plan.updated.len(), 1);
+    assert_eq!(plan.updated[0].row_id, 1);
+    assert_eq!(plan.updated[0].shapes, 0);
+    // The conflict story: the binding, the column, local vs source.
+    assert_eq!(plan.conflicts.len(), 1);
+    let conflict = &plan.conflicts[0];
+    assert_eq!((conflict.row_id, conflict.page, conflict.shape), (1, 0, 2));
+    assert_eq!(conflict.key, "100");
+    assert_eq!(conflict.columns.len(), 1);
+    assert_eq!(conflict.columns[0].column, "Name");
+    assert_eq!(conflict.columns[0].local.as_deref(), Some("Edited"));
+    assert_eq!(conflict.columns[0].source.as_deref(), Some("Draft2"));
+    let (label, _) = ed.apply(plan.cmd).unwrap();
+    assert!(label.contains("1 conflict"), "{label}");
+
+    // The snapshot took the fresh value; the shape kept the local
+    // one; the record names the binding.
+    {
+        let cache = &ed.doc.data_parts.as_ref().unwrap().caches[0];
+        let name = cache.rows[0]
+            .attrs
+            .iter()
+            .find(|(k, _)| k == "Name")
+            .map(|(_, v)| v.clone());
+        assert_eq!(
+            name.as_deref(),
+            Some("Draft2"),
+            "the cache mirrors the source"
+        );
+    }
+    assert_eq!(
+        linked_value(&ed, 2, "_VisDM_Name").as_deref(),
+        Some("Edited"),
+        "the binding kept its local edit"
+    );
+    let refreshed = tmp.path().join("refreshed.vsdx");
+    ed.save_as(&refreshed).unwrap();
+    let recordsets = part_text(&refreshed, "visio/data/recordsets.xml");
+    assert_eq!(
+        recordsets.matches("<RefreshConflict").count(),
+        1,
+        "{recordsets}"
+    );
+    assert!(
+        recordsets.contains("<RefreshConflict RowID=\"1\" PageID=\"0\" ShapeID=\"2\"/>"),
+        "{recordsets}"
+    );
+    let page = part_text(&refreshed, "visio/pages/page1.xml");
+    assert!(page.contains("V=\"Edited\""), "{page}");
+    assert!(!page.contains("V=\"Draft2\""), "{page}");
+
+    // ONE undo reverts the refresh — cache, stamp, records —
+    // byte-identically to the locally-edited baseline; the edit
+    // itself is a separate history entry and survives beneath.
+    let undone = ed.undo().unwrap().map(|(l, _)| l).unwrap();
+    assert!(undone.contains("refresh recordset 1"), "{undone}");
+    let undone_path = tmp.path().join("undone.vsdx");
+    ed.save_as(&undone_path).unwrap();
+    assert_eq!(
+        std::fs::read(&edited).unwrap(),
+        std::fs::read(&undone_path).unwrap(),
+        "one undo restored the pre-refresh package byte for byte"
+    );
+    assert!(ed.history.can_undo(), "the local edit remains in history");
+
+    // Re-apply, then a NO-CHANGE refresh keeps the flag: the shape
+    // still reads Edited against the refreshed cache's Draft2 — the
+    // recompute re-derives the divergence instead of accumulating
+    // or losing it.
+    ed.redo().unwrap();
+    let again = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft2")), ("200", None)]),
+        "2026-12-20T02:00:00",
+        None,
+    )
+    .unwrap();
+    assert_eq!(again.updated.len(), 0, "nothing left to change");
+    assert_eq!(again.conflicts.len(), 1, "the divergence stands");
+    assert_eq!(again.conflicts[0].row_id, 1);
+    ed.apply(again.cmd).unwrap();
+    let reflagged = tmp.path().join("reflagged.vsdx");
+    ed.save_as(&reflagged).unwrap();
+    let recordsets = part_text(&reflagged, "visio/data/recordsets.xml");
+    assert_eq!(
+        recordsets.matches("<RefreshConflict").count(),
+        1,
+        "{recordsets}"
+    );
+}
+
+/// The W2.7 acceptance, overwrite-all half: the same local edit, the
+/// same changed source — `--overwrite-all` REPLACES the edit (the
+/// shape takes the fresh value, no record) and the mode PERSISTS on
+/// the recordset (a later flag-less refresh reads it back). A local
+/// edit on a column the source did NOT change still flags — nothing
+/// clobbered it, but the binding diverges from the recordset.
+#[test]
+fn overwrite_all_replaces_local_edits_and_persists_the_mode() {
+    let (mut ed, tmp) = linked_doc();
+    let scope1 = Scope::parse("page:0/shape:1").unwrap();
+    let scope2 = Scope::parse("page:0/shape:2").unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "200", scope1).unwrap())
+        .unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "100", scope2).unwrap())
+        .unwrap();
+    // Shape 2's Name conflicts with the changed source; shape 1's
+    // Name (row 200, UNCHANGED by the source) carries a standing
+    // local edit.
+    local_edit(&mut ed, 2, "_VisDM_Name", "Edited");
+    local_edit(&mut ed, 1, "_VisDM_Name", "Local");
+
+    let plan = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft2")), ("200", None)]),
+        "2026-12-20T01:00:00",
+        Some(RefreshMode::OverwriteAll),
+    )
+    .unwrap();
+    assert_eq!(plan.mode, RefreshMode::OverwriteAll);
+    assert_eq!(plan.updated.len(), 1);
+    assert_eq!(plan.updated[0].shapes, 1, "the write reached its shape");
+    // Only the unchanged-column divergence flags — the changed-cell
+    // edit was replaced, not kept.
+    assert_eq!(plan.conflicts.len(), 1);
+    assert_eq!(plan.conflicts[0].row_id, 2);
+    assert_eq!(plan.conflicts[0].shape, 1);
+    assert_eq!(plan.conflicts[0].columns.len(), 1);
+    assert_eq!(plan.conflicts[0].columns[0].column, "Name");
+    assert_eq!(plan.conflicts[0].columns[0].local.as_deref(), Some("Local"));
+    assert_eq!(plan.conflicts[0].columns[0].source, None, "the ADO null");
+    ed.apply(plan.cmd).unwrap();
+
+    assert_eq!(
+        linked_value(&ed, 2, "_VisDM_Name").as_deref(),
+        Some("Draft2"),
+        "overwrite-all replaced the local edit"
+    );
+    assert_eq!(
+        linked_value(&ed, 1, "_VisDM_Name").as_deref(),
+        Some("Local"),
+        "the unchanged column kept its local edit — and is flagged"
+    );
+    let out = tmp.path().join("overwrite.vsdx");
+    ed.save_as(&out).unwrap();
+    let recordsets = part_text(&out, "visio/data/recordsets.xml");
+    assert!(
+        recordsets.contains("RefreshOverwriteAll=\"1\""),
+        "the mode persisted: {recordsets}"
+    );
+    assert_eq!(
+        recordsets.matches("<RefreshConflict").count(),
+        1,
+        "{recordsets}"
+    );
+    assert!(
+        recordsets.contains("<RefreshConflict RowID=\"2\" PageID=\"0\" ShapeID=\"1\"/>"),
+        "{recordsets}"
+    );
+
+    // The persisted mode governs a flag-less refresh: row 100's Name
+    // changes again, shape 2's value (now Draft2, matching the
+    // cache) takes it without a conflict.
+    let again = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft3")), ("200", None)]),
+        "2026-12-20T02:00:00",
+        None,
+    )
+    .unwrap();
+    assert_eq!(again.mode, RefreshMode::OverwriteAll, "read back stored");
+    assert_eq!(again.conflicts.len(), 1, "the standing divergence persists");
+    ed.apply(again.cmd).unwrap();
+    assert_eq!(
+        linked_value(&ed, 2, "_VisDM_Name").as_deref(),
+        Some("Draft3")
+    );
+
+    // And `--reconcile` persists the other spelling: the stamped 0
+    // reads back as reconcile.
+    let back = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft3")), ("200", None)]),
+        "2026-12-20T03:00:00",
+        Some(RefreshMode::Reconcile),
+    )
+    .unwrap();
+    ed.apply(back.cmd).unwrap();
+    let reconciled = tmp.path().join("reconciled.vsdx");
+    ed.save_as(&reconciled).unwrap();
+    let recordsets = part_text(&reconciled, "visio/data/recordsets.xml");
+    assert!(
+        recordsets.contains("RefreshOverwriteAll=\"0\""),
+        "{recordsets}"
+    );
+}
+
+/// A local edit that already EQUALS the fresh value conflicts with
+/// nothing — the write is idempotent for it, and a flag naming no
+/// divergence would be noise. The refresh writes through (a no-op
+/// set) and no record lands.
+#[test]
+fn a_local_edit_matching_the_source_is_not_a_conflict() {
+    let (mut ed, tmp) = linked_doc();
+    let scope2 = Scope::parse("page:0/shape:2").unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "100", scope2).unwrap())
+        .unwrap();
+    // The user typed what the source is about to say.
+    local_edit(&mut ed, 2, "_VisDM_Name", "Draft2");
+    let plan = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft2")), ("200", None)]),
+        "2026-12-20T01:00:00",
+        None,
+    )
+    .unwrap();
+    assert_eq!(plan.mode, RefreshMode::Reconcile);
+    assert_eq!(plan.updated.len(), 1);
+    assert_eq!(plan.updated[0].shapes, 1, "the idempotent write rode");
+    assert!(plan.conflicts.is_empty(), "nothing diverges");
+    ed.apply(plan.cmd).unwrap();
+    let out = tmp.path().join("matched.vsdx");
+    ed.save_as(&out).unwrap();
+    let recordsets = part_text(&out, "visio/data/recordsets.xml");
+    assert_eq!(
+        recordsets.matches("<RefreshConflict").count(),
+        0,
+        "{recordsets}"
+    );
+}
+
+/// A held reconcile plan refuses instead of clobbering what it
+/// decided to protect: the shape-value reads the skip decisions
+/// turned on are baselined, and a further local edit between
+/// planning and apply fails the gate — the document keeps both
+/// edits and the plan is re-planned.
+#[test]
+fn a_stale_reconcile_plan_refuses_on_a_further_local_edit() {
+    let (mut ed, _tmp) = linked_doc();
+    let scope2 = Scope::parse("page:0/shape:2").unwrap();
+    ed.apply(link_data_row(&ed.doc, 1, "100", scope2).unwrap())
+        .unwrap();
+    local_edit(&mut ed, 2, "_VisDM_Name", "Edited");
+    let plan = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft2")), ("200", None)]),
+        "2026-12-20T01:00:00",
+        None,
+    )
+    .unwrap();
+    assert_eq!(plan.conflicts.len(), 1);
+    // A second edit lands between planning and apply.
+    local_edit(&mut ed, 2, "_VisDM_Name", "Edited More");
+    let depth_before = ed.history.undo_labels().len();
+    let err = ed
+        .apply(plan.cmd)
+        .expect_err("the stale plan must refuse")
+        .to_string();
+    assert!(err.contains("stale refresh plan"), "{err}");
+    assert!(err.contains("_VisDM_Name"), "{err}");
+    // The refusal left the document exactly as it was.
+    assert_eq!(
+        linked_value(&ed, 2, "_VisDM_Name").as_deref(),
+        Some("Edited More")
+    );
+    assert_eq!(
+        ed.history.undo_labels().len(),
+        depth_before,
+        "the failed batch left no history entry"
+    );
+    // A re-plan against the current document conflicts on the new
+    // value instead.
+    let replan = refresh(
+        &ed.doc,
+        1,
+        &fresh(&[("100", Some("Draft2")), ("200", None)]),
+        "2026-12-20T01:00:00",
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        replan.conflicts[0].columns[0].local.as_deref(),
+        Some("Edited More")
     );
 }

@@ -245,7 +245,9 @@ enum DataCmd {
     /// keyed diff: changed values write through to every bound shape
     /// as ONE undoable step, added/removed rows keep the bindings
     /// stable, TimeRefreshed stamped; the refreshed copy is written
-    /// to -o (the input file is untouched)
+    /// to -o (the input file is untouched). #32 W2.7: the conflict
+    /// modes — a locally-edited binding is flagged RefreshConflict
+    /// and kept (reconcile, the default) or replaced (overwrite-all)
     Refresh {
         /// The linked package to refresh
         file: PathBuf,
@@ -263,6 +265,17 @@ enum DataCmd {
         /// The recordset to refresh (default: the package's only one)
         #[arg(long, value_name = "ID")]
         recordset: Option<i64>,
+        /// Refresh in overwrite-all mode and persist it on the
+        /// recordset (RefreshOverwriteAll=1): local edits on changed
+        /// cells are replaced
+        #[arg(long)]
+        overwrite_all: bool,
+        /// Refresh in reconcile mode and persist it
+        /// (RefreshOverwriteAll=0): locally-edited bindings are
+        /// flagged RefreshConflict, not clobbered — the default when
+        /// the recordset never chose a mode
+        #[arg(long, conflicts_with = "overwrite_all")]
+        reconcile: bool,
     },
 }
 
@@ -398,7 +411,22 @@ fn main() -> Result<()> {
                 table,
                 out,
                 recordset,
-            } => data::run_refresh(&file, &source, table.as_deref(), &out, recordset),
+                overwrite_all,
+                reconcile,
+            } => data::run_refresh(
+                &file,
+                &source,
+                table.as_deref(),
+                &out,
+                recordset,
+                if overwrite_all {
+                    Some(dc_core::datalink::RefreshMode::OverwriteAll)
+                } else if reconcile {
+                    Some(dc_core::datalink::RefreshMode::Reconcile)
+                } else {
+                    None
+                },
+            ),
         },
         #[cfg(not(target_arch = "wasm32"))]
         Cmd::Perf {

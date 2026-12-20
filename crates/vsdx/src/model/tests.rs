@@ -2257,6 +2257,87 @@ fn data_container_round_trips_the_witnessed_anatomy() {
     );
 }
 
+/// The W2.7 conflict records round-trip typed: `RefreshOverwriteAll`
+/// rides the recordset's attribute list (verbatim, like every
+/// stored attribute), and `RefreshConflict` records parse and
+/// re-serialize in their canonical place — after the `RowMap`s they
+/// flag (a foreign source spelling them earlier re-serializes
+/// there; the round-trip verifier's canonical diff flags the move).
+#[test]
+fn data_container_round_trips_the_conflict_records() {
+    let xml = format!(
+        "<DataRecordSets NextID='2' {DATA_XMLNS}>\
+         <DataRecordSet ID='1' TimeRefreshed='2026-12-20T00:00:00' NextRowID='3' \
+         RefreshOverwriteAll='0'>\
+         <Rel r:id='rId1'/>\
+         <DataColumns SortColumn='Step_ID'>\
+         <DataColumn ColumnNameID='Step_ID' Name='_VisDM_Step_ID' Label='Step_ID' \
+         DataType='2' Currency='13' DisplayWidth='51' DisplayOrder='0'/>\
+         </DataColumns>\
+         <PrimaryKey ColumnNameID='Step_ID'>\
+         <RowKeyValue RowID='1' Value='100'/>\
+         </PrimaryKey>\
+         <RowMap RowID='1' PageID='0' ShapeID='31'/>\
+         <RefreshConflict RowID='1' PageID='0' ShapeID='31'/>\
+         <RefreshConflict RowID='2' PageID='0' ShapeID='19' Foreign='kept'/>\
+         </DataRecordSet></DataRecordSets>"
+    );
+    let data = round_trip_data_container(&xml);
+    let recordset = &data.recordsets[0];
+    assert!(
+        recordset
+            .attrs
+            .contains(&("RefreshOverwriteAll".to_string(), "0".to_string())),
+        "the mode rides the stored attribute list"
+    );
+    assert_eq!(
+        recordset
+            .refresh_conflicts
+            .iter()
+            .map(|c| (c.row_id, c.page_id, c.shape_id))
+            .collect::<Vec<_>>(),
+        vec![(1, 0, 31), (2, 0, 19)]
+    );
+    // A record built in code (attrs empty) serializes from its typed
+    // fields — the minting shape the W2.7 recompute writes.
+    assert!(
+        recordset.refresh_conflicts[1]
+            .attrs
+            .contains(&("Foreign".to_string(), "kept".to_string())),
+        "foreign attributes replay"
+    );
+    let mut minted = data.clone();
+    minted.recordsets[0].refresh_conflicts = vec![RefreshConflict {
+        row_id: 9,
+        page_id: 0,
+        shape_id: 4,
+        attrs: Vec::new(),
+    }];
+    let written = crate::write::data_recordsets_xml(&minted);
+    assert!(
+        written.contains("<RefreshConflict RowID=\"9\" PageID=\"0\" ShapeID=\"4\"/>"),
+        "the synth spelling: {written}"
+    );
+    // And it re-reads to the same record — typed fields equal, the
+    // re-parse carrying the attrs the synth wrote (the parsed/built
+    // distinction every container here keeps).
+    let reread = crate::parse::parse_data_recordsets_xml(&written).unwrap();
+    let reread = &reread.recordsets[0].refresh_conflicts;
+    assert_eq!(reread.len(), 1);
+    assert_eq!(
+        (reread[0].row_id, reread[0].page_id, reread[0].shape_id),
+        (9, 0, 4)
+    );
+    assert_eq!(
+        reread[0].attrs,
+        vec![
+            ("RowID".to_string(), "9".to_string()),
+            ("PageID".to_string(), "0".to_string()),
+            ("ShapeID".to_string(), "4".to_string()),
+        ]
+    );
+}
+
 /// The dc-authored import shape (W2.2): no ConnectionID, no Checksum,
 /// a `PrimaryKey` with NO placed rows, no RowMap — and formatting
 /// independent of the witness (single quotes, tabs, newlines between

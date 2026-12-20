@@ -1,7 +1,8 @@
 //! Data linking (#32): the binding commands (W2.4's link batch,
-//! W2.5's automatic-link match) and the keyed-diff refresh (W2.6).
-//! One recordset row links onto one shape as ONE undoable batch with
-//! two halves —
+//! W2.5's automatic-link match), the keyed-diff refresh (W2.6), and
+//! its conflict modes (W2.7 — `RefreshOverwriteAll` vs reconcile,
+//! `RefreshConflict` records). One recordset row links onto one
+//! shape as ONE undoable batch with two halves —
 //!
 //! - the **shape side**: one minted `Row N='_VisDM_<ColumnNameID>'`
 //!   per recordset column in the shape's `Property` section, built
@@ -25,7 +26,9 @@
 //! where the witness could not discriminate.
 
 use anyhow::{bail, Context as _, Result};
-use vsdx::model::{AdoCache, Attrs, CacheRow, Cell, DataParts, Document, RowKeyValue, RowMap};
+use vsdx::model::{
+    AdoCache, Attrs, CacheRow, Cell, DataParts, Document, RefreshConflict, RowKeyValue, RowMap,
+};
 
 use crate::commands::{Macro, RowSel, SetRowCell};
 use crate::scope::Scope;
@@ -157,9 +160,28 @@ fn recordset_link_inputs<'a>(
     // Duplicate column names would mint two rows of one name — the
     // second write silently landing in the first's row. Import-time
     // authoring rejects them; a foreign package carrying them is
-    // refused here rather than merged.
+    // refused here rather than merged. A `DataColumn@Name` other
+    // than the canonical `_VisDM_<ColumnNameID>` spelling is refused
+    // the same way: the minting path names rows canonically (the W0
+    // D1 decision's recorded scope) while the refresh's resolver
+    // honors the declared mapping, and the two agreeing on anything
+    // but the canonical spelling is unwitnessed — a foreign
+    // `Name='CustomName'` would mint `_VisDM_<col>` at link time
+    // and then read and write `CustomName` at refresh time
+    // (CodeRabbit round 3 on the W2.7 PR).
     let mut seen: Vec<&str> = Vec::new();
     for column in &columns.columns {
+        if let Some(name) = column.name.as_deref() {
+            if name != format!("_VisDM_{}", column.column_name_id) {
+                bail!(
+                    "recordset {recordset_id}'s column {:?} maps its values to \
+                     row name {name:?} — only the witnessed \
+                     `_VisDM_<ColumnNameID>` mapping is supported; the linking \
+                     and refresh paths cannot disagree on where a column lives",
+                    column.column_name_id
+                );
+            }
+        }
         if seen.contains(&column.column_name_id.as_str()) {
             bail!(
                 "the recordset carries duplicate column name {:?} — \
@@ -602,6 +624,77 @@ pub struct RefreshRemoved {
     pub key: String,
 }
 
+/// The refresh's conflict mode (#32 W2.7), read from the
+/// recordset's stored `RefreshOverwriteAll` attribute unless the
+/// caller overrides it (and persists the override — see
+/// [`refresh`]).
+///
+/// - **Reconcile** (`RefreshOverwriteAll` absent, `0`, or any
+///   spelling but an explicit overwrite): a changed value whose
+///   bound shape was locally edited since the last sync is NOT
+///   written — the binding keeps its local values and is flagged
+///   with a [`RefreshConflict`] record. Absent reads reconcile
+///   because a boolean that was never set is false, and because the
+///   misread is the safe one: a spelling this reader does not know
+///   can only ever refuse to clobber, never clobber.
+/// - **OverwriteAll** (`RefreshOverwriteAll` `1` or `true`): local
+///   edits on changed cells are replaced — the refresh's write is
+///   the author's explicit instruction.
+///
+/// Either way the SNAPSHOT takes the fresh values (the cache mirrors
+/// the source as of `TimeRefreshed` — the mode governs the shapes,
+/// never the cache) and the [`RefreshConflict`] list is recomputed
+/// as the post-refresh divergence report: a binding is flagged
+/// exactly while its shape's linked value reads something the
+/// refreshed cache does not carry (see [`refresh`] for the recompute).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshMode {
+    /// Flag locally-edited bindings; never clobber them.
+    Reconcile,
+    /// Replace local edits on changed cells.
+    OverwriteAll,
+}
+
+/// The recordset's stored mode — `RefreshOverwriteAll` `1`/`true`
+/// spells overwrite-all, everything else (including absence)
+/// reconcile. See [`RefreshMode`] for why the tolerant read is the
+/// safe direction.
+fn stored_refresh_mode(rs: &vsdx::model::DataRecordSet) -> RefreshMode {
+    match attr_of(&rs.attrs, "RefreshOverwriteAll") {
+        Some("1" | "true") => RefreshMode::OverwriteAll,
+        _ => RefreshMode::Reconcile,
+    }
+}
+
+/// One diverging column of a flagged binding — the report's unit
+/// (#32 W2.7): what the shape locally carries against what the
+/// source now says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshConflictColumn {
+    /// The column's `ColumnNameID`.
+    pub column: String,
+    /// The shape's locally-edited value (`None` = the ADO null).
+    pub local: Option<String>,
+    /// The fresh source value (`None` = the ADO null).
+    pub source: Option<String>,
+}
+
+/// One binding the refresh flagged (#32 W2.7): the row, the shape,
+/// and the changed columns whose local values the reconcile mode
+/// kept. The record the package carries names the binding only
+/// (the schema has no column on `RefreshConflict`); this entry is
+/// the report's richer twin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshConflictEntry {
+    pub row_id: i64,
+    /// The row's primary-key value.
+    pub key: String,
+    pub page: i64,
+    pub shape: i64,
+    /// The conflicting changed columns, in `DataColumns` order.
+    pub columns: Vec<RefreshConflictColumn>,
+}
+
 /// What [`refresh`] planned: the one batch to apply and the diff
 /// report the driver prints (#32 W2.6).
 pub struct Refresh {
@@ -625,6 +718,15 @@ pub struct Refresh {
     /// Fresh rows carrying no key — outside the diff, applied
     /// nowhere, REPORTED (the anti-silent-failure stance).
     pub unkeyed_fresh: usize,
+    /// The mode the refresh ran by (#32 W2.7).
+    pub mode: RefreshMode,
+    /// Bindings the refresh flagged (#32 W2.7) — the ones whose
+    /// `RefreshConflict` records the batch writes. In reconcile mode
+    /// these are the bindings whose writes were SKIPPED (the kept
+    /// local edits); in overwrite-all mode the writes replaced every
+    /// changed-cell edit, so an entry here can only be a divergence
+    /// on a column the source did not change.
+    pub conflicts: Vec<RefreshConflictEntry>,
 }
 
 /// The keyed-diff refresh (#32 W2.6): source → diagram only. The
@@ -662,13 +764,80 @@ pub struct Refresh {
 /// JSON string against `1` from a CSV field) is a different row — a
 /// removal and an addition, reported as such, never a numeric
 /// key coercion.
+///
+/// **Conflict modes (#32 W2.7).** `mode` selects this refresh's
+/// [`RefreshMode`]; `None` reads the recordset's stored
+/// `RefreshOverwriteAll` (absent = reconcile), and `Some(m)` runs in
+/// `m` AND persists it — the stamp rides the same undoable batch, so
+/// one undo reverts the mode with the refresh (the mode is the
+/// recordset's property, the Visio shape: set at refresh time, not a
+/// per-call switch the document forgets). In reconcile mode a
+/// changed column whose bound shape reads a locally-edited value —
+/// neither the cached text it was last synced with nor the fresh
+/// text — makes the whole BINDING conflict (the `RefreshConflict`
+/// schema names a row↔shape pair, not a column, and a half-written
+/// row — some columns local, some fresh — is exactly the mangled
+/// middle state the flag exists to prevent): the row's writes to
+/// that shape are skipped, keeping every local value, and the
+/// binding is flagged. A local edit that already equals the fresh
+/// value conflicts with nothing — the write is idempotent for it,
+/// and a flag naming no divergence would be noise. A changed column
+/// whose linked row resolves to NOTHING on the shape (never minted
+/// by a foreign binding) conflicts with nothing either: a missing
+/// row is not a local value, and the refresh writes it
+/// (materializing the row) exactly as W2.6 did, instead of starving
+/// the binding. A TOMBSTONED row is the other thing entirely
+/// (the hosted W2.7 review): deleting the linked row is a local
+/// edit, and it conflicts the binding in reconcile AND takes no
+/// write in either mode — the origin walk behind the write skips
+/// deleted rows, so writing under the name would land on whatever
+/// row carries it next (a legacy `Prop` twin the tombstone hides
+/// from every reader), silently un-deleting the author's deletion
+/// by another spelling. The standing flag is the tombstone's
+/// report: the shape reads absence against the fresh value.
+///
+/// The [`RefreshConflict`] list itself is RECOMPUTED on every
+/// refresh as the post-refresh divergence report: a binding is
+/// flagged exactly while its shape's linked value reads something
+/// the refreshed cache does not carry on some column whose linked
+/// row resolves LIVE or TOMBSTONED (the rules above; a missing row
+/// never diverges — it mints) — so a local edit on a column the
+/// source never changed is flagged in BOTH
+/// modes (nothing clobbered it; it still diverges), a reverted edit
+/// or a source that comes back to the local value drops its flag,
+/// and a removed row's binding carries none (its `RowID` names no
+/// cached row anymore — the stability contract already governs it).
+/// The recompute is a pure function of the post-refresh state, so
+/// consecutive no-change refreshes keep the flags they find and
+/// nothing accumulates. Authored decisions, all unwitnessed (the W0
+/// note): the skip is binding-granular as above; the cache takes the
+/// fresh values even for conflicted bindings (the snapshot mirrors
+/// the source — the SHAPE keeps the local value, and the standing
+/// flag is the difference); and a foreign recordset's own
+/// `RefreshConflict` records are replaced wholesale by the recompute
+/// (kept only while still true, foreign attribute spellings and
+/// all — a stale flag a later refresh re-derives identically loses
+/// nothing but its old spelling).
 pub fn refresh(
     doc: &Document,
     recordset_id: i64,
     source: &FreshSource,
     time_refreshed: &str,
+    mode: Option<RefreshMode>,
 ) -> Result<Refresh> {
     let (rs, columns, key_col, cache) = recordset_link_inputs(doc, recordset_id)?;
+    let mode_override = mode;
+    let mode = mode_override.unwrap_or_else(|| stored_refresh_mode(rs));
+    // The apply-gate baselines (the hosted W2.7 review): the STORED
+    // mode — not the effective one, so an explicit override passes —
+    // and the column set with its `DataType`s, both re-read and
+    // compared before any mutation lands.
+    let mode_at_planning = stored_refresh_mode(rs);
+    let columns_at_planning: Vec<(String, Option<String>)> = columns
+        .columns
+        .iter()
+        .map(|c| (c.column_name_id.clone(), c.data_type.clone()))
+        .collect();
     // The schema contract: same column SET, any order. A source that
     // dropped or gained a column is a schema change — silently
     // keeping stale values (dropped) or never-linked rows (gained)
@@ -827,9 +996,23 @@ pub fn refresh(
     let mut updated = Vec::new();
     let mut removed = Vec::new();
     let mut unchanged = 0usize;
+    // Every SURVIVING row's post-refresh attribute list, by RowID —
+    // keyed rows as the diff leaves them (rewritten or original),
+    // unkeyed rows as they ride through — the W2.7 divergence
+    // recompute's cache side. Removed rows are absent on purpose.
+    let mut survivors: std::collections::HashMap<i64, SurvivingAttrs> =
+        std::collections::HashMap::with_capacity(cache.rows.len());
     for (i, row) in cache.rows.iter().enumerate() {
         let Some(key) = attr_of(&row.attrs, key_col).filter(|k| !k.is_empty()) else {
-            continue; // unkeyed — outside the diff
+            // Unkeyed — outside the diff, riding through verbatim.
+            // A binding cannot resolve to it by key, but its RowID
+            // may still be referenced (the stability contract keeps
+            // records for removed rows; a foreign one may predate),
+            // so the recompute needs its carried values too.
+            if let Some(row_id) = parse_row_id(row) {
+                survivors.insert(row_id, SurvivingAttrs::Original(i));
+            }
+            continue;
         };
         let row_id: i64 = attr_of(&row.attrs, ROWID_ATTR)
             .and_then(|v| v.parse().ok())
@@ -863,6 +1046,7 @@ pub fn refresh(
         }
         if changes.is_empty() {
             unchanged += 1;
+            survivors.insert(row_id, SurvivingAttrs::Original(i));
             continue;
         }
         updated.push(RefreshUpdated {
@@ -875,6 +1059,7 @@ pub fn refresh(
             index: i,
             attrs: refreshed_attrs(&row.attrs, &source_ix, columns, fresh_cells),
         });
+        survivors.insert(row_id, SurvivingAttrs::Rewritten(rewritten.len() - 1));
     }
     // The appended rows: fresh keys the cache does not carry, in
     // source order, with RowIDs past every cached one — see
@@ -914,49 +1099,195 @@ pub fn refresh(
     // promise less than the refreshed rows store (the author's rule,
     // kept true through refreshes).
     let widened = widened_datatypes(cache, columns, &rewritten, &removed_rows, &appended);
-    // The batch: the snapshot rewrite first, then every bound shape's
-    // value writes (disjoint state — undo order is free). The
-    // snapshot command carries the planning baselines it validates at
-    // apply: every KEYED row's (index, RowID, attribute fingerprint)
-    // — unchanged rows included, so a plan held across another
-    // mutation of the cache refuses however the mutation landed — the
-    // first-free RowID (re-derived and compared, so two append-only
-    // plans against one cache cannot both issue the same id), and,
-    // when the plan writes values, the binding table it targeted.
-    let baselines = row_baselines(cache);
-    // The binding baseline rides whenever the plan UPDATES rows, not
-    // only when some update already has a target: a row unbound at
-    // planning can be linked before the apply, and the plan's writes
-    // were decided against the binding table it saw (CodeRabbit
-    // round 3 on the W2.6 PR).
-    let captures_bindings = !updated.is_empty();
-    let mut cmds: Vec<Box<dyn crate::Command>> = vec![Box::new(RefreshSnapshot {
-        recordset_id,
-        cache_part: cache.part.clone(),
-        rewritten,
-        removed: removed_rows,
-        appended,
-        time_refreshed: time_refreshed.to_string(),
-        next_row_id: next_stamp,
-        first_free,
-        widened,
-        baselines,
-        bindings_at_planning: captures_bindings.then(|| rs.row_maps.clone()),
-        undo: None,
-    })];
+    // The binding read pass (#32 W2.7): ONE walk over every deduped
+    // surviving binding, resolving and reading each column's linked
+    // cell — the single set of observations the conflict decisions,
+    // the write targets, and the divergence recompute all turn on,
+    // and the apply-time gate replays in full. Bindings of removed
+    // rows (the stability contract governs them) carry nothing; a
+    // binding whose shape does not resolve is OBSERVED as absent
+    // (its appearance before the apply refuses the plan — the
+    // records and report were decided against a document where
+    // nothing could diverge on it); a foreign duplicate RowMap reads
+    // once.
+    let mut binding_reads: std::collections::HashMap<(i64, i64, i64), BindingReads> =
+        std::collections::HashMap::new();
+    let mut value_reads: Vec<ValueRead> = Vec::new();
+    let mut absent_shapes: Vec<(i64, i64)> = Vec::new();
+    {
+        let mut seen: std::collections::HashSet<(i64, i64, i64)> = std::collections::HashSet::new();
+        for map in &rs.row_maps {
+            if !seen.insert((map.row_id, map.page_id, map.shape_id)) {
+                continue;
+            }
+            if !survivors.contains_key(&map.row_id) {
+                continue; // the row is gone — the stability contract governs
+            }
+            let Some(shape_ref) = doc
+                .pages
+                .iter()
+                .find(|p| p.id == map.page_id)
+                .and_then(|p| crate::scope::find_shape(&p.shapes, map.shape_id))
+            else {
+                absent_shapes.push((map.page_id, map.shape_id));
+                continue;
+            };
+            let mut reads = Vec::with_capacity(columns.columns.len());
+            for column in &columns.columns {
+                let (row_name, row) = resolve_linked_row(doc, map.page_id, shape_ref, column);
+                let read = match row {
+                    LinkedRow::Live(row) => {
+                        CellRead::Value(canonical(row.cell("Value").and_then(|c| c.v.as_deref())))
+                    }
+                    LinkedRow::Dead => CellRead::Dead,
+                    LinkedRow::Missing => CellRead::Missing,
+                };
+                value_reads.push(ValueRead {
+                    page: map.page_id,
+                    shape: map.shape_id,
+                    column: column.column_name_id.clone(),
+                    row_name: row_name.clone(),
+                    read: read.clone(),
+                });
+                reads.push((column.column_name_id.clone(), row_name, read));
+            }
+            binding_reads.insert((map.row_id, map.page_id, map.shape_id), reads);
+        }
+    }
+    // The conflict decisions (#32 W2.7), reconcile mode only, off
+    // the read pass: a LIVE row whose value is neither the cached
+    // text it was last synced with nor the fresh one is a local
+    // edit; any local edit among the row's changed columns conflicts
+    // the whole BINDING (see [`refresh`]'s doc for the granularity
+    // call), and the row's writes to that shape are skipped. A
+    // column whose row resolves to NOTHING does not conflict:
+    // "locally edited" needs a local value, and a missing row is
+    // unknowable — never minted by a foreign binding, or deleted by
+    // hand — so the refresh keeps W2.6's contract and writes
+    // (materializing the row) instead of starving the binding.
+    // Overwrite-all decides nothing: it writes through regardless.
+    let mut skipped: std::collections::HashSet<(i64, i64, i64)> = std::collections::HashSet::new();
+    // The cells a skipped binding keeps its local values on, by
+    // (page, shape, row name): EVERY live value of the binding, not
+    // only the column that conflicted — the whole-binding
+    // preservation contract says the shape keeps its local values,
+    // and another binding's write to the same shared cell must not
+    // change any of them (CodeRabbit rounds 1 and 2 on the W2.7 PR:
+    // a local edit on an unchanged column is clobberable through a
+    // sibling binding just as surely as the conflicting one).
+    let mut protected: std::collections::HashMap<(i64, i64, String), Option<String>> =
+        std::collections::HashMap::new();
+    if matches!(mode, RefreshMode::Reconcile) {
+        for up in &updated {
+            for &(page, shape) in bound_shapes.get(&up.row_id).into_iter().flatten() {
+                let Some(reads) = binding_reads.get(&(up.row_id, page, shape)) else {
+                    continue;
+                };
+                let mut conflicted = false;
+                for change in &up.changes {
+                    let Some((_, _, read)) = reads.iter().find(|(c, _, _)| *c == change.column)
+                    else {
+                        continue;
+                    };
+                    match read {
+                        // A tombstone IS the local edit — deleting the
+                        // linked row is the author's answer to the
+                        // column, and the whole-binding rule protects
+                        // the row's other kept values with it (the
+                        // hosted W2.7 review: the write would otherwise
+                        // land on whatever row the origin walk finds
+                        // NEXT — one the reader never shows).
+                        CellRead::Dead => conflicted = true,
+                        // No live row — the write mints, nothing
+                        // conflicts (the missing-row rule).
+                        CellRead::Missing => {}
+                        CellRead::Value(current) => {
+                            if *current != canonical(change.from.as_deref())
+                                && *current != canonical(change.to.as_deref())
+                            {
+                                conflicted = true;
+                            }
+                        }
+                    }
+                }
+                if conflicted {
+                    skipped.insert((up.row_id, page, shape));
+                    for (_, row_name, read) in reads {
+                        if let CellRead::Value(value) = read {
+                            protected
+                                .entry((page, shape, row_name.clone()))
+                                .or_insert_with(|| value.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Tombstone skips, BOTH modes (the hosted W2.7 review): a
+    // binding whose EVERY changed column reads Dead writes nothing
+    // — the count must not claim it delivered. Reconcile already
+    // skipped these (a tombstone conflicts the binding); this is
+    // the overwrite-all arm, where no conflict decision ran.
+    let mut tombstoned: std::collections::HashSet<(i64, i64, i64)> =
+        std::collections::HashSet::new();
+    for up in &updated {
+        for &(page, shape) in bound_shapes.get(&up.row_id).into_iter().flatten() {
+            let Some(reads) = binding_reads.get(&(up.row_id, page, shape)) else {
+                continue;
+            };
+            if up.changes.iter().all(|ch| {
+                reads
+                    .iter()
+                    .any(|(c, _, r)| *c == ch.column && matches!(r, CellRead::Dead))
+            }) {
+                tombstoned.insert((up.row_id, page, shape));
+            }
+        }
+    }
+    // The skip is per binding OCCURRENCE — a foreign recordset
+    // can carry duplicate RowMaps, and every duplicate's write
+    // iteration is skipped, so the count subtracts occurrences,
+    // not unique bindings (CodeRabbit round 1 on the W2.7 PR).
+    for up in &mut updated {
+        let Some(targets) = bound_shapes.get(&up.row_id) else {
+            continue;
+        };
+        let skipped_of_row = targets
+            .iter()
+            .filter(|(p, s)| {
+                let key = (up.row_id, *p, *s);
+                skipped.contains(&key) || tombstoned.contains(&key)
+            })
+            .count();
+        up.shapes = targets.len() - skipped_of_row;
+    }
     // The value writes, conflict-checked: a foreign recordset can
     // bind two rows to one shape (the parser keeps both), and two
     // changed rows writing DIFFERENT values to the same shape's same
     // cell would race — last write silently winning while the report
     // counted both as delivered. Refuse the pair instead; equal
-    // values are idempotent and ride.
+    // values are idempotent and ride. Reconcile's skipped bindings
+    // take none of their row's writes — the kept local edits — and a
+    // write that would CHANGE a protected cell refuses the plan too.
     let mut delivered: std::collections::HashMap<(i64, i64, String), Cell> =
         std::collections::HashMap::new();
+    let mut write_cmds: Vec<Box<dyn crate::Command>> = Vec::new();
+    // Every planned write's physical target — the apply gate's
+    // re-derivation baseline (see [`PlannedWrite`]).
+    let mut write_targets: Vec<PlannedWrite> = Vec::new();
     for up in &updated {
         let Some(targets) = bound_shapes.get(&up.row_id) else {
             continue;
         };
         for &(page, shape) in targets {
+            if skipped.contains(&(up.row_id, page, shape)) {
+                continue;
+            }
+            // The read pass's resolution — the write targets the row
+            // the gate replays. A binding the pass did not read (a
+            // gone shape) falls back to the declared name, where the
+            // SetRowCell refuses with the scope.
+            let reads = binding_reads.get(&(up.row_id, page, shape));
             for change in &up.changes {
                 let column = columns
                     .columns
@@ -965,7 +1296,25 @@ pub fn refresh(
                     .expect("the change came from a column");
                 let numeric = column.data_type.as_deref() == Some("2");
                 let new = change.to.clone().unwrap_or_default();
-                let row_name = format!("_VisDM_{}", column.column_name_id);
+                let read = reads.and_then(|rs| rs.iter().find(|(c, _, _)| *c == change.column));
+                let row_name = match read {
+                    Some((_, name, _)) => name.clone(),
+                    None => column
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| format!("_VisDM_{}", column.column_name_id)),
+                };
+                // A TOMBSTONED row keeps its claim in both modes: the
+                // origin walk behind the write target skips deleted
+                // rows, so writing under this name would land on
+                // whatever row carries it NEXT — the legacy row the
+                // reader never shows. Skip the write; the standing
+                // divergence flag (the recompute reads a tombstone as
+                // the shape's absence) is the tombstone's report (the
+                // hosted W2.7 review).
+                if matches!(read, Some((_, _, CellRead::Dead))) {
+                    continue;
+                }
                 let cell = Cell {
                     v: Some(new),
                     u: if numeric {
@@ -976,6 +1325,21 @@ pub fn refresh(
                     ..Cell::default()
                 };
                 let key = (page, shape, row_name.clone());
+                // A skipped binding keeps a local value on this cell
+                // — a write that would change it clobbers what the
+                // skip protected; writing the SAME value changes
+                // nothing and rides.
+                if let Some(kept) = protected.get(&key) {
+                    if &canonical(cell.v.as_deref()) != kept {
+                        bail!(
+                            "a skipped conflicting binding keeps a local value on \
+                             page:{page}/shape:{shape}'s {row_name} that this write \
+                             would replace — a shape multi-bound by a foreign \
+                             recordset cannot both keep a local edit and take \
+                             another row's value"
+                        );
+                    }
+                }
                 if let Some(seen) = delivered.get(&key) {
                     if seen != &cell {
                         bail!(
@@ -990,7 +1354,57 @@ pub fn refresh(
                 }
                 delivered.insert(key, cell.clone());
                 let (section, section_ix) = value_write_target(doc, page, shape, &row_name);
-                cmds.push(Box::new(SetRowCell::new(
+                // The materialization-shadow guard (the hosted W2.7
+                // review): a write whose (section, IX) the instance
+                // sheet does not carry MATERIALIZES it (SetRowCell's
+                // seeding), and the shape-data claim order sorts
+                // sections — canonical spelling first, then IX — so a
+                // materialized section sorting AHEAD of one the sheet
+                // already carries shadows that section's rows with
+                // the seed's copies: a skipped binding's protected
+                // local value, or the recompute's own planning read,
+                // both turn on those rows and the write silently
+                // breaks them. Same-IX cross-spelling is SetRowCell's
+                // own sibling-preservation case and rides; refuse the
+                // rest — the layout is the document's to fix, and the
+                // plan will not promise a protection its writes
+                // break.
+                if let Some(sh) = doc
+                    .pages
+                    .iter()
+                    .find(|p| p.id == page)
+                    .and_then(|p| crate::scope::find_shape(&p.shapes, shape))
+                {
+                    if sh.sheet.section(&section, section_ix).is_none() {
+                        // Claim-order rank: every `Property` section
+                        // precedes every `Prop` one; within a
+                        // spelling, lower IX first.
+                        let rank = |name: &str| u8::from(name != "Property");
+                        let shadowed_ix = sh.sheet.shape_data_sections().iter().find_map(|other| {
+                            (other.ix != section_ix
+                                && (rank(other.name.as_str()) > rank(section.as_str())
+                                    || (other.name == section && other.ix > section_ix)))
+                                .then_some(other.ix)
+                        });
+                        if let Some(sibling_ix) = shadowed_ix {
+                            bail!(
+                                "page:{page}/shape:{shape}'s {row_name} write would \
+                                 materialize a {section} section at IX {section_ix} \
+                                 beside the sheet's IX {sibling_ix} one — the seeded \
+                                 rows claim ahead of the shape's own and shadow them; \
+                                 fix the document's shape-data layout before refreshing"
+                            );
+                        }
+                    }
+                }
+                write_targets.push(PlannedWrite {
+                    page,
+                    shape,
+                    row_name: row_name.clone(),
+                    section: section.clone(),
+                    section_ix,
+                });
+                write_cmds.push(Box::new(SetRowCell::new(
                     Scope::Shape { page, shape },
                     section,
                     section_ix,
@@ -1001,13 +1415,135 @@ pub fn refresh(
             }
         }
     }
+    // The post-refresh divergence recompute (#32 W2.7): one
+    // `RefreshConflict` per binding whose shape still reads a value
+    // the REFRESHED cache does not carry. A delivered write set the
+    // cell to the value SOME binding proposed — compared against
+    // THIS row's fresh value, not assumed equal (two rows can share
+    // one cell and only one change; the other then diverges, and
+    // the disagreement refusal is what stops three futures).
+    // Undelivered columns carry the planning read; a missing row
+    // never diverges (the conflict rule's own call). Bindings of
+    // removed rows and unresolvable shapes carry none; the report's
+    // entries are built on the same walk the records are.
+    let mut flagged: Vec<RefreshConflict> = Vec::new();
+    let mut conflicts: Vec<RefreshConflictEntry> = Vec::new();
+    {
+        let mut seen: std::collections::HashSet<(i64, i64, i64)> = std::collections::HashSet::new();
+        for map in &rs.row_maps {
+            if !seen.insert((map.row_id, map.page_id, map.shape_id)) {
+                continue;
+            }
+            let Some(attrs) = survivors.get(&map.row_id) else {
+                continue; // the row is gone — the stability contract governs
+            };
+            let attrs: &Attrs = match attrs {
+                SurvivingAttrs::Original(i) => &cache.rows[*i].attrs,
+                SurvivingAttrs::Rewritten(k) => &rewritten[*k].attrs,
+            };
+            let Some(reads) = binding_reads.get(&(map.row_id, map.page_id, map.shape_id)) else {
+                continue; // gone shape — nothing to diverge
+            };
+            let mut diverging = Vec::new();
+            for (column_name, row_name, read) in reads {
+                let fresh = canonical(attr_of(attrs, column_name));
+                let post = match delivered.get(&(map.page_id, map.shape_id, row_name.clone())) {
+                    Some(cell) => canonical(cell.v.as_deref()),
+                    None => match read {
+                        CellRead::Missing => continue,
+                        // A tombstone reads as nothing — the divergence
+                        // is the fresh value against the shape's
+                        // absence, not a mint (the binding exists; the
+                        // author deleted its row).
+                        CellRead::Dead => None,
+                        CellRead::Value(v) => v.clone(),
+                    },
+                };
+                if post != fresh {
+                    diverging.push(RefreshConflictColumn {
+                        column: column_name.clone(),
+                        local: post,
+                        source: fresh,
+                    });
+                }
+            }
+            if !diverging.is_empty() {
+                flagged.push(RefreshConflict {
+                    row_id: map.row_id,
+                    page_id: map.page_id,
+                    shape_id: map.shape_id,
+                    attrs: Vec::new(),
+                });
+                conflicts.push(RefreshConflictEntry {
+                    row_id: map.row_id,
+                    key: attr_of(attrs, key_col).unwrap_or_default().to_string(),
+                    page: map.page_id,
+                    shape: map.shape_id,
+                    columns: diverging,
+                });
+            }
+        }
+    }
+    // The batch: the snapshot rewrite first, then every bound shape's
+    // value writes (disjoint state — undo order is free). The
+    // snapshot command carries the planning baselines it validates at
+    // apply: every KEYED row's (index, RowID, attribute fingerprint)
+    // — unchanged rows included, so a plan held across another
+    // mutation of the cache refuses however the mutation landed — the
+    // first-free RowID (re-derived and compared, so two append-only
+    // plans against one cache cannot both issue the same id), the
+    // shape-value reads the conflict decisions turned on (re-read
+    // and compared, so a plan held across a local edit refuses
+    // instead of clobbering what it decided to protect), the binding
+    // table (always captured), the STORED refresh mode and the
+    // column set (the hosted W2.7 review: a plan decided as
+    // reconcile must not land as overwrite-all, and a column the
+    // plan never saw changes nothing it may silently ignore), and
+    // every planned write's physical (section, IX) target — a row
+    // that MOVED between planning and apply refuses instead of
+    // writing wherever the name now lives.
+    let baselines = row_baselines(cache);
+    let mut cmds: Vec<Box<dyn crate::Command>> = vec![Box::new(RefreshSnapshot {
+        recordset_id,
+        cache_part: cache.part.clone(),
+        rewritten,
+        removed: removed_rows,
+        appended,
+        time_refreshed: time_refreshed.to_string(),
+        next_row_id: next_stamp,
+        first_free,
+        widened,
+        baselines,
+        // The binding table is ALWAYS captured: the plan's writes,
+        // its conflict records, and the very emptiness of its
+        // no-change report were all decided against this table, so
+        // any RowMap added or removed between planning and apply
+        // must refuse the plan (W2.6's unbound-update case, the W2.7
+        // record-only case, and the empty-table case alike —
+        // CodeRabbit rounds 2 and 3 on the W2.7 PR).
+        bindings_at_planning: rs.row_maps.clone(),
+        absent_shapes,
+        conflicts: flagged,
+        mode_stamp: mode_override.map(|m| matches!(m, RefreshMode::OverwriteAll)),
+        value_reads,
+        mode_at_planning,
+        columns_at_planning,
+        write_targets,
+        undo: None,
+    })];
+    cmds.append(&mut write_cmds);
     Ok(Refresh {
         cmd: Macro::new(
             format!(
-                "refresh recordset {recordset_id} ({} updated, {} added, {} removed)",
+                "refresh recordset {recordset_id} ({} updated, {} added, {} removed{})",
                 updated.len(),
                 added.len(),
-                removed.len()
+                removed.len(),
+                if conflicts.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {} conflict(s)", conflicts.len())
+                }
             ),
             cmds,
         ),
@@ -1018,6 +1554,8 @@ pub fn refresh(
         unchanged,
         unkeyed_cache,
         unkeyed_fresh,
+        mode,
+        conflicts,
     })
 }
 
@@ -1207,6 +1745,141 @@ struct RowRewrite {
 /// carry the staleness check).
 struct RemovedRow {
     index: usize,
+}
+
+/// A surviving cached row's POST-refresh attribute list, by position:
+/// the original row's (a keyed row the diff left unchanged, or an
+/// unkeyed row riding through) or the planned rewrite's — the W2.7
+/// divergence recompute reads the cache side from these.
+enum SurvivingAttrs {
+    /// `cache.rows[i]`, untouched by the plan.
+    Original(usize),
+    /// `rewritten[k]`, the planned attribute list.
+    Rewritten(usize),
+}
+
+/// One linked value in the canonical form every refresh comparison
+/// runs on (#32 W2.7): rendered TEXT, with the empty renderings (no
+/// cell, `V=''`) and the ADO null (no cache attribute) all ONE value
+/// — the mint machinery writes `V=''` for a null cell, so an
+/// untouched null-linked cell must not read as locally edited.
+fn canonical(text: Option<&str>) -> Option<String> {
+    let text = text.unwrap_or("");
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// What one bound shape's linked cell read at planning (#32 W2.7):
+/// no live row resolved (`Missing` — a write mints; an appearance
+/// since planning refuses), the declared row TOMBSTONED (`Dead` —
+/// deleting the linked row is a local edit; no write may adopt the
+/// row another spelling carries under the name, either mode), or
+/// the row's canonical value (its own `None` spelling the ADO null).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CellRead {
+    Missing,
+    Dead,
+    Value(Option<String>),
+}
+
+/// The read pass's per-binding observations: (column
+/// `ColumnNameID`, resolved row name, cell read) — what the conflict
+/// decisions, the write targets, and the divergence recompute share.
+type BindingReads = Vec<(String, String, CellRead)>;
+
+/// One planning-time observation of a bound shape's linked cell
+/// (#32 W2.7) — the apply-time staleness gate's unit. The gate
+/// re-RESOLVES the column (not just the row name): a row that
+/// appeared, vanished, was re-targeted because a declared row showed
+/// up beside a bare-name reuse, or had its value edited since
+/// planning refuses the plan.
+struct ValueRead {
+    page: i64,
+    shape: i64,
+    /// The recordset column's `ColumnNameID`.
+    column: String,
+    /// The row the resolver chose at planning.
+    row_name: String,
+    /// What that row read.
+    read: CellRead,
+}
+
+/// One planned value write's PHYSICAL target (the hosted W2.7
+/// review): the binding's shape, the resolved row name, and the
+/// (section, IX) `value_write_target` derived at planning. The
+/// apply gate re-derives the target and compares — a row that
+/// MOVED between planning and apply (deleted from its section and
+/// the name re-minted elsewhere, a master re-rooted) refuses the
+/// plan instead of writing wherever the name now lives.
+struct PlannedWrite {
+    page: i64,
+    shape: i64,
+    row_name: String,
+    section: String,
+    section_ix: i64,
+}
+
+/// The resolution one linked column's row landed on (see
+/// [`resolve_linked_row`]): live, tombstoned, or absent. The
+/// tombstone is its own state — the write path skips it (the
+/// origin walk skips deleted rows, so a write under the declared
+/// name would land on a row the READER never shows — a legacy
+/// `Prop` row beside the dead canonical one), while a plain
+/// absence mints.
+enum LinkedRow<'a> {
+    Live(&'a vsdx::model::Row),
+    Dead,
+    Missing,
+}
+
+/// The row one recordset column's link resolves to on one shape
+/// (#32 W2.6/W2.7): the DECLARED mapping first — `DataColumn@Name`,
+/// which dc authoring and the corpus witness both spell
+/// `_VisDM_<ColumnNameID>` — and, when the shape carries no row of
+/// that name at all, the BARE `ColumnNameID` row marked
+/// `DataLinked='1'`: the witness's same-name reuse (W0 recorded
+/// Visio matching a pre-existing Property row by name before
+/// minting, witnessed-but-ambiguous). The reading of it the refresh
+/// needs: the row the document actually linked is the row the
+/// refresh reads and writes, so a changed value updates the reused
+/// row in place instead of minting a second row beside it — without
+/// the DataLinked mark the bare row is the author's own same-named
+/// row, not a link, and the declared name stands (a read finds
+/// nothing, a write mints, the D1 shape). A TOMBSTONE of the
+/// declared name claims it dead with no fallback — deleting the
+/// linked row is a local edit, not a reason to adopt another row.
+///
+/// Returns the row NAME a write targets (always a real name — the
+/// declared one when nothing carried the column, where the write
+/// mints) and the row's resolution: live, tombstoned, or absent.
+fn resolve_linked_row<'a>(
+    doc: &'a Document,
+    page: i64,
+    shape: &'a vsdx::model::Shape,
+    column: &vsdx::model::DataColumn,
+) -> (String, LinkedRow<'a>) {
+    let declared = column
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("_VisDM_{}", column.column_name_id));
+    match claimed_row_full(doc, page, shape, &declared) {
+        SheetClaim::Live(row) => return (declared, LinkedRow::Live(row)),
+        // The tombstone claims the name — the fallback does not run.
+        SheetClaim::Dead => return (declared, LinkedRow::Dead),
+        SheetClaim::Missing => {}
+    }
+    let bare = column.column_name_id.as_str();
+    if bare != declared {
+        if let SheetClaim::Live(row) = claimed_row_full(doc, page, shape, bare) {
+            let linked = row
+                .cell("DataLinked")
+                .and_then(|cell| cell.v.as_deref())
+                .is_some_and(|v| v == "1");
+            if linked {
+                return (bare.to_string(), LinkedRow::Live(row));
+            }
+        }
+    }
+    (declared, LinkedRow::Missing)
 }
 
 /// The `s:datatype` re-writes a refresh needs: for every column the
@@ -1495,7 +2168,9 @@ impl crate::Command for LinkRowRecords {
 /// ADO snapshot cache to the fresh source's rows and stamp
 /// `TimeRefreshed` / `NextRowID`. The BINDING tables
 /// (`RowMap`/`RowKeyValue`) are never touched — the keyed diff's
-/// stability contract (see [`RefreshRemoved`]).
+/// stability contract (see [`RefreshRemoved`]) — but the
+/// `RefreshConflict` records ARE (#32 W2.7): every refresh installs
+/// the recomputed divergence report in their place.
 ///
 /// Apply validates its WHOLE baseline before mutating anything — the
 /// planned indices still in bounds with the RowIDs they were planned
@@ -1540,11 +2215,51 @@ struct RefreshSnapshot {
     /// Every row's planning baseline (index, RowID when readable,
     /// attribute fingerprint) — unchanged and unkeyed rows included.
     baselines: Vec<(usize, Option<i64>, u64)>,
-    /// The binding table as it stood when a plan that WRITES values
-    /// targeted it; `None` for stamp-only plans. A relink between
-    /// planning and apply must refuse the plan — its writes name
-    /// shapes by the bindings it diffed against.
-    bindings_at_planning: Option<Vec<RowMap>>,
+    /// The binding table as it stood at planning — ALWAYS captured
+    /// (the plan's writes, records, and no-change report were all
+    /// decided against it). A relink between planning and apply
+    /// refuses the plan: its writes name shapes by the bindings it
+    /// diffed against, and its records were recomputed over the
+    /// bindings it read.
+    bindings_at_planning: Vec<RowMap>,
+    /// The recomputed `RefreshConflict` list (#32 W2.7) — the
+    /// recordset's FULL post-refresh divergence report, replacing
+    /// whatever it carries (see [`refresh`]'s doc).
+    conflicts: Vec<RefreshConflict>,
+    /// The mode to persist on the recordset (`RefreshOverwriteAll`
+    /// `1`/`0`); `None` keeps the stored spelling.
+    mode_stamp: Option<bool>,
+    /// The binding read pass's observations — EVERY cell the
+    /// conflict decisions, the write targets, and the divergence
+    /// recompute turned on, both modes (the records are a report of
+    /// the post-refresh state; a held plan whose reads went stale
+    /// must refuse rather than install a stale one). Re-RESOLVED by
+    /// column at apply: a row that appeared, vanished, was
+    /// re-targeted, or had its value edited since planning refuses
+    /// the plan as stale.
+    value_reads: Vec<ValueRead>,
+    /// Bindings whose shape did not resolve at planning: one
+    /// appearing before the apply refuses the plan (its divergence
+    /// report was decided against a document where nothing could
+    /// diverge on it).
+    absent_shapes: Vec<(i64, i64)>,
+    /// The recordset's STORED mode at planning (the hosted W2.7
+    /// review): apply re-reads it and refuses on drift — a plan
+    /// decided as reconcile must not land as overwrite-all because
+    /// another refresh stamped the attribute in between. The STORED
+    /// value, not the effective one: an explicit override changes
+    /// nothing it decided on and passes.
+    mode_at_planning: RefreshMode,
+    /// The column set the plan diffed against — (ColumnNameID,
+    /// DataType) pairs (the hosted W2.7 review): a column added,
+    /// dropped, or retyped between planning and apply refuses the
+    /// plan; the per-read "lost column" refusal only fires when a
+    /// read names the lost column.
+    columns_at_planning: Vec<(String, Option<String>)>,
+    /// Every planned write's physical target, re-derived and
+    /// compared at apply (the hosted W2.7 review) — see
+    /// [`PlannedWrite`].
+    write_targets: Vec<PlannedWrite>,
     undo: Option<RefreshUndo>,
 }
 
@@ -1564,6 +2279,9 @@ struct RefreshUndo {
     next_before: Option<i64>,
     /// The widened entries' original `s:datatype` lists.
     widened: Vec<(String, Option<Attrs>)>,
+    /// The recordset's whole original `RefreshConflict` list — the
+    /// recompute replaces it wholesale, so undo restores it whole.
+    conflicts_before: Vec<RefreshConflict>,
 }
 
 /// Set (or insert) one attribute of a parsed element's stored list —
@@ -1599,6 +2317,127 @@ impl crate::Command for RefreshSnapshot {
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
         if self.undo.is_some() {
             return Ok(()); // already applied — redo goes through undo
+        }
+        // The shape-value gate (#32 W2.7) runs BEFORE the parts
+        // borrow: every cell the read pass observed must re-resolve
+        // to the same row and read the same state, or the plan is
+        // stale — its skips protect edits that may since have
+        // changed, its writes name rows that may since have moved.
+        // A binding whose shape was ABSENT at planning stays absent:
+        // one that appeared since carries values the report never
+        // saw. Like every gate here, a refusal leaves the document
+        // exactly as it was.
+        for (page, shape) in &self.absent_shapes {
+            if doc
+                .pages
+                .iter()
+                .find(|p| p.id == *page)
+                .and_then(|p| crate::scope::find_shape(&p.shapes, *shape))
+                .is_some()
+            {
+                bail!(
+                    "stale refresh plan: page:{page}/shape:{shape} was absent at \
+                     planning and exists now — its linked values were never read; \
+                     re-plan against the current document"
+                );
+            }
+        }
+        for read in &self.value_reads {
+            let column = doc
+                .data_parts
+                .as_ref()
+                .and_then(|data| data.recordsets.iter().find(|r| r.id == self.recordset_id))
+                .and_then(|rs| rs.columns.as_ref())
+                .and_then(|cols| {
+                    cols.columns
+                        .iter()
+                        .find(|c| c.column_name_id == read.column)
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "stale refresh plan: the recordset lost the column {:?} \
+                         since planning — re-plan against the current document",
+                        read.column
+                    )
+                })?;
+            let shape = doc
+                .pages
+                .iter()
+                .find(|p| p.id == read.page)
+                .and_then(|p| crate::scope::find_shape(&p.shapes, read.shape))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "stale refresh plan: page:{}/shape:{} is gone — its linked \
+                         value cannot be conflict-checked; re-plan against the \
+                         current document",
+                        read.page,
+                        read.shape
+                    )
+                })?;
+            let (name, row) = resolve_linked_row(doc, read.page, shape, column);
+            if name != read.row_name {
+                bail!(
+                    "stale refresh plan: page:{}/shape:{}'s {} now links through \
+                     {name:?} (the plan read {:?}) — the document's row mapping \
+                     moved; re-plan against the current document",
+                    read.page,
+                    read.shape,
+                    read.column,
+                    read.row_name
+                );
+            }
+            let now = match row {
+                LinkedRow::Live(row) => {
+                    CellRead::Value(canonical(row.cell("Value").and_then(|c| c.v.as_deref())))
+                }
+                LinkedRow::Dead => CellRead::Dead,
+                LinkedRow::Missing => CellRead::Missing,
+            };
+            if now != read.read {
+                bail!(
+                    "stale refresh plan: page:{}/shape:{}'s {} (row {name}) reads \
+                     {now:?} against the plan's {:?} — the linked cell changed \
+                     since planning; re-plan against the current document",
+                    read.page,
+                    read.shape,
+                    read.column,
+                    read.read
+                );
+            }
+        }
+        // The write-target gate (the hosted W2.7 review): every
+        // planned write's (section, IX) re-derives to the same
+        // target, or the row MOVED since planning and the write
+        // would land wherever the name now lives — a different
+        // cell than the one the conflict decisions and the
+        // recompute read. A shape gone since planning already
+        // refused through the value reads above; a target the read
+        // pass never observed rides its SetRowCell's own scope
+        // refusal.
+        for target in &self.write_targets {
+            let gone = doc
+                .pages
+                .iter()
+                .find(|p| p.id == target.page)
+                .and_then(|p| crate::scope::find_shape(&p.shapes, target.shape))
+                .is_none();
+            if gone {
+                continue;
+            }
+            let (section, ix) =
+                value_write_target(doc, target.page, target.shape, &target.row_name);
+            if section != target.section || ix != target.section_ix {
+                bail!(
+                    "stale refresh plan: page:{}/shape:{}'s {} write now targets \
+                     {section} IX {ix} (the plan targeted {} IX {}) — the row \
+                     moved; re-plan against the current document",
+                    target.page,
+                    target.shape,
+                    target.row_name,
+                    target.section,
+                    target.section_ix
+                );
+            }
         }
         let data = doc
             .data_parts
@@ -1701,25 +2540,68 @@ impl crate::Command for RefreshSnapshot {
                     self.first_free
                 );
             }
-            if let Some(expected) = &self.bindings_at_planning {
-                if rs.row_maps != *expected {
-                    bail!(
-                        "stale refresh plan: the binding table changed since \
-                         planning — re-plan against the current document"
-                    );
-                }
+            if rs.row_maps != self.bindings_at_planning {
+                bail!(
+                    "stale refresh plan: the binding table changed since \
+                     planning — re-plan against the current document"
+                );
+            }
+            // The STORED mode baseline (the hosted W2.7 review): a
+            // plan decided as reconcile must not land as
+            // overwrite-all because another refresh stamped the
+            // attribute in between — the skip decisions and the
+            // records were made under the planning-time mode.
+            if stored_refresh_mode(rs) != self.mode_at_planning {
+                bail!(
+                    "stale refresh plan: the recordset's stored refresh mode \
+                     changed since planning — re-plan against the current \
+                     document"
+                );
+            }
+            // The column baseline (the hosted W2.7 review): the plan's
+            // reads, writes, and diff all walked THIS column set with
+            // THESE DataTypes — a column added, dropped, or retyped
+            // in between refuses (the per-read "lost column" refusal
+            // only fires when a read names the lost column).
+            let columns_now: Vec<(String, Option<String>)> = rs
+                .columns
+                .as_ref()
+                .map(|cols| {
+                    cols.columns
+                        .iter()
+                        .map(|c| (c.column_name_id.clone(), c.data_type.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if columns_now != self.columns_at_planning {
+                bail!(
+                    "stale refresh plan: the recordset's columns changed since \
+                     planning — re-plan against the current document"
+                );
             }
         }
         // The stamps — stored attribute list (what a save replays)
-        // and typed fields in sync.
+        // and typed fields in sync. The mode stamp (#32 W2.7) rides
+        // the same list, so one undo reverts it with the refresh.
         let rs = Self::recordset(data, self.recordset_id)?;
         let rs_attrs = rs.attrs.clone();
         let time_before = rs.time_refreshed.clone();
         let next_before = rs.next_row_id;
         set_stored_attr(&mut rs.attrs, "TimeRefreshed", &self.time_refreshed);
         set_stored_attr(&mut rs.attrs, "NextRowID", &self.next_row_id.to_string());
+        if let Some(overwrite_all) = self.mode_stamp {
+            set_stored_attr(
+                &mut rs.attrs,
+                "RefreshOverwriteAll",
+                if overwrite_all { "1" } else { "0" },
+            );
+        }
         rs.time_refreshed = Some(self.time_refreshed.clone());
         rs.next_row_id = Some(self.next_row_id);
+        // The recompute's records replace the list wholesale (#32
+        // W2.7) — the plan's list IS the post-refresh divergence
+        // report, computed against the state this batch builds.
+        let conflicts_before = std::mem::replace(&mut rs.refresh_conflicts, self.conflicts.clone());
         let cache = data
             .caches
             .iter_mut()
@@ -1778,6 +2660,7 @@ impl crate::Command for RefreshSnapshot {
             time_before,
             next_before,
             widened,
+            conflicts_before,
         });
         Ok(())
     }
@@ -1808,6 +2691,7 @@ impl crate::Command for RefreshSnapshot {
         rs.attrs = delta.rs_attrs;
         rs.time_refreshed = delta.time_before;
         rs.next_row_id = delta.next_before;
+        rs.refresh_conflicts = delta.conflicts_before;
         let cache = data
             .caches
             .iter_mut()
@@ -2579,6 +3463,24 @@ mod tests {
         }
     }
 
+    /// [`fresh`] with the three-column fixture the W2.7 protection
+    /// tests extend: (Step_ID, Name, Owner) triples.
+    fn fresh3(rows: &[(&str, Option<&str>, Option<&str>)]) -> FreshSource {
+        FreshSource {
+            columns: vec!["Step_ID".into(), "Name".into(), "Owner".into()],
+            rows: rows
+                .iter()
+                .map(|(k, n, o)| {
+                    vec![
+                        Some(k.to_string()),
+                        n.map(str::to_string),
+                        o.map(str::to_string),
+                    ]
+                })
+                .collect(),
+        }
+    }
+
     /// The W2.6 diff, end to end on the code-built fixture (no
     /// bindings — the write-through half has its own test): changed
     /// rows rewrite surgically, added rows append past every RowID,
@@ -2614,6 +3516,7 @@ mod tests {
                 ("", Some("no key")),
             ]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         assert_eq!(plan.key_column, "Step_ID");
@@ -2723,6 +3626,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         assert_eq!(plan.updated[0].shapes, 1);
@@ -2779,7 +3683,10 @@ mod tests {
             columns: vec!["Step_ID".into(), "Owner".into()],
             rows: vec![vec![Some("100".into()), Some("x".into())]],
         };
-        let err = refresh(&doc, 1, &drifted, "t").err().unwrap().to_string();
+        let err = refresh(&doc, 1, &drifted, "t", None)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(err.contains("missing: [Name]"), "{err}");
         assert!(err.contains("extra: [Owner]"), "{err}");
         // Ragged rows.
@@ -2787,7 +3694,10 @@ mod tests {
             columns: vec!["Step_ID".into(), "Name".into()],
             rows: vec![vec![Some("100".into())]],
         };
-        let err = refresh(&doc, 1, &ragged, "t").err().unwrap().to_string();
+        let err = refresh(&doc, 1, &ragged, "t", None)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(err.contains("row 0 carries 1 cells"), "{err}");
         // A duplicated fresh column name — the SET check alone would
         // fold two cells onto one recordset column (CodeRabbit round
@@ -2800,7 +3710,7 @@ mod tests {
                 Some("shadowed".into()),
             ]],
         };
-        let err = refresh(&doc, 1, &dup_column, "t")
+        let err = refresh(&doc, 1, &dup_column, "t", None)
             .err()
             .unwrap()
             .to_string();
@@ -2814,18 +3724,27 @@ mod tests {
             columns: vec!["Step_ID".into(), "Name".into()],
             rows: vec![vec![Some("100".into()), Some("a\u{1}b".into())]],
         };
-        let err = refresh(&doc, 1, &illegal, "t").err().unwrap().to_string();
+        let err = refresh(&doc, 1, &illegal, "t", None)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(err.contains("U+0001"), "{err}");
         assert!(err.contains("column \"Name\""), "{err}");
         let mut nonchar = fresh(&[("100", Some("x"))]);
         nonchar.rows[0][1] = Some("end\u{FFFF}".into());
-        let err = refresh(&doc, 1, &nonchar, "t").err().unwrap().to_string();
+        let err = refresh(&doc, 1, &nonchar, "t", None)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(err.contains("U+FFFF"), "{err}");
         let whitespace = fresh(&[("100", Some("a\tb\nc\r\n"))]);
-        assert!(refresh(&doc, 1, &whitespace, "t").is_ok());
+        assert!(refresh(&doc, 1, &whitespace, "t", None).is_ok());
         // Duplicate fresh keys.
         let dup_fresh = fresh(&[("100", Some("a")), ("100", Some("b"))]);
-        let err = refresh(&doc, 1, &dup_fresh, "t").err().unwrap().to_string();
+        let err = refresh(&doc, 1, &dup_fresh, "t", None)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(
             err.contains("fresh source keys Step_ID=\"100\" twice"),
             "{err}"
@@ -2837,17 +3756,17 @@ mod tests {
             .push(CacheRow {
                 attrs: vec![("c0".into(), "3".into()), ("Step_ID".into(), "100".into())],
             });
-        let err = refresh(&dup_cache, 1, &fresh(&[("100", Some("a"))]), "t")
+        let err = refresh(&dup_cache, 1, &fresh(&[("100", Some("a"))]), "t", None)
             .err()
             .unwrap()
             .to_string();
         assert!(err.contains("cache keys Step_ID=\"100\" twice"), "{err}");
         assert!(err.contains("not unique"), "{err}");
         // The shared refusals.
-        assert!(refresh(&Document::default(), 1, &fresh(&[]), "t").is_err());
+        assert!(refresh(&Document::default(), 1, &fresh(&[]), "t", None).is_err());
         let mut no_key = doc_with_parts();
         no_key.data_parts.as_mut().unwrap().recordsets[0].primary_key = None;
-        assert!(refresh(&no_key, 1, &fresh(&[]), "t").is_err());
+        assert!(refresh(&no_key, 1, &fresh(&[]), "t", None).is_err());
     }
 
     /// A refresh whose source matches the cache changes nothing but
@@ -2864,6 +3783,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", None)]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         assert!(plan.updated.is_empty());
@@ -2876,6 +3796,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", None)]),
             "2026-12-21T00:00:00",
+            None,
         )
         .unwrap();
         assert!(again.updated.is_empty());
@@ -2941,6 +3862,7 @@ mod tests {
                 1,
                 &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
                 "2026-12-20T00:00:00",
+                None,
             )
             .unwrap()
             .cmd,
@@ -2988,6 +3910,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         // Mutation B between planning and apply: row 1 leaves, so the
@@ -2998,6 +3921,7 @@ mod tests {
             1,
             &fresh(&[("200", Some("Reviewed"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         ed.apply(plan_b.cmd).unwrap();
@@ -3041,6 +3965,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("300", Some("Added"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         assert_eq!(plan.added.len(), 1);
@@ -3093,6 +4018,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         ed.apply(plan.cmd).unwrap();
@@ -3147,6 +4073,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Left")), ("200", Some("Right"))]),
             "t",
+            None,
         )
         .err()
         .unwrap()
@@ -3159,6 +4086,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Same")), ("200", Some("Same"))]),
             "t",
+            None,
         )
         .unwrap();
         let (label, _) = ed.apply(plan.cmd).unwrap();
@@ -3187,6 +4115,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", None)]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         assert!(plan_a.updated.is_empty());
@@ -3196,6 +4125,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         ed.apply(plan_b.cmd).unwrap();
@@ -3222,6 +4152,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", None), ("300", Some("A"))]),
             "t",
+            None,
         )
         .unwrap();
         let plan_b = refresh(
@@ -3229,6 +4160,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", None), ("400", Some("B"))]),
             "t",
+            None,
         )
         .unwrap();
         assert_eq!(plan_a.added[0].row_id, 3);
@@ -3280,6 +4212,7 @@ mod tests {
                 ("300", Some("Added")),
             ]),
             "t",
+            None,
         )
         .unwrap();
         assert_eq!(plan.added[0].row_id, 11);
@@ -3335,6 +4268,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         // ...then a relink moves the binding to shape 6 first.
@@ -3386,6 +4320,7 @@ mod tests {
                 1,
                 &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
                 "2026-12-20T00:00:00",
+                None,
             )
             .unwrap()
             .cmd,
@@ -3446,6 +4381,7 @@ mod tests {
                 ("300", Some("Added")),
             ]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         assert_eq!(plan.unkeyed_cache, 1);
@@ -3490,6 +4426,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         assert_eq!(plan.updated[0].shapes, 0);
@@ -3561,6 +4498,7 @@ mod tests {
             1,
             &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
             "2026-12-20T00:00:00",
+            None,
         )
         .unwrap();
         ed.apply(plan.cmd).unwrap();
@@ -3650,6 +4588,7 @@ mod tests {
                 1,
                 &fresh(&[("100", Some("Draft")), ("200", Some("Reviewed"))]),
                 "t",
+                None,
             )
             .unwrap()
             .cmd,
@@ -3688,6 +4627,899 @@ mod tests {
             attr_of(&cache.rows[1].attrs, "Name"),
             None,
             "the snapshot restore completed on the resumed undo"
+        );
+    }
+    /// A delivered write to a SHARED cell is compared against every
+    /// binding's own fresh value, not assumed equal to it: two rows
+    /// bind one shape, only the first changes Name, its write lands
+    /// the new value on the cell both bindings read — and the
+    /// second binding's own fresh value (the ADO null) no longer
+    /// matches what the shape shows, so IT is flagged (CodeRabbit
+    /// round 1 on the W2.7 PR).
+    #[test]
+    fn a_shared_cells_delivered_value_is_compared_per_binding() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Draft", false)])],
+            )],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![
+            RowMap {
+                row_id: 1,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+        ];
+        // Row 1's Name changes; row 2's stays the ADO null.
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.updated.len(), 1);
+        assert_eq!(plan.updated[0].shapes, 1);
+        // The unchanged-row binding diverges through the shared
+        // cell: the shape now shows row 1's value against row 2's
+        // null.
+        assert_eq!(plan.conflicts.len(), 1);
+        assert_eq!(plan.conflicts[0].row_id, 2);
+        assert_eq!(plan.conflicts[0].columns.len(), 1);
+        assert_eq!(plan.conflicts[0].columns[0].column, "Name");
+        assert_eq!(
+            plan.conflicts[0].columns[0].local.as_deref(),
+            Some("Draft2")
+        );
+        assert_eq!(plan.conflicts[0].columns[0].source, None);
+        ed.apply(plan.cmd).unwrap();
+        let rs = ed.doc.data_parts.as_ref().unwrap();
+        assert_eq!(rs.recordsets[0].refresh_conflicts.len(), 1);
+        assert_eq!(rs.recordsets[0].refresh_conflicts[0].row_id, 2);
+    }
+
+    /// A linked row that APPEARS between planning and apply refuses
+    /// the plan: the conflict pass saw nothing to protect (the
+    /// missing-row rule — the write mints), and the row that showed
+    /// up carries a value that write would silently clobber
+    /// (CodeRabbit round 1 on the W2.7 PR).
+    #[test]
+    fn a_row_appearing_after_planning_refuses_the_plan() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[])],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 1,
+            page_id: 0,
+            shape_id: 5,
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        assert!(plan.conflicts.is_empty(), "nothing conflicts yet");
+        // The row appears with a local value before the apply.
+        ed.doc.pages[0].shapes[0]
+            .sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Property".into(),
+                rows: vec![prop_row("_VisDM_Name", "Late Edit", false)],
+                ..Default::default()
+            }));
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("linked cell changed"), "{err}");
+        // The refusal left the late edit exactly as it was.
+        let sheet_rows = &ed.doc.pages[0].shapes[0].sheet.children;
+        assert!(sheet_rows
+            .iter()
+            .any(|c| matches!(c, vsdx::model::SheetChild::Section(s)
+                if s.rows.iter().any(|r| r.n.as_deref() == Some("_VisDM_Name")))));
+    }
+
+    /// A skipped binding's kept local value is PROTECTED from another
+    /// binding's write to the same cell: two rows bind one shape, the
+    /// first conflicts (skipped, its Name kept), the second would
+    /// write a different Name onto the same cell — the plan refuses
+    /// instead of clobbering what the skip protected (CodeRabbit
+    /// round 1 on the W2.7 PR).
+    #[test]
+    fn a_skipped_bindings_kept_value_blocks_the_shared_cells_write() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Local", false)])],
+            )],
+            ..Default::default()
+        });
+        // Row 2's cached Name equals the shape's local value (its
+        // binding stays clean); row 1's does not.
+        ed.doc.data_parts.as_mut().unwrap().caches[0].rows[1]
+            .attrs
+            .push(("Name".into(), "Local".into()));
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![
+            RowMap {
+                row_id: 1,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+        ];
+        let err = match refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("B")), ("200", Some("C"))]),
+            "t",
+            None,
+        ) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("the clobbering plan must refuse"),
+        };
+        assert!(err.contains("cannot both keep a local edit"), "{err}");
+        assert!(err.contains("_VisDM_Name"), "{err}");
+    }
+
+    /// The gate re-RESOLVES the column, not just the row name it
+    /// planned against: a plan that read a bare reuse row refuses
+    /// when the declared row appears beside it — the document's own
+    /// mapping moved (CodeRabbit round 1 on the W2.7 PR).
+    #[test]
+    fn a_moved_row_mapping_refuses_the_plan() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // The bare `Name` row, linked — the witness's same-name reuse.
+        let mut bare = prop_row("Name", "Draft", false);
+        bare.cells.push((
+            "DataLinked".into(),
+            Cell {
+                v: Some("1".into()),
+                ..Cell::default()
+            },
+        ));
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[("Property", vec![bare])])],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 1,
+            page_id: 0,
+            shape_id: 5,
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        // The declared row appears before the apply — the resolver
+        // would now pick it over the bare reuse.
+        if let Some(vsdx::model::SheetChild::Section(section)) = ed.doc.pages[0].shapes[0]
+            .sheet
+            .children
+            .iter_mut()
+            .find(|c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Property"))
+        {
+            section
+                .rows
+                .push(prop_row("_VisDM_Name", "Declared", false));
+        }
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("now links through"), "{err}");
+    }
+
+    /// A foreign recordset's DUPLICATE RowMaps count every skipped
+    /// occurrence: the row's report says how many of its (repeated)
+    /// bindings the values reached — zero here, not one
+    /// (CodeRabbit round 1 on the W2.7 PR).
+    #[test]
+    fn duplicate_row_maps_count_every_skipped_occurrence() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Edited", false)])],
+            )],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![
+            RowMap {
+                row_id: 1,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+            RowMap {
+                row_id: 1,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+        ];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.updated.len(), 1);
+        assert_eq!(
+            plan.updated[0].shapes, 0,
+            "both duplicate bindings' writes were skipped"
+        );
+    }
+    /// A skipped binding's kept values are protected on EVERY column
+    /// it carries, not only the one that conflicted: the other
+    /// binding's write to a shared UNCHANGED column — a local edit
+    /// the source never touched — refuses instead of clobbering it
+    /// (CodeRabbit round 2 on the W2.7 PR).
+    #[test]
+    fn a_skipped_bindings_unchanged_local_value_blocks_the_shared_write() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // A third column, locally edited on the shape while row 1's
+        // cache holds nothing for it.
+        ed.doc.data_parts.as_mut().unwrap().recordsets[0]
+            .columns
+            .as_mut()
+            .unwrap()
+            .columns
+            .push(DataColumn {
+                column_name_id: "Owner".into(),
+                ..Default::default()
+            });
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[
+                    ("Property", vec![prop_row("_VisDM_Name", "Local", false)]),
+                    ("Property", vec![prop_row("_VisDM_Owner", "Edited", false)]),
+                ],
+            )],
+            ..Default::default()
+        });
+        // Row 2's cached Owner equals the shape's local edit (its
+        // binding stays clean on the column the source changes).
+        ed.doc.data_parts.as_mut().unwrap().caches[0].rows[1]
+            .attrs
+            .push(("Owner".into(), "Edited".into()));
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![
+            RowMap {
+                row_id: 1,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+        ];
+        // Row 1's Name conflicts (skipped); row 2's Owner changes to
+        // a value that would clobber row 1's kept local edit.
+        let err = match refresh(
+            &ed.doc,
+            1,
+            &fresh3(&[("100", Some("B"), None), ("200", None, Some("C"))]),
+            "t",
+            None,
+        ) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("the clobbering plan must refuse"),
+        };
+        assert!(err.contains("cannot both keep a local edit"), "{err}");
+        assert!(err.contains("_VisDM_Owner"), "{err}");
+    }
+
+    /// A binding whose shape was ABSENT at planning refuses the plan
+    /// when the shape appears before the apply — its linked values
+    /// were never read, so neither the writes nor the divergence
+    /// report can speak for it (CodeRabbit round 2 on the W2.7 PR).
+    #[test]
+    fn a_shape_appearing_after_planning_refuses_the_plan() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        // One real shape (0's page needs to exist) and a binding to
+        // a shape that does not.
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[])],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 1,
+            page_id: 0,
+            shape_id: 9, // absent
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        // The shape appears before the apply.
+        ed.doc.pages[0].shapes.push(shape_with(
+            9,
+            None,
+            &[("Property", vec![prop_row("_VisDM_Name", "New", false)])],
+        ));
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("was absent at planning"), "{err}");
+    }
+
+    /// A RowMap REMOVED between planning and apply refuses a plan
+    /// whose only binding-side effect is the conflict report — the
+    /// records were decided against the binding table the read pass
+    /// walked, zero updates included (CodeRabbit round 2 on the
+    /// W2.7 PR).
+    #[test]
+    fn a_rowmap_removed_after_a_recordonly_plan_refuses() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Edited", false)])],
+            )],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 1,
+            page_id: 0,
+            shape_id: 5,
+            attrs: Vec::new(),
+        }];
+        // No source change at all — the plan's only binding-side
+        // effect is the standing-divergence record.
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.updated.len(), 0);
+        assert_eq!(plan.conflicts.len(), 1);
+        // The binding goes away before the apply.
+        ed.doc.data_parts.as_mut().unwrap().recordsets[0]
+            .row_maps
+            .clear();
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("binding table changed"), "{err}");
+    }
+    /// A foreign `DataColumn@Name` other than the canonical
+    /// `_VisDM_<ColumnNameID>` spelling refuses at the shared inputs
+    /// gate: the minting path names rows canonically (the W0 D1
+    /// decision's recorded scope) while the refresh's resolver honors
+    /// the declared mapping — the two paths must never disagree on
+    /// where a column lives (CodeRabbit round 3 on the W2.7 PR).
+    #[test]
+    fn a_foreign_row_name_mapping_is_refused() {
+        let mut doc = doc_with_parts();
+        doc.data_parts.as_mut().unwrap().recordsets[0]
+            .columns
+            .as_mut()
+            .unwrap()
+            .columns[1]
+            .name = Some("CustomName".into());
+        let err = resolve_row(&doc, 1, "100").err().unwrap().to_string();
+        assert!(err.contains("maps its values to row name"), "{err}");
+        assert!(err.contains("CustomName"), "{err}");
+        // The refresh's inputs gate shares the refusal.
+        let err = match refresh(
+            &doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None)]),
+            "t",
+            None,
+        ) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("the foreign mapping must refuse"),
+        };
+        assert!(err.contains("CustomName"), "{err}");
+    }
+
+    /// The binding table is captured even for a no-change,
+    /// no-binding plan: a link landing before the apply refuses
+    /// instead of installing the empty conflict report over a
+    /// binding the read pass never saw (CodeRabbit round 3 on the
+    /// W2.7 PR).
+    #[test]
+    fn a_link_after_a_bindingless_nochange_plan_refuses() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Draft", false)])],
+            )],
+            ..Default::default()
+        });
+        // No bindings at planning; the source matches the cache.
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.updated.len(), 0);
+        assert!(plan.conflicts.is_empty());
+        // A link lands before the apply.
+        ed.apply(
+            link_data_row(&ed.doc, 1, "100", Scope::parse("page:0/shape:5").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("binding table changed"), "{err}");
+    }
+
+    /// A plan whose STORED mode drifted between planning and apply
+    /// refuses: the conflict decisions and the records were made
+    /// under the planning-time mode, and landing them under another
+    /// one breaks both (the hosted W2.7 review). An explicit
+    /// override passes its own gate — it changed nothing it decided
+    /// on.
+    #[test]
+    fn a_drifted_stored_mode_refuses_the_plan() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Draft", false)])],
+            )],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 1,
+            page_id: 0,
+            shape_id: 5,
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        // Another refresh stamps overwrite-all in between.
+        ed.doc.data_parts.as_mut().unwrap().recordsets[0]
+            .attrs
+            .push(("RefreshOverwriteAll".into(), "1".into()));
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("stored refresh mode"), "{err}");
+        // The override plan passes its own gate and stamps the mode.
+        let mut ed2 = crate::Editor::new(doc_with_parts());
+        ed2.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Draft", false)])],
+            )],
+            ..Default::default()
+        });
+        let rs = ed2.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 1,
+            page_id: 0,
+            shape_id: 5,
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed2.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            Some(RefreshMode::OverwriteAll),
+        )
+        .unwrap();
+        ed2.apply(plan.cmd).unwrap();
+        assert!(ed2.doc.data_parts.as_ref().unwrap().recordsets[0]
+            .attrs
+            .contains(&("RefreshOverwriteAll".into(), "1".into())));
+    }
+
+    /// A column added (or retyped) between planning and apply
+    /// refuses the plan: the diff, the reads, and the writes all
+    /// walked the planning-time column set (the hosted W2.7 review —
+    /// the per-read "lost column" refusal only fires when a read
+    /// names the lost column, so an ADDED column slipped past).
+    #[test]
+    fn a_drifted_column_set_refuses_the_plan() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(5, None, &[])],
+            ..Default::default()
+        });
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        // A foreign hand adds a column before the apply.
+        ed.doc.data_parts.as_mut().unwrap().recordsets[0]
+            .columns
+            .as_mut()
+            .unwrap()
+            .columns
+            .push(DataColumn {
+                column_name_id: "Owner".into(),
+                ..Default::default()
+            });
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("columns changed"), "{err}");
+        // A RETYPE refuses the same way.
+        let mut ed2 = crate::Editor::new(doc_with_parts());
+        let plan = refresh(
+            &ed2.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        ed2.doc.data_parts.as_mut().unwrap().recordsets[0]
+            .columns
+            .as_mut()
+            .unwrap()
+            .columns[1]
+            .data_type = Some("0".into());
+        let err = ed2
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("columns changed"), "{err}");
+    }
+
+    /// A write whose target section the instance does not carry
+    /// would MATERIALIZE it beside a higher-IX section of the same
+    /// spelling — and the claim order sorts sections by IX, so the
+    /// seed's copied rows claim ahead of the shape's own and shadow
+    /// them: a skipped binding's protected local value, silently
+    /// replaced by the master's copy (the hosted W2.7 review). The
+    /// plan refuses at PLANNING time.
+    #[test]
+    fn a_mint_beside_a_higher_ix_section_refuses_to_plan() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.data_parts.as_mut().unwrap().recordsets[0]
+            .columns
+            .as_mut()
+            .unwrap()
+            .columns
+            .push(DataColumn {
+                column_name_id: "Owner".into(),
+                ..Default::default()
+            });
+        // Master 7's root carries Property@0 — the seed source whose
+        // copied `_VisDM_Name` row is the shadow.
+        let master_root = shape_with(
+            0,
+            None,
+            &[("Property", vec![prop_row("_VisDM_Name", "Master", false)])],
+        );
+        ed.doc.masters.push(vsdx::model::Master {
+            id: 7,
+            shapes: vec![master_root],
+            ..Default::default()
+        });
+        // The bound shape carries Property@2 ONLY, holding the
+        // locally-edited Name the skip would protect.
+        let mut sheet = vsdx::model::Sheet::default();
+        sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Property".into(),
+                ix: 2,
+                rows: vec![prop_row("_VisDM_Name", "Local", false)],
+                ..Default::default()
+            }));
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![vsdx::model::Shape {
+                id: 5,
+                master: Some(7),
+                sheet,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        // Row 1's Name conflicts (the shape reads "Local" against
+        // null→"B"); row 2's Owner mints — the write that would
+        // materialize Property@0 beside the shape's Property@2.
+        ed.doc.data_parts.as_mut().unwrap().recordsets[0].row_maps = vec![
+            RowMap {
+                row_id: 1,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+            RowMap {
+                row_id: 2,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            },
+        ];
+        let err = match refresh(
+            &ed.doc,
+            1,
+            &fresh3(&[("100", Some("B"), None), ("200", None, Some("New"))]),
+            "t",
+            None,
+        ) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("the shadowing plan must refuse"),
+        };
+        assert!(err.contains("would materialize"), "{err}");
+        assert!(err.contains("IX 2"), "{err}");
+    }
+
+    /// A TOMBSTONED declared row keeps its claim in both modes: the
+    /// write would otherwise land on the legacy row the origin walk
+    /// finds next — one the READER never shows (the canonical
+    /// tombstone hides it) — silently un-deleting the author's
+    /// deletion by a different spelling. The binding keeps its
+    /// tombstone, the legacy row stays untouched, and the standing
+    /// divergence flag reports the shape's absence against the
+    /// fresh value (the hosted W2.7 review).
+    #[test]
+    fn a_tombstoned_row_never_takes_the_refresh_write() {
+        let build = || {
+            let mut ed = crate::Editor::new(doc_with_parts());
+            ed.doc.pages.push(vsdx::model::Page {
+                id: 0,
+                shapes: vec![shape_with(
+                    5,
+                    None,
+                    &[
+                        ("Property", vec![prop_row("_VisDM_Name", "dead", true)]),
+                        ("Prop", vec![prop_row("_VisDM_Name", "Legacy", false)]),
+                    ],
+                )],
+                ..Default::default()
+            });
+            ed.doc.data_parts.as_mut().unwrap().recordsets[0].row_maps = vec![RowMap {
+                row_id: 1,
+                page_id: 0,
+                shape_id: 5,
+                attrs: Vec::new(),
+            }];
+            ed
+        };
+        // Reconcile: the tombstone conflicts the binding.
+        let mut ed = build();
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.updated[0].shapes, 0,
+            "the tombstoned binding wrote nothing"
+        );
+        assert_eq!(plan.conflicts.len(), 1);
+        assert_eq!(plan.conflicts[0].columns.len(), 1);
+        assert_eq!(plan.conflicts[0].columns[0].column, "Name");
+        assert_eq!(plan.conflicts[0].columns[0].local, None);
+        assert_eq!(
+            plan.conflicts[0].columns[0].source.as_deref(),
+            Some("Draft2")
+        );
+        ed.apply(plan.cmd).unwrap();
+        let shape = &ed.doc.pages[0].shapes[0];
+        assert!(
+            shape.sheet.section("Property", 0).unwrap().rows[0].is_deleted(),
+            "the tombstone stayed deleted"
+        );
+        assert_eq!(
+            shape.sheet.section("Prop", 0).unwrap().rows[0]
+                .cell("Value")
+                .unwrap()
+                .v
+                .as_deref(),
+            Some("Legacy"),
+            "the legacy row the reader never shows stayed untouched"
+        );
+        assert_eq!(
+            ed.doc.data_parts.as_ref().unwrap().recordsets[0]
+                .refresh_conflicts
+                .len(),
+            1
+        );
+        // Overwrite-all: the tombstone keeps its claim all the same.
+        let mut ed = build();
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            Some(RefreshMode::OverwriteAll),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.updated[0].shapes, 0,
+            "no mode writes through a tombstone"
+        );
+        assert_eq!(
+            plan.conflicts.len(),
+            1,
+            "the flag is the tombstone's report"
+        );
+        ed.apply(plan.cmd).unwrap();
+        let shape = &ed.doc.pages[0].shapes[0];
+        assert!(
+            shape.sheet.section("Property", 0).unwrap().rows[0].is_deleted(),
+            "overwrite-all did not un-delete the row either"
+        );
+        assert_eq!(
+            shape.sheet.section("Prop", 0).unwrap().rows[0]
+                .cell("Value")
+                .unwrap()
+                .v
+                .as_deref(),
+            Some("Legacy")
+        );
+    }
+
+    /// A row that MOVED between planning and apply — same name, same
+    /// value, a different section — refuses the plan: the value
+    /// reads replay clean (the claim walk still finds a live row of
+    /// the name reading the same value), but the write's physical
+    /// target re-derives to the row's new home and would write a
+    /// cell the plan never read (the hosted W2.7 review).
+    #[test]
+    fn a_row_moving_sections_after_planning_refuses_the_plan() {
+        let mut ed = crate::Editor::new(doc_with_parts());
+        ed.doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape_with(
+                5,
+                None,
+                &[("Property", vec![prop_row("_VisDM_Name", "Draft", false)])],
+            )],
+            ..Default::default()
+        });
+        let rs = ed.doc.data_parts.as_mut().unwrap();
+        rs.recordsets[0].row_maps = vec![RowMap {
+            row_id: 1,
+            page_id: 0,
+            shape_id: 5,
+            attrs: Vec::new(),
+        }];
+        let plan = refresh(
+            &ed.doc,
+            1,
+            &fresh(&[("100", Some("Draft2")), ("200", None)]),
+            "t",
+            None,
+        )
+        .unwrap();
+        // The row moves to the legacy spelling between planning and
+        // apply — same name, same value.
+        let sheet = &mut ed.doc.pages[0].shapes[0].sheet;
+        if let Some(vsdx::model::SheetChild::Section(section)) = sheet
+            .children
+            .iter_mut()
+            .find(|c| matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "Property"))
+        {
+            section.rows.clear();
+        }
+        sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "Prop".into(),
+                rows: vec![prop_row("_VisDM_Name", "Draft", false)],
+                ..Default::default()
+            }));
+        let err = ed
+            .apply(plan.cmd)
+            .expect_err("the stale plan must refuse")
+            .to_string();
+        assert!(err.contains("stale refresh plan"), "{err}");
+        assert!(err.contains("the row moved"), "{err}");
+        // The refusal left the moved row exactly as it was.
+        let shape = &ed.doc.pages[0].shapes[0];
+        assert_eq!(
+            shape.sheet.section("Prop", 0).unwrap().rows[0]
+                .cell("Value")
+                .unwrap()
+                .v
+                .as_deref(),
+            Some("Draft")
         );
     }
 }

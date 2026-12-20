@@ -429,3 +429,225 @@ fn refresh_refusals_name_the_miss() {
         "Step_ID,Name\n100,a\n"
     );
 }
+
+/// #32 W2.7, the real-file half: the witness's same-name reuse (its
+/// `Owner` values live on bare `Row N='Owner'` rows, not
+/// `_VisDM_Owner` — the W0 witnessed-but-ambiguous note) is part of
+/// the document's own link, so a refresh that changes Owner updates
+/// the reused row IN PLACE — no `_VisDM_Owner` minted beside it, no
+/// divergence flagged (the value the resolver reads is the value the
+/// cache holds) — and the clean witness flags nothing at all.
+#[test]
+fn the_witness_reused_owner_row_updates_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Row 100's Owner edited — the column the witness links through
+    // its bare-name rows.
+    let source = tmp.path().join("owner.csv");
+    std::fs::write(
+        &source,
+        "Step_ID,Shape_Name,Label,Department,Owner,SLA_Hours\n\
+         100,Start/End,Start Order Process,Sales,New Owner,1\n\
+         200,Process,Receive Customer Order,Sales,Alex Morgan,2\n\
+         300,Decision,Inventory Available?,Warehouse,Samira Patel,4\n\
+         400,Process,Pick and Pack Items,Warehouse,Samira Patel,8\n\
+         500,Subprocess,Backorder Fulfillment,Procurement,Liam Chen,48\n\
+         600,Document,Generate Shipping Label,Logistics,Jordan Taylor,1\n\
+         700,Data,Update CRM Tracking,IT / Ops,System Automated,0\n\
+         800,Start/End,Order Complete,Logistics,Jordan Taylor,1\n",
+    )
+    .unwrap();
+    let out = tmp.path().join("witness-owner.vsdx");
+    let witness = corpus("visio_basic_flowchart_test.vsdx");
+    let proc = refresh(&witness, &source, &out);
+    let stdout = ok(&proc);
+    assert!(stdout.contains("mode: reconcile\n"), "{stdout}");
+    assert!(
+        stdout.contains("row 1 (Step_ID=100): Owner: Alex Morgan -> New Owner (1 shape(s))"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("conflicts: 0\n"), "{stdout}");
+    // Shape 31 (row 100's binding) took the value on its own reused
+    // row; the other five bindings kept theirs; nothing minted.
+    let page = part_text(&out, "visio/pages/page1.xml");
+    assert_eq!(page.matches("<Row N=\"Owner\">").count(), 6, "{page}");
+    assert_eq!(page.matches("N=\"_VisDM_Owner\"").count(), 0, "{page}");
+    let shape31 = page
+        .split("<Shape ID=\"31\"")
+        .nth(1)
+        .expect("shape 31")
+        .split("</Shape>")
+        .next()
+        .unwrap();
+    let owner = shape31
+        .split("<Row N=\"Owner\">")
+        .nth(1)
+        .expect("the reused row")
+        .split("</Row>")
+        .next()
+        .unwrap();
+    assert!(owner.contains("V=\"New Owner\""), "{owner}");
+    // And no RefreshConflict records anywhere in the clean witness.
+    let recordsets = part_text(&out, "visio/data/recordsets.xml");
+    assert_eq!(
+        recordsets.matches("<RefreshConflict").count(),
+        0,
+        "{recordsets}"
+    );
+}
+
+/// #32 W2.7, the CLI contract: the default reconcile mode KEEPS a
+/// locally-edited binding and flags it (`RefreshConflict` in the
+/// package, the conflict story in the report); `--overwrite-all`
+/// REPLACES the same edit and persists the mode on the recordset.
+/// The local edit lands through the Shape Data dialog's own write
+/// path (dc-core's SetRowCell) — the CLI has no edit verb for named
+/// Property rows, and inventing one is not this wave's business.
+#[test]
+fn reconcile_flags_and_overwrite_all_replaces_local_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let embedded = tmp.path().join("embedded.vsdx");
+    ok(&run(&[
+        "data".into(),
+        "import".into(),
+        s(corpus("visio_basic_flowchart_test.csv")),
+        "--base".into(),
+        s(&fixture),
+        "-o".into(),
+        s(&embedded),
+    ]));
+    let linked = tmp.path().join("linked.vsdx");
+    ok(&run(&[
+        "data".into(),
+        "link".into(),
+        s(&embedded),
+        "-o".into(),
+        s(&linked),
+        "--match".into(),
+        "Step_ID".into(),
+    ]));
+    // The user's local edit on the bound shape's linked Owner value.
+    let edited = tmp.path().join("edited.vsdx");
+    {
+        use dc_core::commands::{RowSel, SetRowCell};
+        use dc_core::scope::Scope;
+        let mut ed = dc_core::Editor::open(&linked).unwrap();
+        ed.apply(SetRowCell::new(
+            Scope::parse("page:0/shape:1").unwrap(),
+            "Property",
+            0,
+            RowSel::Named("_VisDM_Owner".into()),
+            "Value",
+            vsdx::model::Cell {
+                v: Some("Local Edit".into()),
+                u: Some("STR".into()),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        ed.save_as(&edited).unwrap();
+    }
+
+    // Row 100's Owner changed in the source — the same cell the
+    // local edit touched.
+    let source = tmp.path().join("edited-source.csv");
+    std::fs::write(
+        &source,
+        "Step_ID,Shape_Name,Label,Department,Owner,SLA_Hours\n\
+         100,Start/End,Start Order Process,Sales,Source Value,1\n\
+         200,Process,Receive Customer Order,Sales,Alex Morgan,2\n\
+         300,Decision,Inventory Available?,Warehouse,Samira Patel,4\n\
+         400,Process,Pick and Pack Items,Warehouse,Samira Patel,8\n\
+         500,Subprocess,Backorder Fulfillment,Procurement,Liam Chen,48\n\
+         600,Document,Generate Shipping Label,Logistics,Jordan Taylor,1\n\
+         700,Data,Update CRM Tracking,IT / Ops,System Automated,0\n\
+         800,Start/End,Order Complete,Logistics,Jordan Taylor,1\n",
+    )
+    .unwrap();
+
+    // Default (no flag, nothing stored): reconcile — the edit is
+    // kept and flagged, never silently clobbered.
+    let reconciled = tmp.path().join("reconciled.vsdx");
+    let proc = refresh(&edited, &source, &reconciled);
+    let stdout = ok(&proc);
+    assert!(stdout.contains("mode: reconcile\n"), "{stdout}");
+    assert!(
+        stdout.contains("updated: 1 of 8 rows\n"),
+        "the cache rewrite is still an update: {stdout}"
+    );
+    assert!(stdout.contains("conflicts: 1\n"), "{stdout}");
+    assert!(
+        stdout.contains(
+            "row 1 (Step_ID=100) page:0/shape:1 — Owner: local Local Edit vs source Source Value"
+        ),
+        "{stdout}"
+    );
+    let page = part_text(&reconciled, "visio/pages/page1.xml");
+    assert!(
+        page.contains("V=\"Local Edit\""),
+        "the local edit kept: {page}"
+    );
+    assert!(!page.contains("V=\"Source Value\""), "{page}");
+    let recordsets = part_text(&reconciled, "visio/data/recordsets.xml");
+    assert_eq!(
+        recordsets.matches("<RefreshConflict").count(),
+        1,
+        "{recordsets}"
+    );
+    assert!(
+        recordsets.contains("<RefreshConflict RowID=\"1\" PageID=\"0\" ShapeID=\"1\"/>"),
+        "{recordsets}"
+    );
+    // The cache still mirrors the source (snapshot contract).
+    let cache = part_text(&reconciled, "visio/data/recordset1.xml");
+    assert!(cache.contains("Source Value"), "{cache}");
+
+    // The same locally-edited package, refreshed --overwrite-all: the
+    // edit is replaced and the mode persists on the recordset.
+    let overwritten = tmp.path().join("overwritten.vsdx");
+    let proc = run(&[
+        "data".into(),
+        "refresh".into(),
+        s(&edited),
+        "--source".into(),
+        s(&source),
+        "-o".into(),
+        s(&overwritten),
+        "--overwrite-all".into(),
+    ]);
+    let stdout = ok(&proc);
+    assert!(stdout.contains("mode: overwrite-all\n"), "{stdout}");
+    assert!(stdout.contains("conflicts: 0\n"), "{stdout}");
+    let page = part_text(&overwritten, "visio/pages/page1.xml");
+    assert!(
+        page.contains("V=\"Source Value\""),
+        "the edit replaced: {page}"
+    );
+    assert!(!page.contains("V=\"Local Edit\""), "{page}");
+    let recordsets = part_text(&overwritten, "visio/data/recordsets.xml");
+    assert!(
+        recordsets.contains("RefreshOverwriteAll=\"1\""),
+        "the mode persisted: {recordsets}"
+    );
+    assert_eq!(
+        recordsets.matches("<RefreshConflict").count(),
+        0,
+        "{recordsets}"
+    );
+
+    // Both flags at once is a usage error, not a silent pick.
+    let both = tmp.path().join("both.vsdx");
+    let err = fails(&run(&[
+        "data".into(),
+        "refresh".into(),
+        s(&edited),
+        "--source".into(),
+        s(&source),
+        "-o".into(),
+        s(&both),
+        "--overwrite-all".into(),
+        "--reconcile".into(),
+    ]));
+    assert!(err.contains("cannot be used with"), "{err}");
+}

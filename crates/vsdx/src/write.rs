@@ -24,8 +24,8 @@ use anyhow::{Context, Result};
 use crate::model::{
     AdoCache, Attrs, AuthoredDataParts, CacheAttributeType, CacheRow, Cell, DataColumn,
     DataColumns, DataParts, DataRecordSet, Document, IndexChild, Issue, Master, Page, PrimaryKey,
-    RawEl, RowKeyValue, RowMap, Rule, RuleSet, Section, Shape, ShapeFlow, Sheet, Validation,
-    ValidationProperties,
+    RawEl, RefreshConflict, RowKeyValue, RowMap, Rule, RuleSet, Section, Shape, ShapeFlow, Sheet,
+    Validation, ValidationProperties,
 };
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -1071,6 +1071,15 @@ fn push_data_record_set(out: &mut String, recordset: &DataRecordSet) {
         push_row_map(out, map);
         known += 1;
     }
+    // After the RowMaps — the conflicts reference placed rows. The
+    // parser is order-tolerant, so a foreign source spelling them
+    // earlier re-serializes here (the round-trip verifier's
+    // canonical-form diff flags the move).
+    for conflict in &recordset.refresh_conflicts {
+        raws.emit_before(out, known);
+        push_refresh_conflict(out, conflict);
+        known += 1;
+    }
     raws.emit_trailing(out, known);
     push_data_close(out, "DataRecordSet");
 }
@@ -1148,6 +1157,19 @@ fn push_row_map(out: &mut String, map: &RowMap) {
         map.attrs.clone()
     };
     push_data_open(out, "RowMap", &attrs, true);
+}
+
+fn push_refresh_conflict(out: &mut String, conflict: &RefreshConflict) {
+    let attrs = if conflict.attrs.is_empty() {
+        synth_attrs(&[
+            ("RowID", Some(conflict.row_id.to_string())),
+            ("PageID", Some(conflict.page_id.to_string())),
+            ("ShapeID", Some(conflict.shape_id.to_string())),
+        ])
+    } else {
+        conflict.attrs.clone()
+    };
+    push_data_open(out, "RefreshConflict", &attrs, true);
 }
 
 /// Serialize one ADO snapshot cache (`visio/data/recordset1.xml`). No

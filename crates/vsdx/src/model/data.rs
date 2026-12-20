@@ -96,6 +96,11 @@ pub struct DataRecordSet {
     pub primary_key: Option<PrimaryKey>,
     /// `<RowMap>` records in document order — one per placed row.
     pub row_maps: Vec<RowMap>,
+    /// `<RefreshConflict>` records in document order — one per
+    /// flagged binding (#32 W2.7): a placed row whose linked shape
+    /// carries a local value the refreshed snapshot does not. Every
+    /// refresh of the recordset recomputes the list.
+    pub refresh_conflicts: Vec<RefreshConflict>,
     /// Unknown children, verbatim, each with the number of known
     /// children that preceded it.
     pub raw: Vec<(usize, RawEl)>,
@@ -168,6 +173,24 @@ pub struct RowMap {
     /// `PageID`.
     pub page_id: i64,
     /// `ShapeID`.
+    pub shape_id: i64,
+    /// Full original attribute list, in order.
+    pub attrs: Attrs,
+}
+
+/// One `<RefreshConflict>`: a flagged binding — the placed row
+/// (`RowID`) whose linked shape (`PageID`, `ShapeID`) carries a
+/// locally-edited value diverging from the recordset's refreshed
+/// snapshot. The schema names the binding only (no column), so the
+/// flag speaks in rows; which columns diverged is the refresh
+/// report's story, not the record's.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RefreshConflict {
+    /// `RowID` — the flagged cached row.
+    pub row_id: i64,
+    /// `PageID` — the bound shape's page.
+    pub page_id: i64,
+    /// `ShapeID` — the bound shape.
     pub shape_id: i64,
     /// Full original attribute list, in order.
     pub attrs: Attrs,
