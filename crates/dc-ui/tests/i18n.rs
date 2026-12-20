@@ -1326,41 +1326,56 @@ fn rtl_data_selector_mirrors_its_chrome() {
         "the footer's actions run on from the visual left — Next, Back, Cancel: {next_rect:?} {back_rect:?} {cancel_rect:?}"
     );
 
-    // A sub-dialog over its page: the topmost title and ✕ are its own.
+    // A sub-dialog over its page. Both dialogs carry a title, a ✕ and
+    // (page 4) a Cancel, and as centred modals they sit only a few
+    // pixels apart — which is "topmost" is no way to tell them apart.
+    // What is: the sub-dialog's are the controls that APPEAR with it.
+    // The page's own, before it opens.
     harness
         .state_mut()
         .debug_open_data_selector_for_test(false, 4);
     harness.run();
+    let closes = |h: &egui_kittest::Harness<'_, App>| -> Vec<egui::Rect> {
+        h.get_all_by_role_and_label(egui::Role::Button, &close)
+            .map(|n| n.rect())
+            .collect()
+    };
+    let cancels = |h: &egui_kittest::Harness<'_, App>| -> Vec<egui::Rect> {
+        h.get_all_by_role_and_label(egui::Role::Button, &cancel)
+            .map(|n| n.rect())
+            .collect()
+    };
+    let page_closes = closes(&harness);
+    let page_cancels = cancels(&harness);
+    assert_eq!(page_closes.len(), 1, "the page's one ✕");
+    assert_eq!(page_cancels.len(), 1, "the page's one Cancel");
     harness
         .get_by_role_and_label(egui::Role::Button, &opener)
         .click();
     harness.run();
+    let appeared = |before: &[egui::Rect], after: &[egui::Rect]| {
+        after
+            .iter()
+            .find(|r| !before.contains(r))
+            .copied()
+            .expect("the sub-dialog brought its own")
+    };
     let sub_title = harness
         .get_by_role_and_label(egui::Role::Label, &sub_title)
         .rect();
-    let sub_close = harness
-        .get_all_by_role_and_label(egui::Role::Button, &close)
-        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
-        .expect("the sub-dialog's ✕ is the topmost Close")
-        .rect();
+    let sub_close = appeared(&page_closes, &closes(&harness));
     assert!(
-        sub_title.top() < page_title.top() && sub_close.right() <= sub_title.left(),
-        "the sub-dialog sits over the page, its title at the reading edge: {sub_title:?} vs {sub_close:?}"
+        sub_close.right() <= sub_title.left() && sub_close.top() < sub_title.bottom(),
+        "the sub-dialog's own ✕ is to its title's left, on its title's row: {sub_close:?} vs {sub_title:?}"
     );
     let ok_rect = harness
         .get_by_role_and_label(egui::Role::Button, &ok)
         .rect();
-    // Both are centred modals: the sub-dialog overlays the page, so
-    // its footer is the TOPMOST Cancel, inside its own title's span.
-    let sub_cancel_rect = harness
-        .get_all_by_role_and_label(egui::Role::Button, &cancel)
-        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
-        .expect("the sub-dialog's Cancel is the topmost one")
-        .rect();
+    let sub_cancel_rect = appeared(&page_cancels, &cancels(&harness));
     assert!(
-        ok_rect.right() <= sub_cancel_rect.left()
-            && ok_rect.top() >= sub_title.top()
-            && sub_cancel_rect.top() >= sub_title.top(),
-        "its footer runs on from the visual left — OK, Cancel: {ok_rect:?} {sub_cancel_rect:?} (title {sub_title:?})"
+        (sub_cancel_rect.center().y - ok_rect.center().y).abs() < 2.0
+            && ok_rect.right() <= sub_cancel_rect.left()
+            && ok_rect.top() > sub_title.top(),
+        "the sub-dialog's footer runs on from the visual left — OK, Cancel: {ok_rect:?} {sub_cancel_rect:?} (title {sub_title:?})"
     );
 }

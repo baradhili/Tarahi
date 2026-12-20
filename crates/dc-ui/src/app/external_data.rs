@@ -81,10 +81,18 @@ impl DataSource {
             .any(|ext| p.ends_with(ext))
     }
 
-    /// The table the reader is told to read (`None` where the file
-    /// names its only recordset).
+    /// The table the reader is told to read: a SQLite source's, and
+    /// only a SQLite source's (`None` where the file names its only
+    /// recordset). A table named for a SQLite source stays in the
+    /// field after the source changes to a CSV or JSON file — the
+    /// field is hidden then, and the reader refuses a table for those,
+    /// in the CLI's `--table` wording, for a reason nothing on screen
+    /// shows.
     #[cfg(not(target_arch = "wasm32"))]
     fn table_arg(&self) -> Option<&str> {
+        if !self.is_sqlite() {
+            return None;
+        }
         let t = self.table.trim();
         (!t.is_empty()).then_some(t)
     }
@@ -1420,6 +1428,30 @@ mod tests {
         // A changed row count rebuilds even on an unchanged revision.
         parts.caches[0].rows.push(row("400"));
         assert_eq!(ids(&parts, 1, 8, 400), (vec![300, 200, 400], Some(2)));
+    }
+
+    /// The table argument follows the source's KIND (PR #611 review):
+    /// a table named for a SQLite source is read for that source and
+    /// for no other — one that stays in the field after the source
+    /// changes to a CSV or JSON file never reaches the reader, which
+    /// refuses it for those.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_table_argument_follows_the_source_kind() {
+        let sqlite = DataSource::typed("/tmp/steps.db", " steps ");
+        assert_eq!(sqlite.table_arg(), Some("steps"));
+        assert_eq!(DataSource::typed("/tmp/steps.db", "").table_arg(), None);
+        assert_eq!(DataSource::typed("/tmp/steps.db", "  ").table_arg(), None);
+        // The same table, a source that takes none.
+        for other in ["/tmp/steps.csv", "/tmp/steps.json"] {
+            let src = DataSource::typed(other, "steps");
+            assert_eq!(src.table_arg(), None, "{other}");
+        }
+        assert_eq!(
+            DataSource::typed("/tmp/STEPS.DB", "steps").table_arg(),
+            Some("steps"),
+            "the kind ignores case"
+        );
     }
 
     /// A refresh in the air belongs to the document it was started on

@@ -8568,14 +8568,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..61996,
-            Self::En => 61996..121860,
-            Self::Es => 121860..186840,
-            Self::Fa => 186840..265002,
-            Self::Ja => 265002..331756,
-            Self::Ko => 331756..393079,
-            Self::Ru => 393079..481357,
-            Self::ZhHans => 481357..534458,
+            Self::De => 0..62007,
+            Self::En => 62007..121882,
+            Self::Es => 121882..186874,
+            Self::Fa => 186874..265070,
+            Self::Ja => 265070..331832,
+            Self::Ko => 331832..393165,
+            Self::Ru => 393165..481473,
+            Self::ZhHans => 481473..534585,
         }
     }
     /// Load a L10nLanguage from the embedded data.

@@ -480,9 +480,9 @@ fn selector_footer(
 
 impl App {
     /// The Data Selector surfaces, topmost first. Escape never
-    /// arrives here: it closes the frontmost surface through the
-    /// house's `close_front_dialog` (`close_front_data_selector`),
-    /// which runs before the frame's windows and consumes the press.
+    /// arrives here: while a surface is up, `handle_shortcuts` takes
+    /// the key (`close_front_data_selector`) before the frame's
+    /// windows and consumes the press.
     pub(super) fn data_selector_windows(&mut self, ctx: &egui::Context) {
         if let Some(sub) = self.data_selector_sub {
             self.data_selector_sub_window(ctx, sub);
@@ -497,10 +497,15 @@ impl App {
 
     /// Esc on the Data Selector closes its frontmost surface — a
     /// sub-dialog, the processing dialog, then the page — frontmost
-    /// first, each press one surface. It rides `close_front_dialog`,
-    /// so the press is the selector's alone: consumed for everything
-    /// behind its modal (a dialog, About, the in-place text editor,
-    /// the tool shortcuts). Under a document confirmation or the
+    /// first, each press one surface. While the selector is up this
+    /// is the ONE thing `handle_shortcuts` does — the surfaces are
+    /// modals of the Options tier (#304), so no application or
+    /// document shortcut fires behind them — and the press is the
+    /// selector's alone: consumed for everything behind its modal (a
+    /// dialog, About, the in-place text editor, the tool shortcuts).
+    /// (`close_front_dialog` keeps the selector first in its list for
+    /// the sweep that closes every dialog, as a slideshow starts.)
+    /// Under a document confirmation or the
     /// repair report the selector yields the key — modals of the same
     /// layer, drawn later in the frame, they sit on top and handle
     /// their own. (About and Help are ordinary windows — the Middle
@@ -509,9 +514,26 @@ impl App {
         if self.escape_taken_above_data_selector() {
             return false;
         }
-        self.data_selector_sub.take().is_some()
-            || self.quick_import_progress.take().is_some()
-            || self.data_selector.take().is_some()
+        if self.data_selector_sub.take().is_some() {
+            return true;
+        }
+        if self.quick_import_progress.take().is_some() {
+            return true;
+        }
+        if self.data_selector.take().is_some() {
+            // Esc is Cancel (the reference's): the page's draft — the
+            // wizard's choices — goes with the page, as it does on
+            // Cancel and the ✕. A sub-dialog or the processing dialog
+            // closing alone leaves the page, and its draft, standing.
+            self.data_selector_model = Default::default();
+            return true;
+        }
+        false
+    }
+
+    /// Whether any Data Selector surface is up.
+    pub(super) fn data_selector_is_open(&self) -> bool {
+        self.data_selector.is_some() || self.quick_import_progress.is_some()
     }
 
     /// Whether a modal painted above the Data Selector takes Escape:

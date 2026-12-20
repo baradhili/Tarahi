@@ -399,6 +399,132 @@ fn escape_on_the_selector_leaves_about_open_behind_it() {
     );
 }
 
+/// Esc on a page is Cancel (PR #611 review): the wizard's draft goes
+/// with the page — reopened, page 1 opens on Excel again, exactly as
+/// it does after Cancel. A sub-dialog's Esc is the sub-dialog's alone,
+/// and leaves the page's draft standing.
+#[test]
+fn escape_on_the_page_discards_the_draft_like_cancel() {
+    let mut h = harness_with_blank();
+    h.run();
+    let sql_server = || "Microsoft SQL Server database";
+
+    // Esc.
+    open_wizard(&mut h, 1);
+    h.get_by_role_and_label(egui::Role::RadioButton, sql_server())
+        .click();
+    h.run();
+    assert_eq!(model(&h).0, Some(4));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(page(&h), None);
+    open_wizard(&mut h, 1);
+    assert_eq!(
+        model(&h).0,
+        Some(1),
+        "Esc discarded the draft, as Cancel does"
+    );
+
+    // Cancel, for the pair.
+    h.get_by_role_and_label(egui::Role::RadioButton, sql_server())
+        .click();
+    h.run();
+    assert_eq!(model(&h).0, Some(4));
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(page(&h), None);
+    open_wizard(&mut h, 1);
+    assert_eq!(model(&h).0, Some(1), "Cancel discards the draft");
+
+    // A sub-dialog's Esc leaves the page — and its draft — standing.
+    // (The wizard's choices live across its pages; the seam reopens a
+    // page without touching them.)
+    open_wizard(&mut h, 5);
+    h.get_by_role_and_label(
+        egui::Role::RadioButton,
+        "Rows in my data do not have a unique identifier. Use the order of the rows to identify changes.",
+    )
+    .click();
+    h.run();
+    assert!(model(&h).2);
+    open_wizard(&mut h, 4);
+    h.get_by_label("Select Columns…").click();
+    h.run();
+    assert_eq!(sub(&h), Some(1));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(sub(&h), None);
+    assert_eq!(page(&h), Some(4), "the page behind kept its Esc");
+    assert!(model(&h).2, "and the page's draft");
+    // Until the page itself goes.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(page(&h), None);
+    open_wizard(&mut h, 5);
+    assert!(!model(&h).2, "the page's Esc discarded the draft");
+}
+
+/// The Data Selector is a modal of the Options tier (#304): while it
+/// is up, the application and document shortcuts stand down — a Ctrl+Z
+/// behind it must not undo the drawing. Its own Esc still closes it,
+/// and only with it gone is the shortcut the document's again.
+#[test]
+fn document_shortcuts_stand_down_while_the_selector_is_up() {
+    let mut h = harness_with_blank();
+    h.run();
+    // A placed shape with text: edits a Ctrl+Z would take back.
+    let from = h.state().debug_master_cells()[0].1.center();
+    let to = h.state().debug_canvas_rect().center();
+    click_at(&mut h, from, egui::PointerButton::Primary);
+    click_at(&mut h, to, egui::PointerButton::Primary);
+    let (_, sid) = h.state().debug_sel().expect("placed shape selected");
+    h.state_mut().debug_set_shape_text_for_test(sid, "undoable");
+    assert_eq!(h.state().debug_shape_text(sid).as_deref(), Some("undoable"));
+
+    // A wizard page up: Ctrl+Z changes nothing behind it.
+    open_wizard(&mut h, 1);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(
+        h.state().debug_shape_text(sid).as_deref(),
+        Some("undoable"),
+        "no undo behind the modal"
+    );
+    assert_eq!(page(&h), Some(1), "and the page stays up");
+
+    // The processing dialog is the same tier.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(page(&h), None);
+    h.state_mut()
+        .debug_open_quick_import_progress_for_test([true; 4], "flow.xlsx".into());
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(
+        h.state().debug_shape_text(sid).as_deref(),
+        Some("undoable"),
+        "no undo behind the processing dialog"
+    );
+    assert!(
+        h.state().debug_quick_import_progress_for_test().is_some(),
+        "and it stays up"
+    );
+    // Its Cancel closes it.
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_none());
+
+    // With no selector surface up, the shortcut is the document's.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_ne!(
+        h.state().debug_shape_text(sid).as_deref(),
+        Some("undoable"),
+        "Ctrl+Z took the text back"
+    );
+}
+
 #[test]
 fn wizard_source_kind_heading_toggle_and_key_mode_are_live() {
     let mut h = harness_with_blank();

@@ -672,8 +672,10 @@ fn navigation_scrolls_the_selected_row_into_view() {
 }
 
 /// The reference's row-selector tooltip: hovering a row's gutter names
-/// the drag-to-link gesture (no engine behind it yet — rows do not
-/// drag); the rest of the row shows no such tip.
+/// the drag-to-link gesture — in the reference's own sentence, marked
+/// planned the way every unbacked command's tip is (no engine behind
+/// it yet: rows do not drag, and the tip says so); the rest of the row
+/// shows no such tip.
 #[test]
 fn gutter_hover_shows_the_row_selector_tooltip() {
     use egui_kittest::kittest::Queryable;
@@ -687,9 +689,10 @@ fn gutter_hover_shows_the_row_selector_tooltip() {
         .get_by_role_and_label(egui::Role::Row, "100, Draft")
         .rect();
     let tip = |h: &Harness<'_, App>| {
-        frame_texts(h)
-            .iter()
-            .any(|t| t.starts_with("Drag rows onto the page"))
+        frame_texts(h).iter().any(|t| {
+            strip_bidi(t)
+                == "Drag rows onto the page to link data to existing shapes or to add new linked shapes — planned"
+        })
     };
     assert!(!tip(&h), "nothing hovered, no tooltip");
     // The gutter is the row's reading-start edge — the left under LTR.

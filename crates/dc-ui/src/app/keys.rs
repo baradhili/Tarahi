@@ -98,6 +98,25 @@ impl App {
             self.keytips.disarm();
             return;
         }
+        // #32 W2.8: the Data Selector's surfaces are modals of that
+        // same tier — a wizard page, a sub-dialog over it, Quick
+        // Import's processing dialog. While one is up, the
+        // application and document shortcuts (Ctrl+Z/N/S/O, Delete,
+        // the tool keys…) never fire behind it, and keytips stand
+        // down. The handler does ONE thing here: the selector's own
+        // Escape, frontmost surface first — taken through the
+        // dispatcher's selector entry, which yields it to a document
+        // confirmation and consumes the closing press for everything
+        // behind the modal (About, the text editor, the tool reset).
+        if self.data_selector_is_open() {
+            self.keytips.disarm();
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.close_front_data_selector() {
+                ctx.input_mut(|i| {
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+                });
+            }
+            return;
+        }
         // #184 keytips own the keyboard FIRST: while Alt-armed (or on
         // an Alt+letter combo) the letter never reaches a widget.
         self.keytip_input(ctx);
