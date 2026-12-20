@@ -15,9 +15,9 @@ use anyhow::{bail, Context, Result};
 use crate::model::{
     AdoCache, Attrs, CacheAttributeType, CacheRow, Cell, DataColumn, DataColumns, DataParts,
     DataRecordSet, DocItem, Document, IndexChild, Issue, IssueTarget, Issues, Master, Page,
-    PrimaryKey, RawEl, RecordsetRel, Row, RowKeyValue, RowMap, Rule, RuleInfo, RuleSet,
-    RuleSetFlags, RuleSets, Section, Shape, ShapeFlow, Sheet, SheetChild, StyleSheet, Validation,
-    ValidationProperties,
+    PrimaryKey, RawEl, RecordsetRel, RefreshConflict, Row, RowKeyValue, RowMap, Rule, RuleInfo,
+    RuleSet, RuleSetFlags, RuleSets, Section, Shape, ShapeFlow, Sheet, SheetChild, StyleSheet,
+    Validation, ValidationProperties,
 };
 use crate::opc::{unescape, Package};
 
@@ -1703,6 +1703,17 @@ fn parse_data_record_set(attrs: Attrs, inner: Option<String>) -> Result<DataReco
             // would fabricate RowID/PageID/ShapeID="0").
             "RowMap" if c.is_blank() && !c.attrs.is_empty() => {
                 out.row_maps.push(RowMap {
+                    row_id: attr_i64(&c.attrs, "RowID").unwrap_or(0),
+                    page_id: attr_i64(&c.attrs, "PageID").unwrap_or(0),
+                    shape_id: attr_i64(&c.attrs, "ShapeID").unwrap_or(0),
+                    attrs: c.attrs,
+                });
+                known += 1;
+            }
+            // Same rule again (the synth would fabricate zeros): one
+            // flagged binding, the W2.7 record.
+            "RefreshConflict" if c.is_blank() && !c.attrs.is_empty() => {
+                out.refresh_conflicts.push(RefreshConflict {
                     row_id: attr_i64(&c.attrs, "RowID").unwrap_or(0),
                     page_id: attr_i64(&c.attrs, "PageID").unwrap_or(0),
                     shape_id: attr_i64(&c.attrs, "ShapeID").unwrap_or(0),

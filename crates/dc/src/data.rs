@@ -29,7 +29,11 @@
 //! recordset's primary key — changed values write through to every
 //! bound shape as one undoable step, added/removed rows keep the
 //! bindings stable, `TimeRefreshed` is stamped — and the refreshed
-//! copy lands at `-o`.
+//! copy lands at `-o`. Its conflict modes (W2.7): the recordset's
+//! `RefreshOverwriteAll` governs (reconcile by default), a flag
+//! overrides AND persists the choice in the same undoable batch,
+//! and reconcile keeps a locally-edited binding's values flagged
+//! `RefreshConflict` instead of clobbering them.
 
 use anyhow::{bail, Context as _, Result};
 use dc_core::Editor;
@@ -193,26 +197,38 @@ pub fn run_link(file: &Path, out: &Path, recordset: Option<i64>, match_row: &str
     Ok(())
 }
 
-/// `dc data refresh <file> --source <src> -o <out> [--recordset ID]`
-/// (#32 W2.6) — the keyed-diff refresh, source → diagram only. The
-/// snapshot contract means the package carries no live connection
-/// (`connections.xml` is the exchange layer's, #605 W3.3), so the
-/// refresh is TOLD the fresh source — read once here, never stored
-/// as a connection. The recordset is `--recordset`'s, or the
-/// package's only one. The whole diff applies as ONE undoable step
-/// and the refreshed copy lands at `-o`; the input file is untouched.
+/// `dc data refresh <file> --source <src> -o <out> [--recordset ID]
+/// [--overwrite-all|--reconcile]` (#32 W2.6, W2.7) — the keyed-diff
+/// refresh, source → diagram only. The snapshot contract means the
+/// package carries no live connection (`connections.xml` is the
+/// exchange layer's, #605 W3.3), so the refresh is TOLD the fresh
+/// source — read once here, never stored as a connection. The
+/// recordset is `--recordset`'s, or the package's only one. The
+/// whole diff applies as ONE undoable step and the refreshed copy
+/// lands at `-o`; the input file is untouched.
+///
+/// The conflict modes (#32 W2.7): the mode is the recordset's stored
+/// `RefreshOverwriteAll` (absent = reconcile), and a flag OVERRIDES
+/// it for this refresh AND persists the choice on the recordset —
+/// inside the same undoable batch, so one undo reverts the mode with
+/// the refresh. Reconcile keeps a locally-edited binding's values
+/// and flags it `RefreshConflict`; overwrite-all replaces them.
 ///
 /// The report is the diff's story (the spec's anti-silent-failure
 /// stance — a row the refresh could not key is REPORTED, never
-/// silently dropped):
+/// silently dropped; a binding it declined to clobber is flagged,
+/// never silently kept):
 ///
 /// ```text
 /// recordset: 1
 /// key: Step_ID
+/// mode: reconcile
 /// source: edited.csv
 /// rows: 8 cached, 8 fresh
 /// updated: 1 of 8 rows
 ///   row 2 (Step_ID=200): Name: "" -> "Reviewed" (1 shape)
+/// conflicts: 1
+///   row 1 (Step_ID=100) page:0/shape:2 — Owner: local Edits Kept vs source New Owner
 /// added: 1 row
 ///   row 9 (Step_ID=900)
 /// removed: 1 row
@@ -226,6 +242,7 @@ pub fn run_refresh(
     table: Option<&str>,
     out: &Path,
     recordset: Option<i64>,
+    mode: Option<dc_core::datalink::RefreshMode>,
 ) -> Result<()> {
     // The copy contract, same as `link`'s: `-o` may not name the
     // input (or an alias of it). Resolved before anything opens.
@@ -265,10 +282,20 @@ pub fn run_refresh(
         id,
         &fresh_source(&fresh),
         &dc_data::timestamp_now(),
+        mode,
     )?;
     let keyed_cache = plan.updated.len() + plan.removed.len() + plan.unchanged;
     println!("recordset: {id}");
     println!("key: {}", escape_name(&plan.key_column));
+    // The mode line says which half of the conflict story the writes
+    // below told — kept-and-flagged or replaced.
+    println!(
+        "mode: {}",
+        match plan.mode {
+            dc_core::datalink::RefreshMode::Reconcile => "reconcile",
+            dc_core::datalink::RefreshMode::OverwriteAll => "overwrite-all",
+        }
+    );
     // The paths escape like the names do: a filename carrying a
     // control character must not forge extra report lines in the
     // surface the tests grep.
@@ -299,6 +326,37 @@ pub fn run_refresh(
             escape_name(&plan.key_column),
             escape_name(&up.key),
             up.shapes
+        );
+    }
+    // The conflict story (#32 W2.7): in reconcile mode these are the
+    // bindings whose writes were SKIPPED — the local values the
+    // refresh kept, flagged `RefreshConflict` in the package; in
+    // overwrite-all mode the changed-cell edits were replaced, so an
+    // entry here is a divergence on a column the source did not
+    // change (still flagged — the binding still reads something the
+    // refreshed cache does not carry).
+    println!("conflicts: {}", plan.conflicts.len());
+    for conflict in &plan.conflicts {
+        let columns = conflict
+            .columns
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}: local {} vs source {}",
+                    escape_name(&c.column),
+                    escape_name(c.local.as_deref().unwrap_or("")),
+                    escape_name(c.source.as_deref().unwrap_or(""))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "  row {} ({}={}) page:{}/shape:{} — {columns}",
+            conflict.row_id,
+            escape_name(&plan.key_column),
+            escape_name(&conflict.key),
+            conflict.page,
+            conflict.shape
         );
     }
     if !plan.added.is_empty() {
