@@ -61,6 +61,18 @@ pub enum DataError {
     #[error("the workbook carries no worksheets to import")]
     NoWorksheets,
 
+    #[error(
+        "the worksheet's cells step backwards at row {row} column {col} \
+         (0-based) — a workbook this reader cannot stream (Excel writes \
+         cells in row order)"
+    )]
+    CellsOutOfOrder {
+        /// The 0-based row of the backwards step.
+        row: u32,
+        /// The 0-based column of the backwards step.
+        col: u32,
+    },
+
     #[error("table name {0:?} is not a quotable identifier")]
     BadTable(String),
 

@@ -1120,3 +1120,103 @@ fn xlsx_shared_string_references_cannot_multiply_past_the_budget() {
         "refused at bounded cost: {elapsed:?}"
     );
 }
+
+/// The stream is XML DOCUMENT order, not sorted (calamine says so in
+/// so many words), and a crafted sheet can walk coordinates backwards
+/// — every offset in the reader assumes the walk only moves forward.
+/// The order guard refuses the step back (CodeRabbit round 3): the
+/// underflow arithmetic is never reached, duplicates included.
+#[test]
+fn xlsx_cells_that_step_backwards_are_refused() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ordered.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    ws.write(1, 0, "second").unwrap();
+    ws.write(2, 0, "third").unwrap();
+    book.save(&path).unwrap();
+
+    // The surgery: swap the two data ROW BLOCKS in the sheet XML, so
+    // the stream reads row 3's cell before row 2's. Same entries,
+    // same names — only the order walks backwards.
+    let patched = dir.path().join("backwards.xlsx");
+    let mut src = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::BufWriter::new(
+        std::fs::File::create(&patched).unwrap(),
+    ));
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let name = entry.name().map(|n| n.into_owned()).unwrap();
+        let options: zip::write::SimpleFileOptions = Default::default();
+        if name == "xl/worksheets/sheet1.xml" {
+            let mut xml = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut xml).unwrap();
+            // One full row BLOCK: its opening tag through the next
+            // `</row>` after it.
+            let block = |tag: &str| -> String {
+                let s = xml.find(tag).unwrap();
+                let e = xml[s..].find("</row>").unwrap() + s + "</row>".len();
+                xml[s..e].to_string()
+            };
+            let second = block("<row r=\"2\"");
+            let third = block("<row r=\"3\"");
+            let swapped = xml
+                .replacen(&second, "\u{0}", 1)
+                .replacen(&third, &second, 1)
+                .replacen("\u{0}", &third, 1);
+            assert_ne!(swapped, xml, "the surgery must swap something");
+            out.start_file(name, options).unwrap();
+            std::io::Write::write_all(&mut out, swapped.as_bytes()).unwrap();
+        } else {
+            out.start_file(name, options).unwrap();
+            std::io::copy(&mut entry, &mut out).unwrap();
+        }
+    }
+    out.finish().unwrap();
+
+    let err = dc_data::from_xlsx(&patched, None).unwrap_err();
+    assert!(
+        matches!(err, DataError::CellsOutOfOrder { row: 1, col: 0 }),
+        "{err}"
+    );
+    // The untouched original still reads.
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    drop(dir);
+    assert_eq!(rs.rows.len(), 2);
+    assert_eq!(rs.rows[1][0], Value::String("third".into()));
+}
+
+/// The header's own copies pay the caps as they are made (CodeRabbit
+/// round 3): a header row of shared-string names multiplies like the
+/// data cells do, and without a per-copy budget it would run to the
+/// column cap — 8,400 names × 32 KB — before any count fired.
+#[test]
+fn xlsx_header_names_cannot_multiply_past_the_budget() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fat-header.xlsx");
+    let big = "h".repeat(32_000);
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    for c in 0..8_400 {
+        ws.write_string(0, c, &big).unwrap();
+    }
+    book.save(&path).unwrap();
+    drop(book);
+    let file_bytes = std::fs::metadata(&path).unwrap().len();
+    assert!(
+        file_bytes < 8 * 1024 * 1024,
+        "the fixture stays small: {file_bytes}"
+    );
+
+    let start = std::time::Instant::now();
+    let err = dc_data::from_xlsx(&path, None).unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(matches!(err, DataError::ValuesTooLarge { .. }), "{err}");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost: {elapsed:?}"
+    );
+}

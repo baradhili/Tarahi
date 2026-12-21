@@ -103,19 +103,61 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
     // The first cell decides the header row AND the used range's left
     // boundary (a sheet whose table starts anywhere heads and lefts
     // there — B5:C6 is a two-column recordset, not one with a phantom
-    // nameless A). The header is the header row's cells; the stream
-    // reads in row order, so the header is FINISHED the moment a cell
-    // from a later row arrives — that cell is data, processed in the
-    // same pass (the stream yields each cell once, and its borrowed
-    // value cannot be held past the read). A sheet that never leaves
-    // the header row finalizes at EOF instead: its columns stand,
-    // with no rows under them.
+    // nameless A). The header is the header row's cells; the header
+    // is FINISHED the moment a cell from a later row arrives — that
+    // cell is data, processed in the same pass (the stream yields
+    // each cell once, and its borrowed value cannot be held past the
+    // read). A sheet that never leaves the header row finalizes at
+    // EOF instead: its columns stand, with no rows under them.
+    //
+    // The stream is XML DOCUMENT order, not sorted — calamine spells
+    // that out — and every offset below (`row - header_row`,
+    // `col - header_col`) assumes the walk only moves forward. A
+    // crafted sheet CAN step backwards, so the guard refuses the step
+    // (Excel itself always writes cells in row order): the arithmetic
+    // never sees an underflow, and a duplicate position is a step
+    // back too.
     let first = cells.next_cell()?;
     let (header_row, header_col) = first.as_ref().map_or((0, 0), |c| c.get_position());
-    let mut header: Vec<(u32, String)> = first
-        .map(|c| (c.get_position().1, header_name(c.get_value())))
-        .into_iter()
-        .collect();
+    let mut last = (header_row, header_col);
+    // The header's own copies pay the caps as they are made: a header
+    // row of many shared-string names can multiply past every byte
+    // cap before the finalize ever counts columns (CodeRabbit
+    // round 3), and a single far-out column index would expand a gap
+    // to billions of empty names.
+    let mut header: Vec<(u32, String)> = Vec::new();
+    let mut header_bytes = 0usize;
+    let push_header = |header: &mut Vec<(u32, String)>,
+                       header_bytes: &mut usize,
+                       col: u32,
+                       cell: &DataRef|
+     -> Result<(), DataError> {
+        let name = header_name(cell);
+        *header_bytes += name.len();
+        if *header_bytes > model::MAX_SOURCE_BYTES as usize {
+            return Err(DataError::ValuesTooLarge {
+                bytes: *header_bytes,
+                limit: model::MAX_SOURCE_BYTES as usize,
+            });
+        }
+        if header.len() + 1 > model::MAX_COLUMNS {
+            return Err(DataError::TooManyColumns {
+                count: header.len() + 1,
+                limit: model::MAX_COLUMNS,
+            });
+        }
+        header.push((col, name));
+        Ok(())
+    };
+    if let Some(cell) = &first {
+        push_header(
+            &mut header,
+            &mut header_bytes,
+            cell.get_position().1,
+            cell.get_value(),
+        )?;
+    }
+    drop(first);
     let mut names: Vec<String> = Vec::new();
     let mut width = 0usize;
     let mut header_done = false;
@@ -127,6 +169,12 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
             // CSV source's empty header name is. Trailing empty
             // header cells are the dimension's padding, not columns.
             let at = (col - header_col) as usize;
+            if at > model::MAX_COLUMNS {
+                return Err(DataError::TooManyColumns {
+                    count: at,
+                    limit: model::MAX_COLUMNS,
+                });
+            }
             while names.len() < at {
                 names.push(String::new());
             }
@@ -154,11 +202,15 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
     let mut value_bytes = 0usize;
     while let Some(cell) = cells.next_cell()? {
         let (row, col) = cell.get_position();
+        if (row, col) <= last {
+            return Err(DataError::CellsOutOfOrder { row, col });
+        }
+        last = (row, col);
         if row == header_row {
-            header.push((col, header_name(cell.get_value())));
+            push_header(&mut header, &mut header_bytes, col, cell.get_value())?;
             continue;
         }
-        debug_assert!(row > header_row, "the stream reads in row order");
+        debug_assert!(row > header_row, "the order guard walked forward");
         if !header_done {
             names = finalize(&header)?;
             width = names.len();
