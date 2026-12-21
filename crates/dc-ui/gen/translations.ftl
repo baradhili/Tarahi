@@ -8777,7 +8777,12 @@ autocorrect-options-planned = Параметры автозамены — зап
 autolink-after-refresh = Автосвязывание после обновления
 autolink-after-refresh-tip = Автосвязывание после обновления — запланировано (#604)
 automatic-resize = Автоматическое изменение размера
-auto-link-done = Автоматически связано { $linked } из { $total } фигур по полю { $field }
+auto-link-done = Автоматически связано { $linked } из { $total } { $total ->
+        [one] фигуры
+        [few] фигур
+        [many] фигур
+       *[other] фигур
+    } по полю { $field }
 auto-link-none = Ни одна фигура не сопоставлена по { $field } — связи не созданы
 auto-link-tip = Автосвязывание — один щелчок: строки набора записей связываются с фигурами, чьё одноимённое поле данных фигуры несёт ключ
 automatically-link = Автоматически связать

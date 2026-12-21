@@ -255,6 +255,40 @@ fn part_text(path: &std::path::Path, name: &str) -> String {
     String::from_utf8(pkg.part(name).unwrap().to_vec()).unwrap()
 }
 
+/// A second recordset keyed by a different field — the two-recordset
+/// one-shot's sparring partner (CodeRabbit round on W2.9c).
+fn asset_recordset() -> dc_data::Recordset {
+    dc_data::Recordset::build(
+        "assets".into(),
+        vec!["AssetID".into(), "Status".into()],
+        vec![vec![
+            dc_data::Value::String("A7".into()),
+            dc_data::Value::String("Live".into()),
+        ]],
+    )
+    .unwrap()
+}
+
+/// One standalone W2.2 authoring's parsed `data_parts`.
+fn staged_parts_of(rs: &dc_data::Recordset, key: &str, stamp: &str) -> vsdx::model::DataParts {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let authored = dc_data::author(rs, Some(key), stamp).unwrap();
+    ed.doc.authored_data = Some(vsdx::AuthoredDataParts {
+        recordsets_xml: authored.recordsets_xml,
+        cache_xml: authored.cache_xml,
+    });
+    let embedded = tmp.path().join("embedded.vsdx");
+    ed.save_as(&embedded).unwrap();
+    Editor::open(&embedded)
+        .unwrap()
+        .doc
+        .data_parts
+        .expect("the embedded data parts parse (W2.3)")
+}
+
 /// The staged model of one standalone W2.2 authoring — the parsed
 /// `data_parts` of the embedded file, plus that file's path (the
 /// byte-parity reference): exactly what `dc::data::author_data_parts`
@@ -1563,4 +1597,154 @@ fn a_stale_reconcile_plan_refuses_on_a_further_local_edit() {
         replan.conflicts[0].columns[0].local.as_deref(),
         Some("Edited More")
     );
+}
+
+/// Shape 1 carries BOTH match fields — `Step_ID` for recordset 1 and
+/// `AssetID` for recordset 2 — so the two-recordset one-shot binds it
+/// twice, once per recordset.
+const PAGE1_TWO_KEYS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Section N='Property'>
+    <Row N='Step_ID'><Cell N='Value' V='100'/></Row>
+    <Row N='AssetID'><Cell N='Value' V='A7'/></Row>
+  </Section>
+</Shape>
+<Shape ID='2' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Section N='Property'>
+    <Row N='Step_ID'><Cell N='Value' V='200'/></Row>
+  </Section>
+</Shape>
+</Shapes>
+</PageContents>"#;
+
+/// One shape matched by two recordsets through two different fields
+/// (CodeRabbit round on W2.9c): the independently planned `auto_link`
+/// commands stack in one Macro — the UI one-shot's shape — and every
+/// binding survives, because `LinkRowRecords` scopes its writes (and
+/// its many-rows-&#8594;-one-shape replacement rule) to its OWN
+/// recordset's tables: recordset 2's link never touches recordset 1's
+/// RowMaps. One undo removes both, redo restores both.
+#[test]
+fn two_recordsets_binding_one_shape_coexist_in_one_batch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture_with(&fixture, PAGE1_TWO_KEYS);
+    let mut ed = Editor::open(&fixture).unwrap();
+
+    // Two recordsets in one model: the staged pair, the second's IDs
+    // and cache part made distinct.
+    let mut parts = staged_parts_of(&recordset(), "Step_ID", "2026-12-21T00:00:00");
+    let second = staged_parts_of(&asset_recordset(), "AssetID", "2026-12-21T00:00:00");
+    let mut rs2 = second.recordsets.into_iter().next().unwrap();
+    rs2.id = 2;
+    let mut cache2 = second.caches.into_iter().next().unwrap();
+    cache2.part = "visio/data/recordset2.xml".into();
+    rs2.cache_part = Some(cache2.part.clone());
+    parts.recordsets.push(rs2);
+    parts.caches.push(cache2);
+    ed.doc.data_parts = Some(parts);
+
+    // The one-shot's shape: each recordset planned against the
+    // unchanged document, both commands in one Macro.
+    let plan1 = dc_core::datalink::auto_link(&ed.doc, 1, "Step_ID").unwrap();
+    let plan2 = dc_core::datalink::auto_link(&ed.doc, 2, "AssetID").unwrap();
+    assert_eq!(plan1.linked.len(), 2, "both keyed shapes match recordset 1");
+    assert_eq!(
+        plan2.linked.len(),
+        1,
+        "the AssetID shape matches recordset 2"
+    );
+    let batch = dc_core::Macro::new(
+        "automatically link by key (both)",
+        vec![
+            Box::new(plan1.cmd) as Box<dyn dc_core::Command>,
+            Box::new(plan2.cmd),
+        ],
+    );
+    ed.apply(batch).unwrap();
+
+    // Both bindings survive — each in its own recordset's tables.
+    {
+        let data = ed.doc.data_parts.as_ref().unwrap();
+        let maps: Vec<Vec<(i64, i64)>> = data
+            .recordsets
+            .iter()
+            .map(|rs| rs.row_maps.iter().map(|m| (m.shape_id, m.row_id)).collect())
+            .collect();
+        assert_eq!(
+            maps,
+            vec![vec![(1, 1), (2, 2)], vec![(1, 1)]],
+            "recordset 1 binds both shapes, recordset 2 the AssetID one — no clobber"
+        );
+    }
+    // And both recordsets' minted rows coexist on the shared shape.
+    {
+        let shape = ed
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == 0)
+            .unwrap()
+            .shapes
+            .iter()
+            .find(|s| s.id == 1)
+            .unwrap();
+        let sec = shape.sheet.section("Property", 0).unwrap();
+        let name = sec
+            .rows
+            .iter()
+            .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+            .expect("recordset 1's minted row on the shared shape");
+        assert_eq!(name.cell("Value").unwrap().v.as_deref(), Some("Draft"));
+        let status = sec
+            .rows
+            .iter()
+            .find(|r| r.n.as_deref() == Some("_VisDM_Status"))
+            .expect("recordset 2's minted row on the shared shape");
+        assert_eq!(status.cell("Value").unwrap().v.as_deref(), Some("Live"));
+    }
+
+    // ONE undo removes both recordsets' bindings and minted rows.
+    ed.undo().unwrap();
+    {
+        let data = ed.doc.data_parts.as_ref().unwrap();
+        for rs in &data.recordsets {
+            assert!(rs.row_maps.is_empty(), "recordset {} kept a binding", rs.id);
+        }
+        let shape = ed
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == 0)
+            .unwrap()
+            .shapes
+            .iter()
+            .find(|s| s.id == 1)
+            .unwrap();
+        let sec = shape.sheet.section("Property", 0);
+        let minted = sec
+            .map(|sec| {
+                sec.rows
+                    .iter()
+                    .filter(|r| r.n.as_deref().is_some_and(|n| n.starts_with("_VisDM_")))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(
+            minted, 0,
+            "the shared shape's minted rows went with the undo"
+        );
+    }
+
+    // Redo restores both.
+    ed.redo().unwrap();
+    let data = ed.doc.data_parts.as_ref().unwrap();
+    let maps: Vec<usize> = data.recordsets.iter().map(|rs| rs.row_maps.len()).collect();
+    assert_eq!(maps, vec![2, 1], "redo restored both recordsets' bindings");
 }
