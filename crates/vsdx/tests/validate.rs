@@ -3355,6 +3355,90 @@ fn contested_case_variant_overrides_protect_every_main_part_the_opener_could_tak
 }
 
 #[test]
+fn an_unreadable_sidecar_on_an_alternate_main_leaves_discovery_unclean() {
+    // #491: the primary candidate's sidecar gate, applied to every
+    // candidate the walk protects. A sidecar the discovery cannot
+    // read cannot be trusted to name its candidate's pages index —
+    // the malformed index behind it would stay unprotected and the
+    // drop pass would delete it. Discovery goes unclean and the drop
+    // pass stands down entirely (the primary candidate's malformed
+    // rels has always had exactly that effect), so even the
+    // unrelated malformed `z.xml` keeps its bytes — while the
+    // PRIMARY's readable chain keeps its roles: `page1.xml` sits
+    // uncovered on purpose, and the coverage repair must type it
+    // `page+xml` from the primary's index, not `octet-stream` from
+    // its extension (CodeRabbit on #491 — discovery continues past
+    // the skipped candidate; only drops are gated).
+    let malformed_b_pages = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main'>
+<Page ID='0'></Pages>"#;
+    let malformed_z = r#"<?xml version="1.0" encoding="utf-8"?>
+<Zed><Open></Zed>"#;
+    // The alternate's sidecar, pointing at ITS pages index.
+    let alt_rels = DOC_RELS.replace("pages/pages.xml", "b_pages/pages.xml");
+    // One invalid UTF-8 byte mid-sidecar: undecodable as a whole.
+    let mut undecodable = alt_rels.as_bytes().to_vec();
+    undecodable.insert(undecodable.len() / 2, 0xFF);
+    // Decodable XML whose root never closes: malformed markup.
+    let malformed_rels = alt_rels.replace("</Relationships>", "");
+    // No Override and no `.xml` Default covers `visio/pages/page1.xml`:
+    // the coverage repair has to name a type for it.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/A.XML" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/a.xml" ContentType="application/xml"/>
+<Override PartName="/visio/b.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/b_pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/z.xml" ContentType="application/xml"/>
+</Types>"#;
+    for sidecar in [undecodable, malformed_rels.into_bytes()] {
+        let bytes = build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into()),
+            ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+            ("visio/A.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/A.xml.rels".into(), DOC_RELS.into()),
+            ("visio/b.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/b.xml.rels".into(), sidecar),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels(false).into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+            ("visio/b_pages/pages.xml".into(), malformed_b_pages.into()),
+            ("visio/z.xml".into(), malformed_z.into()),
+        ]);
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+            "an unclean discovery drops nothing: {applied:?}"
+        );
+        for (part, original) in [
+            ("visio/b_pages/pages.xml", malformed_b_pages),
+            ("visio/z.xml", malformed_z),
+            ("visio/b.xml", DOCUMENT),
+        ] {
+            assert_eq!(
+                extract_part(&fixed, part),
+                original,
+                "{part} keeps its bytes"
+            );
+        }
+        // The primary's roles survive the skipped candidate: the
+        // uncovered page is typed by its index relationship.
+        let rebuilt_ct = extract_part(&fixed, "[Content_Types].xml");
+        assert!(
+            rebuilt_ct.contains(
+                r#"PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml""#
+            ),
+            "coverage types the uncovered page from the primary's index: {rebuilt_ct}"
+        );
+    }
+}
+
+#[test]
 fn a_certain_first_main_part_leaves_the_next_main_typed_part_droppable() {
     // The protection is only as wide as the opener's doubt: when the
     // walk's first main-typed part is certain, the opener never
