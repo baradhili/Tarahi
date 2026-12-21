@@ -18,6 +18,21 @@ pub enum DataError {
     #[error("Excel workbook read failed: {0}")]
     Xlsx(#[from] calamine::XlsxError),
 
+    #[error("the workbook's container could not be read: {0}")]
+    Zip(#[from] zip::result::ZipError),
+
+    #[error(
+        "the workbook's parts expand to {bytes} bytes, over the \
+         {limit}-byte import cap — a compressed source is bounded by \
+         what it decodes to, not what it compresses to"
+    )]
+    WorkbookExpandsTooLarge {
+        /// The aggregate expanded bytes when the budget tripped.
+        bytes: u64,
+        /// The cap ([`crate::MAX_SOURCE_BYTES`]).
+        limit: u64,
+    },
+
     #[error("the JSON source must be an array of row objects")]
     JsonShape,
 

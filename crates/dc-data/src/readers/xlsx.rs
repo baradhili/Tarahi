@@ -10,19 +10,20 @@
 //! workbook carrying exactly one visible worksheet answers it.
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read as _};
 use std::path::Path;
 
 use crate::error::DataError;
 use crate::model::{self, Recordset, Row, Value};
 use crate::readers::check_source_size;
-use calamine::{Data, Reader, SheetType, SheetVisible, Xlsx};
+use calamine::{DataRef, DataType as _, Reader, SheetType, SheetVisible, Xlsx};
 
 /// Import one worksheet of an `.xlsx` workbook as one snapshot
-/// recordset: the sheet's first row is the header (column names),
-/// every following row a row, the recordset's name the FILE stem (the
-/// W0 witness: Visio names `DataRecordSet@Name` after the workbook
-/// stem, not the sheet).
+/// recordset: the sheet's first row WITH CELLS is the header (column
+/// names — a sheet may start anywhere; its used range's first row is
+/// its header), every following row a row, the recordset's name the
+/// FILE stem (the W0 witness: Visio names `DataRecordSet@Name` after
+/// the workbook stem, not the sheet).
 ///
 /// `sheet` names the worksheet to read; `None` takes the workbook's
 /// only VISIBLE worksheet and refuses a multi-sheet workbook naming
@@ -42,14 +43,24 @@ use calamine::{Data, Reader, SheetType, SheetVisible, Xlsx};
 /// Booleans and formula errors import as their display text.
 ///
 /// The import caps treat a crafted workbook as a refusal like every
-/// other source: the byte cap from metadata before the file opens
-/// (calamine reads the zip itself, so this is the bounded door), the
-/// column cap before the header is collected, the row and cell caps
-/// during collection. A row carrying a value under no header cell is
-/// an error, not a silent column drop — the header names every
-/// column a keyable recordset relies on.
+/// other source, and the workbook's two COMPRESSION-adjacent doors
+/// are bounded before either can allocate: the byte cap from metadata
+/// before the file opens, then [`check_expanded_size`] streaming the
+/// zip's entries past a counting sink so a few MiB of compressed XML
+/// cannot expand to GiBs inside `Xlsx::new`'s eager shared-strings
+/// load. The cells themselves stream
+/// ([`Xlsx::worksheet_cells_reader`], never the dense
+/// `worksheet_range`): a two-cell sheet at `A1` and `CV1000000`
+/// would ask the dense range for a hundred-million-cell rectangle
+/// before any row or cell cap could speak — the stream enforces the
+/// column cap before the header is collected and the row and cell
+/// caps during collection, so a sparse bomb is a refusal, not an
+/// allocation. A row carrying a value under no header cell is an
+/// error, not a silent column drop — the header names every column a
+/// keyable recordset relies on.
 pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataError> {
     check_source_size(path)?;
+    check_expanded_size(path)?;
     let mut book: Xlsx<BufReader<File>> = Xlsx::new(BufReader::new(File::open(path)?))?;
 
     // The worksheets (never chartsheets or VBA modules), in workbook
@@ -87,73 +98,98 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
             }
         }
     };
-    let range = book.worksheet_range(&sheet)?;
-    drop(book);
+    let mut cells = book.worksheet_cells_reader(&sheet)?;
 
-    let grid: Vec<&[Data]> = range.rows().collect();
-    // Trailing fully-empty rows are not data: a styled blank row is a
-    // stored cell (a `<c>` with a style and no value) and arrives as
-    // a row of `Data::Empty` — the sheet's own padding, not a row of
-    // empty values. Interior all-empty rows ARE rows of empty cells.
-    let last_data = grid
-        .iter()
-        .rposition(|row| row.iter().any(|c| !matches!(c, Data::Empty)));
-    let grid: Vec<&[Data]> = match last_data {
-        Some(at) => grid.into_iter().take(at + 1).collect(),
-        None => Vec::new(),
-    };
-
-    // The header: the first row's non-empty rendered cells, trailing
-    // empties trimmed (the dimension's padding again). An interior
-    // empty header cell stays and is refused by the builder, exactly
-    // as a CSV source's empty header name is.
-    let mut names: Vec<String> = match grid.first() {
-        Some(header) => header.iter().map(header_name).collect(),
-        None => Vec::new(),
-    };
-    while names.last().is_some_and(String::is_empty) {
-        names.pop();
-    }
-    if names.len() > model::MAX_COLUMNS {
-        return Err(DataError::TooManyColumns {
-            count: names.len(),
-            limit: model::MAX_COLUMNS,
-        });
-    }
-    let width = names.len();
-
+    // The first cell decides the header row (the used range's own
+    // first row — a sheet whose data starts at A5 heads at row 5).
+    // The header is that row's cells; the stream reads in row order,
+    // so the header is FINISHED the moment a cell from a later row
+    // arrives — that cell is data, processed in the same pass (the
+    // stream yields each cell once, and its borrowed value cannot be
+    // held past the read).
+    let first = cells.next_cell()?;
+    let header_row = first.as_ref().map_or(0, |c| c.get_position().0);
+    let mut header: Vec<(u32, String)> = first
+        .map(|c| (c.get_position().1, header_name(c.get_value())))
+        .into_iter()
+        .collect();
+    let mut names: Vec<String> = Vec::new();
+    let mut width = 0usize;
+    let mut header_done = false;
     let mut rows: Vec<Row> = Vec::new();
     let mut cells_seen = 0usize;
-    for (r, row) in grid.iter().enumerate().skip(1) {
-        // A value under no header cell is data the model would have to
-        // drop to import — refuse it instead (`got` is the row's width
-        // through its last non-empty cell, so trailing empties in a
-        // stored row are not "fields").
-        let got = row
-            .iter()
-            .rposition(|c| !matches!(c, Data::Empty))
-            .map_or(0, |at| at + 1);
-        if got > width {
+    while let Some(cell) = cells.next_cell()? {
+        let (row, col) = cell.get_position();
+        if row == header_row {
+            header.push((col, header_name(cell.get_value())));
+            continue;
+        }
+        debug_assert!(row > header_row, "the stream reads in row order");
+        if !header_done {
+            for (col, name) in &header {
+                while names.len() < *col as usize {
+                    names.push(String::new());
+                }
+                names.push(name.clone());
+            }
+            // Trailing empty header cells are the dimension's padding,
+            // not columns. An interior empty header cell stays and is
+            // refused by the builder, exactly as a CSV source's empty
+            // header name is.
+            while names.last().is_some_and(String::is_empty) {
+                names.pop();
+            }
+            if names.len() > model::MAX_COLUMNS {
+                return Err(DataError::TooManyColumns {
+                    count: names.len(),
+                    limit: model::MAX_COLUMNS,
+                });
+            }
+            width = names.len();
+            header_done = true;
+        }
+        // Every materialized row pays the caps the moment it exists —
+        // gaps materialize as rows of empty cells, so a sparse sheet
+        // cannot out-run the caps by spreading.
+        //
+        // This cell's 1-based offset past the header. When a row's
+        // FIRST cell arrives, every earlier data row exists and this
+        // one does not.
+        let target = (row - header_row) as usize;
+        // Rows the stream stepped over are interior gaps — rows of
+        // empty cells, not skipped.
+        while rows.len() + 1 < target {
+            budget_row(&mut rows, &mut cells_seen, width)?;
+        }
+        // A value under no header cell is data the model would have
+        // to drop to import — refuse it instead (`got` is the row's
+        // width through this cell, the last the stream yields in its
+        // row). An EMPTY cell out there is stored padding, ignored as
+        // the trailing-header trim ignores its own.
+        if col as usize >= width && !cell.get_value().is_empty() {
             return Err(DataError::RowWidth {
-                row: r,
-                got,
+                row: row as usize,
+                got: col as usize + 1,
                 want: width,
             });
         }
-        rows.push(row[..width].iter().map(cell_value).collect());
-        cells_seen += width;
-        if rows.len() > model::MAX_ROWS {
-            return Err(DataError::TooManyRows {
-                count: rows.len(),
-                limit: model::MAX_ROWS,
-            });
+        // Open the row on its first cell.
+        if rows.len() + 1 == target {
+            budget_row(&mut rows, &mut cells_seen, width)?;
         }
-        if cells_seen > model::MAX_CELLS {
-            return Err(DataError::TooManyCells {
-                count: cells_seen,
-                limit: model::MAX_CELLS,
-            });
+        if let Some(slot) = rows[target - 1].get_mut(col as usize) {
+            *slot = cell_value(cell.get_value());
         }
+    }
+    // Trailing fully-empty rows are not data: a styled blank row is a
+    // stored cell (a `<c>` with a style and no value) and arrives as
+    // a row of empty values — the sheet's own padding, not a row of
+    // data. Interior all-empty rows ARE rows of empty cells.
+    while rows
+        .last()
+        .is_some_and(|row| row.iter().all(Value::is_empty))
+    {
+        rows.pop();
     }
 
     let name = path
@@ -162,11 +198,64 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
     Recordset::build(name, names, rows)
 }
 
+/// Materialize one row of `width` cells under the row and cell caps
+/// — every row a sparse sheet's gaps or data ask for pays the caps
+/// the moment it exists, never in a dense batch afterwards.
+fn budget_row(rows: &mut Vec<Row>, cells_seen: &mut usize, width: usize) -> Result<(), DataError> {
+    rows.push(vec![Value::Empty; width]);
+    *cells_seen += width;
+    if rows.len() > model::MAX_ROWS {
+        return Err(DataError::TooManyRows {
+            count: rows.len(),
+            limit: model::MAX_ROWS,
+        });
+    }
+    if *cells_seen > model::MAX_CELLS {
+        return Err(DataError::TooManyCells {
+            count: *cells_seen,
+            limit: model::MAX_CELLS,
+        });
+    }
+    Ok(())
+}
+
+/// Bound the workbook's EXPANSION before `calamine` reads a byte of
+/// XML (CodeRabbit round 1 on W3.1): a zip is a compression
+/// container, and `Xlsx::new` eagerly materializes the shared-strings
+/// part — a few MiB of compressed XML can hide GiBs of expanded
+/// strings no file-size cap sees. The pre-pass streams every entry's
+/// decompressed bytes past a counting sink and refuses past the byte
+/// cap: the same budget a plain file source's whole bytes already
+/// obey, applied to what the workbook DECODES to. It costs one extra
+/// decompression of a source the import reads once either way.
+fn check_expanded_size(path: &Path) -> Result<(), DataError> {
+    let mut zip = zip::ZipArchive::new(BufReader::new(File::open(path)?))?;
+    let mut budget = model::MAX_SOURCE_BYTES;
+    let mut buf = [0u8; 64 * 1024];
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        loop {
+            let read = entry.read(&mut buf)?;
+            if read == 0 {
+                break;
+            }
+            if budget < read as u64 {
+                return Err(DataError::WorkbookExpandsTooLarge {
+                    bytes: model::MAX_SOURCE_BYTES - budget + read as u64,
+                    limit: model::MAX_SOURCE_BYTES,
+                });
+            }
+            budget -= read as u64;
+        }
+    }
+    Ok(())
+}
+
 /// One header cell as its column name: the cell's rendered text — a
 /// number-typed header names its column by its rendered number, the
 /// way a CSV header field carries whatever text it carries. An empty
 /// cell names nothing (`""`, refused by the builder unless trailing).
-fn header_name(cell: &Data) -> String {
+fn header_name(cell: &DataRef) -> String {
     match cell_value(cell) {
         Value::Empty => String::new(),
         v => v.render(),
@@ -175,23 +264,26 @@ fn header_name(cell: &Data) -> String {
 
 /// One worksheet cell as a [`Value`] — the typing the workbook itself
 /// carries (see [`from_xlsx`] for the text-stays-text and date
-/// decisions).
-fn cell_value(cell: &Data) -> Value {
+/// decisions). The stream's [`DataRef`] is the same value surface as
+/// [`Data`] with shared strings borrowed — the cell is converted on
+/// the spot, never held.
+fn cell_value(cell: &DataRef) -> Value {
     match cell {
-        Data::Empty => Value::Empty,
-        Data::Int(i) => Value::from_i64_exact(*i),
+        DataRef::Empty => Value::Empty,
+        DataRef::Int(i) => Value::from_i64_exact(*i),
         // The storage cannot spell NaN or infinity; should one arrive
         // anyway the text mapping is the SQLite reader's rule —
         // non-finite numbers degrade to their text, never a poisoned
         // f64.
-        Data::Float(f) if f.is_finite() => Value::Number(*f),
-        Data::Float(f) => Value::String(format!("{f}")),
-        Data::String(s) => Value::String(s.clone()),
-        Data::Bool(b) => Value::String(if *b { "TRUE" } else { "FALSE" }.into()),
+        DataRef::Float(f) if f.is_finite() => Value::Number(*f),
+        DataRef::Float(f) => Value::String(format!("{f}")),
+        DataRef::String(s) => Value::String(s.clone()),
+        DataRef::SharedString(s) => Value::String((*s).into()),
+        DataRef::Bool(b) => Value::String(if *b { "TRUE" } else { "FALSE" }.into()),
         // The serial number is the value the file stores; typed date
         // text is #605 W3.4b's coercion boundary.
-        Data::DateTime(dt) => Value::Number(dt.as_f64()),
-        Data::DateTimeIso(s) | Data::DurationIso(s) => Value::String(s.clone()),
-        Data::Error(e) => Value::String(e.to_string()),
+        DataRef::DateTime(dt) => Value::Number(dt.as_f64()),
+        DataRef::DateTimeIso(s) | DataRef::DurationIso(s) => Value::String(s.clone()),
+        DataRef::Error(e) => Value::String(e.to_string()),
     }
 }

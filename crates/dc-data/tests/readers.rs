@@ -954,3 +954,67 @@ fn xlsx_padding_rows_and_values_beyond_the_header() {
         })
     ));
 }
+
+/// The sparse-extent bomb (CodeRabbit round 1 on W3.1): two cells at
+/// A1 and CV1000000 would ask a dense range for a ~100-million-cell
+/// rectangle — GiBs before any cap could speak. The STREAMING read
+/// refuses it (the far cell sits under no header) at bounded cost:
+/// the gap rows the stream steps over materialize under the caps,
+/// never as one dense allocation.
+#[test]
+fn xlsx_sparse_extent_bomb_is_refused_not_allocated() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sparse-bomb.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    // Row 1,000,000, column CV (100) — a ~250 KB file whose dense
+    // rectangle is 100M cells.
+    ws.write(999_999, 99, "far").unwrap();
+    book.save(&path).unwrap();
+
+    let start = std::time::Instant::now();
+    let result = dc_data::from_xlsx(&path, None);
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "the sparse bomb must not import");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost, not ground through: {elapsed:?}"
+    );
+}
+
+/// The zip-bomb door (CodeRabbit round 1 on W3.1): a few hundred KiB
+/// of compressed XML expanding past the byte cap must be refused
+/// BEFORE `Xlsx::new` eagerly materializes the shared strings — the
+/// pre-pass streams every entry's decompressed bytes past a counting
+/// sink, so the refusal is a budget trip, not an OOM.
+#[test]
+fn xlsx_expanding_container_is_refused_before_the_workbook_loads() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zip-bomb.xlsx");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
+    let options: zip::write::SimpleFileOptions = Default::default();
+    zip.start_file("xl/sharedStrings.xml", options).unwrap();
+    // 256 MiB + 1 of perfectly compressible XML: a ~quarter-MiB file
+    // whose expansion is over the cap.
+    let zero_kb = [b'x'; 1024];
+    for _ in 0..(dc_data::MAX_SOURCE_BYTES / 1024 + 1) {
+        zip.write_all(&zero_kb).unwrap();
+    }
+    zip.finish().unwrap();
+
+    let start = std::time::Instant::now();
+    let err = dc_data::from_xlsx(&path, None).unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(
+        matches!(err, DataError::WorkbookExpandsTooLarge { limit, .. } if limit == dc_data::MAX_SOURCE_BYTES),
+        "{err}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost: {elapsed:?}"
+    );
+}

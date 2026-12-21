@@ -14,6 +14,10 @@ serde_json.workspace = true
 rusqlite.workspace = true
 # #605 W3.1: the Excel workbook reader; the writer joins at W4.5a.
 calamine.workspace = true
+# The workbook reader's expansion guard: a zip is a compression
+# container, and the byte cap has to bound what a workbook DECODES
+# to, not what it compresses to (the workspace's own zip).
+zip.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
