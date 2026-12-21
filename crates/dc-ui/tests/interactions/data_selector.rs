@@ -620,7 +620,7 @@ fn quick_import_progress_dialog_ticks_and_buttons() {
     h.state_mut()
         .debug_open_quick_import_progress_for_test([true, true, false, false], "flow.csv".into());
     h.run();
-    assert_text(&h, "Quick Import Excel Data to Tarahi");
+    assert_text(&h, "Quick Import Data to Tarahi");
     assert_text(&h, "Identifying data within flow.csv");
     assert_text(&h, "Importing data rows");
     assert_text(&h, "Linking data to the shapes in the diagram");

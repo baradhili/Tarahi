@@ -88,24 +88,37 @@ impl App {
                             .collect()
                     })
                     .unwrap_or_default();
-                for (id, name, shown) in &rows {
-                    let mut checked = draft.selected.contains(id);
-                    crate::app::row(ui, |ui| {
-                        if ui.checkbox(&mut checked, name).changed() {
-                            if checked && !draft.selected.contains(id) {
-                                draft.selected.push(*id);
-                            } else if !checked {
-                                draft.selected.retain(|i| i != id);
-                            }
+                // The recordset list is bounded: a document with many
+                // recordsets scrolls inside the modal, title and
+                // footer pinned (CodeRabbit round on PR #614 — a
+                // `Modal` does not scroll its own body).
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for (id, name, shown) in &rows {
+                            let mut checked = draft.selected.contains(id);
+                            crate::app::row(ui, |ui| {
+                                if ui.checkbox(&mut checked, name).changed() {
+                                    if checked && !draft.selected.contains(id) {
+                                        draft.selected.push(*id);
+                                    } else if !checked {
+                                        draft.selected.retain(|i| i != id);
+                                    }
+                                }
+                                ui.label(egui::RichText::new(shown).weak());
+                            });
                         }
-                        ui.label(egui::RichText::new(shown).weak());
                     });
-                }
                 ui.add_space(12.0);
                 ui.separator();
                 crate::app::row(ui, |ui| {
                     ui.with_layout(end_dir(), |ui| {
-                        if action_button(ui, &s.msg_refresh_data(), !draft.selected.is_empty()) {
+                        // A refresh already reading stands: submitting
+                        // now would be refused and lose the selection —
+                        // the button waits, the draft stays up
+                        // (CodeRabbit round on PR #614).
+                        let ready = !draft.selected.is_empty() && self.data_refresh.is_none();
+                        if action_button(ui, &s.msg_refresh_data(), ready) {
                             run = true;
                         }
                         if action_button(ui, &s.msg_cancel(), true) {

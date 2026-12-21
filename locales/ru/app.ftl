@@ -77,13 +77,20 @@ autocorrect-options-planned = Параметры автозамены — зап
 autolink-after-refresh = Автосвязывание после обновления
 autolink-after-refresh-tip = Автосвязывание после обновления — запланировано (#604)
 automatic-resize = Автоматическое изменение размера
-auto-link-done = Автоматически связано { $linked } из { $total } { $total ->
+auto-link-done = Автоматически связано { $rows } { $rows ->
+        [one] строка
+        [few] строки
+        [many] строк
+       *[other] строки
+    } по ключу: { $keys }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Ни одна фигура не сопоставлена по { $fields } — связи не созданы
+auto-link-recordset = { $name }: связано { $linked } из { $total } { $total ->
         [one] фигуры
         [few] фигур
         [many] фигур
        *[other] фигур
     } по полю { $field }
-auto-link-none = Ни одна фигура не сопоставлена по { $field } — связи не созданы
 auto-link-tip = Автосвязывание — один щелчок: строки набора записей связываются с фигурами, чьё одноимённое поле данных фигуры несёт ключ
 automatically-link = Автоматически связать
 background = Фон
@@ -483,7 +490,7 @@ quick-import-linking = Связывание данных с фигурами н�
 quick-import-running = Импорт данных…
 quick-import-stale = Чертёж изменился во время чтения данных — запустите импорт ещё раз
 quick-import-tip = Быстрый импорт — импорт источника CSV, JSON или SQLite в чертёж
-quick-import-title = Быстрый импорт данных Excel в Tarahi
+quick-import-title = Быстрый импорт данных в Tarahi
 record-macro = Записать макрос
 record-macro-tip = Запись макроса — M7 (VBA)
 rectangle = Прямоугольник

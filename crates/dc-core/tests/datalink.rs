@@ -186,10 +186,16 @@ fn write_fixture(path: &std::path::Path) {
 /// `write_fixture` with the page part swapped — the auto-link tests'
 /// shapes carry the `Step_ID` rows the match runs on.
 fn write_fixture_with(path: &std::path::Path, page1: &str) {
+    write_fixture_with_extra(path, page1, &[]);
+}
+
+/// `write_fixture_with` plus extra parts — an unmodeled data part's
+/// presence is the refusal contract's, not the parser's.
+fn write_fixture_with_extra(path: &std::path::Path, page1: &str, extra: &[(&str, &str)]) {
     let file = std::fs::File::create(path).unwrap();
     let mut w = zip::ZipWriter::new(file);
     let opts = zip::write::SimpleFileOptions::default();
-    for (name, data) in [
+    let base: [(&str, &str); 7] = [
         ("[Content_Types].xml", CONTENT_TYPES),
         ("_rels/.rels", ROOT_RELS),
         ("visio/document.xml", DOCUMENT),
@@ -197,7 +203,8 @@ fn write_fixture_with(path: &std::path::Path, page1: &str) {
         ("visio/pages/pages.xml", PAGES),
         ("visio/pages/_rels/pages.xml.rels", PAGES_RELS),
         ("visio/pages/page1.xml", page1),
-    ] {
+    ];
+    for (name, data) in base.into_iter().chain(extra.iter().copied()) {
         w.start_file(name, opts).unwrap();
         std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
     }
@@ -316,6 +323,77 @@ fn staged_parts() -> (
         .data_parts
         .expect("the embedded data parts parse (W2.3)");
     (parts, embedded, tmp)
+}
+
+/// A package carrying ONLY the unmodeled connections part still
+/// counts as carrying data parts — the graft's refusal reads the
+/// package, not the model (CodeRabbit round on PR #614: the parser
+/// deliberately leaves `connections.xml` unmodeled until W3.3, so
+/// `doc.data_parts` is `None` while the stored part stands).
+#[test]
+fn import_refuses_a_connections_only_package() {
+    let (staged, _, _keep) = staged_parts();
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture_with_extra(
+        &fixture,
+        PAGE1,
+        &[(
+            "visio/data/connections.xml",
+            r#"<DataConnections xmlns="http://schemas.microsoft.com/office/visio/2012/main"></DataConnections>"#,
+        )],
+    );
+    let mut ed = Editor::open(&fixture).unwrap();
+    assert!(
+        ed.doc.data_parts.is_none(),
+        "the connections part stays unmodeled (W3.3 owns it)"
+    );
+    // Planning reads the MODEL (no data parts there — the refusal is
+    // the graft's, at apply): the package-level check is what stands
+    // between the stored part and the write.
+    let cmd = import(&ed.doc, &staged).unwrap();
+    let err = match ed.apply(cmd) {
+        Ok(_) => panic!("the graft applied onto a data-carrying package"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(
+        err.contains("already carries data-linking parts"),
+        "the refusal's own words: {err}"
+    );
+    assert!(ed.doc.data_parts.is_none(), "nothing landed");
+}
+
+/// A staged model built in code (`part == ""`) or under a foreign
+/// name still lands with its container re-serializable: the graft
+/// normalizes the installed model's `part` to the one it wrote
+/// (CodeRabbit round on PR #614).
+#[test]
+fn import_normalizes_the_installed_containers_part() {
+    let (mut staged, _, _keep) = staged_parts();
+    staged.part = String::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let cmd = import(&ed.doc, &staged).unwrap();
+    ed.apply(cmd).unwrap();
+    assert_eq!(
+        ed.doc.data_parts.as_ref().unwrap().part,
+        "visio/data/recordsets.xml",
+        "the installed model names the part the graft wrote"
+    );
+    // And a later edit re-serializes the container through the model,
+    // not the graft-time bytes: link a row, save, and the saved
+    // package's container carries the link's RowMap.
+    let link = link_data_row(&ed.doc, 1, "100", Scope::parse("page:0/shape:1").unwrap()).unwrap();
+    ed.apply(link).unwrap();
+    let out = tmp.path().join("normalized.vsdx");
+    ed.save_as(&out).unwrap();
+    let container = part_text(&out, "visio/data/recordsets.xml");
+    assert!(
+        container.contains("RowMap"),
+        "the saved container re-serialized from the model"
+    );
 }
 
 /// #604 W2.9a: the import grafts the staged recordset into an OPEN

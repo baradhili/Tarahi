@@ -120,8 +120,22 @@ fn quick_import_link_refresh_and_round_trip() {
     assert_text(&h, "Data Selector");
     h.state_mut().preset_file_dialog_for_test(Some(csv.clone()));
     h.get_by_label("Browse…").click();
-    h.run();
-    h.run();
+    // The preset picker still resolves on a worker thread: wait for
+    // the picked source to reach the page's field, not a frame count
+    // (CodeRabbit round on PR #614 — Done is disabled until it does).
+    {
+        let want = csv.display().to_string();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while h.state().debug_quick_import_source_for_test() != Some((want.clone(), String::new()))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the picked source never reached the page"
+            );
+            h.run();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
     h.get_by_label("Done").click();
     settle_import(&mut h);
     h.get_by_label("Done").click();
@@ -185,26 +199,40 @@ fn quick_import_link_refresh_and_round_trip() {
         repeat: false,
         modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
     });
-    for _ in 0..5 {
-        h.run();
-        if out.exists() {
-            break;
+    // The preset Save As picker resolves on a worker thread too —
+    // wait for the written file, not a frame count (CodeRabbit round
+    // on PR #614).
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !out.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the Save As never wrote the package"
+            );
+            h.run();
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
-    assert!(out.exists(), "the Save As wrote the package");
-    open_file(&mut h, out);
+    // The round trip's READ half runs in a FRESH harness: after Save
+    // As the editor already claims `out` as its path, so reopening in
+    // place would satisfy any path wait without loading a byte
+    // (CodeRabbit round on PR #614 — the assertions must inspect the
+    // reloaded package, not the editor that wrote it).
+    let mut h2 = harness_with_blank();
+    h2.run();
+    open_file(&mut h2, out);
     assert_eq!(
-        h.state().debug_data_recordsets_for_test(),
+        h2.state().debug_data_recordsets_for_test(),
         vec![(1, "flow".to_string())],
         "the recordset survived the round trip"
     );
     assert_eq!(
-        h.state().debug_row_maps_for_test(),
+        h2.state().debug_row_maps_for_test(),
         1,
         "the link survived the round trip"
     );
     assert_eq!(
-        h.state().debug_prop_value_for_test(1, "_VisDM_Owner"),
+        h2.state().debug_prop_value_for_test(1, "_VisDM_Owner"),
         Some("Review".to_string()),
         "the minted row (and the refresh's write) survived the round trip"
     );

@@ -84,12 +84,24 @@ autocorrect-options-planned = AutoCorrect options — planned
 autolink-after-refresh = AutoLink After Refresh
 autolink-after-refresh-tip = AutoLink After Refresh — planned (#604)
 automatic-resize = Automatic Resize
-# $linked (Number) - shapes linked
-# $total (Number) - shapes the match ran over
+# $rows (Number) - the bindings the one-shot minted
+# $keys (String) - the key columns that linked, comma-joined
+auto-link-done = Automatically linked { $rows } { $rows ->
+        [one] row
+       *[other] rows
+    } by key: { $keys }
+# $name (String) - the recordset the one-shot failed on
+# $e (String) - the engine's error
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = No shape matched by { $fields } — nothing linked
+# $name (String) - the recordset's name
+# $linked (Number) - the shapes this recordset bound
+# $total (Number) - the shapes this recordset examined
 # $field (String) - the key column matched by
-auto-link-done = Automatically linked { $linked } of { $total } shapes by { $field }
-# $field (String) - the key column matched by
-auto-link-none = No shape matched by { $field } — nothing linked
+auto-link-recordset = { $name }: linked { $linked } of { $total } { $total ->
+        [one] shape
+       *[other] shapes
+    } by { $field }
 auto-link-tip = Automatically Link — one-shot: match recordset rows onto shapes whose same-named shape-data field carries the key
 automatically-link = Automatically Link
 background = Background
@@ -533,7 +545,7 @@ quick-import-linking = Linking data to the shapes in the diagram
 quick-import-running = Importing data…
 quick-import-stale = The drawing changed while the data was being read — run the import again
 quick-import-tip = Quick Import — import a CSV, JSON, or SQLite source into the drawing
-quick-import-title = Quick Import Excel Data to Tarahi
+quick-import-title = Quick Import Data to Tarahi
 record-macro = Record Macro
 record-macro-tip = Record a macro — M7 (VBA)
 rectangle = Rectangle

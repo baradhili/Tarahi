@@ -81,8 +81,10 @@ autocorrect-options-planned = AutoKorrektur-Optionen — geplant
 autolink-after-refresh = AutoLink nach Aktualisierung
 autolink-after-refresh-tip = AutoLink nach Aktualisierung — geplant (#604)
 automatic-resize = Automatische Größe
-auto-link-done = Automatisch { $linked } von { $total } Formen nach { $field } verknüpft
-auto-link-none = Keine Form entsprach { $field } — nichts verknüpft
+auto-link-done = Automatisch { $rows } Zeilen nach Schlüssel verknüpft: { $keys }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Keine Form entsprach { $fields } — nichts verknüpft
+auto-link-recordset = { $name }: { $linked } von { $total } Formen nach { $field } verknüpft
 auto-link-tip = Automatisch anknüpfen — Ein Klick: Recordset-Zeilen werden Formen zugeordnet, deren gleichnamiges Formdatenfeld den Schlüssel trägt
 automatically-link = Automatisch verknüpfen
 background = Hintergrund
@@ -491,7 +493,7 @@ quick-import-linking = Daten werden mit den Formen im Diagramm verknüpft
 quick-import-running = Daten werden importiert…
 quick-import-stale = Die Zeichnung wurde während des Lesens der Daten geändert — führen Sie den Import erneut aus
 quick-import-tip = Schnellimport — eine CSV-, JSON- oder SQLite-Quelle in die Zeichnung importieren
-quick-import-title = Excel-Daten schnell nach Tarahi importieren
+quick-import-title = Daten schnell nach Tarahi importieren
 record-macro = Makro aufzeichnen
 record-macro-tip = Makro aufzeichnen — M7 (VBA)
 rectangle = Rechteck
@@ -1541,12 +1543,24 @@ autocorrect-options-planned = AutoCorrect options — planned
 autolink-after-refresh = AutoLink After Refresh
 autolink-after-refresh-tip = AutoLink After Refresh — planned (#604)
 automatic-resize = Automatic Resize
-# $linked (Number) - shapes linked
-# $total (Number) - shapes the match ran over
+# $rows (Number) - the bindings the one-shot minted
+# $keys (String) - the key columns that linked, comma-joined
+auto-link-done = Automatically linked { $rows } { $rows ->
+        [one] row
+       *[other] rows
+    } by key: { $keys }
+# $name (String) - the recordset the one-shot failed on
+# $e (String) - the engine's error
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = No shape matched by { $fields } — nothing linked
+# $name (String) - the recordset's name
+# $linked (Number) - the shapes this recordset bound
+# $total (Number) - the shapes this recordset examined
 # $field (String) - the key column matched by
-auto-link-done = Automatically linked { $linked } of { $total } shapes by { $field }
-# $field (String) - the key column matched by
-auto-link-none = No shape matched by { $field } — nothing linked
+auto-link-recordset = { $name }: linked { $linked } of { $total } { $total ->
+        [one] shape
+       *[other] shapes
+    } by { $field }
 auto-link-tip = Automatically Link — one-shot: match recordset rows onto shapes whose same-named shape-data field carries the key
 automatically-link = Automatically Link
 background = Background
@@ -1990,7 +2004,7 @@ quick-import-linking = Linking data to the shapes in the diagram
 quick-import-running = Importing data…
 quick-import-stale = The drawing changed while the data was being read — run the import again
 quick-import-tip = Quick Import — import a CSV, JSON, or SQLite source into the drawing
-quick-import-title = Quick Import Excel Data to Tarahi
+quick-import-title = Quick Import Data to Tarahi
 record-macro = Record Macro
 record-macro-tip = Record a macro — M7 (VBA)
 rectangle = Rectangle
@@ -3114,8 +3128,10 @@ autocorrect-options-planned = Opciones de Autocorrección — planeado
 autolink-after-refresh = Vinculación automática tras actualizar
 autolink-after-refresh-tip = Vinculación automática tras actualizar — planeado (#604)
 automatic-resize = Cambio de tamaño automático
-auto-link-done = Vinculadas automáticamente { $linked } de { $total } formas por { $field }
-auto-link-none = Ninguna forma coincidió por { $field } — no se vinculó nada
+auto-link-done = Vinculadas automáticamente { $rows } filas por clave: { $keys }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Ninguna forma coincidió por { $fields } — no se vinculó nada
+auto-link-recordset = { $name }: vinculadas { $linked } de { $total } formas por { $field }
 auto-link-tip = Vincular automáticamente — de un solo clic: vincula filas del conjunto de registros a formas cuyo campo de datos de forma con el mismo nombre lleva la clave
 automatically-link = Vincular automáticamente
 background = Fondo
@@ -3542,7 +3558,7 @@ quick-import-linking = Vinculando los datos con las formas del diagrama
 quick-import-running = Importando datos…
 quick-import-stale = El dibujo cambió mientras se leían los datos — ejecute la importación de nuevo
 quick-import-tip = Importación rápida — importar un origen CSV, JSON o SQLite en el dibujo
-quick-import-title = Importación rápida de datos de Excel a Tarahi
+quick-import-title = Importación rápida de datos a Tarahi
 record-macro = Grabar macro
 record-macro-tip = Grabar una macro — M7 (VBA)
 rectangle = Rectángulo
@@ -4636,8 +4652,10 @@ autocorrect-options-planned = گزینه‌های خودتصحیح — برنا�
 autolink-after-refresh = پیوند خودکار پس از بازخوانی
 autolink-after-refresh-tip = پیوند خودکار پس از بازخوانی — برنامه‌ریزی شده (#604)
 automatic-resize = تغییر اندازهٔ خودکار
-auto-link-done = به‌طور خودکار { $linked } از { $total } شکل بر اساس { $field } پیوند شد
-auto-link-none = هیچ شکلی با { $field } تطبیق نیافت — چیزی پیوند نشد
+auto-link-done = به‌طور خودکار { $rows } ردیف بر اساس کلید پیوند شد: { $keys }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = هیچ شکلی با { $fields } تطبیق نیافت — چیزی پیوند نشد
+auto-link-recordset = { $name }: { $linked } از { $total } شکل بر اساس { $field } پیوند شد
 auto-link-tip = پیوند خودکار — یک‌ضربه: ردیف‌های مجموعه‌ردیف به شکل‌هایی وصل می‌شوند که فیلد دادهٔ هم‌نامشان کلید را دارد
 automatically-link = پیوند خودکار
 background = پس‌زمینه
@@ -5046,7 +5064,7 @@ quick-import-linking = پیوند داده‌ها به شکل‌های نمود�
 quick-import-running = در حال درون‌ریزی داده…
 quick-import-stale = نقشه حین خواندن داده‌ها تغییر کرد — درون‌ریزی را دوباره اجرا کنید
 quick-import-tip = درون‌ریزی سریع — درون‌ریزی یک منبع CSV یا JSON یا SQLite در نقشه
-quick-import-title = درون‌ریزی سریع داده‌های Excel در Tarahi
+quick-import-title = درون‌ریزی سریع داده‌ها در Tarahi
 record-macro = ضبط ماکرو
 record-macro-tip = ضبط ماکرو — M7 (VBA)
 rectangle = مستطیل
@@ -6085,8 +6103,10 @@ autocorrect-options-planned = オートコレクトのオプション — 予定
 autolink-after-refresh = 更新後に自動リンク
 autolink-after-refresh-tip = 更新後に自動リンク — 予定 (#604)
 automatic-resize = 自動サイズ変更
-auto-link-done = { $field } で { $total } 個の図形のうち { $linked } 個を自動リンクしました
-auto-link-none = { $field } で一致する図形がありません — 何もリンクされませんでした
+auto-link-done = キー { $keys } で { $rows } 行を自動リンクしました
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = { $fields } で一致する図形がありません — 何もリンクされませんでした
+auto-link-recordset = { $name }: { $field } で { $total } 個の図形のうち { $linked } 個をリンクしました
 auto-link-tip = 自動リンク — ワンクリック: 同名の図形データ フィールドにキーを持つ図形にレコードセットの行をリンクします
 automatically-link = 自動リンク
 background = 背景
@@ -6480,7 +6500,7 @@ quick-import-linking = データを図面内の図形にリンクしています
 quick-import-running = データをインポートしています…
 quick-import-stale = データの読み取り中に図面が変更されました — インポートをもう一度実行してください
 quick-import-tip = クイック インポート — CSV、JSON、または SQLite のソースを図面にインポートします
-quick-import-title = Excel データの Tarahi へのクイック インポート
+quick-import-title = データの Tarahi へのクイック インポート
 record-macro = マクロの記録
 record-macro-tip = マクロを記録 — M7 (VBA)
 rectangle = 四角形
@@ -7431,8 +7451,10 @@ autocorrect-options-planned = 자동 고침 옵션 — 예정
 autolink-after-refresh = 새로 고침 후 자동 연결
 autolink-after-refresh-tip = 새로 고침 후 자동 연결 — 예정 (#604)
 automatic-resize = 자동 크기 조정
-auto-link-done = { $field }별로 { $total }개 셰이프 중 { $linked }개를 자동으로 연결했습니다
-auto-link-none = { $field }와(과) 일치하는 셰이프가 없습니다 — 아무것도 연결되지 않았습니다
+auto-link-done = 키 { $keys }별로 { $rows }개 행을 자동으로 연결했습니다
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = { $fields }와(과) 일치하는 셰이프가 없습니다 — 아무것도 연결되지 않았습니다
+auto-link-recordset = { $name }: { $field }별로 { $total }개 셰이프 중 { $linked }개를 연결했습니다
 auto-link-tip = 자동 연결 — 원클릭: 같은 이름의 셰이프 데이터 필드에 키가 있는 셰이프에 레코드 집합의 행을 연결합니다
 automatically-link = 자동 연결(링크)
 background = 배경
@@ -7826,7 +7848,7 @@ quick-import-linking = 다이어그램의 셰이프에 데이터 연결 중
 quick-import-running = 데이터 가져오는 중…
 quick-import-stale = 데이터를 읽는 동안 도면이 변경되었습니다 — 가져오기를 다시 실행하세요
 quick-import-tip = 빠른 가져오기 — CSV, JSON 또는 SQLite 원본을 도면으로 가져옵니다
-quick-import-title = Excel 데이터를 Tarahi로 빠르게 가져오기
+quick-import-title = 데이터를 Tarahi로 빠르게 가져오기
 record-macro = 매크로 기록
 record-macro-tip = 매크로 기록 — M7(VBA)
 rectangle = 사각형
@@ -8777,13 +8799,20 @@ autocorrect-options-planned = Параметры автозамены — зап
 autolink-after-refresh = Автосвязывание после обновления
 autolink-after-refresh-tip = Автосвязывание после обновления — запланировано (#604)
 automatic-resize = Автоматическое изменение размера
-auto-link-done = Автоматически связано { $linked } из { $total } { $total ->
+auto-link-done = Автоматически связано { $rows } { $rows ->
+        [one] строка
+        [few] строки
+        [many] строк
+       *[other] строки
+    } по ключу: { $keys }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Ни одна фигура не сопоставлена по { $fields } — связи не созданы
+auto-link-recordset = { $name }: связано { $linked } из { $total } { $total ->
         [one] фигуры
         [few] фигур
         [many] фигур
        *[other] фигур
     } по полю { $field }
-auto-link-none = Ни одна фигура не сопоставлена по { $field } — связи не созданы
 auto-link-tip = Автосвязывание — один щелчок: строки набора записей связываются с фигурами, чьё одноимённое поле данных фигуры несёт ключ
 automatically-link = Автоматически связать
 background = Фон
@@ -9183,7 +9212,7 @@ quick-import-linking = Связывание данных с фигурами н�
 quick-import-running = Импорт данных…
 quick-import-stale = Чертёж изменился во время чтения данных — запустите импорт ещё раз
 quick-import-tip = Быстрый импорт — импорт источника CSV, JSON или SQLite в чертёж
-quick-import-title = Быстрый импорт данных Excel в Tarahi
+quick-import-title = Быстрый импорт данных в Tarahi
 record-macro = Записать макрос
 record-macro-tip = Запись макроса — M7 (VBA)
 rectangle = Прямоугольник
@@ -10181,8 +10210,10 @@ autocorrect-options-planned = 自动更正选项 — 计划中
 autolink-after-refresh = 更新后自动链接
 autolink-after-refresh-tip = 更新后自动链接 — 计划中 (#604)
 automatic-resize = 自动调整大小
-auto-link-done = 已按 { $field } 自动链接 { $total } 个形状中的 { $linked } 个
-auto-link-none = 没有形状按 { $field } 匹配 — 未链接任何内容
+auto-link-done = 已按键 { $keys } 自动链接 { $rows } 行
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = 没有形状按 { $fields } 匹配 — 未链接任何内容
+auto-link-recordset = { $name }: 已按 { $field } 链接 { $total } 个形状中的 { $linked } 个
 auto-link-tip = 自动链接 — 一次点击：将记录集行链接到同名形状数据字段携带键的形状
 automatically-link = 自动链接
 background = 背景
@@ -10575,7 +10606,7 @@ quick-import-linking = 正在将数据链接到关系图中的形状
 quick-import-running = 正在导入数据…
 quick-import-stale = 读取数据期间图纸发生了更改 — 请重新运行导入
 quick-import-tip = 快速导入 — 将 CSV、JSON 或 SQLite 数据源导入图纸
-quick-import-title = 快速将 Excel 数据导入 Tarahi
+quick-import-title = 快速将数据导入 Tarahi
 record-macro = 录制宏
 record-macro-tip = 录制宏 — M7（VBA）
 rectangle = 矩形

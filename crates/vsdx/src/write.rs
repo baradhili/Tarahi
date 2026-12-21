@@ -2692,6 +2692,10 @@ fn rewrite_main_content_type_surgically(
 /// The data-linking part names and content types, pinned from the
 /// corpus fixture by the W0 evidence note.
 const DATA_RECORDSETS_PART: &str = "visio/data/recordsets.xml";
+/// The data-connections part — unmodeled until W3.3, but stored data
+/// parts all the same: a package carrying it already has a data
+/// linking half (CodeRabbit round on PR #614).
+const DATA_CONNECTIONS_PART: &str = "visio/data/connections.xml";
 const DATA_CACHE_PART: &str = "visio/data/recordset1.xml";
 const DATA_CACHE_RELS_PART: &str = "visio/data/_rels/recordsets.xml.rels";
 const CT_RECORDSETS: &str = "application/vnd.ms-visio.recordsets+xml";
@@ -2744,9 +2748,14 @@ fn data_parts_present(parts: &BTreeMap<String, Vec<u8>>, doc_part: &str) -> bool
     rel_entries
         .iter()
         .any(|e| !e.external && e.type_ == rel_type("recordsets"))
-        || [DATA_RECORDSETS_PART, DATA_CACHE_PART, DATA_CACHE_RELS_PART]
-            .iter()
-            .any(|p| get_folded(parts, p).is_some())
+        || [
+            DATA_RECORDSETS_PART,
+            DATA_CACHE_PART,
+            DATA_CACHE_RELS_PART,
+            DATA_CONNECTIONS_PART,
+        ]
+        .iter()
+        .any(|p| get_folded(parts, p).is_some())
 }
 
 /// The wiring half of an embed, shared by the W2.2 authored-bytes
@@ -2973,9 +2982,10 @@ pub struct DataGraftUndo {
 /// re-serializes it from the model (W2.3's canonical path). The
 /// refusal contract is the W2.2 embed's own: a package that already
 /// carries data parts gets no merge — that is the exchange layer's
-/// (#605). The parts are grafted under their model names (the
-/// standalone authoring's `visio/data/recordsets.xml` and
-/// `recordsetN.xml`).
+/// (#605). The container is grafted under its canonical part
+/// (`visio/data/recordsets.xml`), the snapshot cache under its staged
+/// name, and the installed model's `part` is normalized to the
+/// container's so later re-serializations find it.
 pub fn graft_data_parts(doc: &mut Document, mut staged: DataParts) -> Result<DataGraftUndo> {
     let pkg = doc
         .package
@@ -3057,6 +3067,12 @@ pub fn graft_data_parts(doc: &mut Document, mut staged: DataParts) -> Result<Dat
         .as_mut()
         .expect("the package was there when the work map was built")
         .replace_parts(replaced)?;
+    // The installed model's container names the part the graft wrote —
+    // `build_parts` re-serializes the container only when `part` names
+    // an existing package part, so a staged model built in code
+    // (`part == ""`) or under another name would keep the graft-time
+    // bytes after later edits (CodeRabbit round on PR #614).
+    staged.part = DATA_RECORDSETS_PART.to_string();
     doc.data_parts = Some(staged);
     Ok(undo)
 }

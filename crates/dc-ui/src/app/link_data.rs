@@ -186,25 +186,44 @@ impl App {
         }
         let mut cmds = Vec::new();
         let mut lines: Vec<String> = Vec::new();
-        let mut linked_total = 0usize;
-        let mut shapes_total = 0usize;
-        let mut last_field = String::new();
+        let mut rows_total = 0usize;
+        // The keys, kept distinct in first-seen order: the ones that
+        // linked name the report; the ones examined name the none
+        // case (CodeRabbit round on PR #614 — a single last-field
+        // mislabeled a multi-key run).
+        let mut linked_keys: Vec<String> = Vec::new();
+        let mut examined_keys: Vec<String> = Vec::new();
         let mut failures: Vec<(String, String)> = Vec::new();
         for (id, name, key) in &recordsets {
+            if !examined_keys.iter().any(|k| k == key) {
+                examined_keys.push(key.clone());
+            }
             match self
                 .ed()
                 .ok_or_else(|| anyhow::anyhow!("no document open"))
                 .and_then(|ed| dc_core::datalink::auto_link(&ed.doc, *id, key))
             {
                 Ok(plan) => {
-                    linked_total += plan.linked.len();
-                    shapes_total += plan.linked.len() + plan.unmatched.len();
-                    last_field = key.clone();
-                    if !plan.linked.is_empty() {
+                    let linked = plan.linked.len();
+                    let total = linked + plan.unmatched.len();
+                    rows_total += linked;
+                    if linked > 0 {
+                        if !linked_keys.iter().any(|k| k == key) {
+                            linked_keys.push(key.clone());
+                        }
                         cmds.push(Box::new(plan.cmd) as Box<dyn dc_core::Command>);
                     }
+                    // Every recordset gets its own block — counts by
+                    // ITS key, then the unmatched detail — so a
+                    // multi-recordset run reports per recordset, never
+                    // one field's name over another's matches.
+                    lines.push(s.msg_auto_link_recordset(
+                        name.clone(),
+                        linked as i64,
+                        total as i64,
+                        key.clone(),
+                    ));
                     if !plan.unmatched.is_empty() {
-                        lines.push(format!("{name}:"));
                         lines.push(s.msg_link_data_unmatched(plan.unmatched.len() as i64));
                         for (page, shape, value) in &plan.unmatched {
                             lines.push(match value {
@@ -216,12 +235,21 @@ impl App {
                         }
                     }
                 }
-                Err(e) => failures.push((name.clone(), format!("{e:#}"))),
+                Err(e) => {
+                    // A recordset the engine refuses is its own block —
+                    // the successful ones still link, and the failure
+                    // rides the SAME report instead of vanishing under
+                    // a done status (CodeRabbit round on PR #614).
+                    let e = format!("{e:#}");
+                    lines.push(s.msg_auto_link_failed_recordset_e(name.clone(), e.clone()));
+                    failures.push((name.clone(), e));
+                }
             }
         }
+        let keys = linked_keys.join(", ");
         if cmds.is_empty() {
             let text = if failures.is_empty() {
-                s.msg_auto_link_none(last_field.clone())
+                s.msg_auto_link_none(examined_keys.join(", "))
             } else {
                 s.msg_link_data_failed_e(failures[0].1.clone())
             };
@@ -229,16 +257,11 @@ impl App {
             self.external_data_note = lines.join("\n");
             return;
         }
-        let label = format!("automatically link by key ({})", last_field);
+        let label = format!("automatically link by key ({keys})");
         let batch = dc_core::Macro::new(label, cmds);
         if self.apply(batch) {
-            self.status =
-                s.msg_auto_link_done(linked_total as i64, shapes_total as i64, last_field.clone());
-            if !lines.is_empty() {
-                self.external_data_note = format!("{}\n{}", self.status, lines.join("\n"));
-            } else {
-                self.external_data_note = self.status.clone();
-            }
+            self.status = s.msg_auto_link_done(rows_total as i64, keys);
+            self.external_data_note = format!("{}\n{}", self.status, lines.join("\n"));
         } else {
             let e = std::mem::take(&mut self.status);
             self.status = s.msg_link_data_failed_e(e);

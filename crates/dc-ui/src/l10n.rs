@@ -501,14 +501,28 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     MessageContract {
         message: "auto-link-done",
         attribute: None,
-        vars: &["linked", "total", "field"],
+        vars: &["rows", "keys"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-failed-recordset-e",
+        attribute: None,
+        vars: &["name", "e"],
         bool_vars: &[],
         elements: &[],
     },
     MessageContract {
         message: "auto-link-none",
         attribute: None,
-        vars: &["field"],
+        vars: &["fields"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-recordset",
+        attribute: None,
+        vars: &["name", "linked", "total", "field"],
         bool_vars: &[],
         elements: &[],
     },
@@ -8736,14 +8750,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..63987,
-            Self::En => 63987..126448,
-            Self::Es => 126448..193497,
-            Self::Fa => 193497..274220,
-            Self::Ja => 274220..343322,
-            Self::Ko => 343322..406811,
-            Self::Ru => 406811..498329,
-            Self::ZhHans => 498329..553066,
+            Self::De => 0..64119,
+            Self::En => 64119..127027,
+            Self::Es => 127027..194198,
+            Self::Fa => 194198..275065,
+            Self::Ja => 275065..344303,
+            Self::Ko => 344303..407928,
+            Self::Ru => 407928..499701,
+            Self::ZhHans => 499701..554555,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9044,26 +9058,59 @@ impl L10nLanguage {
     pub fn msg_automatic_resize(&self) -> String {
         self.0.msg("automatic-resize", None).unwrap()
     }
-    /// $linked (Number) - shapes linked
-    /// $total (Number) - shapes the match ran over
-    /// $field (String) - the key column matched by
-    pub fn msg_auto_link_done<F0: Into<FluentNumber>, F1: Into<FluentNumber>, F2: AsRef<str>>(
+    /// $rows (Number) - the bindings the one-shot minted
+    /// $keys (String) - the key columns that linked, comma-joined
+    pub fn msg_auto_link_done<F0: Into<FluentNumber>, F1: AsRef<str>>(
         &self,
-        linked: F0,
-        total: F1,
-        field: F2,
+        rows: F0,
+        keys: F1,
     ) -> String {
         let mut _args = FluentArgs::new();
+        _args.set("rows", rows.into());
+        _args.set("keys", keys.as_ref());
+        self.0.msg("auto-link-done", Some(_args)).unwrap()
+    }
+    /// $name (String) - the recordset the one-shot failed on
+    /// $e (String) - the engine's error
+    pub fn msg_auto_link_failed_recordset_e<F0: AsRef<str>, F1: AsRef<str>>(
+        &self,
+        name: F0,
+        e: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        _args.set("e", e.as_ref());
+        self.0
+            .msg("auto-link-failed-recordset-e", Some(_args))
+            .unwrap()
+    }
+    pub fn msg_auto_link_none<'a, F0: Into<FluentValue<'a>>>(&self, fields: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("fields", fields);
+        self.0.msg("auto-link-none", Some(_args)).unwrap()
+    }
+    /// $name (String) - the recordset's name
+    /// $linked (Number) - the shapes this recordset bound
+    /// $total (Number) - the shapes this recordset examined
+    /// $field (String) - the key column matched by
+    pub fn msg_auto_link_recordset<
+        F0: AsRef<str>,
+        F1: Into<FluentNumber>,
+        F2: Into<FluentNumber>,
+        F3: AsRef<str>,
+    >(
+        &self,
+        name: F0,
+        linked: F1,
+        total: F2,
+        field: F3,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
         _args.set("linked", linked.into());
         _args.set("total", total.into());
         _args.set("field", field.as_ref());
-        self.0.msg("auto-link-done", Some(_args)).unwrap()
-    }
-    /// $field (String) - the key column matched by
-    pub fn msg_auto_link_none<F0: AsRef<str>>(&self, field: F0) -> String {
-        let mut _args = FluentArgs::new();
-        _args.set("field", field.as_ref());
-        self.0.msg("auto-link-none", Some(_args)).unwrap()
+        self.0.msg("auto-link-recordset", Some(_args)).unwrap()
     }
     pub fn msg_auto_link_tip(&self) -> String {
         self.0.msg("auto-link-tip", None).unwrap()

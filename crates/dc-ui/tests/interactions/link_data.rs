@@ -185,8 +185,15 @@ fn automatically_link_matches_by_key_with_no_picks() {
         Some("Draft".to_string())
     );
     assert!(strip_bidi(h.state().debug_status())
-        .contains("Automatically linked 2 of 3 shapes by Step_ID"));
+        .contains("Automatically linked 2 rows by key: Step_ID"));
     let note = h.state().debug_external_data_note_for_test();
+    // The per-recordset block: counts by THIS recordset's key, then
+    // the unmatched detail (the PR #614 round's per-recordset
+    // reporting contract).
+    assert!(
+        strip_bidi(&note).contains("steps: linked 2 of 3 shapes by Step_ID"),
+        "{note}"
+    );
     assert!(
         strip_bidi(&note).contains("1 shape carried no matching value"),
         "{note}"
