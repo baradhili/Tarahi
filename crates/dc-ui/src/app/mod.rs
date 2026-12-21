@@ -223,6 +223,8 @@ pub struct App {
     /// and authoring standalone (native only, same reader rule).
     #[cfg(not(target_arch = "wasm32"))]
     quick_import: Option<data_selector::QuickImportFlight>,
+    /// #604 W2.9b: the Link Data to Shapes dialog's draft.
+    link_data: Option<link_data::LinkDataDraft>,
     /// #32 W2.8: the Data Selector surface showing (Quick Import's
     /// page or a Custom Import wizard page), its open sub-dialog and
     /// model, and Quick Import's processing dialog — its four stage
@@ -1457,6 +1459,7 @@ mod files;
 mod find;
 mod format;
 mod keys;
+mod link_data;
 mod pages;
 mod panzoom;
 mod pictures;

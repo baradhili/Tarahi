@@ -1170,6 +1170,22 @@ impl App {
             false
         }
     }
+    /// kittest (#604 W2.9b): the link dialog's match field draft.
+    #[doc(hidden)]
+    pub fn debug_link_data_field_for_test(&self) -> Option<String> {
+        self.link_data.as_ref().map(|d| d.field.clone())
+    }
+    /// kittest (#604 W2.9b): the open document's `RowMap` binding
+    /// count across every recordset — what a link batch lands and an
+    /// undo removes.
+    #[doc(hidden)]
+    pub fn debug_row_maps_for_test(&self) -> usize {
+        self.ed
+            .as_ref()
+            .and_then(|ed| ed.doc.data_parts.as_ref())
+            .map(|parts| parts.recordsets.iter().map(|rs| rs.row_maps.len()).sum())
+            .unwrap_or(0)
+    }
     /// kittest (#604 W2.9a): the open document's data recordsets as
     /// (ID, name) pairs in ID order — what an import lands and an
     /// undo removes.

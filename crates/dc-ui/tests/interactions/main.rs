@@ -526,6 +526,7 @@ mod dialogs_data;
 mod drag_resize_text;
 mod external_data;
 mod groups_containers;
+mod link_data;
 mod open_zoom;
 mod options_theme;
 mod pages_media;

@@ -727,7 +727,23 @@ line-moved-but-name-is-formula-d = خط جابه‌جا شد، اما { $name } 
 line-tool = ابزار خط
 line-tool-planned = ابزار خط — برنامه‌ریزی شده
 line-weight = ضخامت خط
+link-data-done = { $linked } از { $total } شکل بر اساس { $field } پیوند شد
+link-data-failed-e = شکست در پیوند: { $e }
+link-data-heading = پیوند ردیف‌های مجموعه‌ردیف به شکل‌ها
+link-data-match-by = تطبیق بر اساس فیلد دادهٔ شکل:
+link-data-match-hint = فیلدی که مقادیرش با کلید مجموعه‌ردیف یکی است
+link-data-none = هیچ شکلی با { $field } تطبیق نیافت — چیزی پیوند نشد
+link-data-recordset = مجموعه‌ردیف:
+link-data-run = پیوند
+link-data-tip = پیوند داده به شکل‌ها — پیوند ردیف‌های مجموعه‌ردیف به شکل‌ها از طریق یک فیلد دادهٔ شکلِ همتا
 link-data-to-shapes = پیوند داده به شکل‌ها
+link-data-unmatched =
+    { $count ->
+        [one] { $count } شکل مقدار همتایی نداشت:
+       *[other] { $count } شکل مقدار همتایی نداشتند:
+    }
+link-data-unmatched-no-value = صفحهٔ { $page } شکل { $shape }: بدون مقدار { $field }
+link-data-unmatched-value = صفحهٔ { $page } شکل { $shape }: { $value }
 links = پیوندها
 location = مکان
 lock-container = قفل ظرف

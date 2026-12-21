@@ -1,0 +1,228 @@
+//! Link Data to Shapes (#604 W2.9b): the Data tab's key-based link
+//! flow — a small modal over the W2.4/W2.5 binding engine. The
+//! author picks the recordset (when the document carries more than
+//! one) and the SHAPE-DATA FIELD to match by (the CLI's `--match`
+//! row name, defaulting to the recordset's key column), and Link
+//! applies `auto_link`'s one undoable batch: every shape whose
+//! `<field>` value keys exactly one cached row is linked — the W2.4
+//! anatomy, `RowMap` + `_VisDM_` rows — in one undo step.
+//!
+//! Unmatched shapes are REPORTED, never guessed (the issue's own
+//! stance): the status bar carries the count line, the External Data
+//! window's note lists each unmatched shape with the value it read.
+//! The dialog is a modal of the Data Selector's tier (Options-tier,
+//! #304): application and document shortcuts stand down behind it,
+//! and Esc is Cancel — the draft goes with it.
+
+use super::data_selector::{action_button, end_dir, heading_band, title_bar, Actions};
+use super::*;
+
+/// The dialog's draft — what Link runs on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkDataDraft {
+    /// The recordset the link runs over.
+    pub recordset: i64,
+    /// The shape-data field whose values match the recordset's key
+    /// (the CLI's `--match ROW`).
+    pub field: String,
+}
+
+impl App {
+    /// Open the Link Data to Shapes dialog on a fresh draft: the
+    /// document's sole recordset (the engine's own default — an
+    /// ambiguous count lists candidates, the CLI's rule) and the
+    /// key column as the match field.
+    pub(super) fn open_link_data(&mut self) {
+        let Some(draft) = self.link_data_draft() else {
+            return;
+        };
+        self.link_data = Some(draft);
+    }
+
+    /// The fresh draft off the open document: `None` where no
+    /// recordset stands (the ribbon's own enablement already gates
+    /// that, but the keyboard path lands here too).
+    fn link_data_draft(&self) -> Option<LinkDataDraft> {
+        let parts = self.ed()?.doc.data_parts.as_ref()?;
+        let rs = parts.recordsets.first()?;
+        let field = rs
+            .primary_key
+            .as_ref()
+            .and_then(|k| k.column_name_id.clone())
+            .unwrap_or_default();
+        Some(LinkDataDraft {
+            recordset: rs.id,
+            field,
+        })
+    }
+
+    /// The dialog, on the Data Selector's modal pattern.
+    pub(super) fn link_data_window(&mut self, ctx: &egui::Context) {
+        let s = crate::i18n::strs();
+        let mut draft = self.link_data.clone().unwrap_or_default();
+        let mut on = Actions::default();
+        let mut run = false;
+        egui::Modal::new(egui::Id::unique("dc-link-data")).show(ctx, |ui| {
+            ui.set_min_width(480.0);
+            ui.with_layout(dialog_dir(), |ui| {
+                title_bar(ui, &s.msg_link_data_to_shapes(), false, &mut on);
+                heading_band(ui, &s.msg_link_data_heading(), None);
+                ui.add_space(16.0);
+                // The recordset row: the document's recordsets by
+                // name, the draft's selected.
+                let names: Vec<(i64, String)> = self
+                    .ed
+                    .as_ref()
+                    .and_then(|ed| ed.doc.data_parts.as_ref())
+                    .map(|parts| {
+                        parts
+                            .recordsets
+                            .iter()
+                            .map(|rs| (rs.id, rs.name.clone().unwrap_or_default()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                crate::app::row(ui, |ui| {
+                    ui.label(s.msg_link_data_recordset());
+                    let selected = names
+                        .iter()
+                        .find(|(id, _)| *id == draft.recordset)
+                        .map(|(_, n)| n.as_str())
+                        .unwrap_or("");
+                    let face = format!("{selected}  ›");
+                    let r = ui.add_enabled(
+                        names.len() > 1,
+                        egui::Button::new(face).min_size(egui::vec2(240.0, 24.0)),
+                    );
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::ComboBox,
+                            names.len() > 1,
+                            s.msg_link_data_recordset(),
+                        )
+                    });
+                    if r.clicked() {
+                        // Cycle to the next recordset — the functional
+                        // combo is #452's; the pick still works.
+                        if let Some(pos) = names.iter().position(|(id, _)| *id == draft.recordset) {
+                            let next = &names[(pos + 1) % names.len()];
+                            draft.recordset = next.0;
+                            draft.field = self.link_data_key_column(next.0).unwrap_or_default();
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                crate::app::row(ui, |ui| {
+                    let label = s.msg_link_data_match_by();
+                    ui.label(label.as_str());
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut draft.field)
+                            .desired_width(240.0)
+                            .hint_text(s.msg_link_data_match_hint()),
+                    );
+                    edit.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, label.as_str())
+                    });
+                });
+                ui.add_space(12.0);
+                ui.separator();
+                crate::app::row(ui, |ui| {
+                    ui.with_layout(end_dir(), |ui| {
+                        if action_button(ui, &s.msg_link_data_run(), !draft.field.trim().is_empty())
+                        {
+                            run = true;
+                        }
+                        if action_button(ui, &s.msg_cancel(), true) {
+                            on.close = true;
+                        }
+                    });
+                });
+            });
+        });
+        if run {
+            self.run_link_data(&draft);
+            self.link_data = None;
+            return;
+        }
+        if on.close {
+            self.link_data = None;
+            return;
+        }
+        self.link_data = Some(draft);
+    }
+
+    /// One recordset's key column name, for the match field's default.
+    fn link_data_key_column(&self, recordset: i64) -> Option<String> {
+        self.ed
+            .as_ref()?
+            .doc
+            .data_parts
+            .as_ref()?
+            .recordsets
+            .iter()
+            .find(|rs| rs.id == recordset)?
+            .primary_key
+            .as_ref()?
+            .column_name_id
+            .clone()
+    }
+
+    /// Link: run `auto_link` over the draft and apply its batch —
+    /// one undo step — reporting matched and unmatched alike. Runs
+    /// on the frame (the engine is pure model work; the CLI runs it
+    /// synchronously too).
+    fn run_link_data(&mut self, draft: &LinkDataDraft) {
+        let s = crate::i18n::strs();
+        let field = draft.field.trim().to_string();
+        let planned = self
+            .ed()
+            .ok_or_else(|| anyhow::anyhow!("no document open"))
+            .and_then(|ed| dc_core::datalink::auto_link(&ed.doc, draft.recordset, &field));
+        match planned {
+            Ok(plan) => {
+                let total = plan.linked.len() + plan.unmatched.len();
+                if plan.linked.is_empty() {
+                    let text = s.msg_link_data_none(field.clone());
+                    self.status = text.clone();
+                    self.external_data_note = text;
+                    return;
+                }
+                let linked = plan.linked.len();
+                let unmatched = plan.unmatched.clone();
+                if self.apply(plan.cmd) {
+                    self.status = s.msg_link_data_done(linked as i64, total as i64, field.clone());
+                    let mut note = self.status.clone();
+                    if !unmatched.is_empty() {
+                        note.push('\n');
+                        note.push_str(&s.msg_link_data_unmatched(unmatched.len() as i64));
+                        for (page, shape, value) in unmatched {
+                            note.push('\n');
+                            note.push_str(&match value {
+                                Some(v) if !v.is_empty() => {
+                                    s.msg_link_data_unmatched_value(page, shape, v.clone())
+                                }
+                                _ => s.msg_link_data_unmatched_no_value(page, shape, field.clone()),
+                            });
+                        }
+                    }
+                    self.external_data_note = note;
+                } else {
+                    let e = std::mem::take(&mut self.status);
+                    self.status = s.msg_link_data_failed_e(e);
+                }
+            }
+            Err(e) => {
+                self.status = s.msg_link_data_failed_e(format!("{e:#}"));
+            }
+        }
+    }
+}
+
+impl Default for LinkDataDraft {
+    fn default() -> Self {
+        LinkDataDraft {
+            recordset: 0,
+            field: String::new(),
+        }
+    }
+}

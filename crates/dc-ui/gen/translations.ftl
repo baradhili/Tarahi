@@ -730,7 +730,23 @@ line-moved-but-name-is-formula-d = Linie verschoben, aber { $name } ist formelge
 line-tool = Linienwerkzeug
 line-tool-planned = Linienwerkzeug — geplant
 line-weight = Linienstärke
+link-data-done = { $linked } von { $total } Formen nach { $field } verknüpft
+link-data-failed-e = Verknüpfen fehlgeschlagen: { $e }
+link-data-heading = Die Zeilen des Recordsets an Formen verknüpfen
+link-data-match-by = Abgleichen nach Formdatenfeld:
+link-data-match-hint = Das Feld, dessen Werte dem Schlüssel des Recordsets entsprechen
+link-data-none = Keine Form entsprach { $field } — nichts verknüpft
+link-data-recordset = Recordset:
+link-data-run = Verknüpfen
+link-data-tip = Daten an Formen anknüpfen — Recordset-Zeilen über ein passendes Formdatenfeld an Formen anknüpfen
 link-data-to-shapes = Daten an Formen anknüpfen
+link-data-unmatched =
+    { $count ->
+        [one] { $count } Form trug keinen passenden Wert:
+       *[other] { $count } Formen trugen keinen passenden Wert:
+    }
+link-data-unmatched-no-value = Seite { $page } Form { $shape }: kein { $field }-Wert
+link-data-unmatched-value = Seite { $page } Form { $shape }: { $value }
 links = Verknüpfungen
 location = Ort
 lock-container = Container sperren
@@ -2218,7 +2234,35 @@ line-moved-but-name-is-formula-d = line moved, but { $name } is formula-driven a
 line-tool = Line Tool
 line-tool-planned = Line tool — planned
 line-weight = Line weight
+# $linked (Number) - shapes linked
+# $total (Number) - shapes the match ran over
+# $field (String) - the shape-data field matched by
+link-data-done = Linked { $linked } of { $total } shapes by { $field }
+# $e (String) - the failure's error text
+link-data-failed-e = Link failed: { $e }
+link-data-heading = Link the recordset's rows to shapes
+link-data-match-by = Match by shape-data field:
+link-data-match-hint = The field whose values match the recordset's key
+# $field (String) - the shape-data field matched by
+link-data-none = No shape matched by { $field } — nothing linked
+link-data-recordset = Recordset:
+link-data-run = Link
+link-data-tip = Link Data to Shapes — link recordset rows onto shapes by a matching shape-data field
 link-data-to-shapes = Link Data to Shapes
+# $count (Number) - unmatched shapes
+link-data-unmatched =
+    { $count ->
+        [one] { $count } shape carried no matching value:
+       *[other] { $count } shapes carried no matching value:
+    }
+# $page (Number) - the shape's page id
+# $shape (Number) - the unmatched shape's id
+# $field (String) - the shape-data field matched by
+link-data-unmatched-no-value = page { $page } shape { $shape }: no { $field } value
+# $page (Number) - the shape's page id
+# $shape (Number) - the unmatched shape's id
+# $value (String) - the value the shape carried
+link-data-unmatched-value = page { $page } shape { $shape }: { $value }
 links = Links
 location = Location
 lock-container = Lock Container
@@ -3733,7 +3777,23 @@ line-moved-but-name-is-formula-d = línea movida, pero { $name } está controlad
 line-tool = Herramienta Línea
 line-tool-planned = Herramienta Línea — planeado
 line-weight = Grosor de línea
+link-data-done = { $linked } de { $total } formas vinculadas por { $field }
+link-data-failed-e = Error al vincular: { $e }
+link-data-heading = Vincular las filas del conjunto de registros a las formas
+link-data-match-by = Coincidir por campo de datos de forma:
+link-data-match-hint = El campo cuyos valores coinciden con la clave del conjunto de registros
+link-data-none = Ninguna forma coincidió por { $field } — no se vinculó nada
+link-data-recordset = Conjunto de registros:
+link-data-run = Vincular
+link-data-tip = Vincular datos a formas — vincula filas del conjunto de registros a formas mediante un campo de datos de forma que coincida
 link-data-to-shapes = Vincular datos a formas
+link-data-unmatched =
+    { $count ->
+        [one] { $count } forma no llevaba ningún valor coincidente:
+       *[other] { $count } formas no llevaban ningún valor coincidente:
+    }
+link-data-unmatched-no-value = página { $page } forma { $shape }: sin valor de { $field }
+link-data-unmatched-value = página { $page } forma { $shape }: { $value }
 links = Vínculos
 location = Ubicación
 lock-container = Bloquear contenedor
@@ -5203,7 +5263,23 @@ line-moved-but-name-is-formula-d = خط جابه‌جا شد، اما { $name } 
 line-tool = ابزار خط
 line-tool-planned = ابزار خط — برنامه‌ریزی شده
 line-weight = ضخامت خط
+link-data-done = { $linked } از { $total } شکل بر اساس { $field } پیوند شد
+link-data-failed-e = شکست در پیوند: { $e }
+link-data-heading = پیوند ردیف‌های مجموعه‌ردیف به شکل‌ها
+link-data-match-by = تطبیق بر اساس فیلد دادهٔ شکل:
+link-data-match-hint = فیلدی که مقادیرش با کلید مجموعه‌ردیف یکی است
+link-data-none = هیچ شکلی با { $field } تطبیق نیافت — چیزی پیوند نشد
+link-data-recordset = مجموعه‌ردیف:
+link-data-run = پیوند
+link-data-tip = پیوند داده به شکل‌ها — پیوند ردیف‌های مجموعه‌ردیف به شکل‌ها از طریق یک فیلد دادهٔ شکلِ همتا
 link-data-to-shapes = پیوند داده به شکل‌ها
+link-data-unmatched =
+    { $count ->
+        [one] { $count } شکل مقدار همتایی نداشت:
+       *[other] { $count } شکل مقدار همتایی نداشتند:
+    }
+link-data-unmatched-no-value = صفحهٔ { $page } شکل { $shape }: بدون مقدار { $field }
+link-data-unmatched-value = صفحهٔ { $page } شکل { $shape }: { $value }
 links = پیوندها
 location = مکان
 lock-container = قفل ظرف
@@ -6600,7 +6676,19 @@ line-moved-but-name-is-formula-d = 線を移動しましたが、{ $name } は�
 line-tool = 線ツール
 line-tool-planned = 線ツール — 予定
 line-weight = 線の太さ
+link-data-done = { $field } で { $total } 個の図形のうち { $linked } 個をリンクしました
+link-data-failed-e = リンクに失敗しました: { $e }
+link-data-heading = レコードセットの行を図形にリンクする
+link-data-match-by = 一致させる図形データ フィールド:
+link-data-match-hint = レコードセットのキーと値が一致するフィールド
+link-data-none = { $field } で一致する図形がありません — 何もリンクされませんでした
+link-data-recordset = レコードセット:
+link-data-run = リンク
+link-data-tip = 図形へのデータのリンク — 一致する図形データ フィールドを介してレコードセットの行を図形にリンクします
 link-data-to-shapes = 図形へのデータのリンク
+link-data-unmatched = { $count } 個の図形に一致する値がありませんでした:
+link-data-unmatched-no-value = ページ { $page } 図形 { $shape }: { $field } の値なし
+link-data-unmatched-value = ページ { $page } 図形 { $shape }: { $value }
 links = リンク
 location = 場所
 lock-container = コンテナーをロック
@@ -7928,7 +8016,19 @@ line-moved-but-name-is-formula-d = 선을 이동했지만 { $name }은(는) 수�
 line-tool = 선 도구
 line-tool-planned = 선 도구 — 예정
 line-weight = 선 굵기
+link-data-done = { $field }별로 { $total }개 셰이프 중 { $linked }개를 연결했습니다
+link-data-failed-e = 연결 실패: { $e }
+link-data-heading = 레코드 집합의 행을 셰이프에 연결
+link-data-match-by = 일치시킬 셰이프 데이터 필드:
+link-data-match-hint = 값이 레코드 집합의 키와 일치하는 필드
+link-data-none = { $field }와(과) 일치하는 셰이프가 없습니다 — 아무것도 연결되지 않았습니다
+link-data-recordset = 레코드 집합:
+link-data-run = 연결
+link-data-tip = 셰이프에 데이터 연결 — 일치하는 셰이프 데이터 필드를 통해 레코드 집합의 행을 셰이프에 연결합니다
 link-data-to-shapes = 셰이프에 데이터 연결
+link-data-unmatched = { $count }개 셰이프에 일치하는 값이 없었습니다:
+link-data-unmatched-no-value = 페이지 { $page } 셰이프 { $shape }: { $field } 값 없음
+link-data-unmatched-value = 페이지 { $page } 셰이프 { $shape }: { $value }
 links = 링크
 location = 위치
 lock-container = 컨테이너 잠금
@@ -9272,7 +9372,25 @@ line-moved-but-name-is-formula-d = линия перемещена, но { $name
 line-tool = Линия
 line-tool-planned = Инструмент «Линия» — запланировано
 line-weight = Толщина линии
+link-data-done = Связано { $linked } из { $total } фигур по полю { $field }
+link-data-failed-e = Ошибка связывания: { $e }
+link-data-heading = Связать строки набора записей с фигурами
+link-data-match-by = Сопоставление по полю данных фигуры:
+link-data-match-hint = Поле, значения которого совпадают с ключом набора записей
+link-data-none = Ни одна фигура не сопоставлена по { $field } — связи не созданы
+link-data-recordset = Набор записей:
+link-data-run = Связать
+link-data-tip = Связать данные с фигурами — связывает строки набора записей с фигурами по совпадающему полю данных фигуры
 link-data-to-shapes = Связать данные с фигурами
+link-data-unmatched =
+    { $count ->
+        [one] { $count } фигура не имела совпадающего значения:
+        [few] { $count } фигуры не имели совпадающего значения:
+        [many] { $count } фигур не имели совпадающего значения:
+       *[other] { $count } фигуры не имели совпадающего значения:
+    }
+link-data-unmatched-no-value = страница { $page } фигура { $shape }: нет значения { $field }
+link-data-unmatched-value = страница { $page } фигура { $shape }: { $value }
 links = Связи
 location = Расположение
 lock-container = Заблокировать контейнер
@@ -10631,7 +10749,19 @@ line-moved-but-name-is-formula-d = 线条已移动，但 { $name } 由公式驱�
 line-tool = 线条工具
 line-tool-planned = 线条工具 — 计划中
 line-weight = 线条粗细
+link-data-done = 已按 { $field } 链接 { $total } 个形状中的 { $linked } 个
+link-data-failed-e = 链接失败：{ $e }
+link-data-heading = 将记录集的行链接到形状
+link-data-match-by = 按形状数据字段匹配：
+link-data-match-hint = 其值与记录集键匹配的字段
+link-data-none = 没有形状按 { $field } 匹配 — 未链接任何内容
+link-data-recordset = 记录集：
+link-data-run = 链接
+link-data-tip = 将数据链接到形状 — 通过匹配的形状数据字段将记录集行链接到形状
 link-data-to-shapes = 将数据链接到形状
+link-data-unmatched = { $count } 个形状未携带匹配值:
+link-data-unmatched-no-value = 页 { $page } 形状 { $shape }: 无 { $field } 值
+link-data-unmatched-value = 页 { $page } 形状 { $shape }: { $value }
 links = 链接
 location = 位置
 lock-container = 锁定容器

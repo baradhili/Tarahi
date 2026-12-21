@@ -4398,9 +4398,93 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "link-data-done",
+        attribute: None,
+        vars: &["linked", "total", "field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-failed-e",
+        attribute: None,
+        vars: &["e"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-heading",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-match-by",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-match-hint",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-none",
+        attribute: None,
+        vars: &["field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-recordset",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-run",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "link-data-to-shapes",
         attribute: None,
         vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-unmatched",
+        attribute: None,
+        vars: &["count"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-unmatched-no-value",
+        attribute: None,
+        vars: &["page", "shape", "field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-unmatched-value",
+        attribute: None,
+        vars: &["page", "shape", "value"],
         bool_vars: &[],
         elements: &[],
     },
@@ -8617,14 +8701,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..62555,
-            Self::En => 62555..123034,
-            Self::Es => 123034..188541,
-            Self::Fa => 188541..267387,
-            Self::Ja => 267387..334857,
-            Self::Ko => 334857..396790,
-            Self::Ru => 396790..485898,
-            Self::ZhHans => 485898..539466,
+            Self::De => 0..63471,
+            Self::En => 63471..125312,
+            Self::Es => 125312..191820,
+            Self::Fa => 191820..271816,
+            Self::Ja => 271816..340299,
+            Self::Ko => 340299..403182,
+            Self::Ru => 403182..493824,
+            Self::ZhHans => 493824..548147,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -11006,8 +11090,101 @@ impl L10nLanguage {
     pub fn msg_line_weight(&self) -> String {
         self.0.msg("line-weight", None).unwrap()
     }
+    /// $linked (Number) - shapes linked
+    /// $total (Number) - shapes the match ran over
+    /// $field (String) - the shape-data field matched by
+    pub fn msg_link_data_done<F0: Into<FluentNumber>, F1: Into<FluentNumber>, F2: AsRef<str>>(
+        &self,
+        linked: F0,
+        total: F1,
+        field: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("linked", linked.into());
+        _args.set("total", total.into());
+        _args.set("field", field.as_ref());
+        self.0.msg("link-data-done", Some(_args)).unwrap()
+    }
+    /// $e (String) - the failure's error text
+    pub fn msg_link_data_failed_e<F0: AsRef<str>>(&self, e: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("e", e.as_ref());
+        self.0.msg("link-data-failed-e", Some(_args)).unwrap()
+    }
+    pub fn msg_link_data_heading(&self) -> String {
+        self.0.msg("link-data-heading", None).unwrap()
+    }
+    pub fn msg_link_data_match_by(&self) -> String {
+        self.0.msg("link-data-match-by", None).unwrap()
+    }
+    pub fn msg_link_data_match_hint(&self) -> String {
+        self.0.msg("link-data-match-hint", None).unwrap()
+    }
+    /// $field (String) - the shape-data field matched by
+    pub fn msg_link_data_none<F0: AsRef<str>>(&self, field: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("field", field.as_ref());
+        self.0.msg("link-data-none", Some(_args)).unwrap()
+    }
+    pub fn msg_link_data_recordset(&self) -> String {
+        self.0.msg("link-data-recordset", None).unwrap()
+    }
+    pub fn msg_link_data_run(&self) -> String {
+        self.0.msg("link-data-run", None).unwrap()
+    }
+    pub fn msg_link_data_tip(&self) -> String {
+        self.0.msg("link-data-tip", None).unwrap()
+    }
     pub fn msg_link_data_to_shapes(&self) -> String {
         self.0.msg("link-data-to-shapes", None).unwrap()
+    }
+    /// $count (Number) - unmatched shapes
+    pub fn msg_link_data_unmatched<F0: Into<FluentNumber>>(&self, count: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("count", count.into());
+        self.0.msg("link-data-unmatched", Some(_args)).unwrap()
+    }
+    /// $page (Number) - the shape's page id
+    /// $shape (Number) - the unmatched shape's id
+    /// $field (String) - the shape-data field matched by
+    pub fn msg_link_data_unmatched_no_value<
+        F0: Into<FluentNumber>,
+        F1: Into<FluentNumber>,
+        F2: AsRef<str>,
+    >(
+        &self,
+        page: F0,
+        shape: F1,
+        field: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("page", page.into());
+        _args.set("shape", shape.into());
+        _args.set("field", field.as_ref());
+        self.0
+            .msg("link-data-unmatched-no-value", Some(_args))
+            .unwrap()
+    }
+    /// $page (Number) - the shape's page id
+    /// $shape (Number) - the unmatched shape's id
+    /// $value (String) - the value the shape carried
+    pub fn msg_link_data_unmatched_value<
+        F0: Into<FluentNumber>,
+        F1: Into<FluentNumber>,
+        F2: AsRef<str>,
+    >(
+        &self,
+        page: F0,
+        shape: F1,
+        value: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("page", page.into());
+        _args.set("shape", shape.into());
+        _args.set("value", value.as_ref());
+        self.0
+            .msg("link-data-unmatched-value", Some(_args))
+            .unwrap()
     }
     pub fn msg_links(&self) -> String {
         self.0.msg("links", None).unwrap()

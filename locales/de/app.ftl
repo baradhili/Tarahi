@@ -727,7 +727,23 @@ line-moved-but-name-is-formula-d = Linie verschoben, aber { $name } ist formelge
 line-tool = Linienwerkzeug
 line-tool-planned = Linienwerkzeug — geplant
 line-weight = Linienstärke
+link-data-done = { $linked } von { $total } Formen nach { $field } verknüpft
+link-data-failed-e = Verknüpfen fehlgeschlagen: { $e }
+link-data-heading = Die Zeilen des Recordsets an Formen verknüpfen
+link-data-match-by = Abgleichen nach Formdatenfeld:
+link-data-match-hint = Das Feld, dessen Werte dem Schlüssel des Recordsets entsprechen
+link-data-none = Keine Form entsprach { $field } — nichts verknüpft
+link-data-recordset = Recordset:
+link-data-run = Verknüpfen
+link-data-tip = Daten an Formen anknüpfen — Recordset-Zeilen über ein passendes Formdatenfeld an Formen anknüpfen
 link-data-to-shapes = Daten an Formen anknüpfen
+link-data-unmatched =
+    { $count ->
+        [one] { $count } Form trug keinen passenden Wert:
+       *[other] { $count } Formen trugen keinen passenden Wert:
+    }
+link-data-unmatched-no-value = Seite { $page } Form { $shape }: kein { $field }-Wert
+link-data-unmatched-value = Seite { $page } Form { $shape }: { $value }
 links = Verknüpfungen
 location = Ort
 lock-container = Container sperren

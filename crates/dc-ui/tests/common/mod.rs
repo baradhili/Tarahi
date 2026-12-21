@@ -485,6 +485,97 @@ pub fn recordset_fixture(
     (package, csv_path)
 }
 
+/// #604 W2.9b/c: the link fixtures' base — `rows` shapes whose
+/// `Prop.Step_ID` values key the recordset's rows (100, 200, …), plus
+/// ONE unmatched shape (999) for the report tests, with the same
+/// recordset embedded as [`recordset_fixture`]. Returns the package
+/// and its re-readable CSV.
+pub fn autolink_fixture(
+    dir: &std::path::Path,
+    rows: usize,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    use vsdx::model::*;
+
+    let mut csv = String::from("Step_ID,Owner\n");
+    for i in 0..rows {
+        let owner = if i == 0 { "Draft" } else { "" };
+        csv.push_str(&format!("{},{}\n", 100 * (i as i64 + 1), owner));
+    }
+    let csv_path = dir.join("steps.csv");
+    std::fs::write(&csv_path, &csv).unwrap();
+
+    let mut doc = Document::default();
+    let mut page_sheet = Sheet::default();
+    page_sheet.set_cell("PageWidth", Cell::value("8.5"));
+    page_sheet.set_cell("PageHeight", Cell::value("11"));
+    let mut shapes = Vec::new();
+    for i in 0..rows as i64 {
+        shapes.push(keyed_shape(i + 1, &(100 * (i + 1)).to_string()));
+    }
+    // The unmatched one: a Step_ID no row keys.
+    shapes.push(keyed_shape(rows as i64 + 1, "999"));
+    doc.pages.push(Page {
+        id: 0,
+        name: "Page-1".into(),
+        attrs: vec![("ID".into(), "0".into()), ("NameU".into(), "Page-1".into())],
+        children: vec![IndexChild::Sheet {
+            tag: "PageSheet".into(),
+            sheet: page_sheet,
+        }],
+        shapes,
+        part: "visio/pages/page1.xml".into(),
+        contents_attrs: vec![(
+            "xmlns".to_string(),
+            "http://schemas.microsoft.com/office/visio/2012/main".to_string(),
+        )],
+        ..Page::default()
+    });
+    let base = dir.join("autolink-base.vsdx");
+    vsdx::write::save(&doc, &base).unwrap();
+
+    let mut ed = dc_core::Editor::open(&base).unwrap();
+    let rs = dc_data::from_csv(&csv_path).unwrap();
+    let authored = dc_data::author(&rs, Some("Step_ID"), "2026-12-20T00:00:00").unwrap();
+    ed.doc.authored_data = Some(vsdx::AuthoredDataParts {
+        recordsets_xml: authored.recordsets_xml,
+        cache_xml: authored.cache_xml,
+    });
+    let package = dir.join("autolink.vsdx");
+    ed.save_as(&package).unwrap();
+    (package, csv_path)
+}
+
+/// One shape carrying `Prop.Step_ID = key` (the W2.9b/c match field).
+fn keyed_shape(id: i64, key: &str) -> vsdx::model::Shape {
+    use vsdx::model::*;
+    let mut shape = Shape {
+        id,
+        type_: Some("Shape".into()),
+        ..Shape::default()
+    };
+    shape.sheet.set_cell("PinX", Cell::value("2"));
+    shape.sheet.set_cell("PinY", Cell::value("8"));
+    shape.sheet.set_cell("Width", Cell::value("1"));
+    shape.sheet.set_cell("Height", Cell::value("1"));
+    shape
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(Section {
+            name: "Prop".into(),
+            ix: 0,
+            attrs: Vec::new(),
+            cells: Vec::new(),
+            rows: vec![Row {
+                t: None,
+                ix: 0,
+                n: Some("Step_ID".into()),
+                attrs: Vec::new(),
+                cells: vec![("Value".into(), Cell::value(key))],
+            }],
+        }));
+    shape
+}
+
 /// GitHub #263: the reporter's repro shape — a minimal hand-authored
 /// package with ONE master and an EMPTY Pages index (no page parts,
 /// no page rels). Saves under the caller's filename, so the same

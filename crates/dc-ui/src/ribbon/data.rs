@@ -55,10 +55,10 @@ fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Ve
                 .tip(s.msg_refresh_all_tip()),
         ),
         grid(vec![
-            vec![RibbonButton::new(Icon::Link, "", Action::Macros)
+            vec![RibbonButton::new(Icon::Link, "", Action::LinkData)
                 .alt(s.msg_link_data_to_shapes())
-                .enabled(false)
-                .tip(s.msg_data_linking_m6())],
+                .enabled(ctx.has_recordsets)
+                .tip(s.msg_link_data_tip())],
             vec![RibbonButton::new(Icon::Magnet, "", Action::Macros)
                 .alt(s.msg_automatically_link())
                 .enabled(false)

@@ -712,7 +712,25 @@ line-moved-but-name-is-formula-d = линия перемещена, но { $name
 line-tool = Линия
 line-tool-planned = Инструмент «Линия» — запланировано
 line-weight = Толщина линии
+link-data-done = Связано { $linked } из { $total } фигур по полю { $field }
+link-data-failed-e = Ошибка связывания: { $e }
+link-data-heading = Связать строки набора записей с фигурами
+link-data-match-by = Сопоставление по полю данных фигуры:
+link-data-match-hint = Поле, значения которого совпадают с ключом набора записей
+link-data-none = Ни одна фигура не сопоставлена по { $field } — связи не созданы
+link-data-recordset = Набор записей:
+link-data-run = Связать
+link-data-tip = Связать данные с фигурами — связывает строки набора записей с фигурами по совпадающему полю данных фигуры
 link-data-to-shapes = Связать данные с фигурами
+link-data-unmatched =
+    { $count ->
+        [one] { $count } фигура не имела совпадающего значения:
+        [few] { $count } фигуры не имели совпадающего значения:
+        [many] { $count } фигур не имели совпадающего значения:
+       *[other] { $count } фигуры не имели совпадающего значения:
+    }
+link-data-unmatched-no-value = страница { $page } фигура { $shape }: нет значения { $field }
+link-data-unmatched-value = страница { $page } фигура { $shape }: { $value }
 links = Связи
 location = Расположение
 lock-container = Заблокировать контейнер

@@ -191,20 +191,20 @@ pub(crate) fn wizard_buttons(page: WizardPage, m: &DataSelectorModel) -> (bool, 
 
 /// What one frame asks of the app.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Actions {
+pub(super) struct Actions {
     /// Cancel, the ✕, Done, or Esc — close the surface.
-    close: bool,
+    pub(super) close: bool,
     went: Option<WizardMove>,
     open_sub: Option<SubDialog>,
     /// Quick Import's Browse… — open the native source picker.
-    browse: bool,
+    pub(super) browse: bool,
     /// Quick Import's Done — run the import on the model's source.
-    import: bool,
+    pub(super) import: bool,
 }
 
 /// The direction that pins a footer's or title bar's trailing group
 /// (`row_rev`'s flip, for a scope nested in a `row`).
-fn end_dir() -> egui::Layout {
+pub(super) fn end_dir() -> egui::Layout {
     if crate::i18n::rtl() {
         egui::Layout::left_to_right(egui::Align::Center)
     } else {
@@ -214,7 +214,7 @@ fn end_dir() -> egui::Layout {
 
 /// A footer/title-bar button: its face is its accessible name, and a
 /// disabled one cannot fire.
-fn action_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
+pub(super) fn action_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
     let r = ui.add_enabled(enabled, egui::Button::new(label));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     r.clicked()
@@ -241,7 +241,7 @@ fn help_button(ui: &mut egui::Ui) {
 /// leading edge; at the trailing edge the ✕ (it closes like Cancel),
 /// with the Help (?) before it where the reference carries it there
 /// (`help`).
-fn title_bar(ui: &mut egui::Ui, title: &str, help: bool, on: &mut Actions) {
+pub(super) fn title_bar(ui: &mut egui::Ui, title: &str, help: bool, on: &mut Actions) {
     crate::app::row(ui, |ui| {
         ui.strong(title);
         ui.with_layout(end_dir(), |ui| {
@@ -257,7 +257,7 @@ fn title_bar(ui: &mut egui::Ui, title: &str, help: bool, on: &mut Actions) {
 
 /// The reference's heading band: the page's bold title (and its
 /// indented subtitle where it has one) on its own band, a rule below.
-fn heading_band(ui: &mut egui::Ui, heading: &str, sub: Option<&str>) {
+pub(super) fn heading_band(ui: &mut egui::Ui, heading: &str, sub: Option<&str>) {
     let h = if sub.is_some() { 60.0 } else { 46.0 };
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
@@ -594,6 +594,9 @@ impl App {
         if self.quick_import_progress.take().is_some() {
             return true;
         }
+        if self.link_data.take().is_some() {
+            return true;
+        }
         if self.data_selector.take().is_some() {
             // Esc is Cancel (the reference's): the page's draft — the
             // wizard's choices — goes with the page, as it does on
@@ -605,9 +608,13 @@ impl App {
         false
     }
 
-    /// Whether any Data Selector surface is up.
+    /// Whether any Data Selector-tier surface is up — the selector's
+    /// own, or the tier's later siblings (#604's link dialog, and the
+    /// refresh chooser when it lands).
     pub(super) fn data_selector_is_open(&self) -> bool {
-        self.data_selector.is_some() || self.quick_import_progress.is_some()
+        self.data_selector.is_some()
+            || self.quick_import_progress.is_some()
+            || self.link_data.is_some()
     }
 
     /// Whether a modal painted above the Data Selector takes Escape:

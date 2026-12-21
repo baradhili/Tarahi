@@ -994,6 +994,7 @@ impl App {
         self.data_selector = None;
         self.data_selector_sub = None;
         self.quick_import_progress = None;
+        self.link_data = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.data_refresh = None;

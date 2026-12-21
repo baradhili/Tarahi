@@ -254,6 +254,9 @@ impl App {
         // #32 W2.8: the Data Selector surfaces (Quick Import, the
         // Custom Import wizard, the processing dialog).
         self.data_selector_windows(&ctx);
+        if self.link_data.is_some() {
+            self.link_data_window(&ctx);
+        }
         self.size_pos_window(&ctx);
         // #211: the Pan & Zoom window and the View ▸ Task Panes
         // dropdown that opens it.

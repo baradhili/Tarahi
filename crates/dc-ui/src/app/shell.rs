@@ -104,6 +104,9 @@ impl App {
             Action::QuickImport => self.open_quick_import(),
             #[cfg(target_arch = "wasm32")]
             Action::QuickImport => {}
+            // #604 W2.9b: the Data tab's Link Data to Shapes — the
+            // key-based link dialog (pure model work; wasm-safe).
+            Action::LinkData => self.open_link_data(),
             // #211 (URS-1051): the Pan & Zoom window and the Task
             // Panes dropdown that opens it — anchored at the pointer's
             // last position (the click sits on the ribbon button; a
@@ -1358,6 +1361,11 @@ impl App {
             .count();
         crate::ribbon::TabCtx {
             has_doc: self.ed.is_some(),
+            has_recordsets: self
+                .ed
+                .as_ref()
+                .and_then(|ed| ed.doc.data_parts.as_ref())
+                .is_some_and(|p| !p.recordsets.is_empty()),
             has_sel: self.sel.is_some(),
             multi_sel: sel_count >= 2,
             tri_sel: sel_count >= 3,

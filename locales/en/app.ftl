@@ -783,7 +783,35 @@ line-moved-but-name-is-formula-d = line moved, but { $name } is formula-driven a
 line-tool = Line Tool
 line-tool-planned = Line tool — planned
 line-weight = Line weight
+# $linked (Number) - shapes linked
+# $total (Number) - shapes the match ran over
+# $field (String) - the shape-data field matched by
+link-data-done = Linked { $linked } of { $total } shapes by { $field }
+# $e (String) - the failure's error text
+link-data-failed-e = Link failed: { $e }
+link-data-heading = Link the recordset's rows to shapes
+link-data-match-by = Match by shape-data field:
+link-data-match-hint = The field whose values match the recordset's key
+# $field (String) - the shape-data field matched by
+link-data-none = No shape matched by { $field } — nothing linked
+link-data-recordset = Recordset:
+link-data-run = Link
+link-data-tip = Link Data to Shapes — link recordset rows onto shapes by a matching shape-data field
 link-data-to-shapes = Link Data to Shapes
+# $count (Number) - unmatched shapes
+link-data-unmatched =
+    { $count ->
+        [one] { $count } shape carried no matching value:
+       *[other] { $count } shapes carried no matching value:
+    }
+# $page (Number) - the shape's page id
+# $shape (Number) - the unmatched shape's id
+# $field (String) - the shape-data field matched by
+link-data-unmatched-no-value = page { $page } shape { $shape }: no { $field } value
+# $page (Number) - the shape's page id
+# $shape (Number) - the unmatched shape's id
+# $value (String) - the value the shape carried
+link-data-unmatched-value = page { $page } shape { $shape }: { $value }
 links = Links
 location = Location
 lock-container = Lock Container

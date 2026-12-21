@@ -762,7 +762,23 @@ line-moved-but-name-is-formula-d = línea movida, pero { $name } está controlad
 line-tool = Herramienta Línea
 line-tool-planned = Herramienta Línea — planeado
 line-weight = Grosor de línea
+link-data-done = { $linked } de { $total } formas vinculadas por { $field }
+link-data-failed-e = Error al vincular: { $e }
+link-data-heading = Vincular las filas del conjunto de registros a las formas
+link-data-match-by = Coincidir por campo de datos de forma:
+link-data-match-hint = El campo cuyos valores coinciden con la clave del conjunto de registros
+link-data-none = Ninguna forma coincidió por { $field } — no se vinculó nada
+link-data-recordset = Conjunto de registros:
+link-data-run = Vincular
+link-data-tip = Vincular datos a formas — vincula filas del conjunto de registros a formas mediante un campo de datos de forma que coincida
 link-data-to-shapes = Vincular datos a formas
+link-data-unmatched =
+    { $count ->
+        [one] { $count } forma no llevaba ningún valor coincidente:
+       *[other] { $count } formas no llevaban ningún valor coincidente:
+    }
+link-data-unmatched-no-value = página { $page } forma { $shape }: sin valor de { $field }
+link-data-unmatched-value = página { $page } forma { $shape }: { $value }
 links = Vínculos
 location = Ubicación
 lock-container = Bloquear contenedor
