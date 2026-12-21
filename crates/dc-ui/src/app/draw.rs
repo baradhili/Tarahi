@@ -201,6 +201,10 @@ impl App {
             ctx.copy_text(txt);
         }
         self.poll_os_image();
+        // #32 W2.8: a data refresh's source reads land here, on the
+        // frame they arrive.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_data_refresh(&ctx);
         self.update_drag(&ctx);
         self.poll_dialog(&ctx);
         self.poll_stencil_extraction(&ctx);
@@ -242,6 +246,11 @@ impl App {
         self.replace_window(&ctx);
         self.comment_window(&ctx);
         self.shape_data_window(&ctx);
+        // #32 W2.8: the External Data window.
+        self.external_data_window(&ctx);
+        // #32 W2.8: the Data Selector surfaces (Quick Import, the
+        // Custom Import wizard, the processing dialog).
+        self.data_selector_windows(&ctx);
         self.size_pos_window(&ctx);
         // #211: the Pan & Zoom window and the View ▸ Task Panes
         // dropdown that opens it.
@@ -766,5 +775,16 @@ impl App {
                 self.tellme_help = None;
             }
         }
+
+        // The frame's last word: whether a popup menu was open while
+        // it drew (a ribbon flyout, a combo, the page's context
+        // menu) — the one-frame-lag mirror the next frame's
+        // `handle_shortcuts` reads, so an open popup owns Esc (#272)
+        // and nothing behind it runs. Must sit after the drawing it
+        // mirrors; egui's pass state is cleared as each pass begins,
+        // so an earlier read would always say none. (The Help block
+        // above returns early on its own Esc — that frame keeps the
+        // prior mirror, which no open popup invalidates.)
+        self.popup_open_last_frame = ctx.any_popup_open();
     }
 }

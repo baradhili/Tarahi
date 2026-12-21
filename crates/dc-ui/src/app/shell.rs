@@ -89,6 +89,14 @@ impl App {
             Action::ToggleRulers => self.view.show_rulers = !self.view.show_rulers,
             Action::ToggleComments => self.show_comments = !self.show_comments,
             Action::ToggleSizePosition => self.size_pos_open = !self.size_pos_open,
+            Action::ToggleExternalData => self.external_data_open = !self.external_data_open,
+            // #32 W2.8: the Data tab's Refresh All — every recordset
+            // with a named source. The web build has no dc-data
+            // reader (#511); the button is disabled there.
+            #[cfg(not(target_arch = "wasm32"))]
+            Action::RefreshAll => self.refresh_all_data(),
+            #[cfg(target_arch = "wasm32")]
+            Action::RefreshAll => {}
             // #211 (URS-1051): the Pan & Zoom window and the Task
             // Panes dropdown that opens it — anchored at the pointer's
             // last position (the click sits on the ribbon button; a
@@ -1210,13 +1218,14 @@ impl App {
                 self.keytips.strip_rect = Some(ui.min_rect());
             });
         // #192 4a: a Window-menu pick activates after the strip's
-        // mutable borrows end. A pending Save As picker belongs to the
+        // mutable borrows end. A document-bound picker (a Save As, or
+        // the External Data window's source browse) belongs to the
         // CURRENT editor (CodeRabbit #558 round): activating another
-        // document mid-picker would retarget the write, so the pick is
-        // dropped while the picker is open — the window menu still
-        // closes (the user re-picks after the save resolves).
+        // document mid-picker would retarget the result, so the pick
+        // is dropped while the picker is open — the window menu still
+        // closes (the user re-picks after the picker resolves).
         if let Some(ix) = self.pending_activate.take() {
-            if !matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
+            if !self.doc_bound_picker_pending() {
                 self.activate_doc(ix);
             }
         }

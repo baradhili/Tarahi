@@ -361,15 +361,18 @@ impl App {
             sel: self.sel,
             sel_set: std::mem::take(&mut self.sel_set),
             group_edit: std::mem::take(&mut self.group_edit),
+            // #32 W2.8: the External Data sources are the document's.
+            external_data_sources: std::mem::take(&mut self.external_data_sources),
         });
     }
 
     /// #192 4a: activate an inactive document — the active one swaps
-    /// into its slot (nothing is lost). Blocked while a Save As picker
-    /// is pending so the picker's result stays bound to the document
-    /// that opened it (PR #558 review).
+    /// into its slot (nothing is lost). Blocked while a document-bound
+    /// picker is pending (a Save As, or the External Data window's
+    /// source browse) so the picker's result stays bound to the
+    /// document that opened it (PR #558 review).
     pub(super) fn activate_doc(&mut self, ix: usize) {
-        if ix >= self.docs.len() || matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
+        if ix >= self.docs.len() || self.doc_bound_picker_pending() {
             return;
         }
         let mut incoming = self.docs.swap_remove(ix);
@@ -399,6 +402,12 @@ impl App {
         self.sel = incoming.sel;
         self.sel_set = incoming.sel_set;
         self.group_edit = incoming.group_edit;
+        // #32 W2.8: the External Data sources came in with the
+        // document (recordset IDs collide across documents); the
+        // shown recordset, row and report were the outgoing
+        // document's — they reset, and a refresh reading for it goes.
+        self.external_data_sources = std::mem::take(&mut incoming.external_data_sources);
+        self.reset_external_data_view();
         // The AutoAdd popup's anchor and arrow direction belong to
         // the OUTGOING document — clear them so a pick cannot target
         // the incoming one (#186 review); hovering an arrow reopens.
@@ -446,10 +455,11 @@ impl App {
     }
 
     pub(super) fn close_doc(&mut self) {
-        // Keep the active document in place while a Save As picker is
-        // pending so the picker's result cannot write a promoted doc
-        // (PR #558 review).
-        if matches!(self.dialog, Some(PendingDialog::SaveAs(_))) {
+        // Keep the active document in place while a document-bound
+        // picker is pending (a Save As, or the External Data window's
+        // source browse) so the picker's result cannot write a
+        // promoted doc (PR #558 review).
+        if self.doc_bound_picker_pending() {
             return;
         }
         // Commit the live text edit against the document being closed
@@ -511,6 +521,11 @@ impl App {
         self.repl.session.cursor = 0;
         self.repl.session.current = None;
         self.find.status = crate::find_dlg::FindStatus::Idle;
+        // #32 W2.8: the closed document's External Data sources (and
+        // a refresh reading for it) go with it; a promoting
+        // document brings its own.
+        self.external_data_sources.clear();
+        self.reset_external_data_view();
         // #192 4a: another open document promotes to active.
         if !self.docs.is_empty() {
             let next = self.docs.remove(0);
@@ -522,6 +537,7 @@ impl App {
             self.path = next.path;
             self.dirty = next.dirty;
             self.shapesheets = next.shapesheets;
+            self.external_data_sources = next.external_data_sources;
             let name = self
                 .path
                 .file_name()

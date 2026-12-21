@@ -431,6 +431,23 @@ fn fresh_source(recordset: &Recordset) -> dc_core::datalink::FreshSource {
     }
 }
 
+/// Read one tier-1 source file and render it as the refresh
+/// engine's input, with the wall-clock `TimeRefreshed` stamp
+/// (#32 W2.8): the External Data window's Refresh shares the CLI
+/// driver's reader and stamp through this one seam, so the window's
+/// refresh behaves exactly like `dc data refresh` and dc-ui never
+/// touches dc-data (the wasm-graph rule — the browser build keeps a
+/// dc-data-free UI).
+pub fn read_fresh_source(
+    source: &Path,
+    table: Option<&str>,
+) -> Result<(dc_core::datalink::FreshSource, String)> {
+    Ok((
+        fresh_source(&read_source(source, table)?),
+        dc_data::timestamp_now(),
+    ))
+}
+
 /// The recordset `--recordset` names, or the package's only one —
 /// an ambiguous count is an error naming every candidate, never a
 /// silent pick.

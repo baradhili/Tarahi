@@ -121,9 +121,7 @@ impl App {
     /// a dirty document prompts first, and the confirmed prompt runs
     /// the template instead of the blank drawing (`new_target`).
     pub(super) fn use_template(&mut self, target: TplTarget) {
-        if matches!(self.dialog, Some(PendingDialog::SaveAs(_)))
-            || self.tpl_blocked_by_open(&target)
-        {
+        if self.doc_bound_picker_pending() || self.tpl_blocked_by_open(&target) {
             return;
         }
         // A live draft commits BEFORE the gate: the commit is what
@@ -331,7 +329,15 @@ impl App {
                     // blank — the flag `supersede_pending_tpl_download`
                     // set on the flight) outranks it the same way. The
                     // file stays cached; a note says where to find it.
-                    let superseded = d.superseded || self.confirm_new || self.new_target.is_some();
+                    // And so does a document-bound picker (a Save As, or
+                    // the External Data window's source browse, #32
+                    // W2.8): `use_template` would drop the start under
+                    // it silently — the file stays cached, the note
+                    // says where.
+                    let superseded = d.superseded
+                        || self.confirm_new
+                        || self.new_target.is_some()
+                        || self.doc_bound_picker_pending();
                     if superseded {
                         self.status = crate::i18n::strs().msg_template_download_deferred(&d.name);
                     } else {

@@ -102,6 +102,7 @@ fn svg(name: &str) -> Option<&'static str> {
         "rename-box" => include_str!("../assets/icons/rename-box.svg"),
         "pin" => include_str!("../assets/icons/pin.svg"),
         "window-close" => include_str!("../assets/icons/window-close.svg"),
+        "key" => include_str!("../assets/icons/key.svg"),
         _ => return None,
     })
 }

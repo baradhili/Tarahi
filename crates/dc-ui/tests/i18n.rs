@@ -1141,3 +1141,241 @@ fn language_switch_renders_russian_shell() {
         ),
     );
 }
+
+/// #32 W2.8: the External Data window under Persian mirrors — the
+/// columns swap (the key column reads last, at the visual left), the
+/// row-selector gutter sits at the reading start (the right), and the
+/// nav bar with them (first row at the visual right of last row).
+#[test]
+fn rtl_external_data_window_mirrors_its_columns() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    // Pin FIRST, construct, then switch.
+    dc_ui::i18n::pin_english();
+    let app = App::with_blank();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    // The state-carrying harness: the file open needs the App. The
+    // canvas's settle-gate repaint keeps frames alive after an open —
+    // run() gets the steps it needs (the interactions suite's rule).
+    let mut harness = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+                app.draw(ui);
+            },
+            app,
+        );
+    harness.run();
+    let tmp = tempfile::tempdir().unwrap();
+    let (package, _csv) = common::recordset_fixture(tmp.path(), 2);
+    let want = package.display().to_string();
+    harness.state_mut().open_file_for_test(package);
+    // The open is a flight: wait for the landed path and the scrim to
+    // drop (the interactions suite's rule).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the open never landed"
+        );
+        harness.run();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let landed = {
+            let s = harness.state();
+            s.debug_doc_path() == want
+                && !s.debug_loading_for_test()
+                && !s.debug_rendering_for_test()
+        };
+        if landed {
+            break;
+        }
+    }
+    harness.run();
+    // Data ▸ External Data Window, by their Persian names.
+    harness
+        .get_by_role_and_label(egui::Role::Tab, "داده")
+        .click();
+    for _ in 0..5 {
+        harness.run();
+    }
+    harness
+        .get_by_role_and_label(egui::Role::Button, "پنجرهٔ دادهٔ بیرونی")
+        .click();
+    for _ in 0..3 {
+        harness.run();
+    }
+
+    use egui_kittest::kittest::NodeT;
+    let headers: Vec<(String, egui::Rect)> = harness
+        .query_all_by_role(egui::Role::ColumnHeader)
+        .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+        .collect();
+    assert_eq!(
+        headers.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
+        ["Owner", "Step_ID"],
+        "the columns swap: the key column reads last"
+    );
+    assert!(
+        headers[0].1.left() < headers[1].1.left(),
+        "they run right-to-left: {headers:?}"
+    );
+    // The gutter sits at the reading start: every row reaches about a
+    // gutter's width further RIGHT than the last header (the key
+    // column's), and not left of the first.
+    let rightmost_header = headers[1].1.right();
+    let leftmost_header = headers[0].1.left();
+    let rows: Vec<egui::Rect> = harness
+        .query_all_by_role(egui::Role::Row)
+        .map(|n| n.rect())
+        .collect();
+    assert_eq!(rows.len(), 2, "one row node per cached row");
+    for r in &rows {
+        let gutter = r.right() - rightmost_header;
+        assert!(
+            (18.0..=26.0).contains(&gutter) && r.left() <= leftmost_header,
+            "the row-selector gutter is on the right: {r:?} (gutter {gutter}, headers {headers:?})"
+        );
+    }
+    // The nav bar mirrors: first row at the visual right of last row.
+    let first = harness
+        .get_by_role_and_label(egui::Role::Button, "ردیف اول")
+        .rect();
+    let last = harness
+        .get_by_role_and_label(egui::Role::Button, "ردیف آخر")
+        .rect();
+    assert!(
+        first.left() > last.right(),
+        "first row ({first:?}) sits right of last row ({last:?})"
+    );
+}
+
+/// #32 W2.8: the Data Selector under Persian. Its CHROME mirrors
+/// through the house's mirrored rows — the title takes the reading
+/// edge with the ✕ to its left; the footer's actions run on from the
+/// visual left (Next, Back, Cancel; a sub-dialog's OK, Cancel) — on a
+/// wizard page and on a sub-dialog alike. The body keeps the shared
+/// dialog scope's plain vertical layout in every language (#257 item
+/// 3: the right-aligned form degenerates in nested children, and
+/// full-body right-alignment is a recorded egui limitation), each
+/// label bidi-shaped in place.
+#[test]
+fn rtl_data_selector_mirrors_its_chrome() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    // Pin FIRST, construct, then switch.
+    dc_ui::i18n::pin_english();
+    let app = App::with_blank();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+                app.draw(ui);
+            },
+            app,
+        );
+    harness.run();
+    // The chrome's labels, from the live catalog.
+    let (title, close, back, next, cancel, opener, sub_title, ok) = {
+        let s = dc_ui::i18n::strs();
+        (
+            s.msg_ds_title(),
+            s.msg_close(),
+            s.msg_ds_back(),
+            s.msg_ds_next(),
+            s.msg_cancel(),
+            s.msg_ds_select_columns(),
+            s.msg_ds_select_columns_title(),
+            s.msg_ok(),
+        )
+    };
+    assert_ne!(title, "Data Selector", "the catalog under test is Persian");
+
+    // A wizard page.
+    harness
+        .state_mut()
+        .debug_open_data_selector_for_test(false, 1);
+    harness.run();
+    let page_title = harness
+        .get_by_role_and_label(egui::Role::Label, &title)
+        .rect();
+    let page_close = harness
+        .get_by_role_and_label(egui::Role::Button, &close)
+        .rect();
+    assert!(
+        page_close.right() <= page_title.left(),
+        "the title takes the reading edge, the ✕ to its left: {page_title:?} vs {page_close:?}"
+    );
+    let next_rect = harness
+        .get_by_role_and_label(egui::Role::Button, &next)
+        .rect();
+    let back_rect = harness
+        .get_by_role_and_label(egui::Role::Button, &back)
+        .rect();
+    let cancel_rect = harness
+        .get_by_role_and_label(egui::Role::Button, &cancel)
+        .rect();
+    assert!(
+        next_rect.right() <= back_rect.left() && back_rect.right() <= cancel_rect.left(),
+        "the footer's actions run on from the visual left — Next, Back, Cancel: {next_rect:?} {back_rect:?} {cancel_rect:?}"
+    );
+
+    // A sub-dialog over its page. Both dialogs carry a title, a ✕ and
+    // (page 4) a Cancel, and as centred modals they sit only a few
+    // pixels apart — which is "topmost" is no way to tell them apart.
+    // What is: the sub-dialog's are the controls that APPEAR with it.
+    // The page's own, before it opens.
+    harness
+        .state_mut()
+        .debug_open_data_selector_for_test(false, 4);
+    harness.run();
+    let closes = |h: &egui_kittest::Harness<'_, App>| -> Vec<egui::Rect> {
+        h.get_all_by_role_and_label(egui::Role::Button, &close)
+            .map(|n| n.rect())
+            .collect()
+    };
+    let cancels = |h: &egui_kittest::Harness<'_, App>| -> Vec<egui::Rect> {
+        h.get_all_by_role_and_label(egui::Role::Button, &cancel)
+            .map(|n| n.rect())
+            .collect()
+    };
+    let page_closes = closes(&harness);
+    let page_cancels = cancels(&harness);
+    assert_eq!(page_closes.len(), 1, "the page's one ✕");
+    assert_eq!(page_cancels.len(), 1, "the page's one Cancel");
+    harness
+        .get_by_role_and_label(egui::Role::Button, &opener)
+        .click();
+    harness.run();
+    let appeared = |before: &[egui::Rect], after: &[egui::Rect]| {
+        after
+            .iter()
+            .find(|r| !before.contains(r))
+            .copied()
+            .expect("the sub-dialog brought its own")
+    };
+    let sub_title = harness
+        .get_by_role_and_label(egui::Role::Label, &sub_title)
+        .rect();
+    let sub_close = appeared(&page_closes, &closes(&harness));
+    assert!(
+        sub_close.right() <= sub_title.left() && sub_close.top() < sub_title.bottom(),
+        "the sub-dialog's own ✕ is to its title's left, on its title's row: {sub_close:?} vs {sub_title:?}"
+    );
+    let ok_rect = harness
+        .get_by_role_and_label(egui::Role::Button, &ok)
+        .rect();
+    let sub_cancel_rect = appeared(&page_cancels, &cancels(&harness));
+    assert!(
+        (sub_cancel_rect.center().y - ok_rect.center().y).abs() < 2.0
+            && ok_rect.right() <= sub_cancel_rect.left()
+            && ok_rect.top() > sub_title.top(),
+        "the sub-dialog's footer runs on from the visual left — OK, Cancel: {ok_rect:?} {sub_cancel_rect:?} (title {sub_title:?})"
+    );
+}

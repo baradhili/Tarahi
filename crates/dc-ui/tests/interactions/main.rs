@@ -34,6 +34,54 @@ fn strip_bidi(s: &str) -> String {
         .replace("\\u{2069}", "")
 }
 
+/// Whitespace-collapsed text: a wrapped label breaks its text across
+/// lines, so a phrase that spans the break matches only after this.
+fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every text the frame carries — a node's label, or a Label's value
+/// (where AccessKit stores a Label's text) — bidi marks stripped
+/// (`strip_bidi`) and whitespace-collapsed (#32 W2.8's window and
+/// Data Selector tests).
+fn frame_texts(h: &Harness<'_, App>) -> Vec<String> {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    h.query_all(egui_kittest::kittest::By::default())
+        .filter_map(|n| {
+            let a = n.accesskit_node();
+            let raw = if a.role() == egui::Role::Label {
+                a.value()
+            } else {
+                a.label()
+            };
+            let t = collapse_ws(&strip_bidi(&raw?));
+            (!t.is_empty()).then_some(t)
+        })
+        .collect()
+}
+
+/// Assert some text on the frame contains `needle` (the whole frame's
+/// texts ride the failure message).
+#[track_caller]
+fn assert_text(h: &Harness<'_, App>, needle: &str) {
+    let needle = collapse_ws(needle);
+    assert!(
+        frame_texts(h).iter().any(|t| t.contains(&needle)),
+        "no text contains {needle:?}; the frame carries: {:#?}",
+        frame_texts(h)
+    );
+}
+
+#[track_caller]
+fn assert_no_text(h: &Harness<'_, App>, needle: &str) {
+    let needle = collapse_ws(needle);
+    assert!(
+        !frame_texts(h).iter().any(|t| t.contains(&needle)),
+        "a text contains {needle:?}: {:#?}",
+        frame_texts(h)
+    );
+}
+
 fn harness_with_blank() -> Harness<'static, App> {
     find_harness_with_width(1280.0)
 }
@@ -473,8 +521,10 @@ mod autoconnect;
 mod connector_body;
 mod connectors;
 mod context_menus;
+mod data_selector;
 mod dialogs_data;
 mod drag_resize_text;
+mod external_data;
 mod groups_containers;
 mod open_zoom;
 mod options_theme;
