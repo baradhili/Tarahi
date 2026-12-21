@@ -521,6 +521,7 @@ mod autoconnect;
 mod connector_body;
 mod connectors;
 mod context_menus;
+mod data_flow;
 mod data_selector;
 mod dialogs_data;
 mod drag_resize_text;

@@ -494,8 +494,6 @@ pub fn autolink_fixture(
     dir: &std::path::Path,
     rows: usize,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
-    use vsdx::model::*;
-
     let mut csv = String::from("Step_ID,Owner\n");
     for i in 0..rows {
         let owner = if i == 0 { "Draft" } else { "" };
@@ -504,34 +502,14 @@ pub fn autolink_fixture(
     let csv_path = dir.join("steps.csv");
     std::fs::write(&csv_path, &csv).unwrap();
 
-    let mut doc = Document::default();
-    let mut page_sheet = Sheet::default();
-    page_sheet.set_cell("PageWidth", Cell::value("8.5"));
-    page_sheet.set_cell("PageHeight", Cell::value("11"));
-    let mut shapes = Vec::new();
-    for i in 0..rows as i64 {
-        shapes.push(keyed_shape(i + 1, &(100 * (i + 1)).to_string()));
-    }
-    // The unmatched one: a Step_ID no row keys.
-    shapes.push(keyed_shape(rows as i64 + 1, "999"));
-    doc.pages.push(Page {
-        id: 0,
-        name: "Page-1".into(),
-        attrs: vec![("ID".into(), "0".into()), ("NameU".into(), "Page-1".into())],
-        children: vec![IndexChild::Sheet {
-            tag: "PageSheet".into(),
-            sheet: page_sheet,
-        }],
-        shapes,
-        part: "visio/pages/page1.xml".into(),
-        contents_attrs: vec![(
-            "xmlns".to_string(),
-            "http://schemas.microsoft.com/office/visio/2012/main".to_string(),
-        )],
-        ..Page::default()
-    });
-    let base = dir.join("autolink-base.vsdx");
-    vsdx::write::save(&doc, &base).unwrap();
+    // The keyed shapes: rows many keyed 100, 200, … plus the one
+    // unmatched "999" (a Step_ID no row keys).
+    let keys: Vec<String> = (0..rows)
+        .map(|i| (100 * (i as i64 + 1)).to_string())
+        .chain([String::from("999")])
+        .collect();
+    let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let base = keyed_shapes_package(dir, "autolink-base", &key_refs);
 
     let mut ed = dc_core::Editor::open(&base).unwrap();
     let rs = dc_data::from_csv(&csv_path).unwrap();
@@ -543,6 +521,43 @@ pub fn autolink_fixture(
     let package = dir.join("autolink.vsdx");
     ed.save_as(&package).unwrap();
     (package, csv_path)
+}
+
+/// A one-page package of keyed shapes with NO recordset — Quick
+/// Import's landing document (#604 W2.9e's start).
+pub fn keyed_shapes_package(
+    dir: &std::path::Path,
+    name: &str,
+    keys: &[&str],
+) -> std::path::PathBuf {
+    use vsdx::model::*;
+    let mut doc = Document::default();
+    let mut page_sheet = Sheet::default();
+    page_sheet.set_cell("PageWidth", Cell::value("8.5"));
+    page_sheet.set_cell("PageHeight", Cell::value("11"));
+    doc.pages.push(Page {
+        id: 0,
+        name: "Page-1".into(),
+        attrs: vec![("ID".into(), "0".into()), ("NameU".into(), "Page-1".into())],
+        children: vec![IndexChild::Sheet {
+            tag: "PageSheet".into(),
+            sheet: page_sheet,
+        }],
+        shapes: keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| keyed_shape(i as i64 + 1, k))
+            .collect(),
+        part: "visio/pages/page1.xml".into(),
+        contents_attrs: vec![(
+            "xmlns".to_string(),
+            "http://schemas.microsoft.com/office/visio/2012/main".to_string(),
+        )],
+        ..Page::default()
+    });
+    let path = dir.join(format!("{name}.vsdx"));
+    vsdx::write::save(&doc, &path).unwrap();
+    path
 }
 
 /// One shape carrying `Prop.Step_ID = key` (the W2.9b/c match field).
