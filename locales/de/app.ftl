@@ -78,10 +78,17 @@ autocorrect-options-planned = AutoKorrektur-Optionen — geplant
 autolink-after-refresh = AutoLink nach Aktualisierung
 autolink-after-refresh-tip = AutoLink nach Aktualisierung — geplant (#604)
 automatic-resize = Automatische Größe
-auto-link-done = Automatisch { $rows } Zeilen nach Schlüssel verknüpft: { $keys }
+auto-link-done =
+    { $rows ->
+        [one] Automatisch eine Zeile nach Schlüssel verknüpft: { $keys }
+       *[other] Automatisch { $rows } Zeilen nach Schlüssel verknüpft: { $keys }
+    }
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = Keine Form entsprach { $fields } — nichts verknüpft
-auto-link-recordset = { $name }: { $linked } von { $total } Formen nach { $field } verknüpft
+auto-link-recordset = { $name }: { $linked } von { $total } { $total ->
+        [one] Form
+       *[other] Formen
+    } nach { $field } verknüpft
 auto-link-tip = Automatisch anknüpfen — Ein Klick: Recordset-Zeilen werden Formen zugeordnet, deren gleichnamiges Formdatenfeld den Schlüssel trägt
 automatically-link = Automatisch verknüpfen
 background = Hintergrund

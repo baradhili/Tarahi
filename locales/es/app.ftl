@@ -83,10 +83,17 @@ autocorrect-options-planned = Opciones de Autocorrección — planeado
 autolink-after-refresh = Vinculación automática tras actualizar
 autolink-after-refresh-tip = Vinculación automática tras actualizar — planeado (#604)
 automatic-resize = Cambio de tamaño automático
-auto-link-done = Vinculadas automáticamente { $rows } filas por clave: { $keys }
+auto-link-done =
+    { $rows ->
+        [one] Se vinculó automáticamente una fila por clave: { $keys }
+       *[other] Se vincularon automáticamente { $rows } filas por clave: { $keys }
+    }
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = Ninguna forma coincidió por { $fields } — no se vinculó nada
-auto-link-recordset = { $name }: vinculadas { $linked } de { $total } formas por { $field }
+auto-link-recordset = { $name }: { $linked } de { $total } { $total ->
+        [one] forma vinculada
+       *[other] formas vinculadas
+    } por { $field }
 auto-link-tip = Vincular automáticamente — de un solo clic: vincula filas del conjunto de registros a formas cuyo campo de datos de forma con el mismo nombre lleva la clave
 automatically-link = Vincular automáticamente
 background = Fondo

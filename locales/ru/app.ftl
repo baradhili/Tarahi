@@ -77,12 +77,13 @@ autocorrect-options-planned = Параметры автозамены — зап
 autolink-after-refresh = Автосвязывание после обновления
 autolink-after-refresh-tip = Автосвязывание после обновления — запланировано (#604)
 automatic-resize = Автоматическое изменение размера
-auto-link-done = Автоматически связано { $rows } { $rows ->
-        [one] строка
-        [few] строки
-        [many] строк
-       *[other] строки
-    } по ключу: { $keys }
+auto-link-done =
+    { $rows ->
+        [one] Автоматически связана { $rows } строка по ключу: { $keys }
+        [few] Автоматически связано { $rows } строки по ключу: { $keys }
+        [many] Автоматически связано { $rows } строк по ключу: { $keys }
+       *[other] Автоматически связано { $rows } строки по ключу: { $keys }
+    }
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = Ни одна фигура не сопоставлена по { $fields } — связи не созданы
 auto-link-recordset = { $name }: связано { $linked } из { $total } { $total ->
