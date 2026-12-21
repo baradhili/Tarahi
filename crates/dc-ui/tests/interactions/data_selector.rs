@@ -596,10 +596,7 @@ fn quick_import_page_takes_a_source() {
     // A picked file fills the field (the picker's own path bytes).
     let tmp = tempfile::tempdir().unwrap();
     let (_embedded, csv) = common::recordset_fixture(tmp.path(), 2);
-    h.state_mut().preset_file_dialog_for_test(Some(csv.clone()));
-    h.get_by_label("Browse…").click();
-    h.run();
-    h.run();
+    pick_source(&mut h, &csv);
     assert_eq!(
         h.state().debug_quick_import_source_for_test().unwrap().0,
         csv.display().to_string()
@@ -658,10 +655,7 @@ fn quick_import_embeds_a_recordset_and_undo_removes_it() {
 
     h.state_mut().debug_open_data_selector_for_test(true, 0);
     h.run();
-    h.state_mut().preset_file_dialog_for_test(Some(csv));
-    h.get_by_label("Browse…").click();
-    h.run();
-    h.run();
+    pick_source(&mut h, &csv);
     h.get_by_label("Done").click();
     // One frame: the page went, the processing dialog rides the
     // flight, and the read is in the air (the landing is later
@@ -721,10 +715,7 @@ fn quick_import_refuses_a_second_recordset() {
 
     h.state_mut().debug_open_data_selector_for_test(true, 0);
     h.run();
-    h.state_mut().preset_file_dialog_for_test(Some(csv));
-    h.get_by_label("Browse…").click();
-    h.run();
-    h.run();
+    pick_source(&mut h, &csv);
     h.get_by_label("Done").click();
     h.run();
     assert_eq!(page(&h), Some(0), "the refusal leaves the page up");
@@ -752,10 +743,7 @@ fn quick_import_drops_a_stale_landing() {
     let (_embedded, csv) = common::recordset_fixture(tmp.path(), 2);
     h.state_mut().debug_open_data_selector_for_test(true, 0);
     h.run();
-    h.state_mut().preset_file_dialog_for_test(Some(csv));
-    h.get_by_label("Browse…").click();
-    h.run();
-    h.run();
+    pick_source(&mut h, &csv);
     h.get_by_label("Done").click();
     h.step();
     assert!(h.state().debug_quick_import_for_test());
@@ -767,17 +755,36 @@ fn quick_import_drops_a_stale_landing() {
     assert!(h.state().debug_quick_import_progress_for_test().is_none());
 }
 
+/// Preset the picker, click Browse…, and wait for the picked source
+/// to reach the page's field: the preset dialog still resolves on a
+/// worker thread, so Done must not be clicked on a frame count — on
+/// a slow runner the field lags and the disabled Done swallows the
+/// click (the Windows CI flake on PR #614, the same race the round
+/// flagged in the end-to-end test).
+fn pick_source(h: &mut Harness<'_, App>, csv: &std::path::Path) {
+    let want = csv.display().to_string();
+    h.state_mut()
+        .preset_file_dialog_for_test(Some(csv.to_path_buf()));
+    h.get_by_label("Browse…").click();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while h.state().debug_quick_import_source_for_test() != Some((want.clone(), String::new())) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the picked source never reached the page"
+        );
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    h.run();
+}
+
 /// Drive one full Quick Import over `csv`, settle the flight, and
 /// dismiss the processing dialog through its own Done — leaving the
 /// landing's External Data window open.
 fn import_once(h: &mut Harness<'_, App>, csv: &std::path::Path) {
     h.state_mut().debug_open_data_selector_for_test(true, 0);
     h.run();
-    h.state_mut()
-        .preset_file_dialog_for_test(Some(csv.to_path_buf()));
-    h.get_by_label("Browse…").click();
-    h.run();
-    h.run();
+    pick_source(h, csv);
     h.get_by_label("Done").click();
     settle_import(h);
     h.get_by_label("Done").click();
