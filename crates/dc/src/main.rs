@@ -279,15 +279,15 @@ enum DataCmd {
         #[arg(long, conflicts_with = "overwrite_all")]
         reconcile: bool,
     },
-    /// Export a recordset's cached snapshot back out (#605 W4.4) —
-    /// the export direction: the rows the package carries (the cache
-    /// the refresh keeps current) written as a source file, CSV by
-    /// the -o extension; the source is never re-read and the input
-    /// file is untouched
+    /// Export a recordset's cached snapshot back out (#605 W4.4/W4.5a)
+    /// — the export direction: the rows the package carries (the
+    /// cache the refresh keeps current) written as a source file, CSV
+    /// or an Excel workbook by the -o extension; the source is never
+    /// re-read and the input file is untouched
     Export {
         /// The package carrying the recordset
         file: PathBuf,
-        /// Write the export here (.csv)
+        /// Write the export here (.csv or .xlsx)
         #[arg(short, long, value_name = "OUT")]
         out: PathBuf,
         /// The recordset to export (default: the package's only one)

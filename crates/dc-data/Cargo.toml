@@ -18,9 +18,8 @@ calamine.workspace = true
 # container, and the byte cap has to bound what a workbook DECODES
 # to, not what it compresses to (the workspace's own zip).
 zip.workspace = true
+# #605 W4.5a: the workbook writer (pure Rust, same zip underneath).
+rust_xlsxwriter.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-# Reader test fixtures (multi-sheet workbooks there is no corpus file
-# for); W4.5a promotes it to a real dependency for the writer.
-rust_xlsxwriter.workspace = true

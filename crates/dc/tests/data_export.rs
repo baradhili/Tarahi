@@ -199,3 +199,44 @@ fn corpus(relative: &str) -> PathBuf {
         .join("../../corpus/imported")
         .join(relative)
 }
+
+/// The W4.5a gate through the binaries: the refreshed package's
+/// recordset exported as a WORKBOOK re-imports through the W3.1
+/// reader as the recordset the edited source imports as — the
+/// workbook's own typing (numeric columns as numbers) is what makes
+/// the equality hold.
+#[test]
+fn exported_workbooks_re_import_through_the_excel_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = corpus_csv();
+    let embedded = tmp.path().join("embedded.vsdx");
+    ok(&run(&[
+        "data".into(),
+        "import".into(),
+        s(&csv),
+        "-o".into(),
+        s(&embedded),
+    ]));
+
+    let exported = tmp.path().join("exported.xlsx");
+    let out = run(&[
+        "data".into(),
+        "export".into(),
+        s(&embedded),
+        "-o".into(),
+        s(&exported),
+    ]);
+    let report = ok(&out);
+    assert!(
+        report.contains("recordset: 1")
+            && report.contains("rows: 8")
+            && report.contains(&format!("wrote: {}", exported.display())),
+        "the report tells the export's story:\n{report}"
+    );
+
+    let out_rs = dc_data::from_xlsx(&exported, None).unwrap();
+    let src_rs = dc_data::from_csv(&csv).unwrap();
+    assert_eq!(out_rs.columns, src_rs.columns, "same columns and types");
+    assert_eq!(out_rs.rows, src_rs.rows, "same rows");
+    assert_eq!(out_rs.detect_key(), src_rs.detect_key());
+}

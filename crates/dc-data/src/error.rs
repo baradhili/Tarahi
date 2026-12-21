@@ -18,6 +18,24 @@ pub enum DataError {
     #[error("Excel workbook read failed: {0}")]
     Xlsx(#[from] calamine::XlsxError),
 
+    #[error("Excel workbook write failed: {0}")]
+    XlsxWrite(#[from] rust_xlsxwriter::XlsxError),
+
+    #[error(
+        "the numeric column {column:?} carries the value {value:?} at row \
+         {row} (0-based), which is not a number — a typed export cannot \
+         write it without changing it (the coercion boundary is W3.4b's, \
+         not the writer's guess)"
+    )]
+    NumericColumnText {
+        /// The numeric column's name.
+        column: String,
+        /// The non-numeric cached text.
+        value: String,
+        /// The 0-based row the text sits on.
+        row: usize,
+    },
+
     #[error("the workbook's container could not be read: {0}")]
     Zip(#[from] zip::result::ZipError),
 

@@ -29,7 +29,7 @@ pub mod readers;
 
 pub use author::{author, timestamp_now, AuthoredRecordset};
 pub use error::DataError;
-pub use export::to_csv;
+pub use export::{to_csv, to_xlsx};
 pub use model::{
     Column, ColumnType, Recordset, Row, Value, MAX_CELLS, MAX_COLUMNS, MAX_ROWS, MAX_SOURCE_BYTES,
     MAX_VALUE_BYTES,

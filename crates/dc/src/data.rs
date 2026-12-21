@@ -417,14 +417,15 @@ pub fn run_refresh(
     Ok(())
 }
 
-/// `dc data export <file> -o <out.csv> [--recordset ID]` (#605 W4.4)
-/// — the export direction: the recordset's cached snapshot written
-/// back out, CSV by the output's extension (`.xlsx` joins at W4.5a).
-/// The recordset is `--recordset`'s, or the package's only one — the
-/// same resolution the other verbs use. The export reads the SNAPSHOT
-/// the package carries (the cache the refresh keeps current); it
-/// never re-reads the source — that is refresh's act — and it mutates
-/// nothing, so the input is parsed, not opened as an editor.
+/// `dc data export <file> -o <out.csv|out.xlsx> [--recordset ID]`
+/// (#605 W4.4, W4.5a) — the export direction: the recordset's cached
+/// snapshot written back out, CSV or an Excel workbook by the
+/// output's extension. The recordset is `--recordset`'s, or the
+/// package's only one — the same resolution the other verbs use. The
+/// export reads the SNAPSHOT the package carries (the cache the
+/// refresh keeps current); it never re-reads the source — that is
+/// refresh's act — and it mutates nothing, so the input is parsed,
+/// not opened as an editor.
 ///
 /// The report is the import report's own shape, so an export-read
 /// pair reads the same at both ends:
@@ -469,8 +470,25 @@ pub fn run_export(file: &Path, out: &Path, recordset: Option<i64>) -> Result<()>
             let names: Vec<String> = snap.columns.iter().map(|c| c.name.clone()).collect();
             dc_data::to_csv(&names, &snap.rows, staged.as_file_mut())?;
         }
+        // The workbook writer (W4.5a): the recordset's name rides the
+        // worksheet, its numeric columns ride the workbook's own
+        // typing — an exported workbook re-imports through W3.1 as
+        // the recordset it came from.
+        Some("xlsx") => {
+            let columns: Vec<(String, bool)> = snap
+                .columns
+                .iter()
+                .map(|c| (c.name.clone(), c.numeric))
+                .collect();
+            dc_data::to_xlsx(
+                snap.name.as_deref().unwrap_or("Data"),
+                &columns,
+                &snap.rows,
+                staged.as_file_mut(),
+            )?;
+        }
         _other => bail!(
-            "cannot infer an export format from {} — use .csv",
+            "cannot infer an export format from {} — use .csv or .xlsx",
             out.display()
         ),
     }
