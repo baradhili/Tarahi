@@ -982,6 +982,23 @@ impl App {
                     if let Some((name, rows)) = summary {
                         self.status = s.msg_quick_import_done(name, rows);
                     }
+                    // The source selection belongs to the recordset
+                    // INSTANCE, not its ID: a fresh standalone
+                    // authoring numbers its recordset 1, so an
+                    // undone-then-replaced import reuses the ID, and a
+                    // source named for the FIRST instance would have
+                    // the replacement reading a file its author never
+                    // chose for it. The landing drops any inherited
+                    // entry — the snapshot contract asks again
+                    // (CodeRabbit architecture round on PR #614).
+                    let landed: Vec<i64> = self
+                        .ed()
+                        .and_then(|ed| ed.doc.data_parts.as_ref())
+                        .map(|parts| parts.recordsets.iter().map(|rs| rs.id).collect())
+                        .unwrap_or_default();
+                    for id in landed {
+                        self.external_data_sources.remove(&id);
+                    }
                     // The window opens on the new recordset, the way
                     // the reference's import does. The view reset the
                     // landing owes would take the processing dialog

@@ -82,6 +82,7 @@ auto-link-done = به‌طور خودکار { $rows } ردیف بر اساس ک�
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = هیچ شکلی با { $fields } تطبیق نیافت — چیزی پیوند نشد
 auto-link-recordset = { $name }: { $linked } از { $total } شکل بر اساس { $field } پیوند شد
+auto-link-shared = صفحهٔ { $page } شکل { $shape }: { $columns } از چند مجموعه‌ردیف ساخته شده — مقادیر پیوندِ بعدی معیار است
 auto-link-tip = پیوند خودکار — یک‌ضربه: ردیف‌های مجموعه‌ردیف به شکل‌هایی وصل می‌شوند که فیلد دادهٔ هم‌نامشان کلید را دارد
 automatically-link = پیوند خودکار
 background = پس‌زمینه

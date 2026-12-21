@@ -102,6 +102,10 @@ auto-link-recordset = { $name }: linked { $linked } of { $total } { $total ->
         [one] shape
        *[other] shapes
     } by { $field }
+# $page (Number) - the page of the shared shape
+# $shape (Number) - the shape two recordsets mint onto
+# $columns (String) - the shared column names, comma-joined
+auto-link-shared = page { $page } shape { $shape }: { $columns } minted by several recordsets — the later link's values stand
 auto-link-tip = Automatically Link — one-shot: match recordset rows onto shapes whose same-named shape-data field carries the key
 automatically-link = Automatically Link
 background = Background

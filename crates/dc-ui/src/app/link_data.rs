@@ -160,7 +160,7 @@ impl App {
     /// the frame like the dialog's Link.
     pub(super) fn run_auto_link(&mut self) {
         let s = crate::i18n::strs();
-        let recordsets: Vec<(i64, String, String)> = self
+        let recordsets: Vec<(i64, String, String, Vec<String>)> = self
             .ed()
             .map(|ed| &ed.doc)
             .and_then(|doc| doc.data_parts.as_ref())
@@ -173,7 +173,22 @@ impl App {
                             .primary_key
                             .as_ref()
                             .and_then(|k| k.column_name_id.clone())?;
-                        Some((rs.id, super::external_data::recordset_name(rs), key))
+                        let columns: Vec<String> = rs
+                            .columns
+                            .as_ref()
+                            .map(|cs| {
+                                cs.columns
+                                    .iter()
+                                    .map(|c| c.column_name_id.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        Some((
+                            rs.id,
+                            super::external_data::recordset_name(rs),
+                            key,
+                            columns,
+                        ))
                     })
                     .collect()
             })
@@ -194,7 +209,8 @@ impl App {
         let mut linked_keys: Vec<String> = Vec::new();
         let mut examined_keys: Vec<String> = Vec::new();
         let mut failures: Vec<(String, String)> = Vec::new();
-        for (id, name, key) in &recordsets {
+        let mut hits: Vec<Vec<(i64, i64)>> = vec![Vec::new(); recordsets.len()];
+        for (ix, (id, name, key, _)) in recordsets.iter().enumerate() {
             if !examined_keys.iter().any(|k| k == key) {
                 examined_keys.push(key.clone());
             }
@@ -204,6 +220,11 @@ impl App {
                 .and_then(|ed| dc_core::datalink::auto_link(&ed.doc, *id, key))
             {
                 Ok(plan) => {
+                    hits[ix] = plan
+                        .linked
+                        .iter()
+                        .map(|hit| (hit.page, hit.shape))
+                        .collect();
                     let linked = plan.linked.len();
                     let total = linked + plan.unmatched.len();
                     rows_total += linked;
@@ -245,6 +266,16 @@ impl App {
                     failures.push((name.clone(), e));
                 }
             }
+        }
+        // The one batch's one hazard: two recordsets minting the
+        // SAME-NAMED `_VisDM_` row on one shape — both bindings
+        // stand, but the row is one, the later link's values are
+        // what land on it, and a refresh (name-keyed) cannot tell
+        // the writers apart. Detected and said, never silently
+        // delivered (CodeRabbit architecture round on PR #614).
+        let columns: Vec<Vec<String>> = recordsets.iter().map(|(_, _, _, cs)| cs.clone()).collect();
+        for (page, shape, cols) in shared_minted_rows(&columns, &hits) {
+            lines.push(s.msg_auto_link_shared(page, shape, cols.join(", ")));
         }
         let keys = linked_keys.join(", ");
         if cmds.is_empty() {
@@ -335,5 +366,77 @@ impl App {
                 self.status = s.msg_link_data_failed_e(format!("{e:#}"));
             }
         }
+    }
+}
+
+/// The `_VisDM_` rows more than one recordset would mint on the same
+/// shape: every column name two or more of the shape's linking
+/// recordsets share, per shape — the one-shot's shared destinations.
+/// Deterministic: shapes in (page, shape) order, names sorted.
+fn shared_minted_rows(
+    columns: &[Vec<String>],
+    hits: &[Vec<(i64, i64)>],
+) -> Vec<(i64, i64, Vec<String>)> {
+    let mut by_shape: std::collections::BTreeMap<(i64, i64), Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (ix, shapes) in hits.iter().enumerate() {
+        for shape in shapes {
+            by_shape.entry(*shape).or_default().push(ix);
+        }
+    }
+    by_shape
+        .into_iter()
+        .filter_map(|(shape, writers)| {
+            if writers.len() < 2 {
+                return None;
+            }
+            let mut shared: Vec<String> = Vec::new();
+            for col in columns.iter().flatten() {
+                let count = writers
+                    .iter()
+                    .filter(|w| columns.get(**w).is_some_and(|cs| cs.contains(col)))
+                    .count();
+                if count >= 2 && !shared.contains(col) {
+                    shared.push(col.clone());
+                }
+            }
+            shared.sort();
+            (!shared.is_empty()).then_some((shape.0, shape.1, shared))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shared_minted_rows;
+
+    /// Two recordsets sharing a column name and a shape collide on
+    /// exactly that row; disjoint column sets on the same shape do
+    /// not; a shape one recordset binds is nobody's collision.
+    #[test]
+    fn shared_rows_flag_only_the_colliding_columns() {
+        let columns = vec![
+            vec!["Step_ID".into(), "Owner".into()],
+            vec!["AssetID".into(), "Owner".into()],
+            vec!["Step_ID".into(), "Status".into()],
+        ];
+        let hits = vec![vec![(0, 1), (0, 2)], vec![(0, 1)], vec![(0, 3)]];
+        assert_eq!(
+            shared_minted_rows(&columns, &hits),
+            vec![(0, 1, vec!["Owner".to_string()])],
+            "shape 1 is bound by recordsets 0 and 1, sharing only Owner"
+        );
+    }
+
+    #[test]
+    fn shared_rows_stay_silent_without_a_collision() {
+        // Same shape, disjoint columns.
+        let columns = vec![vec!["A".into()], vec!["B".into()]];
+        let hits = vec![vec![(0, 7)], vec![(0, 7)]];
+        assert!(shared_minted_rows(&columns, &hits).is_empty());
+        // One writer.
+        let columns = vec![vec!["A".into()], vec!["A".into()]];
+        let hits = vec![vec![(0, 7)], vec![(1, 9)]];
+        assert!(shared_minted_rows(&columns, &hits).is_empty());
     }
 }

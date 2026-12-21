@@ -2780,11 +2780,12 @@ fn embed_data_parts_bytes(
     parts.insert(cache_part.to_string(), cache_xml.as_bytes().to_vec());
     // The wiring's second level: the container's own rels part, one
     // relationship — `rel_id` → the cache — matching the `Rel r:id`
-    // the container carries.
-    let target = std::path::Path::new(cache_part)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("recordset1.xml");
+    // the container carries. The target is relative to the
+    // CONTAINER's directory: a staged cache that lives elsewhere
+    // round-trips through its ../-form (a bare basename resolved to
+    // the container's own directory and the reopened package modeled
+    // no cache — CodeRabbit architecture round on PR #614).
+    let target = relative_target(&dir_of(DATA_RECORDSETS_PART), cache_part);
     let mut sidecar = String::from(decl());
     sidecar.push_str(&format!("<Relationships xmlns=\"{REL_NS}\">"));
     sidecar.push_str(&format!(
@@ -2984,8 +2985,10 @@ pub struct DataGraftUndo {
 /// carries data parts gets no merge — that is the exchange layer's
 /// (#605). The container is grafted under its canonical part
 /// (`visio/data/recordsets.xml`), the snapshot cache under its staged
-/// name, and the installed model's `part` is normalized to the
-/// container's so later re-serializations find it.
+/// name — an occupied destination is refused, never replaced, and the
+/// container's relationship target stays relative to the container so
+/// any location round-trips — and the installed model's `part` is
+/// normalized to the container's so later re-serializations find it.
 pub fn graft_data_parts(doc: &mut Document, mut staged: DataParts) -> Result<DataGraftUndo> {
     let pkg = doc
         .package
@@ -3017,6 +3020,17 @@ pub fn graft_data_parts(doc: &mut Document, mut staged: DataParts) -> Result<Dat
         .iter()
         .find(|c| c.part == cache_part)
         .ok_or_else(|| anyhow::anyhow!("no staged cache for part {cache_part}"))?;
+    // The staged cache lands at its own part name — an occupied
+    // destination would be REPLACED, losing whatever the target
+    // carried there (the undo receipt is live-state only; a reopen
+    // could not recover it). The graft only writes into empty space
+    // (CodeRabbit architecture round on PR #614).
+    if get_folded(&work, &cache_part).is_some() {
+        anyhow::bail!(
+            "the package already carries a part at {cache_part}; the graft \
+             would replace it — stage the cache under an unoccupied name"
+        );
+    }
     // A staged recordset without a `Rel` would serialize disconnected
     // from the cache the graft wires — the sidecar would name a part
     // its own container never references. Give it the authored

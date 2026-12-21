@@ -89,6 +89,7 @@ auto-link-recordset = { $name }: { $linked } von { $total } { $total ->
         [one] Form
        *[other] Formen
     } nach { $field } verknüpft
+auto-link-shared = Seite { $page } Form { $shape }: { $columns } von mehreren Datensätzen erzeugt — die Werte der späteren Verknüpfung gelten
 auto-link-tip = Automatisch anknüpfen — Ein Klick: Recordset-Zeilen werden Formen zugeordnet, deren gleichnamiges Formdatenfeld den Schlüssel trägt
 automatically-link = Automatisch verknüpfen
 background = Hintergrund

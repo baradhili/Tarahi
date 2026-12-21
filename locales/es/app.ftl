@@ -94,6 +94,7 @@ auto-link-recordset = { $name }: { $linked } de { $total } { $total ->
         [one] forma vinculada
        *[other] formas vinculadas
     } por { $field }
+auto-link-shared = página { $page } forma { $shape }: { $columns } proceden de varios conjuntos de datos — prevalecen los valores del último vínculo
 auto-link-tip = Vincular automáticamente — de un solo clic: vincula filas del conjunto de registros a formas cuyo campo de datos de forma con el mismo nombre lleva la clave
 automatically-link = Vincular automáticamente
 background = Fondo

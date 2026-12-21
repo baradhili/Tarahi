@@ -81,6 +81,7 @@ auto-link-done = 키 { $keys }별로 { $rows }개 행을 자동으로 연결했�
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = { $fields }와(과) 일치하는 셰이프가 없습니다 — 아무것도 연결되지 않았습니다
 auto-link-recordset = { $name }: { $field }별로 { $total }개 셰이프 중 { $linked }개를 연결했습니다
+auto-link-shared = 페이지 { $page } 셰이프 { $shape }: { $columns }이(가) 여러 레코드 집합에서 기록됨 — 나중 연결의 값이 적용됩니다
 auto-link-tip = 자동 연결 — 원클릭: 같은 이름의 셰이프 데이터 필드에 키가 있는 셰이프에 레코드 집합의 행을 연결합니다
 automatically-link = 자동 연결(링크)
 background = 배경

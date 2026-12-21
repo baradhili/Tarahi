@@ -692,6 +692,69 @@ fn quick_import_embeds_a_recordset_and_undo_removes_it() {
     );
 }
 
+/// The source selection is the recordset INSTANCE's, not its ID's
+/// (#604 architecture round on PR #614): name a source, undo the
+/// import, import a different snapshot — the standalone authoring
+/// numbers both recordsets 1, and the replacement must start with no
+/// source named, so a refresh cannot read the first instance's file
+/// through the reused ID.
+#[test]
+fn quick_import_replacement_does_not_inherit_the_undone_source() {
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    let (_embedded, csv1) = common::recordset_fixture(tmp.path(), 2);
+    import_once(&mut h, &csv1);
+    assert_eq!(
+        h.state().debug_data_recordsets_for_test(),
+        vec![(1, "steps".to_string())]
+    );
+
+    // Name the first instance's source in the landing's window.
+    assert!(h.state().debug_external_data_open_for_test());
+    h.get(
+        egui_kittest::kittest::By::default()
+            .role(egui::Role::TextInput)
+            .label("Source:"),
+    )
+    .set_text_value_accesskit(&csv1.display().to_string());
+    h.run();
+
+    // Undo the import: the model and the package wiring go — the
+    // source MAP is UI-side and would outlive them, the trap the
+    // landing must spring.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert!(h.state().debug_data_recordsets_for_test().is_empty());
+
+    // A different snapshot lands under the same reused ID.
+    let csv2 = tmp.path().join("other.csv");
+    std::fs::write(&csv2, "Step_ID,Owner\n100,Other\n").unwrap();
+    show_data_tab(&mut h);
+    h.get_by_label("Quick Import").click();
+    h.run();
+    pick_source(&mut h, &csv2);
+    h.get_by_label("Done").click();
+    settle_import(&mut h);
+    h.get_by_label("Done").click();
+    h.run();
+    assert_eq!(
+        h.state().debug_data_recordsets_for_test(),
+        vec![(1, "other".to_string())],
+        "the replacement landed"
+    );
+
+    // No inherited source: the window's own Refresh says what the
+    // row is for instead of reading the first instance's file.
+    assert!(h.state().debug_external_data_open_for_test());
+    h.get_by_label("Refresh").click();
+    h.run();
+    assert_eq!(
+        strip_bidi(&h.state().debug_external_data_note_for_test()),
+        "Name the recordset's source file to refresh."
+    );
+}
+
 /// The engine's merge refusal, said on the page (#604 W2.9a): a
 /// second import into a document that carries a recordset leaves
 /// the page up with the reason in the status bar — nothing lands.

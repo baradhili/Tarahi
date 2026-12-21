@@ -527,6 +527,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "auto-link-shared",
+        attribute: None,
+        vars: &["page", "shape", "columns"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "auto-link-tip",
         attribute: None,
         vars: &[],
@@ -8750,14 +8757,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..64284,
-            Self::En => 64284..127192,
-            Self::Es => 127192..194540,
-            Self::Fa => 194540..275407,
-            Self::Ja => 275407..344645,
-            Self::Ko => 344645..408270,
-            Self::Ru => 408270..500284,
-            Self::ZhHans => 500284..555138,
+            Self::De => 0..64431,
+            Self::En => 64431..127630,
+            Self::Es => 127630..195132,
+            Self::Fa => 195132..276182,
+            Self::Ja => 276182..345599,
+            Self::Ko => 345599..409390,
+            Self::Ru => 409390..501643,
+            Self::ZhHans => 501643..556623,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9111,6 +9118,21 @@ impl L10nLanguage {
         _args.set("total", total.into());
         _args.set("field", field.as_ref());
         self.0.msg("auto-link-recordset", Some(_args)).unwrap()
+    }
+    /// $page (Number) - the page of the shared shape
+    /// $shape (Number) - the shape two recordsets mint onto
+    /// $columns (String) - the shared column names, comma-joined
+    pub fn msg_auto_link_shared<F0: Into<FluentNumber>, F1: Into<FluentNumber>, F2: AsRef<str>>(
+        &self,
+        page: F0,
+        shape: F1,
+        columns: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("page", page.into());
+        _args.set("shape", shape.into());
+        _args.set("columns", columns.as_ref());
+        self.0.msg("auto-link-shared", Some(_args)).unwrap()
     }
     pub fn msg_auto_link_tip(&self) -> String {
         self.0.msg("auto-link-tip", None).unwrap()

@@ -363,6 +363,85 @@ fn import_refuses_a_connections_only_package() {
     assert!(ed.doc.data_parts.is_none(), "nothing landed");
 }
 
+/// The staged cache's destination is the graft's to guard: a staged
+/// model naming a part the target already carries is REFUSED, not
+/// replaced — the undo receipt is live-state only, and a reopen of a
+/// saved output could not recover the target's bytes (CodeRabbit
+/// architecture round on PR #614; the ribbon path's fixed cache name
+/// is already covered by the data-parts refusal).
+#[test]
+fn import_refuses_an_occupied_cache_destination() {
+    let (mut staged, _, _keep) = staged_parts();
+    let occupied = "visio/pages/page1.xml";
+    staged.caches[0].part = occupied.into();
+    staged.recordsets[0].cache_part = Some(occupied.into());
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let cmd = import(&ed.doc, &staged).unwrap();
+    let err = match ed.apply(cmd) {
+        Ok(_) => panic!("the graft replaced an occupied part"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(
+        err.contains("already carries a part at visio/pages/page1.xml"),
+        "the refusal's own words: {err}"
+    );
+    // The occupied part still carries its own bytes.
+    let page = ed
+        .doc
+        .package
+        .as_ref()
+        .unwrap()
+        .part(occupied)
+        .unwrap()
+        .to_vec();
+    assert_eq!(page, PAGE1.as_bytes(), "the page part stands untouched");
+}
+
+/// The stored cache destination and the container's relationship
+/// target must agree: a staged cache OUTSIDE the container's
+/// directory round-trips through its ../-relative target, so the
+/// reopened package still models the snapshot (CodeRabbit
+/// architecture round on PR #614 — a bare basename resolved into the
+/// container's own directory and the cache went missing on reopen).
+#[test]
+fn import_wires_a_non_sibling_cache_target_consistently() {
+    let (mut staged, _, _keep) = staged_parts();
+    let elsewhere = "visio/custom/alt-cache.xml";
+    staged.caches[0].part = elsewhere.into();
+    staged.recordsets[0].cache_part = Some(elsewhere.into());
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let cmd = import(&ed.doc, &staged).unwrap();
+    ed.apply(cmd).unwrap();
+    let out = tmp.path().join("elsewhere.vsdx");
+    ed.save_as(&out).unwrap();
+
+    let reopened = Editor::open(&out).unwrap();
+    let parts = reopened.doc.data_parts.as_ref().unwrap();
+    assert_eq!(
+        parts.recordsets[0].cache_part.as_deref(),
+        Some(elsewhere),
+        "the reopened container's relationship resolved to the stored part"
+    );
+    assert!(
+        parts.caches.iter().any(|c| c.part == elsewhere),
+        "the snapshot cache is modeled where it was stored"
+    );
+    // And the engine can still work it: the link resolves a row.
+    link_data_row(
+        &reopened.doc,
+        1,
+        "100",
+        Scope::parse("page:0/shape:1").unwrap(),
+    )
+    .unwrap();
+}
+
 /// A staged model built in code (`part == ""`) or under a foreign
 /// name still lands with its container re-serializable: the graft
 /// normalizes the installed model's `part` to the one it wrote

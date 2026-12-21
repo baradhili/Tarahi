@@ -92,6 +92,7 @@ auto-link-recordset = { $name }: { $linked } von { $total } { $total ->
         [one] Form
        *[other] Formen
     } nach { $field } verknüpft
+auto-link-shared = Seite { $page } Form { $shape }: { $columns } von mehreren Datensätzen erzeugt — die Werte der späteren Verknüpfung gelten
 auto-link-tip = Automatisch anknüpfen — Ein Klick: Recordset-Zeilen werden Formen zugeordnet, deren gleichnamiges Formdatenfeld den Schlüssel trägt
 automatically-link = Automatisch verknüpfen
 background = Hintergrund
@@ -1568,6 +1569,10 @@ auto-link-recordset = { $name }: linked { $linked } of { $total } { $total ->
         [one] shape
        *[other] shapes
     } by { $field }
+# $page (Number) - the page of the shared shape
+# $shape (Number) - the shape two recordsets mint onto
+# $columns (String) - the shared column names, comma-joined
+auto-link-shared = page { $page } shape { $shape }: { $columns } minted by several recordsets — the later link's values stand
 auto-link-tip = Automatically Link — one-shot: match recordset rows onto shapes whose same-named shape-data field carries the key
 automatically-link = Automatically Link
 background = Background
@@ -3146,6 +3151,7 @@ auto-link-recordset = { $name }: { $linked } de { $total } { $total ->
         [one] forma vinculada
        *[other] formas vinculadas
     } por { $field }
+auto-link-shared = página { $page } forma { $shape }: { $columns } proceden de varios conjuntos de datos — prevalecen los valores del último vínculo
 auto-link-tip = Vincular automáticamente — de un solo clic: vincula filas del conjunto de registros a formas cuyo campo de datos de forma con el mismo nombre lleva la clave
 automatically-link = Vincular automáticamente
 background = Fondo
@@ -4670,6 +4676,7 @@ auto-link-done = به‌طور خودکار { $rows } ردیف بر اساس ک�
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = هیچ شکلی با { $fields } تطبیق نیافت — چیزی پیوند نشد
 auto-link-recordset = { $name }: { $linked } از { $total } شکل بر اساس { $field } پیوند شد
+auto-link-shared = صفحهٔ { $page } شکل { $shape }: { $columns } از چند مجموعه‌ردیف ساخته شده — مقادیر پیوندِ بعدی معیار است
 auto-link-tip = پیوند خودکار — یک‌ضربه: ردیف‌های مجموعه‌ردیف به شکل‌هایی وصل می‌شوند که فیلد دادهٔ هم‌نامشان کلید را دارد
 automatically-link = پیوند خودکار
 background = پس‌زمینه
@@ -6121,6 +6128,7 @@ auto-link-done = キー { $keys } で { $rows } 行を自動リンクしまし�
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = { $fields } で一致する図形がありません — 何もリンクされませんでした
 auto-link-recordset = { $name }: { $field } で { $total } 個の図形のうち { $linked } 個をリンクしました
+auto-link-shared = ページ { $page } 図形 { $shape }: { $columns } は複数のレコードセットから書き込まれます — 後のリンクの値が優先されます
 auto-link-tip = 自動リンク — ワンクリック: 同名の図形データ フィールドにキーを持つ図形にレコードセットの行をリンクします
 automatically-link = 自動リンク
 background = 背景
@@ -7469,6 +7477,7 @@ auto-link-done = 키 { $keys }별로 { $rows }개 행을 자동으로 연결했�
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = { $fields }와(과) 일치하는 셰이프가 없습니다 — 아무것도 연결되지 않았습니다
 auto-link-recordset = { $name }: { $field }별로 { $total }개 셰이프 중 { $linked }개를 연결했습니다
+auto-link-shared = 페이지 { $page } 셰이프 { $shape }: { $columns }이(가) 여러 레코드 집합에서 기록됨 — 나중 연결의 값이 적용됩니다
 auto-link-tip = 자동 연결 — 원클릭: 같은 이름의 셰이프 데이터 필드에 키가 있는 셰이프에 레코드 집합의 행을 연결합니다
 automatically-link = 자동 연결(링크)
 background = 배경
@@ -8828,6 +8837,7 @@ auto-link-recordset = { $name }: связано { $linked } из { $total } { $t
         [many] фигур
        *[other] фигур
     } по полю { $field }
+auto-link-shared = страница { $page } фигура { $shape }: { $columns } создаются несколькими наборами записей — применяются значения более поздней связи
 auto-link-tip = Автосвязывание — один щелчок: строки набора записей связываются с фигурами, чьё одноимённое поле данных фигуры несёт ключ
 automatically-link = Автоматически связать
 background = Фон
@@ -10229,6 +10239,7 @@ auto-link-done = 已按键 { $keys } 自动链接 { $rows } 行
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = 没有形状按 { $fields } 匹配 — 未链接任何内容
 auto-link-recordset = { $name }: 已按 { $field } 链接 { $total } 个形状中的 { $linked } 个
+auto-link-shared = 页面 { $page } 形状 { $shape }：{ $columns } 由多个记录集写入 — 后一次链接的值生效
 auto-link-tip = 自动链接 — 一次点击：将记录集行链接到同名形状数据字段携带键的形状
 automatically-link = 自动链接
 background = 背景

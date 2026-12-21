@@ -80,6 +80,7 @@ auto-link-done = キー { $keys } で { $rows } 行を自動リンクしまし�
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = { $fields } で一致する図形がありません — 何もリンクされませんでした
 auto-link-recordset = { $name }: { $field } で { $total } 個の図形のうち { $linked } 個をリンクしました
+auto-link-shared = ページ { $page } 図形 { $shape }: { $columns } は複数のレコードセットから書き込まれます — 後のリンクの値が優先されます
 auto-link-tip = 自動リンク — ワンクリック: 同名の図形データ フィールドにキーを持つ図形にレコードセットの行をリンクします
 automatically-link = 自動リンク
 background = 背景

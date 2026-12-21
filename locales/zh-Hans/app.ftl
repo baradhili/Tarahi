@@ -79,6 +79,7 @@ auto-link-done = 已按键 { $keys } 自动链接 { $rows } 行
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = 没有形状按 { $fields } 匹配 — 未链接任何内容
 auto-link-recordset = { $name }: 已按 { $field } 链接 { $total } 个形状中的 { $linked } 个
+auto-link-shared = 页面 { $page } 形状 { $shape }：{ $columns } 由多个记录集写入 — 后一次链接的值生效
 auto-link-tip = 自动链接 — 一次点击：将记录集行链接到同名形状数据字段携带键的形状
 automatically-link = 自动链接
 background = 背景
