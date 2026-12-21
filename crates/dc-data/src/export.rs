@@ -80,11 +80,18 @@ pub fn to_xlsx(
             }
             let at = (r as u32 + 1, c as u16);
             if *numeric {
-                let n: f64 = text.parse().map_err(|_| DataError::NumericColumnText {
-                    column: columns[c].0.clone(),
-                    value: text.to_string(),
-                    row: r,
-                })?;
+                // `parse` takes "NaN"/"inf"/"1e999" as non-finite f64s,
+                // which rust_xlsxwriter stores as the TEXT "NAN"/"INF" —
+                // the silent re-type this refusal exists to prevent.
+                let n: f64 = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())
+                    .ok_or_else(|| DataError::NumericColumnText {
+                        column: columns[c].0.clone(),
+                        value: text.to_string(),
+                        row: r,
+                    })?;
                 ws.write_number(at.0, at.1, n)?;
             } else {
                 ws.write_string(at.0, at.1, text)?;
@@ -98,10 +105,13 @@ pub fn to_xlsx(
 
 /// A recordset name as a worksheet name: at most 31 characters and
 /// none of Excel's forbidden `: \ / ? * [ ]` — the offending
-/// characters become `_`, an over-long name truncates, and a name
-/// that sanitizes to nothing (or was empty) becomes `Data`. The
-/// reader takes any single visible worksheet, so the sanitized name
-/// never gates the re-import.
+/// characters become `_`, an over-long name truncates, a leading or
+/// trailing apostrophe becomes `_` (interior ones stay — `O'Brien`
+/// is legal; the edges are what `set_name` refuses), and a name that
+/// sanitizes to nothing (or was empty), or is `History` in any
+/// case — which Excel reserves — becomes `Data`. The reader takes
+/// any single visible worksheet, so the sanitized name never gates
+/// the re-import.
 fn sanitize_sheet_name(name: &str) -> String {
     let mut out: String = name
         .chars()
@@ -111,7 +121,15 @@ fn sanitize_sheet_name(name: &str) -> String {
         })
         .take(31)
         .collect();
-    if out.trim().is_empty() {
+    // After truncation, so a 31st-character apostrophe is caught too.
+    if out.starts_with('\'') {
+        out.replace_range(0..1, "_");
+    }
+    if out.ends_with('\'') {
+        let last = out.len() - 1;
+        out.replace_range(last.., "_");
+    }
+    if out.trim().is_empty() || out.eq_ignore_ascii_case("history") {
         out = "Data".to_string();
     }
     out
@@ -206,24 +224,44 @@ mod tests {
 
     /// A numeric column's non-numeric text refuses the export — never
     /// a silent re-type that would degrade the column on re-import
-    /// (the coercion boundary is W3.4b's, not the writer's).
+    /// (the coercion boundary is W3.4b's, not the writer's). The
+    /// texts that PARSE but to a non-finite f64 ("NaN", "inf", the
+    /// overflowing "1e999") refuse the same way: rust_xlsxwriter
+    /// stores those as the strings "NAN"/"INF", which would re-import
+    /// as text in the numeric column.
     #[test]
     fn xlsx_numeric_column_text_refuses() {
         let columns = vec![("n".to_string(), true)];
-        let rows = vec![vec![Some("not a number".to_string())]];
         let mut buf: Vec<u8> = Vec::new();
-        let err = to_xlsx("t", &columns, &rows, &mut buf).unwrap_err();
+        let err = to_xlsx(
+            "t",
+            &columns,
+            &[vec![Some("not a number".to_string())]],
+            &mut buf,
+        )
+        .unwrap_err();
         assert!(
             matches!(err, DataError::NumericColumnText { ref column, ref value, row: 0 }
                 if column == "n" && value == "not a number"),
             "{err}"
         );
+        for text in ["NaN", "inf", "-infinity", "1e999"] {
+            let mut buf: Vec<u8> = Vec::new();
+            let err =
+                to_xlsx("t", &columns, &[vec![Some(text.to_string())]], &mut buf).unwrap_err();
+            assert!(
+                matches!(err, DataError::NumericColumnText { ref value, .. } if value == text),
+                "{text} should refuse, got {err}"
+            );
+        }
     }
 
     /// The sheet-name sanitizer: Excel's forbidden characters become
-    /// `_`, 31 characters is the ceiling, and a name that sanitizes
-    /// to nothing becomes `Data` (all-underscore is a legal sheet
-    /// name and stays) — the names a recordset can carry are the file
+    /// `_`, 31 characters is the ceiling, edge apostrophes become `_`
+    /// (after truncation, so the 31st character counts; interior ones
+    /// stay), `History` in any case and a name that sanitizes to
+    /// nothing become `Data` (all-underscore is a legal sheet name
+    /// and stays) — the names a recordset can carry are the file
     /// stems and table names of the world, and any of them must
     /// export.
     #[test]
@@ -238,5 +276,17 @@ mod tests {
         assert_eq!(sanitize_sheet_name(""), "Data");
         assert_eq!(sanitize_sheet_name("   "), "Data");
         assert_eq!(sanitize_sheet_name("///"), "___");
+        assert_eq!(sanitize_sheet_name("'quoted'"), "_quoted_");
+        assert_eq!(sanitize_sheet_name("'"), "_");
+        assert_eq!(sanitize_sheet_name("O'Brien Sheet"), "O'Brien Sheet");
+        let apostrophe_31st = format!("{}'", "a".repeat(30));
+        assert_eq!(
+            sanitize_sheet_name(&apostrophe_31st),
+            format!("{}_", "a".repeat(30))
+        );
+        assert_eq!(sanitize_sheet_name("history"), "Data");
+        assert_eq!(sanitize_sheet_name("History"), "Data");
+        assert_eq!(sanitize_sheet_name("HISTORY"), "Data");
+        assert_eq!(sanitize_sheet_name("History of X"), "History of X");
     }
 }
