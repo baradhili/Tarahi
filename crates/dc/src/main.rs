@@ -279,6 +279,21 @@ enum DataCmd {
         #[arg(long, conflicts_with = "overwrite_all")]
         reconcile: bool,
     },
+    /// Export a recordset's cached snapshot back out (#605 W4.4) —
+    /// the export direction: the rows the package carries (the cache
+    /// the refresh keeps current) written as a source file, CSV by
+    /// the -o extension; the source is never re-read and the input
+    /// file is untouched
+    Export {
+        /// The package carrying the recordset
+        file: PathBuf,
+        /// Write the export here (.csv)
+        #[arg(short, long, value_name = "OUT")]
+        out: PathBuf,
+        /// The recordset to export (default: the package's only one)
+        #[arg(long, value_name = "ID")]
+        recordset: Option<i64>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -429,6 +444,11 @@ fn main() -> Result<()> {
                     None
                 },
             ),
+            DataCmd::Export {
+                file,
+                out,
+                recordset,
+            } => data::run_export(&file, &out, recordset),
         },
         #[cfg(not(target_arch = "wasm32"))]
         Cmd::Perf {

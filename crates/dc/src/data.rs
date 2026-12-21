@@ -417,6 +417,77 @@ pub fn run_refresh(
     Ok(())
 }
 
+/// `dc data export <file> -o <out.csv> [--recordset ID]` (#605 W4.4)
+/// — the export direction: the recordset's cached snapshot written
+/// back out, CSV by the output's extension (`.xlsx` joins at W4.5a).
+/// The recordset is `--recordset`'s, or the package's only one — the
+/// same resolution the other verbs use. The export reads the SNAPSHOT
+/// the package carries (the cache the refresh keeps current); it
+/// never re-reads the source — that is refresh's act — and it mutates
+/// nothing, so the input is parsed, not opened as an editor.
+///
+/// The report is the import report's own shape, so an export-read
+/// pair reads the same at both ends:
+///
+/// ```text
+/// recordset: 1
+/// name: visio_basic_flowchart_test
+/// rows: 8
+/// columns: 6
+/// wrote: out.csv
+/// ```
+pub fn run_export(file: &Path, out: &Path, recordset: Option<i64>) -> Result<()> {
+    // The copy contract, same as every verb's: `-o` may not name the
+    // input (or an alias of it) — the export writes a copy beside
+    // the package, never over it. Resolved before anything opens.
+    if same_file::is_same_file(file, out).unwrap_or(false) {
+        bail!(
+            "-o {} names the input file itself — the export writes a \
+             copy; pick a different -o path",
+            out.display()
+        );
+    }
+    let doc = vsdx::parse::parse(file).with_context(|| format!("opening {}", file.display()))?;
+    let id = resolve_recordset_id(doc.data_parts.as_ref(), recordset, file)?;
+    let snap = dc_core::datalink::snapshot(&doc, id)?;
+    let ext = out
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    // Stage BESIDE the target, then rename over it — the embed's own
+    // crash discipline (a plain rename replaces a symlink at the
+    // target; a crash mid-write leaves a staged file, never a
+    // truncated `-o`).
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("staging the export beside {}", out.display()))?;
+    match ext.as_deref() {
+        Some("csv") => {
+            let names: Vec<String> = snap.columns.iter().map(|c| c.name.clone()).collect();
+            dc_data::to_csv(&names, &snap.rows, staged.as_file_mut())?;
+        }
+        _other => bail!(
+            "cannot infer an export format from {} — use .csv",
+            out.display()
+        ),
+    }
+    staged
+        .persist(out)
+        .with_context(|| format!("moving the staged export onto {}", out.display()))?;
+    println!("recordset: {id}");
+    println!(
+        "name: {}",
+        escape_name(snap.name.as_deref().unwrap_or("(unnamed)"))
+    );
+    println!("rows: {}", snap.rows.len());
+    println!("columns: {}", snap.columns.len());
+    println!("wrote: {}", escape_name(&out.display().to_string()));
+    Ok(())
+}
+
 /// One read recordset as the refresh engine's input: columns and
 /// rendered cells, `Value::Empty` (the reader's absent cell) mapping
 /// to the ADO null and every other value to its rendered text — the
