@@ -150,3 +150,76 @@ fn link_data_dialog_escape_cancels_and_stands_shortcuts_down() {
     assert_no_text(&h, "Match by shape-data field:");
     assert_eq!(h.state().debug_row_maps_for_test(), 0);
 }
+
+/// #604 W2.9c's gate: the one-shot command — rows match shapes by key
+/// with NO per-row picks (one ribbon click, no dialog), unmatched
+/// shapes reported, and one undo reverts the batch.
+#[test]
+fn automatically_link_matches_by_key_with_no_picks() {
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    open_autolink(&mut h, &tmp);
+    assert_eq!(h.state().debug_row_maps_for_test(), 0);
+
+    // One click, no dialog.
+    h.get_by_label("Data").click();
+    for _ in 0..5 {
+        h.run();
+        if frame_texts(&h).iter().any(|t| t == "External Data Window") {
+            break;
+        }
+    }
+    h.get_by_label("Automatically Link").click();
+    h.run();
+    assert_no_text(&h, "Match by shape-data field:");
+
+    assert_eq!(h.state().debug_row_maps_for_test(), 2);
+    assert_eq!(
+        h.state().debug_prop_value_for_test(2, "_VisDM_Owner"),
+        Some(String::new()),
+        "row 200's Owner is the ADO null, minted empty"
+    );
+    assert_eq!(
+        h.state().debug_prop_value_for_test(1, "_VisDM_Owner"),
+        Some("Draft".to_string())
+    );
+    assert!(strip_bidi(h.state().debug_status())
+        .contains("Automatically linked 2 of 3 shapes by Step_ID"));
+    let note = h.state().debug_external_data_note_for_test();
+    assert!(
+        strip_bidi(&note).contains("1 shape carried no matching value"),
+        "{note}"
+    );
+    assert!(strip_bidi(&note).contains("999"), "{note}");
+
+    // One undo reverts the whole one-shot batch.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(h.state().debug_row_maps_for_test(), 0);
+    assert_eq!(h.state().debug_prop_value_for_test(1, "_VisDM_Owner"), None);
+}
+
+/// The one-shot with nothing matchable links nothing and mints no
+/// undo step — reported, the engine's own words for an empty match.
+#[test]
+fn automatically_link_with_nothing_matchable_links_nothing() {
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    // A document with a recordset but no keyable shapes: the plain
+    // recordset fixture's single shape carries no Step_ID row.
+    let (package, _csv) = common::recordset_fixture(tmp.path(), 2);
+    open_file(&mut h, package);
+    h.get_by_label("Data").click();
+    for _ in 0..5 {
+        h.run();
+        if frame_texts(&h).iter().any(|t| t == "External Data Window") {
+            break;
+        }
+    }
+    h.get_by_label("Automatically Link").click();
+    h.run();
+    assert_eq!(h.state().debug_row_maps_for_test(), 0);
+    assert!(strip_bidi(h.state().debug_status()).contains("No shape matched by Step_ID"));
+}

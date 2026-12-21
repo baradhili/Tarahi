@@ -499,6 +499,27 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "auto-link-done",
+        attribute: None,
+        vars: &["linked", "total", "field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-none",
+        attribute: None,
+        vars: &["field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "automatically-link",
         attribute: None,
         vars: &[],
@@ -1501,13 +1522,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "data-last-row",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "data-linking-m6",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8701,14 +8715,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..63471,
-            Self::En => 63471..125312,
-            Self::Es => 125312..191820,
-            Self::Fa => 191820..271816,
-            Self::Ja => 271816..340299,
-            Self::Ko => 340299..403182,
-            Self::Ru => 403182..493824,
-            Self::ZhHans => 493824..548147,
+            Self::De => 0..63744,
+            Self::En => 63744..126006,
+            Self::Es => 126006..192819,
+            Self::Fa => 192819..273211,
+            Self::Ja => 273211..342043,
+            Self::Ko => 342043..405282,
+            Self::Ru => 405282..496357,
+            Self::ZhHans => 496357..550924,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9008,6 +9022,30 @@ impl L10nLanguage {
     }
     pub fn msg_automatic_resize(&self) -> String {
         self.0.msg("automatic-resize", None).unwrap()
+    }
+    /// $linked (Number) - shapes linked
+    /// $total (Number) - shapes the match ran over
+    /// $field (String) - the key column matched by
+    pub fn msg_auto_link_done<F0: Into<FluentNumber>, F1: Into<FluentNumber>, F2: AsRef<str>>(
+        &self,
+        linked: F0,
+        total: F1,
+        field: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("linked", linked.into());
+        _args.set("total", total.into());
+        _args.set("field", field.as_ref());
+        self.0.msg("auto-link-done", Some(_args)).unwrap()
+    }
+    /// $field (String) - the key column matched by
+    pub fn msg_auto_link_none<F0: AsRef<str>>(&self, field: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("field", field.as_ref());
+        self.0.msg("auto-link-none", Some(_args)).unwrap()
+    }
+    pub fn msg_auto_link_tip(&self) -> String {
+        self.0.msg("auto-link-tip", None).unwrap()
     }
     pub fn msg_automatically_link(&self) -> String {
         self.0.msg("automatically-link", None).unwrap()
@@ -9599,9 +9637,6 @@ impl L10nLanguage {
     }
     pub fn msg_data_last_row(&self) -> String {
         self.0.msg("data-last-row", None).unwrap()
-    }
-    pub fn msg_data_linking_m6(&self) -> String {
-        self.0.msg("data-linking-m6", None).unwrap()
     }
     pub fn msg_data_next_row(&self) -> String {
         self.0.msg("data-next-row", None).unwrap()

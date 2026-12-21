@@ -84,6 +84,13 @@ autocorrect-options-planned = AutoCorrect options — planned
 autolink-after-refresh = AutoLink After Refresh
 autolink-after-refresh-tip = AutoLink After Refresh — planned (#604)
 automatic-resize = Automatic Resize
+# $linked (Number) - shapes linked
+# $total (Number) - shapes the match ran over
+# $field (String) - the key column matched by
+auto-link-done = Automatically linked { $linked } of { $total } shapes by { $field }
+# $field (String) - the key column matched by
+auto-link-none = No shape matched by { $field } — nothing linked
+auto-link-tip = Automatically Link — one-shot: match recordset rows onto shapes whose same-named shape-data field carries the key
 automatically-link = Automatically Link
 background = Background
 background-cleared = background cleared
@@ -260,7 +267,6 @@ data-first-row = First row
 data-graphics = Data Graphics
 data-graphics-m6 = Data graphics (M6)
 data-last-row = Last row
-data-linking-m6 = Data linking (M6)
 data-next-row = Next row
 data-no-recordsets = This document carries no data recordsets.
 data-previous-row = Previous row

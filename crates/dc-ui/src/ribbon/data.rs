@@ -59,10 +59,10 @@ fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Ve
                 .alt(s.msg_link_data_to_shapes())
                 .enabled(ctx.has_recordsets)
                 .tip(s.msg_link_data_tip())],
-            vec![RibbonButton::new(Icon::Magnet, "", Action::Macros)
+            vec![RibbonButton::new(Icon::Magnet, "", Action::AutoLink)
                 .alt(s.msg_automatically_link())
-                .enabled(false)
-                .tip(s.msg_data_linking_m6())],
+                .enabled(ctx.has_recordsets)
+                .tip(s.msg_auto_link_tip())],
         ]),
         stack(vec![RibbonButton::new(
             Icon::Units,

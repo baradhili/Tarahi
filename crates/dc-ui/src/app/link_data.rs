@@ -151,6 +151,100 @@ impl App {
         self.link_data = Some(draft);
     }
 
+    /// Automatically Link (#604 W2.9c): the one-shot command — no
+    /// picks. Every recordset is matched by its OWN key column's name
+    /// against the shapes' same-named shape-data rows (the Automatic
+    /// Link analog: the key is the match, nothing is asked), all
+    /// bindings applied in ONE undoable batch, unmatched shapes
+    /// reported per recordset — never guessed. Pure model work, on
+    /// the frame like the dialog's Link.
+    pub(super) fn run_auto_link(&mut self) {
+        let s = crate::i18n::strs();
+        let recordsets: Vec<(i64, String, String)> = self
+            .ed()
+            .map(|ed| &ed.doc)
+            .and_then(|doc| doc.data_parts.as_ref())
+            .map(|parts| {
+                parts
+                    .recordsets
+                    .iter()
+                    .filter_map(|rs| {
+                        let key = rs
+                            .primary_key
+                            .as_ref()
+                            .and_then(|k| k.column_name_id.clone())?;
+                        Some((rs.id, super::external_data::recordset_name(rs), key))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if recordsets.is_empty() {
+            let text = s.msg_data_no_recordsets();
+            self.status = text.clone();
+            self.external_data_note = text;
+            return;
+        }
+        let mut cmds = Vec::new();
+        let mut lines: Vec<String> = Vec::new();
+        let mut linked_total = 0usize;
+        let mut shapes_total = 0usize;
+        let mut last_field = String::new();
+        let mut failures: Vec<(String, String)> = Vec::new();
+        for (id, name, key) in &recordsets {
+            match self
+                .ed()
+                .ok_or_else(|| anyhow::anyhow!("no document open"))
+                .and_then(|ed| dc_core::datalink::auto_link(&ed.doc, *id, key))
+            {
+                Ok(plan) => {
+                    linked_total += plan.linked.len();
+                    shapes_total += plan.linked.len() + plan.unmatched.len();
+                    last_field = key.clone();
+                    if !plan.linked.is_empty() {
+                        cmds.push(Box::new(plan.cmd) as Box<dyn dc_core::Command>);
+                    }
+                    if !plan.unmatched.is_empty() {
+                        lines.push(format!("{name}:"));
+                        lines.push(s.msg_link_data_unmatched(plan.unmatched.len() as i64));
+                        for (page, shape, value) in &plan.unmatched {
+                            lines.push(match value {
+                                Some(v) if !v.is_empty() => {
+                                    s.msg_link_data_unmatched_value(*page, *shape, v.clone())
+                                }
+                                _ => s.msg_link_data_unmatched_no_value(*page, *shape, key.clone()),
+                            });
+                        }
+                    }
+                }
+                Err(e) => failures.push((name.clone(), format!("{e:#}"))),
+            }
+        }
+        if cmds.is_empty() {
+            let text = if failures.is_empty() {
+                s.msg_auto_link_none(last_field.clone())
+            } else {
+                s.msg_link_data_failed_e(failures[0].1.clone())
+            };
+            self.status = text.clone();
+            self.external_data_note = lines.join("\n");
+            return;
+        }
+        let label = format!("automatically link by key ({})", last_field);
+        let batch = dc_core::Macro::new(label, cmds);
+        if self.apply(batch) {
+            self.status =
+                s.msg_auto_link_done(linked_total as i64, shapes_total as i64, last_field.clone());
+            if !lines.is_empty() {
+                self.external_data_note = format!("{}\n{}", self.status, lines.join("\n"));
+            } else {
+                self.external_data_note = self.status.clone();
+            }
+        } else {
+            let e = std::mem::take(&mut self.status);
+            self.status = s.msg_link_data_failed_e(e);
+        }
+    }
+
     /// One recordset's key column name, for the match field's default.
     fn link_data_key_column(&self, recordset: i64) -> Option<String> {
         self.ed

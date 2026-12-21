@@ -107,6 +107,9 @@ impl App {
             // #604 W2.9b: the Data tab's Link Data to Shapes — the
             // key-based link dialog (pure model work; wasm-safe).
             Action::LinkData => self.open_link_data(),
+            // #604 W2.9c: the Data tab's Automatically Link — the
+            // one-shot match, no picks (same engine, wasm-safe).
+            Action::AutoLink => self.run_auto_link(),
             // #211 (URS-1051): the Pan & Zoom window and the Task
             // Panes dropdown that opens it — anchored at the pointer's
             // last position (the click sits on the ribbon button; a

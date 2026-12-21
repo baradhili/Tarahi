@@ -304,6 +304,9 @@ pub enum Action {
     /// #604 W2.9b: the Data tab's Link Data to Shapes — the key-based
     /// link flow over the W2.4/W2.5 binding engine.
     LinkData,
+    /// #604 W2.9c: the Data tab's Automatically Link — the one-shot
+    /// key match, no picks.
+    AutoLink,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
