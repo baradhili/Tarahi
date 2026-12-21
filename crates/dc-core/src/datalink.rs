@@ -5759,7 +5759,7 @@ mod tests {
                 .recordsets
                 .get_mut(0)
                 .unwrap();
-            let mut cols = rs.columns.as_mut().unwrap();
+            let cols = rs.columns.as_mut().unwrap();
             cols.columns.push(DataColumn {
                 column_name_id: "Name".into(),
                 ..Default::default()
