@@ -15,8 +15,36 @@ pub enum DataError {
     #[error("SQLite read failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
+    #[error("Excel workbook read failed: {0}")]
+    Xlsx(#[from] calamine::XlsxError),
+
     #[error("the JSON source must be an array of row objects")]
     JsonShape,
+
+    #[error(
+        "worksheet {name:?} is not among the workbook's worksheets \
+         (available: {})",
+        sheets.join(", ")
+    )]
+    SheetNotFound {
+        /// The requested worksheet name.
+        name: String,
+        /// The workbook's worksheets, in workbook order.
+        sheets: Vec<String>,
+    },
+
+    #[error(
+        "the workbook carries several worksheets — name one to import \
+         (available: {})",
+        sheets.join(", ")
+    )]
+    PickWorksheet {
+        /// The workbook's visible worksheets, in workbook order.
+        sheets: Vec<String>,
+    },
+
+    #[error("the workbook carries no worksheets to import")]
+    NoWorksheets,
 
     #[error("table name {0:?} is not a quotable identifier")]
     BadTable(String),

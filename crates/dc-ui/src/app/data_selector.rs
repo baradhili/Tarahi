@@ -3,7 +3,8 @@
 //! with Quick Import's processing dialog.
 //!
 //! Quick Import is WIRED (#604 W2.9a): the page runs over today's
-//! sources (CSV, JSON, SQLite — the tier-1 reader), and Done embeds
+//! sources (CSV, JSON, SQLite, and — #605 W3.1 — Excel workbooks,
+//! the tier-1 reader), and Done embeds
 //! the recordset into the open package as one undoable batch through
 //! the W2.2 authoring path, on the flight discipline the refresh
 //! taught (#32 W2.8: the read is I/O of unbounded latency and never
@@ -354,7 +355,8 @@ fn workbook_question(ui: &mut egui::Ui) {
 /// Quick Import's body (#604 W2.9a): the reference's question over a
 /// LIVE source field — the External Data window's own row idiom
 /// (typed or picked through Browse…, a SQLite source asked its
-/// table) — restricted to today's sources: CSV, JSON, SQLite. The
+/// table, a workbook its worksheet — #605 W3.1) — restricted to
+/// today's sources: CSV, JSON, SQLite, Excel. The
 /// reference's combo face is a text field here for the same reason
 /// the window's Source row is one: functional combos are #452's.
 /// Native only: the reader rides dc-data (#511), and on the web build
@@ -380,10 +382,10 @@ fn quick_import_body(ui: &mut egui::Ui, m: &mut DataSelectorModel, on: &mut Acti
             on.browse = true;
         }
     });
-    if m.import.is_sqlite() {
+    if m.import.asks_table() {
         ui.add_space(4.0);
         crate::app::row(ui, |ui| {
-            let label = s.msg_data_table_label();
+            let label = m.import.table_label();
             ui.label(label.as_str());
             let edit = ui.add(egui::TextEdit::singleline(&mut m.import.table).desired_width(160.0));
             edit.widget_info(|| {

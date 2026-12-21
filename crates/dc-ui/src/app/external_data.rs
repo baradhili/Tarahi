@@ -62,8 +62,10 @@ pub(crate) struct DataSource {
     /// display form can lose bytes, and a refresh reads the FILE — so
     /// it reads this, never the text. The field's first edit drops it.
     picked: Option<PathBuf>,
-    /// The SQLite table to read (`dc data`'s `--table`); empty for
-    /// the formats that carry exactly one recordset.
+    /// The SQLite table or Excel worksheet to read (`dc data`'s
+    /// `--table`); empty for the formats that carry exactly one
+    /// recordset, and optional for a workbook with one visible
+    /// worksheet.
     pub table: String,
 }
 
@@ -72,7 +74,7 @@ impl DataSource {
         self.path.trim().is_empty() && self.table.trim().is_empty()
     }
 
-    /// A SQLite database — the one source kind needing a table. The
+    /// A SQLite database — the one source kind REQUIRING a table. The
     /// web build shows no source row, so nothing reads it there.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn is_sqlite(&self) -> bool {
@@ -82,16 +84,45 @@ impl DataSource {
             .any(|ext| p.ends_with(ext))
     }
 
-    /// The table the reader is told to read: a SQLite source's, and
-    /// only a SQLite source's (`None` where the file names its only
-    /// recordset). A table named for a SQLite source stays in the
-    /// field after the source changes to a CSV or JSON file — the
-    /// field is hidden then, and the reader refuses a table for those,
-    /// in the CLI's `--table` wording, for a reason nothing on screen
-    /// shows.
+    /// An Excel workbook (#605 W3.1) — a multi-recordset source the
+    /// way a database is: the worksheet the reader is TOLD (the
+    /// field's ask), where a workbook with one visible worksheet is
+    /// its own answer and the field may stay empty.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_workbook(&self) -> bool {
+        self.path.trim().to_ascii_lowercase().ends_with(".xlsx")
+    }
+
+    /// Whether the source asks for its recordset-within-the-file: a
+    /// database always (its table), a workbook optionally (its
+    /// worksheet). The field stays hidden for CSV and JSON — the file
+    /// names its only recordset.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn asks_table(&self) -> bool {
+        self.is_sqlite() || self.is_workbook()
+    }
+
+    /// The ask's label, by the source's kind: a database's table, a
+    /// workbook's worksheet.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn table_label(&self) -> String {
+        if self.is_workbook() {
+            crate::i18n::strs().msg_data_worksheet_label()
+        } else {
+            crate::i18n::strs().msg_data_table_label()
+        }
+    }
+
+    /// The table the reader is told to read: a SQLite source's, a
+    /// workbook's worksheet, and no other source's (`None` where the
+    /// file names its only recordset). A table named for a SQLite
+    /// source stays in the field after the source changes to a CSV or
+    /// JSON file — the field is hidden then, and the reader refuses a
+    /// table for those, in the CLI's `--table` wording, for a reason
+    /// nothing on screen shows.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn table_arg(&self) -> Option<&str> {
-        if !self.is_sqlite() {
+        if !self.asks_table() {
             return None;
         }
         let t = self.table.trim();
@@ -840,7 +871,8 @@ impl App {
                     ui.weak(s.msg_data_no_recordsets());
                 } else {
                     // The source row: the file the keyed diff reads,
-                    // its table for SQLite, and the Refresh. Native
+                    // its table for SQLite / worksheet for a workbook,
+                    // and the Refresh. Native
                     // only — the reader rides dc-data (no wasm32
                     // build); the web build shows the note in its
                     // place.
@@ -863,9 +895,10 @@ impl App {
                                 browse_now = true;
                             }
                         });
-                        if source.is_sqlite() {
+                        if source.asks_table() {
+                            let ask = source.table_label();
                             row(ui, |ui| {
-                                ui.label(s.msg_data_table_label());
+                                ui.label(ask.as_str());
                                 let edit = ui.add(
                                     egui::TextEdit::singleline(&mut source.table)
                                         .desired_width(140.0),
@@ -874,7 +907,7 @@ impl App {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::TextInput,
                                         true,
-                                        s.msg_data_table_label(),
+                                        ask.as_str(),
                                     )
                                 });
                             });
@@ -1438,7 +1471,10 @@ mod tests {
     /// a table named for a SQLite source is read for that source and
     /// for no other — one that stays in the field after the source
     /// changes to a CSV or JSON file never reaches the reader, which
-    /// refuses it for those.
+    /// refuses it for those. A workbook takes its worksheet the same
+    /// way (#605 W3.1) — optionally, a one-visible-sheet workbook
+    /// being its own answer — and the ask shows for the kinds that
+    /// take one, labeled by kind.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn the_table_argument_follows_the_source_kind() {
@@ -1446,14 +1482,29 @@ mod tests {
         assert_eq!(sqlite.table_arg(), Some("steps"));
         assert_eq!(DataSource::typed("/tmp/steps.db", "").table_arg(), None);
         assert_eq!(DataSource::typed("/tmp/steps.db", "  ").table_arg(), None);
+        // A workbook's worksheet rides the same argument.
+        let book = DataSource::typed("/tmp/steps.xlsx", " Data ");
+        assert_eq!(book.table_arg(), Some("Data"));
+        assert!(book.asks_table());
+        // An unnamed workbook asks nothing — the one-visible-sheet
+        // default is the reader's, and no problem is reported.
+        let bare = DataSource::typed("/tmp/steps.xlsx", "");
+        assert_eq!(bare.table_arg(), None);
+        assert!(bare.asks_table());
+        assert!(bare.problem().is_none());
         // The same table, a source that takes none.
         for other in ["/tmp/steps.csv", "/tmp/steps.json"] {
             let src = DataSource::typed(other, "steps");
             assert_eq!(src.table_arg(), None, "{other}");
+            assert!(!src.asks_table(), "{other}");
         }
         assert_eq!(
             DataSource::typed("/tmp/STEPS.DB", "steps").table_arg(),
             Some("steps"),
+            "the kind ignores case"
+        );
+        assert!(
+            DataSource::typed("/tmp/STEPS.XLSX", "").is_workbook(),
             "the kind ignores case"
         );
     }

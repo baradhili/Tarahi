@@ -22,10 +22,11 @@ fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Ve
     vec![
         // The reference's three tall buttons, in its order (#32
         // W2.8). Quick Import runs over today's sources (CSV, JSON,
-        // SQLite — #604 W2.9a); Custom Import is the Excel-first
-        // exchange surface with no engine behind it yet — its wizard
+        // SQLite — #604 W2.9a; Excel workbooks — #605 W3.1);
+        // Custom Import is the mapping-layer exchange surface with no
+        // engine behind it yet — its wizard
         // is built (app/data_selector.rs) and the entry stays
-        // disabled (#605).
+        // disabled (#605 W3.3+).
         big(
             RibbonButton::new(Icon::Open, s.msg_quick_import(), Action::QuickImport)
                 .enabled(native_doc)

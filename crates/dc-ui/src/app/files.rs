@@ -22,13 +22,13 @@ fn web_pick_filters(kind: PendingKind) -> (Option<String>, Vec<String>) {
         // dialog's.
         PendingKind::DataSource(_) => (
             Some(s.msg_data_source_files()),
-            &["csv", "json", "db", "sqlite", "sqlite3"],
+            &["csv", "json", "xlsx", "db", "sqlite", "sqlite3"],
         ),
         // Not offered on the web either — Quick Import's reader is
         // native-only (#604 W2.9a, #511).
         PendingKind::QuickImportSource => (
             Some(s.msg_data_source_files()),
-            &["csv", "json", "db", "sqlite", "sqlite3"],
+            &["csv", "json", "xlsx", "db", "sqlite", "sqlite3"],
         ),
         // Not offered on the web (the pane's Export button downloads
         // directly); kept for symmetry with the native dialog.
@@ -595,7 +595,7 @@ impl App {
                     PendingKind::DataSource(_) => rfd::FileDialog::new()
                         .add_filter(
                             crate::i18n::strs().msg_data_source_files(),
-                            &["csv", "json", "db", "sqlite", "sqlite3"],
+                            &["csv", "json", "xlsx", "db", "sqlite", "sqlite3"],
                         )
                         .pick_file(),
                     // Quick Import's Browse… (#604 W2.9a): the import
@@ -603,7 +603,7 @@ impl App {
                     PendingKind::QuickImportSource => rfd::FileDialog::new()
                         .add_filter(
                             crate::i18n::strs().msg_data_source_files(),
-                            &["csv", "json", "db", "sqlite", "sqlite3"],
+                            &["csv", "json", "xlsx", "db", "sqlite", "sqlite3"],
                         )
                         .pick_file(),
                     PendingKind::ExportSave(format) => {

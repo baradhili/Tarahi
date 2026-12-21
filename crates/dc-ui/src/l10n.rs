@@ -1675,6 +1675,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "data-worksheet-label",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "date-time",
         attribute: None,
         vars: &[],
@@ -8757,14 +8764,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..64431,
-            Self::En => 64431..127630,
-            Self::Es => 127630..195132,
-            Self::Fa => 195132..276182,
-            Self::Ja => 276182..345599,
-            Self::Ko => 345599..409390,
-            Self::Ru => 409390..501643,
-            Self::ZhHans => 501643..556623,
+            Self::De => 0..64510,
+            Self::En => 64510..127775,
+            Self::Es => 127775..195338,
+            Self::Fa => 195338..276478,
+            Self::Ja => 276478..345974,
+            Self::Ko => 345974..409844,
+            Self::Ru => 409844..502166,
+            Self::ZhHans => 502166..557215,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9825,6 +9832,9 @@ impl L10nLanguage {
     }
     pub fn msg_data_web_refresh(&self) -> String {
         self.0.msg("data-web-refresh", None).unwrap()
+    }
+    pub fn msg_data_worksheet_label(&self) -> String {
+        self.0.msg("data-worksheet-label", None).unwrap()
     }
     pub fn msg_date_time(&self) -> String {
         self.0.msg("date-time", None).unwrap()

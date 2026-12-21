@@ -4,6 +4,7 @@
 pub mod csv;
 pub mod json;
 pub mod sqlite;
+pub mod xlsx;
 
 use std::fs::File;
 use std::io::Read;

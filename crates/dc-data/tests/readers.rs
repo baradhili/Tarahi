@@ -785,3 +785,172 @@ fn sqlite_reads_one_snapshot_in_both_journal_modes() {
         drop(conn);
     }
 }
+
+// --- Excel (#605 W3.1) ----------------------------------------------------
+
+/// A multi-sheet workbook fixture: the named sheets carry distinct
+/// data so a wrong pick cannot pass as a right one.
+fn workbook(name: &str) -> (tempfile::TempDir, PathBuf) {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("{name}.xlsx"));
+    let mut book = Workbook::new();
+    let data = book.add_worksheet();
+    data.set_name("Data").unwrap();
+    data.write(0, 0, "id").unwrap();
+    data.write(0, 1, "name").unwrap();
+    data.write(1, 0, 1).unwrap();
+    data.write(1, 1, "alpha").unwrap();
+    let notes = book.add_worksheet();
+    notes.set_name("Notes").unwrap();
+    notes.write(0, 0, "note").unwrap();
+    notes.write(1, 0, "scratch").unwrap();
+    book.save(&path).unwrap();
+    (dir, path)
+}
+
+/// A multi-sheet workbook is never silently picked: the nameless read
+/// refuses naming the visible worksheets, a named pick reads that
+/// sheet, and an unknown name refuses naming what is available.
+#[test]
+fn xlsx_multi_sheet_workbooks_name_their_worksheet() {
+    let (dir, path) = workbook("multi");
+
+    let err = dc_data::from_xlsx(&path, None).unwrap_err();
+    assert!(
+        matches!(&err, DataError::PickWorksheet { sheets } if sheets == &["Data".to_string(), "Notes".to_string()]),
+        "{err}"
+    );
+
+    let rs = dc_data::from_xlsx(&path, Some("Notes")).unwrap();
+    drop(dir);
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["note"]);
+    assert_eq!(rs.rows[0][0], Value::String("scratch".into()));
+    // The recordset is named after the file stem, not the sheet.
+    assert_eq!(rs.name, "multi");
+
+    let (dir, path) = workbook("named");
+    let err = dc_data::from_xlsx(&path, Some("nope")).unwrap_err();
+    drop(dir);
+    assert!(
+        matches!(&err, DataError::SheetNotFound { name, sheets } if name == "nope"
+            && sheets == &["Data".to_string(), "Notes".to_string()]),
+        "{err}"
+    );
+}
+
+/// A hidden worksheet is not a silent pick either — but the author's
+/// explicit name reads it: the one visible sheet is the nameless
+/// read's answer, and naming the hidden sheet imports its data.
+#[test]
+fn xlsx_hidden_worksheets_are_named_picks() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hidden.xlsx");
+    let mut book = Workbook::new();
+    let data = book.add_worksheet();
+    data.set_name("Data").unwrap();
+    data.write(0, 0, "id").unwrap();
+    data.write(1, 0, 1).unwrap();
+    let secret = book.add_worksheet();
+    secret.set_name("Secret").unwrap();
+    secret.set_hidden(true);
+    secret.write(0, 0, "key").unwrap();
+    secret.write(1, 0, "x").unwrap();
+    book.save(&path).unwrap();
+
+    // The nameless read takes the ONLY VISIBLE worksheet.
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    assert_eq!(rs.columns[0].name, "id");
+
+    // The explicit pick may name the hidden one.
+    let rs = dc_data::from_xlsx(&path, Some("Secret")).unwrap();
+    drop(dir);
+    assert_eq!(rs.columns[0].name, "key");
+    assert_eq!(rs.rows[0][0], Value::String("x".into()));
+}
+
+/// The typing the workbook itself carries: a number cell is a number,
+/// and a text cell STAYS text however numeric it looks — the one
+/// deliberate divergence from the text readers' shared classifier.
+/// A date-formatted number imports as its serial; a boolean as its
+/// display text.
+#[test]
+fn xlsx_cell_types_follow_the_workbook() {
+    use rust_xlsxwriter::{Format, Workbook};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kinds.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "num").unwrap();
+    ws.write(0, 1, "textnum").unwrap();
+    ws.write(0, 2, "date").unwrap();
+    ws.write(0, 3, "flag").unwrap();
+    ws.write(1, 0, 100).unwrap();
+    ws.write_string(1, 1, "00123").unwrap();
+    ws.write_number_with_format(1, 2, 45291.0, &Format::new().set_num_format("yyyy-mm-dd"))
+        .unwrap();
+    ws.write_boolean(1, 3, true).unwrap();
+    book.save(&path).unwrap();
+
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    drop(dir);
+    let row = &rs.rows[0];
+    assert_eq!(row[0], Value::Number(100.0));
+    // Typed text is text: no re-classification, and the column stays
+    // String against the numeric-looking values.
+    assert_eq!(row[1], Value::String("00123".into()));
+    assert_eq!(rs.columns[1].ty, ColumnType::String);
+    // A date cell is its serial number — the value the file stores
+    // (typed date text is #605 W3.4b's coercion boundary).
+    assert_eq!(row[2], Value::Number(45291.0));
+    assert_eq!(row[3], Value::String("TRUE".into()));
+}
+
+/// Trailing styled-blank rows are the sheet's padding, not data — but
+/// an interior all-empty row IS a row of empty cells; and a value
+/// sitting under no header cell is a refusal, never a dropped column.
+#[test]
+fn xlsx_padding_rows_and_values_beyond_the_header() {
+    use rust_xlsxwriter::{Format, Workbook};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("padding.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    ws.write(0, 1, "b").unwrap();
+    ws.write(1, 0, 1).unwrap();
+    // An interior gap: a row of styled-but-empty cells.
+    ws.write_string_with_format(2, 0, "", &Format::new().set_bold())
+        .unwrap();
+    ws.write(3, 1, "tail").unwrap();
+    // Trailing padding: two more styled-blank rows below the data.
+    ws.write_string_with_format(4, 0, "", &Format::new().set_italic())
+        .unwrap();
+    ws.write_string_with_format(5, 0, "", &Format::new().set_italic())
+        .unwrap();
+    book.save(&path).unwrap();
+
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    assert_eq!(rs.rows.len(), 3, "the two trailing pad rows are not data");
+    assert!(rs.rows[1][0].is_empty(), "the interior gap is empty cells");
+    assert_eq!(rs.rows[2][1], Value::String("tail".into()));
+
+    // A value in a column the header never named.
+    let path = dir.path().join("beyond.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    // B1 left empty: the header names one column.
+    ws.write(1, 1, "under no header").unwrap();
+    book.save(&path).unwrap();
+    assert!(matches!(
+        dc_data::from_xlsx(&path, None),
+        Err(DataError::RowWidth {
+            row: 1,
+            got: 2,
+            want: 1
+        })
+    ));
+}

@@ -204,9 +204,10 @@ enum DataCmd {
     /// columns, inferred types, key suggestion, row count (#32 W2.1);
     /// with -o, embed the recordset's data parts in a package (#32 W2.2)
     Import {
-        /// Source file (.csv, .json, or .db/.sqlite/.sqlite3)
+        /// Source file (.csv, .json, .xlsx, or .db/.sqlite/.sqlite3)
         source: PathBuf,
-        /// The table to import (required for SQLite sources)
+        /// The SQLite table or Excel worksheet to import (required
+        /// for SQLite; an .xlsx with one visible worksheet needs none)
         #[arg(long, value_name = "TABLE")]
         table: Option<String>,
         /// Write a package carrying the recordset (fresh, or a copy
@@ -252,11 +253,12 @@ enum DataCmd {
         /// The linked package to refresh
         file: PathBuf,
         /// The fresh source to diff against the cached snapshot
-        /// (.csv, .json, or .db/.sqlite/.sqlite3) — the package
+        /// (.csv, .json, .xlsx, or .db/.sqlite/.sqlite3) — the package
         /// stores no connection, so the refresh is told the source
         #[arg(long, value_name = "SOURCE")]
         source: PathBuf,
-        /// The table to read (required for SQLite sources)
+        /// The SQLite table or Excel worksheet to read (required for
+        /// SQLite; an .xlsx with one visible worksheet needs none)
         #[arg(long, value_name = "TABLE")]
         table: Option<String>,
         /// Write the refreshed copy here

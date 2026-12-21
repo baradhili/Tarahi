@@ -9,7 +9,9 @@
 //! the substrate they ride.
 //!
 //! Three tier-1 source readers ([`from_csv`], [`from_json`],
-//! [`from_sqlite`]) materialize one [`Recordset`] each. The JSON
+//! [`from_sqlite`]) materialize one [`Recordset`] each, plus the
+//! Excel workbook reader the exchange layer adds ([`from_xlsx`],
+//! #605 W3.1 — one worksheet as the recordset). The JSON
 //! shape is the deepseek tier-1 form: a top-level array of row
 //! objects, keys taken as columns in first-appearance order. All
 //! readers are one-shot: read once into memory, close the source —
@@ -33,3 +35,4 @@ pub use model::{
 pub use readers::csv::from_csv;
 pub use readers::json::from_json;
 pub use readers::sqlite::from_sqlite;
+pub use readers::xlsx::from_xlsx;

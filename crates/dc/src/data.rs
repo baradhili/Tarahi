@@ -43,8 +43,10 @@ use vsdx::AuthoredDataParts;
 
 /// Read one tier-1 source as a snapshot recordset — the reader the
 /// source's extension selects (`import` and `refresh` share it). A
-/// `--table` against a non-SQLite source is an error, not a silent
-/// ignore; a SQLite source without one names the flag it needs.
+/// `--table` against a single-recordset source is an error, not a
+/// silent ignore; a SQLite source without one names the flag it
+/// needs, and an Excel workbook without one takes its only visible
+/// worksheet (#605 W3.1) — a multi-sheet workbook names its sheets.
 fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
     let ext = source
         .extension()
@@ -59,6 +61,10 @@ fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
             reject_table(source, table, "JSON")?;
             dc_data::from_json(source)
         }
+        // `--table` names the worksheet (a workbook is
+        // multi-recordset the way a database is; the single visible
+        // sheet is its own answer).
+        Some("xlsx") => dc_data::from_xlsx(source, table),
         Some("db" | "sqlite" | "sqlite3") => match table {
             Some(table) => dc_data::from_sqlite(source, table),
             None => bail!(
@@ -67,7 +73,8 @@ fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
             ),
         },
         _ => bail!(
-            "cannot infer a source format from {} — use .csv, .json or .db/.sqlite/.sqlite3",
+            "cannot infer a source format from {} — use .csv, .json, .xlsx \
+             or .db/.sqlite/.sqlite3",
             source.display()
         ),
     }
@@ -78,11 +85,13 @@ fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
 /// snapshot recordset, report it (W2.1), and with `-o` embed it in a
 /// package (W2.2).
 ///
-/// The extension selects the reader: `.csv`, `.json`, and
-/// `.db`/`.sqlite`/`.sqlite3` (the last requiring `--table` — a
-/// database holds several recordsets and Visio's model is that the
-/// author picks one). A `--table` against a non-SQLite source is an
-/// error, not a silent ignore — the report must reflect the flags
+/// The extension selects the reader: `.csv`, `.json`, `.xlsx` (#605
+/// W3.1 — `--table` names the worksheet; a workbook with one visible
+/// sheet needs no name), and `.db`/`.sqlite`/`.sqlite3` (requiring
+/// `--table` — a database holds several recordsets and Visio's model
+/// is that the author picks one). A `--table` against a source it
+/// does not apply to is an error, not a silent ignore — the report
+/// must reflect the flags
 /// the author typed.
 ///
 /// `--key` names the primary-key column the embedding writes; it
@@ -607,7 +616,8 @@ fn reject_table(source: &Path, table: Option<&str>, format: &str) -> Result<()> 
     if let Some(table) = table {
         bail!(
             "--table {table:?} does not apply to the {format} source {} \
-             (a file is one recordset; --table picks a SQLite table)",
+             (the file is one recordset; --table picks a SQLite table or \
+             an Excel worksheet)",
             source.display()
         );
     }
