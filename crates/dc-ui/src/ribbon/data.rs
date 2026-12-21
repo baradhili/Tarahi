@@ -17,16 +17,18 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
 
 fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
     // The web build carries no dc-data reader (#511): nothing is
-    // behind the refresh there.
-    let can_refresh = ctx.has_doc && cfg!(not(target_arch = "wasm32"));
+    // behind the import or the refresh there.
+    let native_doc = ctx.has_doc && cfg!(not(target_arch = "wasm32"));
     vec![
         // The reference's three tall buttons, in its order (#32
-        // W2.8). Quick Import and Custom Import are Excel-first
-        // surfaces with no engine behind them yet — their dialogs are
-        // built (app/data_selector.rs) and the entries stay disabled.
+        // W2.8). Quick Import runs over today's sources (CSV, JSON,
+        // SQLite — #604 W2.9a); Custom Import is the Excel-first
+        // exchange surface with no engine behind it yet — its wizard
+        // is built (app/data_selector.rs) and the entry stays
+        // disabled (#605).
         big(
-            RibbonButton::new(Icon::Open, s.msg_quick_import(), Action::Macros)
-                .enabled(false)
+            RibbonButton::new(Icon::Open, s.msg_quick_import(), Action::QuickImport)
+                .enabled(native_doc)
                 .tip(s.msg_quick_import_tip()),
         ),
         big(
@@ -36,16 +38,20 @@ fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Ve
         ),
         // Refresh All ▾. Until the ribbon's split hit zoning lands
         // (#452) the click opens the menu and the command is its
-        // first row; Refresh Data… (the chooser) and AutoLink After
-        // Refresh have nothing behind them.
+        // first row; Refresh Data… is the W2.9d chooser; AutoLink
+        // After Refresh has nothing behind it yet.
         big(
             RibbonButton::new(Icon::Refresh, s.msg_refresh_all(), Action::RefreshAll)
-                .enabled(can_refresh)
+                .enabled(native_doc)
                 .split()
                 .menu(vec![
-                    MenuEntry::new(s.msg_refresh_all(), can_refresh, Action::RefreshAll),
-                    MenuEntry::new(s.msg_refresh_data_ellipsis(), false, Action::Macros)
-                        .tip(s.msg_refresh_data_tip()),
+                    MenuEntry::new(s.msg_refresh_all(), native_doc, Action::RefreshAll),
+                    MenuEntry::new(
+                        s.msg_refresh_data_ellipsis(),
+                        native_doc && ctx.has_recordsets,
+                        Action::RefreshData,
+                    )
+                    .tip(s.msg_refresh_data_tip()),
                     MenuEntry::new(s.msg_autolink_after_refresh(), false, Action::Macros)
                         .separator()
                         .tip(s.msg_autolink_after_refresh_tip()),
@@ -53,14 +59,14 @@ fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Ve
                 .tip(s.msg_refresh_all_tip()),
         ),
         grid(vec![
-            vec![RibbonButton::new(Icon::Link, "", Action::Macros)
+            vec![RibbonButton::new(Icon::Link, "", Action::LinkData)
                 .alt(s.msg_link_data_to_shapes())
-                .enabled(false)
-                .tip(s.msg_data_linking_m6())],
-            vec![RibbonButton::new(Icon::Magnet, "", Action::Macros)
+                .enabled(ctx.has_recordsets)
+                .tip(s.msg_link_data_tip())],
+            vec![RibbonButton::new(Icon::Magnet, "", Action::AutoLink)
                 .alt(s.msg_automatically_link())
-                .enabled(false)
-                .tip(s.msg_data_linking_m6())],
+                .enabled(ctx.has_recordsets)
+                .tip(s.msg_auto_link_tip())],
         ]),
         stack(vec![RibbonButton::new(
             Icon::Units,

@@ -219,6 +219,15 @@ pub struct App {
     /// only — the reader rides dc-data, which has no wasm32 build).
     #[cfg(not(target_arch = "wasm32"))]
     data_refresh: Option<external_data::RefreshFlight>,
+    /// #604 W2.9a: the Quick Import whose source a worker is reading
+    /// and authoring standalone (native only, same reader rule).
+    #[cfg(not(target_arch = "wasm32"))]
+    quick_import: Option<data_selector::QuickImportFlight>,
+    /// #604 W2.9b: the Link Data to Shapes dialog's draft.
+    link_data: Option<link_data::LinkDataDraft>,
+    /// #604 W2.9d: the Refresh Data… chooser's draft (native only —
+    /// the flight it drives reads sources through dc-data).
+    refresh_data: Option<refresh_data::RefreshDataDraft>,
     /// #32 W2.8: the Data Selector surface showing (Quick Import's
     /// page or a Custom Import wizard page), its open sub-dialog and
     /// model, and Quick Import's processing dialog — its four stage
@@ -749,6 +758,9 @@ enum PendingDialog {
     /// so the pick lands on it whichever recordset is shown when the
     /// picker returns.
     DataSource(Receiver<Option<crate::platform::Picked>>, i64),
+    /// Quick Import's Browse… (#604 W2.9a): the picked source lands
+    /// in the selector page's field.
+    QuickImportSource(Receiver<Option<crate::platform::Picked>>),
 }
 
 #[derive(Clone, Copy)]
@@ -771,6 +783,9 @@ enum PendingKind {
     /// The External Data window's Browse… (#32 W2.8): a recordset's
     /// source file (CSV, JSON, SQLite) — the recordset by ID.
     DataSource(i64),
+    /// Quick Import's Browse… (#604 W2.9a): the import source file
+    /// (CSV, JSON, SQLite).
+    QuickImportSource,
 }
 
 /// Backstage rail command.
@@ -1447,10 +1462,12 @@ mod files;
 mod find;
 mod format;
 mod keys;
+mod link_data;
 mod pages;
 mod panzoom;
 mod pictures;
 mod pointer;
+mod refresh_data;
 mod selection;
 mod shell;
 mod sizepos;

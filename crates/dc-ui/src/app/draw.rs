@@ -202,9 +202,12 @@ impl App {
         }
         self.poll_os_image();
         // #32 W2.8: a data refresh's source reads land here, on the
-        // frame they arrive.
+        // frame they arrive; #604 W2.9a: so does a Quick Import's
+        // authored parts.
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_data_refresh(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_quick_import(&ctx);
         self.update_drag(&ctx);
         self.poll_dialog(&ctx);
         self.poll_stencil_extraction(&ctx);
@@ -251,6 +254,14 @@ impl App {
         // #32 W2.8: the Data Selector surfaces (Quick Import, the
         // Custom Import wizard, the processing dialog).
         self.data_selector_windows(&ctx);
+        if self.link_data.is_some() {
+            self.link_data_window(&ctx);
+        }
+        // #604 W2.9d: the Refresh Data… chooser (native only).
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.refresh_data.is_some() {
+            self.refresh_data_window(&ctx);
+        }
         self.size_pos_window(&ctx);
         // #211: the Pan & Zoom window and the View ▸ Task Panes
         // dropdown that opens it.

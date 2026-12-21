@@ -448,6 +448,34 @@ pub fn read_fresh_source(
     ))
 }
 
+/// Author one tier-1 source as the MODEL the UI's Quick Import
+/// grafts into the open document (#604 W2.9a), through W2.2's own
+/// writer: the recordset is authored standalone (`dc data import`'s
+/// embed, baseless), saved in memory, and parsed back, so what the
+/// UI grafts is exactly what the CLI's `-o` writes — the same seam
+/// discipline as [`read_fresh_source`], dc-data kept out of the UI.
+pub fn author_data_parts(source: &Path, table: Option<&str>) -> Result<vsdx::model::DataParts> {
+    let recordset = read_source(source, table)?;
+    let key = recordset
+        .detect_key()
+        .map(|i| recordset.columns[i].name.clone());
+    let authored = dc_data::author(&recordset, key.as_deref(), &dc_data::timestamp_now())
+        .with_context(|| format!("authoring the data parts for {}", recordset.name))?;
+    let doc = vsdx::Document {
+        authored_data: Some(AuthoredDataParts {
+            recordsets_xml: authored.recordsets_xml,
+            cache_xml: authored.cache_xml,
+        }),
+        ..vsdx::Document::default()
+    };
+    let mut bytes: Vec<u8> = Vec::new();
+    vsdx::write::save_with(&doc, std::io::Cursor::new(&mut bytes))
+        .context("serializing the standalone import package")?;
+    vsdx::parse::parse_bytes(&bytes)?
+        .data_parts
+        .context("the authored package carries no data parts")
+}
+
 /// The recordset `--recordset` names, or the package's only one —
 /// an ambiguous count is an error naming every candidate, never a
 /// silent pick.

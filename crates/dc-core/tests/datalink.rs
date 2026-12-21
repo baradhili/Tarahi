@@ -9,6 +9,7 @@
 //! data parts are modeled (W2.3) — the exact `dc data import -o
 //! --base` flow the W2.5 CLI will drive.
 
+use dc_core::datalink::import;
 use dc_core::datalink::link_data_row;
 use dc_core::datalink::refresh;
 use dc_core::datalink::RefreshMode;
@@ -185,10 +186,16 @@ fn write_fixture(path: &std::path::Path) {
 /// `write_fixture` with the page part swapped — the auto-link tests'
 /// shapes carry the `Step_ID` rows the match runs on.
 fn write_fixture_with(path: &std::path::Path, page1: &str) {
+    write_fixture_with_extra(path, page1, &[]);
+}
+
+/// `write_fixture_with` plus extra parts — an unmodeled data part's
+/// presence is the refusal contract's, not the parser's.
+fn write_fixture_with_extra(path: &std::path::Path, page1: &str, extra: &[(&str, &str)]) {
     let file = std::fs::File::create(path).unwrap();
     let mut w = zip::ZipWriter::new(file);
     let opts = zip::write::SimpleFileOptions::default();
-    for (name, data) in [
+    let base: [(&str, &str); 7] = [
         ("[Content_Types].xml", CONTENT_TYPES),
         ("_rels/.rels", ROOT_RELS),
         ("visio/document.xml", DOCUMENT),
@@ -196,7 +203,8 @@ fn write_fixture_with(path: &std::path::Path, page1: &str) {
         ("visio/pages/pages.xml", PAGES),
         ("visio/pages/_rels/pages.xml.rels", PAGES_RELS),
         ("visio/pages/page1.xml", page1),
-    ] {
+    ];
+    for (name, data) in base.into_iter().chain(extra.iter().copied()) {
         w.start_file(name, opts).unwrap();
         std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
     }
@@ -252,6 +260,381 @@ fn linked_doc_with(page1: &str) -> (Editor, tempfile::TempDir) {
 fn part_text(path: &std::path::Path, name: &str) -> String {
     let pkg = vsdx::Package::open(path).unwrap();
     String::from_utf8(pkg.part(name).unwrap().to_vec()).unwrap()
+}
+
+/// A second recordset keyed by a different field — the two-recordset
+/// one-shot's sparring partner (CodeRabbit round on W2.9c).
+fn asset_recordset() -> dc_data::Recordset {
+    dc_data::Recordset::build(
+        "assets".into(),
+        vec!["AssetID".into(), "Status".into()],
+        vec![vec![
+            dc_data::Value::String("A7".into()),
+            dc_data::Value::String("Live".into()),
+        ]],
+    )
+    .unwrap()
+}
+
+/// One standalone W2.2 authoring's parsed `data_parts`.
+fn staged_parts_of(rs: &dc_data::Recordset, key: &str, stamp: &str) -> vsdx::model::DataParts {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let authored = dc_data::author(rs, Some(key), stamp).unwrap();
+    ed.doc.authored_data = Some(vsdx::AuthoredDataParts {
+        recordsets_xml: authored.recordsets_xml,
+        cache_xml: authored.cache_xml,
+    });
+    let embedded = tmp.path().join("embedded.vsdx");
+    ed.save_as(&embedded).unwrap();
+    Editor::open(&embedded)
+        .unwrap()
+        .doc
+        .data_parts
+        .expect("the embedded data parts parse (W2.3)")
+}
+
+/// The staged model of one standalone W2.2 authoring — the parsed
+/// `data_parts` of the embedded file, plus that file's path (the
+/// byte-parity reference): exactly what `dc::data::author_data_parts`
+/// hands the UI (#604 W2.9a's seam shape, built here with the
+/// crate's own dev-dependency).
+fn staged_parts() -> (
+    vsdx::model::DataParts,
+    std::path::PathBuf,
+    tempfile::TempDir,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let authored = dc_data::author(&recordset(), Some("Step_ID"), "2026-12-20T00:00:00").unwrap();
+    ed.doc.authored_data = Some(vsdx::AuthoredDataParts {
+        recordsets_xml: authored.recordsets_xml,
+        cache_xml: authored.cache_xml,
+    });
+    let embedded = tmp.path().join("embedded.vsdx");
+    ed.save_as(&embedded).unwrap();
+    let parts = Editor::open(&embedded)
+        .unwrap()
+        .doc
+        .data_parts
+        .expect("the embedded data parts parse (W2.3)");
+    (parts, embedded, tmp)
+}
+
+/// A package carrying ONLY the unmodeled connections part still
+/// counts as carrying data parts — the graft's refusal reads the
+/// package, not the model (CodeRabbit round on PR #614: the parser
+/// deliberately leaves `connections.xml` unmodeled until W3.3, so
+/// `doc.data_parts` is `None` while the stored part stands).
+#[test]
+fn import_refuses_a_connections_only_package() {
+    let (staged, _, _keep) = staged_parts();
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture_with_extra(
+        &fixture,
+        PAGE1,
+        &[(
+            "visio/data/connections.xml",
+            r#"<DataConnections xmlns="http://schemas.microsoft.com/office/visio/2012/main"></DataConnections>"#,
+        )],
+    );
+    let mut ed = Editor::open(&fixture).unwrap();
+    assert!(
+        ed.doc.data_parts.is_none(),
+        "the connections part stays unmodeled (W3.3 owns it)"
+    );
+    // Planning reads the MODEL (no data parts there — the refusal is
+    // the graft's, at apply): the package-level check is what stands
+    // between the stored part and the write.
+    let cmd = import(&ed.doc, &staged).unwrap();
+    let err = match ed.apply(cmd) {
+        Ok(_) => panic!("the graft applied onto a data-carrying package"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(
+        err.contains("already carries data-linking parts"),
+        "the refusal's own words: {err}"
+    );
+    assert!(ed.doc.data_parts.is_none(), "nothing landed");
+}
+
+/// The staged cache's destination is the graft's to guard: a staged
+/// model naming a part the target already carries is REFUSED, not
+/// replaced — the undo receipt is live-state only, and a reopen of a
+/// saved output could not recover the target's bytes (CodeRabbit
+/// architecture round on PR #614; the ribbon path's fixed cache name
+/// is already covered by the data-parts refusal).
+#[test]
+fn import_refuses_an_occupied_cache_destination() {
+    let (mut staged, _, _keep) = staged_parts();
+    let occupied = "visio/pages/page1.xml";
+    staged.caches[0].part = occupied.into();
+    staged.recordsets[0].cache_part = Some(occupied.into());
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let cmd = import(&ed.doc, &staged).unwrap();
+    let err = match ed.apply(cmd) {
+        Ok(_) => panic!("the graft replaced an occupied part"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(
+        err.contains("already carries a part at visio/pages/page1.xml"),
+        "the refusal's own words: {err}"
+    );
+    // The occupied part still carries its own bytes.
+    let page = ed
+        .doc
+        .package
+        .as_ref()
+        .unwrap()
+        .part(occupied)
+        .unwrap()
+        .to_vec();
+    assert_eq!(page, PAGE1.as_bytes(), "the page part stands untouched");
+}
+
+/// The stored cache destination and the container's relationship
+/// target must agree: a staged cache OUTSIDE the container's
+/// directory round-trips through its ../-relative target, so the
+/// reopened package still models the snapshot (CodeRabbit
+/// architecture round on PR #614 — a bare basename resolved into the
+/// container's own directory and the cache went missing on reopen).
+#[test]
+fn import_wires_a_non_sibling_cache_target_consistently() {
+    let (mut staged, _, _keep) = staged_parts();
+    let elsewhere = "visio/custom/alt-cache.xml";
+    staged.caches[0].part = elsewhere.into();
+    staged.recordsets[0].cache_part = Some(elsewhere.into());
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let cmd = import(&ed.doc, &staged).unwrap();
+    ed.apply(cmd).unwrap();
+    let out = tmp.path().join("elsewhere.vsdx");
+    ed.save_as(&out).unwrap();
+
+    let reopened = Editor::open(&out).unwrap();
+    let parts = reopened.doc.data_parts.as_ref().unwrap();
+    assert_eq!(
+        parts.recordsets[0].cache_part.as_deref(),
+        Some(elsewhere),
+        "the reopened container's relationship resolved to the stored part"
+    );
+    assert!(
+        parts.caches.iter().any(|c| c.part == elsewhere),
+        "the snapshot cache is modeled where it was stored"
+    );
+    // And the engine can still work it: the link resolves a row.
+    link_data_row(
+        &reopened.doc,
+        1,
+        "100",
+        Scope::parse("page:0/shape:1").unwrap(),
+    )
+    .unwrap();
+}
+
+/// A staged model built in code (`part == ""`) or under a foreign
+/// name still lands with its container re-serializable: the graft
+/// normalizes the installed model's `part` to the one it wrote
+/// (CodeRabbit round on PR #614).
+#[test]
+fn import_normalizes_the_installed_containers_part() {
+    let (mut staged, _, _keep) = staged_parts();
+    staged.part = String::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let cmd = import(&ed.doc, &staged).unwrap();
+    ed.apply(cmd).unwrap();
+    assert_eq!(
+        ed.doc.data_parts.as_ref().unwrap().part,
+        "visio/data/recordsets.xml",
+        "the installed model names the part the graft wrote"
+    );
+    // And a later edit re-serializes the container through the model,
+    // not the graft-time bytes: link a row, save, and the saved
+    // package's container carries the link's RowMap.
+    let link = link_data_row(&ed.doc, 1, "100", Scope::parse("page:0/shape:1").unwrap()).unwrap();
+    ed.apply(link).unwrap();
+    let out = tmp.path().join("normalized.vsdx");
+    ed.save_as(&out).unwrap();
+    let container = part_text(&out, "visio/data/recordsets.xml");
+    assert!(
+        container.contains("RowMap"),
+        "the saved container re-serialized from the model"
+    );
+}
+
+/// #604 W2.9a: the import grafts the staged recordset into an OPEN
+/// package — model, parts, and wiring — writes on save exactly what
+/// the standalone W2.2 embed wrote, and ONE undo removes the batch:
+/// the parts gone, the rels and manifest back to their before-bytes.
+#[test]
+fn import_grafts_into_an_open_package_and_one_undo_removes_the_batch() {
+    let (staged, embedded, _keep) = staged_parts();
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    assert!(
+        ed.doc.data_parts.is_none(),
+        "the bare fixture carries no data parts"
+    );
+    let rels_before = ed
+        .doc
+        .package
+        .as_ref()
+        .unwrap()
+        .part("visio/_rels/document.xml.rels")
+        .unwrap()
+        .to_vec();
+    let manifest_before = ed
+        .doc
+        .package
+        .as_ref()
+        .unwrap()
+        .part("[Content_Types].xml")
+        .unwrap()
+        .to_vec();
+
+    let cmd = import(&ed.doc, &staged).unwrap();
+    let (label, _) = ed.apply(cmd).unwrap();
+    assert!(label.contains("import recordset steps"), "{label}");
+
+    // The model landed, live in-session.
+    let data = ed.doc.data_parts.as_ref().unwrap();
+    assert_eq!(data.recordsets.len(), 1);
+    assert_eq!(data.recordsets[0].name.as_deref(), Some("steps"));
+    assert_eq!(
+        data.caches
+            .iter()
+            .find(|c| c.part == data.recordsets[0].cache_part.as_deref().unwrap())
+            .unwrap()
+            .rows
+            .len(),
+        2,
+        "the cache carries both rows"
+    );
+
+    // A save writes the parts — canonically identical to the
+    // standalone W2.2 embed's own model (the graft serializes from
+    // the same parsed model; raw bytes differ only where the W2.2
+    // author writes a self-closed tag the canonical serializer
+    // expands, the W2.3 stance).
+    let saved = tmp.path().join("imported.vsdx");
+    ed.save_as(&saved).unwrap();
+    let embedded_parts = Editor::open(&embedded).unwrap().doc.data_parts.unwrap();
+    assert_eq!(
+        part_text(&saved, "visio/data/recordsets.xml"),
+        vsdx::write::data_recordsets_xml(&embedded_parts),
+        "the grafted container matches the standalone embed's model"
+    );
+    assert_eq!(
+        part_text(&saved, "visio/data/recordset1.xml"),
+        vsdx::write::ado_cache_xml(&embedded_parts.caches[0]),
+        "the grafted cache matches the standalone embed's model"
+    );
+    // And the saved file re-opens with the parts modeled.
+    assert!(
+        Editor::open(&saved).unwrap().doc.data_parts.is_some(),
+        "the imported package re-opens with modeled data parts"
+    );
+
+    // One undo removes the batch: model gone, parts gone, wiring
+    // back to its before-bytes — a save writes no data parts.
+    ed.undo().unwrap();
+    assert!(ed.doc.data_parts.is_none());
+    let pkg = ed.doc.package.as_ref().unwrap();
+    assert!(pkg.part("visio/data/recordsets.xml").is_none());
+    assert!(pkg.part("visio/data/recordset1.xml").is_none());
+    assert!(pkg.part("visio/data/_rels/recordsets.xml.rels").is_none());
+    assert_eq!(
+        pkg.part("visio/_rels/document.xml.rels").unwrap(),
+        rels_before.as_slice(),
+        "undo restores the document rels byte-identically"
+    );
+    assert_eq!(
+        pkg.part("[Content_Types].xml").unwrap(),
+        manifest_before.as_slice(),
+        "undo restores the manifest byte-identically"
+    );
+    let undone = tmp.path().join("undone.vsdx");
+    ed.save_as(&undone).unwrap();
+    assert!(
+        vsdx::Package::open(&undone)
+            .unwrap()
+            .part("visio/data/recordsets.xml")
+            .is_none(),
+        "the undone save carries no data parts"
+    );
+
+    // Redo re-lands the same batch.
+    ed.redo().unwrap();
+    assert!(ed.doc.data_parts.is_some());
+}
+
+/// A staged model whose recordset carries no `Rel` still grafts
+/// connected: the graft gives it the authored reference (rId1), and
+/// a save + re-open resolves the cache through it (CodeRabbit round
+/// 1 on W2.9a — the sidecar must never name a part its own container
+/// does not reference).
+#[test]
+fn import_gives_a_reiless_recordset_the_authored_reference() {
+    let (mut staged, _embedded, _keep) = staged_parts();
+    staged.recordsets[0].rel = None;
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let cmd = import(&ed.doc, &staged).unwrap();
+    ed.apply(cmd).unwrap();
+    let saved = tmp.path().join("imported.vsdx");
+    ed.save_as(&saved).unwrap();
+    let parts = Editor::open(&saved).unwrap().doc.data_parts.unwrap();
+    assert_eq!(parts.recordsets.len(), 1);
+    assert!(
+        parts.recordsets[0].rel.is_some(),
+        "the created Rel round-trips"
+    );
+    let cache = parts.recordsets[0].cache_part.as_ref().unwrap();
+    assert_eq!(
+        parts
+            .caches
+            .iter()
+            .find(|c| &c.part == cache)
+            .unwrap()
+            .rows
+            .len(),
+        2,
+        "the cache resolves through the created reference"
+    );
+}
+
+/// #604 W2.9a's refusal: a document that already carries data parts
+/// gets no merge — that is the exchange layer's (#605) — and no
+/// history entry lands.
+#[test]
+fn import_refuses_a_document_that_already_carries_data_parts() {
+    let (ed, _tmp) = linked_doc();
+    let (staged, _embedded, _keep) = staged_parts();
+    let err = match import(&ed.doc, &staged) {
+        Err(e) => e,
+        Ok(_) => panic!("the import must refuse a document that already carries data parts"),
+    };
+    assert!(
+        format!("{err:#}").contains("already carries"),
+        "the refusal names the merge: {err:#}"
+    );
 }
 
 #[test]
@@ -1371,4 +1754,154 @@ fn a_stale_reconcile_plan_refuses_on_a_further_local_edit() {
         replan.conflicts[0].columns[0].local.as_deref(),
         Some("Edited More")
     );
+}
+
+/// Shape 1 carries BOTH match fields — `Step_ID` for recordset 1 and
+/// `AssetID` for recordset 2 — so the two-recordset one-shot binds it
+/// twice, once per recordset.
+const PAGE1_TWO_KEYS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Section N='Property'>
+    <Row N='Step_ID'><Cell N='Value' V='100'/></Row>
+    <Row N='AssetID'><Cell N='Value' V='A7'/></Row>
+  </Section>
+</Shape>
+<Shape ID='2' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Section N='Property'>
+    <Row N='Step_ID'><Cell N='Value' V='200'/></Row>
+  </Section>
+</Shape>
+</Shapes>
+</PageContents>"#;
+
+/// One shape matched by two recordsets through two different fields
+/// (CodeRabbit round on W2.9c): the independently planned `auto_link`
+/// commands stack in one Macro — the UI one-shot's shape — and every
+/// binding survives, because `LinkRowRecords` scopes its writes (and
+/// its many-rows-&#8594;-one-shape replacement rule) to its OWN
+/// recordset's tables: recordset 2's link never touches recordset 1's
+/// RowMaps. One undo removes both, redo restores both.
+#[test]
+fn two_recordsets_binding_one_shape_coexist_in_one_batch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture_with(&fixture, PAGE1_TWO_KEYS);
+    let mut ed = Editor::open(&fixture).unwrap();
+
+    // Two recordsets in one model: the staged pair, the second's IDs
+    // and cache part made distinct.
+    let mut parts = staged_parts_of(&recordset(), "Step_ID", "2026-12-21T00:00:00");
+    let second = staged_parts_of(&asset_recordset(), "AssetID", "2026-12-21T00:00:00");
+    let mut rs2 = second.recordsets.into_iter().next().unwrap();
+    rs2.id = 2;
+    let mut cache2 = second.caches.into_iter().next().unwrap();
+    cache2.part = "visio/data/recordset2.xml".into();
+    rs2.cache_part = Some(cache2.part.clone());
+    parts.recordsets.push(rs2);
+    parts.caches.push(cache2);
+    ed.doc.data_parts = Some(parts);
+
+    // The one-shot's shape: each recordset planned against the
+    // unchanged document, both commands in one Macro.
+    let plan1 = dc_core::datalink::auto_link(&ed.doc, 1, "Step_ID").unwrap();
+    let plan2 = dc_core::datalink::auto_link(&ed.doc, 2, "AssetID").unwrap();
+    assert_eq!(plan1.linked.len(), 2, "both keyed shapes match recordset 1");
+    assert_eq!(
+        plan2.linked.len(),
+        1,
+        "the AssetID shape matches recordset 2"
+    );
+    let batch = dc_core::Macro::new(
+        "automatically link by key (both)",
+        vec![
+            Box::new(plan1.cmd) as Box<dyn dc_core::Command>,
+            Box::new(plan2.cmd),
+        ],
+    );
+    ed.apply(batch).unwrap();
+
+    // Both bindings survive — each in its own recordset's tables.
+    {
+        let data = ed.doc.data_parts.as_ref().unwrap();
+        let maps: Vec<Vec<(i64, i64)>> = data
+            .recordsets
+            .iter()
+            .map(|rs| rs.row_maps.iter().map(|m| (m.shape_id, m.row_id)).collect())
+            .collect();
+        assert_eq!(
+            maps,
+            vec![vec![(1, 1), (2, 2)], vec![(1, 1)]],
+            "recordset 1 binds both shapes, recordset 2 the AssetID one — no clobber"
+        );
+    }
+    // And both recordsets' minted rows coexist on the shared shape.
+    {
+        let shape = ed
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == 0)
+            .unwrap()
+            .shapes
+            .iter()
+            .find(|s| s.id == 1)
+            .unwrap();
+        let sec = shape.sheet.section("Property", 0).unwrap();
+        let name = sec
+            .rows
+            .iter()
+            .find(|r| r.n.as_deref() == Some("_VisDM_Name"))
+            .expect("recordset 1's minted row on the shared shape");
+        assert_eq!(name.cell("Value").unwrap().v.as_deref(), Some("Draft"));
+        let status = sec
+            .rows
+            .iter()
+            .find(|r| r.n.as_deref() == Some("_VisDM_Status"))
+            .expect("recordset 2's minted row on the shared shape");
+        assert_eq!(status.cell("Value").unwrap().v.as_deref(), Some("Live"));
+    }
+
+    // ONE undo removes both recordsets' bindings and minted rows.
+    ed.undo().unwrap();
+    {
+        let data = ed.doc.data_parts.as_ref().unwrap();
+        for rs in &data.recordsets {
+            assert!(rs.row_maps.is_empty(), "recordset {} kept a binding", rs.id);
+        }
+        let shape = ed
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == 0)
+            .unwrap()
+            .shapes
+            .iter()
+            .find(|s| s.id == 1)
+            .unwrap();
+        let sec = shape.sheet.section("Property", 0);
+        let minted = sec
+            .map(|sec| {
+                sec.rows
+                    .iter()
+                    .filter(|r| r.n.as_deref().is_some_and(|n| n.starts_with("_VisDM_")))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(
+            minted, 0,
+            "the shared shape's minted rows went with the undo"
+        );
+    }
+
+    // Redo restores both.
+    ed.redo().unwrap();
+    let data = ed.doc.data_parts.as_ref().unwrap();
+    let maps: Vec<usize> = data.recordsets.iter().map(|rs| rs.row_maps.len()).collect();
+    assert_eq!(maps, vec![2, 1], "redo restored both recordsets' bindings");
 }

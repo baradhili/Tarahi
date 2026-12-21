@@ -84,6 +84,29 @@ autocorrect-options-planned = AutoCorrect options — planned
 autolink-after-refresh = AutoLink After Refresh
 autolink-after-refresh-tip = AutoLink After Refresh — planned (#604)
 automatic-resize = Automatic Resize
+# $rows (Number) - the bindings the one-shot minted
+# $keys (String) - the key columns that linked, comma-joined
+auto-link-done = Automatically linked { $rows } { $rows ->
+        [one] row
+       *[other] rows
+    } by key: { $keys }
+# $name (String) - the recordset the one-shot failed on
+# $e (String) - the engine's error
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = No shape matched by { $fields } — nothing linked
+# $name (String) - the recordset's name
+# $linked (Number) - the shapes this recordset bound
+# $total (Number) - the shapes this recordset examined
+# $field (String) - the key column matched by
+auto-link-recordset = { $name }: linked { $linked } of { $total } { $total ->
+        [one] shape
+       *[other] shapes
+    } by { $field }
+# $page (Number) - the page of the shared shape
+# $shape (Number) - the shape two recordsets mint onto
+# $columns (String) - the shared column names, comma-joined
+auto-link-shared = page { $page } shape { $shape }: { $columns } minted by several recordsets — the later link's values stand
+auto-link-tip = Automatically Link — one-shot: match recordset rows onto shapes whose same-named shape-data field carries the key
 automatically-link = Automatically Link
 background = Background
 background-cleared = background cleared
@@ -260,7 +283,6 @@ data-first-row = First row
 data-graphics = Data Graphics
 data-graphics-m6 = Data graphics (M6)
 data-last-row = Last row
-data-linking-m6 = Data linking (M6)
 data-next-row = Next row
 data-no-recordsets = This document carries no data recordsets.
 data-previous-row = Previous row
@@ -511,21 +533,35 @@ pause-recording = Pause Recording
 pause-recording-tip = Pause the running recording — M7 (VBA)
 properties = Properties
 properties-tip = The control's property sheet — ActiveX scope call
+quick-import-already = This document already carries a recordset — merging a second is planned (#605)
+quick-import-cancelled = Quick Import cancelled
+# $name (String) - the imported recordset's name
+# $rows (Number) - the recordset's row count
+quick-import-done = Imported { $name } — { $rows } rows
+# $e (String) - the failure's error text
+quick-import-failed-e = Quick Import failed: { $e }
 quick-import-graphics = Applying data graphics
+quick-import-hint = A CSV, JSON, or SQLite file
 # $file (String) - the workbook file name
 quick-import-identifying = Identifying data within { $file }
 quick-import-importing-rows = Importing data rows
 quick-import-linking = Linking data to the shapes in the diagram
-quick-import-tip = Quick Import — planned (Excel workbooks, #605)
-quick-import-title = Quick Import Excel Data to Tarahi
+quick-import-running = Importing data…
+quick-import-stale = The drawing changed while the data was being read — run the import again
+quick-import-tip = Quick Import — import a CSV, JSON, or SQLite source into the drawing
+quick-import-title = Quick Import Data to Tarahi
 record-macro = Record Macro
 record-macro-tip = Record a macro — M7 (VBA)
 rectangle = Rectangle
 rectangle-tip = Rectangle, Ellipse, Line, Freeform, Arc, Pencil — planned
 refresh-all-tip = Refresh All — refresh every data recordset whose source is named in the External Data window
 refresh-data = Refresh
+refresh-data-choose = Refresh the checked recordsets from their named sources:
 refresh-data-ellipsis = Refresh Data…
-refresh-data-tip = Refresh Data… — planned (#604)
+refresh-data-no-source = no source named
+refresh-data-tip = Refresh Data… — refresh the recordsets you choose from their named sources
+refresh-data-title = Refresh Data
+
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.
@@ -773,7 +809,35 @@ line-moved-but-name-is-formula-d = line moved, but { $name } is formula-driven a
 line-tool = Line Tool
 line-tool-planned = Line tool — planned
 line-weight = Line weight
+# $linked (Number) - shapes linked
+# $total (Number) - shapes the match ran over
+# $field (String) - the shape-data field matched by
+link-data-done = Linked { $linked } of { $total } shapes by { $field }
+# $e (String) - the failure's error text
+link-data-failed-e = Link failed: { $e }
+link-data-heading = Link the recordset's rows to shapes
+link-data-match-by = Match by shape-data field:
+link-data-match-hint = The field whose values match the recordset's key
+# $field (String) - the shape-data field matched by
+link-data-none = No shape matched by { $field } — nothing linked
+link-data-recordset = Recordset:
+link-data-run = Link
+link-data-tip = Link Data to Shapes — link recordset rows onto shapes by a matching shape-data field
 link-data-to-shapes = Link Data to Shapes
+# $count (Number) - unmatched shapes
+link-data-unmatched =
+    { $count ->
+        [one] { $count } shape carried no matching value:
+       *[other] { $count } shapes carried no matching value:
+    }
+# $page (Number) - the shape's page id
+# $shape (Number) - the unmatched shape's id
+# $field (String) - the shape-data field matched by
+link-data-unmatched-no-value = page { $page } shape { $shape }: no { $field } value
+# $page (Number) - the shape's page id
+# $shape (Number) - the unmatched shape's id
+# $value (String) - the value the shape carried
+link-data-unmatched-value = page { $page } shape { $shape }: { $value }
 links = Links
 location = Location
 lock-container = Lock Container

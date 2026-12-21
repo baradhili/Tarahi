@@ -499,6 +499,48 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "auto-link-done",
+        attribute: None,
+        vars: &["rows", "keys"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-failed-recordset-e",
+        attribute: None,
+        vars: &["name", "e"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-none",
+        attribute: None,
+        vars: &["fields"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-recordset",
+        attribute: None,
+        vars: &["name", "linked", "total", "field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-shared",
+        attribute: None,
+        vars: &["page", "shape", "columns"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "auto-link-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "automatically-link",
         attribute: None,
         vars: &[],
@@ -1501,13 +1543,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "data-last-row",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "data-linking-m6",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -2998,7 +3033,42 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "quick-import-already",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-cancelled",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-done",
+        attribute: None,
+        vars: &["name", "rows"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-failed-e",
+        attribute: None,
+        vars: &["e"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "quick-import-graphics",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-hint",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3020,6 +3090,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "quick-import-linking",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-running",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-stale",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3082,6 +3166,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "refresh-data-choose",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "refresh-data-ellipsis",
         attribute: None,
         vars: &[],
@@ -3089,7 +3180,21 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "refresh-data-no-source",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "refresh-data-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "refresh-data-title",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -4349,9 +4454,93 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "link-data-done",
+        attribute: None,
+        vars: &["linked", "total", "field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-failed-e",
+        attribute: None,
+        vars: &["e"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-heading",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-match-by",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-match-hint",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-none",
+        attribute: None,
+        vars: &["field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-recordset",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-run",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "link-data-to-shapes",
         attribute: None,
         vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-unmatched",
+        attribute: None,
+        vars: &["count"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-unmatched-no-value",
+        attribute: None,
+        vars: &["page", "shape", "field"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "link-data-unmatched-value",
+        attribute: None,
+        vars: &["page", "shape", "value"],
         bool_vars: &[],
         elements: &[],
     },
@@ -8568,14 +8757,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..62007,
-            Self::En => 62007..121882,
-            Self::Es => 121882..186874,
-            Self::Fa => 186874..265070,
-            Self::Ja => 265070..331832,
-            Self::Ko => 331832..393165,
-            Self::Ru => 393165..481473,
-            Self::ZhHans => 481473..534585,
+            Self::De => 0..64431,
+            Self::En => 64431..127630,
+            Self::Es => 127630..195132,
+            Self::Fa => 195132..276182,
+            Self::Ja => 276182..345599,
+            Self::Ko => 345599..409390,
+            Self::Ru => 409390..501643,
+            Self::ZhHans => 501643..556623,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8875,6 +9064,78 @@ impl L10nLanguage {
     }
     pub fn msg_automatic_resize(&self) -> String {
         self.0.msg("automatic-resize", None).unwrap()
+    }
+    /// $rows (Number) - the bindings the one-shot minted
+    /// $keys (String) - the key columns that linked, comma-joined
+    pub fn msg_auto_link_done<F0: Into<FluentNumber>, F1: AsRef<str>>(
+        &self,
+        rows: F0,
+        keys: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("rows", rows.into());
+        _args.set("keys", keys.as_ref());
+        self.0.msg("auto-link-done", Some(_args)).unwrap()
+    }
+    /// $name (String) - the recordset the one-shot failed on
+    /// $e (String) - the engine's error
+    pub fn msg_auto_link_failed_recordset_e<F0: AsRef<str>, F1: AsRef<str>>(
+        &self,
+        name: F0,
+        e: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        _args.set("e", e.as_ref());
+        self.0
+            .msg("auto-link-failed-recordset-e", Some(_args))
+            .unwrap()
+    }
+    pub fn msg_auto_link_none<'a, F0: Into<FluentValue<'a>>>(&self, fields: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("fields", fields);
+        self.0.msg("auto-link-none", Some(_args)).unwrap()
+    }
+    /// $name (String) - the recordset's name
+    /// $linked (Number) - the shapes this recordset bound
+    /// $total (Number) - the shapes this recordset examined
+    /// $field (String) - the key column matched by
+    pub fn msg_auto_link_recordset<
+        F0: AsRef<str>,
+        F1: Into<FluentNumber>,
+        F2: Into<FluentNumber>,
+        F3: AsRef<str>,
+    >(
+        &self,
+        name: F0,
+        linked: F1,
+        total: F2,
+        field: F3,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        _args.set("linked", linked.into());
+        _args.set("total", total.into());
+        _args.set("field", field.as_ref());
+        self.0.msg("auto-link-recordset", Some(_args)).unwrap()
+    }
+    /// $page (Number) - the page of the shared shape
+    /// $shape (Number) - the shape two recordsets mint onto
+    /// $columns (String) - the shared column names, comma-joined
+    pub fn msg_auto_link_shared<F0: Into<FluentNumber>, F1: Into<FluentNumber>, F2: AsRef<str>>(
+        &self,
+        page: F0,
+        shape: F1,
+        columns: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("page", page.into());
+        _args.set("shape", shape.into());
+        _args.set("columns", columns.as_ref());
+        self.0.msg("auto-link-shared", Some(_args)).unwrap()
+    }
+    pub fn msg_auto_link_tip(&self) -> String {
+        self.0.msg("auto-link-tip", None).unwrap()
     }
     pub fn msg_automatically_link(&self) -> String {
         self.0.msg("automatically-link", None).unwrap()
@@ -9466,9 +9727,6 @@ impl L10nLanguage {
     }
     pub fn msg_data_last_row(&self) -> String {
         self.0.msg("data-last-row", None).unwrap()
-    }
-    pub fn msg_data_linking_m6(&self) -> String {
-        self.0.msg("data-linking-m6", None).unwrap()
     }
     pub fn msg_data_next_row(&self) -> String {
         self.0.msg("data-next-row", None).unwrap()
@@ -10206,8 +10464,35 @@ impl L10nLanguage {
     pub fn msg_properties_tip(&self) -> String {
         self.0.msg("properties-tip", None).unwrap()
     }
+    pub fn msg_quick_import_already(&self) -> String {
+        self.0.msg("quick-import-already", None).unwrap()
+    }
+    pub fn msg_quick_import_cancelled(&self) -> String {
+        self.0.msg("quick-import-cancelled", None).unwrap()
+    }
+    /// $name (String) - the imported recordset's name
+    /// $rows (Number) - the recordset's row count
+    pub fn msg_quick_import_done<F0: AsRef<str>, F1: Into<FluentNumber>>(
+        &self,
+        name: F0,
+        rows: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        _args.set("rows", rows.into());
+        self.0.msg("quick-import-done", Some(_args)).unwrap()
+    }
+    /// $e (String) - the failure's error text
+    pub fn msg_quick_import_failed_e<F0: AsRef<str>>(&self, e: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("e", e.as_ref());
+        self.0.msg("quick-import-failed-e", Some(_args)).unwrap()
+    }
     pub fn msg_quick_import_graphics(&self) -> String {
         self.0.msg("quick-import-graphics", None).unwrap()
+    }
+    pub fn msg_quick_import_hint(&self) -> String {
+        self.0.msg("quick-import-hint", None).unwrap()
     }
     /// $file (String) - the workbook file name
     pub fn msg_quick_import_identifying<F0: AsRef<str>>(&self, file: F0) -> String {
@@ -10220,6 +10505,12 @@ impl L10nLanguage {
     }
     pub fn msg_quick_import_linking(&self) -> String {
         self.0.msg("quick-import-linking", None).unwrap()
+    }
+    pub fn msg_quick_import_running(&self) -> String {
+        self.0.msg("quick-import-running", None).unwrap()
+    }
+    pub fn msg_quick_import_stale(&self) -> String {
+        self.0.msg("quick-import-stale", None).unwrap()
     }
     pub fn msg_quick_import_tip(&self) -> String {
         self.0.msg("quick-import-tip", None).unwrap()
@@ -10245,11 +10536,20 @@ impl L10nLanguage {
     pub fn msg_refresh_data(&self) -> String {
         self.0.msg("refresh-data", None).unwrap()
     }
+    pub fn msg_refresh_data_choose(&self) -> String {
+        self.0.msg("refresh-data-choose", None).unwrap()
+    }
     pub fn msg_refresh_data_ellipsis(&self) -> String {
         self.0.msg("refresh-data-ellipsis", None).unwrap()
     }
+    pub fn msg_refresh_data_no_source(&self) -> String {
+        self.0.msg("refresh-data-no-source", None).unwrap()
+    }
     pub fn msg_refresh_data_tip(&self) -> String {
         self.0.msg("refresh-data-tip", None).unwrap()
+    }
+    pub fn msg_refresh_data_title(&self) -> String {
+        self.0.msg("refresh-data-title", None).unwrap()
     }
     pub fn msg_routing_appearance(&self) -> String {
         self.0.msg("routing-appearance", None).unwrap()
@@ -10924,8 +11224,101 @@ impl L10nLanguage {
     pub fn msg_line_weight(&self) -> String {
         self.0.msg("line-weight", None).unwrap()
     }
+    /// $linked (Number) - shapes linked
+    /// $total (Number) - shapes the match ran over
+    /// $field (String) - the shape-data field matched by
+    pub fn msg_link_data_done<F0: Into<FluentNumber>, F1: Into<FluentNumber>, F2: AsRef<str>>(
+        &self,
+        linked: F0,
+        total: F1,
+        field: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("linked", linked.into());
+        _args.set("total", total.into());
+        _args.set("field", field.as_ref());
+        self.0.msg("link-data-done", Some(_args)).unwrap()
+    }
+    /// $e (String) - the failure's error text
+    pub fn msg_link_data_failed_e<F0: AsRef<str>>(&self, e: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("e", e.as_ref());
+        self.0.msg("link-data-failed-e", Some(_args)).unwrap()
+    }
+    pub fn msg_link_data_heading(&self) -> String {
+        self.0.msg("link-data-heading", None).unwrap()
+    }
+    pub fn msg_link_data_match_by(&self) -> String {
+        self.0.msg("link-data-match-by", None).unwrap()
+    }
+    pub fn msg_link_data_match_hint(&self) -> String {
+        self.0.msg("link-data-match-hint", None).unwrap()
+    }
+    /// $field (String) - the shape-data field matched by
+    pub fn msg_link_data_none<F0: AsRef<str>>(&self, field: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("field", field.as_ref());
+        self.0.msg("link-data-none", Some(_args)).unwrap()
+    }
+    pub fn msg_link_data_recordset(&self) -> String {
+        self.0.msg("link-data-recordset", None).unwrap()
+    }
+    pub fn msg_link_data_run(&self) -> String {
+        self.0.msg("link-data-run", None).unwrap()
+    }
+    pub fn msg_link_data_tip(&self) -> String {
+        self.0.msg("link-data-tip", None).unwrap()
+    }
     pub fn msg_link_data_to_shapes(&self) -> String {
         self.0.msg("link-data-to-shapes", None).unwrap()
+    }
+    /// $count (Number) - unmatched shapes
+    pub fn msg_link_data_unmatched<F0: Into<FluentNumber>>(&self, count: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("count", count.into());
+        self.0.msg("link-data-unmatched", Some(_args)).unwrap()
+    }
+    /// $page (Number) - the shape's page id
+    /// $shape (Number) - the unmatched shape's id
+    /// $field (String) - the shape-data field matched by
+    pub fn msg_link_data_unmatched_no_value<
+        F0: Into<FluentNumber>,
+        F1: Into<FluentNumber>,
+        F2: AsRef<str>,
+    >(
+        &self,
+        page: F0,
+        shape: F1,
+        field: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("page", page.into());
+        _args.set("shape", shape.into());
+        _args.set("field", field.as_ref());
+        self.0
+            .msg("link-data-unmatched-no-value", Some(_args))
+            .unwrap()
+    }
+    /// $page (Number) - the shape's page id
+    /// $shape (Number) - the unmatched shape's id
+    /// $value (String) - the value the shape carried
+    pub fn msg_link_data_unmatched_value<
+        F0: Into<FluentNumber>,
+        F1: Into<FluentNumber>,
+        F2: AsRef<str>,
+    >(
+        &self,
+        page: F0,
+        shape: F1,
+        value: F2,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("page", page.into());
+        _args.set("shape", shape.into());
+        _args.set("value", value.as_ref());
+        self.0
+            .msg("link-data-unmatched-value", Some(_args))
+            .unwrap()
     }
     pub fn msg_links(&self) -> String {
         self.0.msg("links", None).unwrap()

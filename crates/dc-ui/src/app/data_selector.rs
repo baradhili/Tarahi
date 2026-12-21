@@ -2,17 +2,28 @@
 //! tab — Quick Import's single page and the Custom Import wizard —
 //! with Quick Import's processing dialog.
 //!
-//! BUILT, NOT WIRED. The owner's ruling on the reference screenshots
-//! (#32, "images for w2.8"): build everything pictured on the UI
-//! side, and leave disabled whatever has nothing behind it. Nothing
+//! Quick Import is WIRED (#604 W2.9a): the page runs over today's
+//! sources (CSV, JSON, SQLite — the tier-1 reader), and Done embeds
+//! the recordset into the open package as one undoable batch through
+//! the W2.2 authoring path, on the flight discipline the refresh
+//! taught (#32 W2.8: the read is I/O of unbounded latency and never
+//! blocks a frame; the batch lands only if the document still stands
+//! where the flight left it). Its processing dialog ticks the two
+//! engine-backed stages — identifying, importing — and leaves the
+//! linking and data-graphics stages unticked: their engines are
+//! #134's and #116's, and an unticked stage says so more honestly
+//! than a tick nothing earned.
+//!
+//! The wizard stays BUILT, NOT WIRED, per the owner's ruling on the
+//! reference screenshots (#32, "images for w2.8"): build everything
+//! pictured, leave disabled whatever has nothing behind it. Nothing
 //! does yet — Excel workbooks are the tier-2 exchange's (#605) and
 //! the other sources the graph/SQL engine's (#606) — so the ribbon's
-//! Quick Import and Custom Import entries are disabled, every control
-//! that would read a workbook or run an import is disabled, and only
-//! what needs no engine is live: choosing a source kind, the heading
+//! Custom Import entry is disabled, every control that would read a
+//! workbook or run the wizard's import is disabled, and only what
+//! needs no engine is live: choosing a source kind, the heading
 //! toggle and the key mode (plain dialog state), Back, Cancel, the ✕,
-//! and the two sub-dialogs. The surfaces open only through the
-//! kittest seams until an engine lands.
+//! and the two sub-dialogs.
 //!
 //! The pages follow the reference's six wizard pages, its two
 //! sub-dialogs and the processing dialog's four ticks. The wizard's
@@ -21,6 +32,7 @@
 //! (#396): an in-frame title bar with a disabled Help (?), and a
 //! footer with the actions at the trailing edge.
 
+use super::external_data::DataSource;
 use super::*;
 
 /// The wizard's first page — its source kinds, in the reference's
@@ -128,7 +140,9 @@ pub(crate) enum DataSelector {
 }
 
 /// The wizard's dialog state — what the author chose on its pages.
-/// Nothing reads it yet: it is the model the pages bind to.
+/// The wizard half is plain dialog state its pages bind to; the
+/// `import` half is Quick Import's live source (the External Data
+/// window's own `DataSource`, picked or typed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DataSelectorModel {
     /// The chosen source kind (the reference opens with Excel).
@@ -138,6 +152,9 @@ pub(crate) struct DataSelectorModel {
     pub first_row_headings: bool,
     /// The key mode: `false` = named columns, `true` = the row order.
     pub key_by_row_order: bool,
+    /// Quick Import's source (#604 W2.9a): the file (and SQLite
+    /// table) the import reads.
+    pub import: DataSource,
 }
 
 impl Default for DataSelectorModel {
@@ -148,6 +165,7 @@ impl Default for DataSelectorModel {
             worksheet: String::new(),
             first_row_headings: true,
             key_by_row_order: false,
+            import: DataSource::default(),
         }
     }
 }
@@ -173,16 +191,20 @@ pub(crate) fn wizard_buttons(page: WizardPage, m: &DataSelectorModel) -> (bool, 
 
 /// What one frame asks of the app.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Actions {
+pub(super) struct Actions {
     /// Cancel, the ✕, Done, or Esc — close the surface.
-    close: bool,
+    pub(super) close: bool,
     went: Option<WizardMove>,
     open_sub: Option<SubDialog>,
+    /// Quick Import's Browse… — open the native source picker.
+    pub(super) browse: bool,
+    /// Quick Import's Done — run the import on the model's source.
+    pub(super) import: bool,
 }
 
 /// The direction that pins a footer's or title bar's trailing group
 /// (`row_rev`'s flip, for a scope nested in a `row`).
-fn end_dir() -> egui::Layout {
+pub(super) fn end_dir() -> egui::Layout {
     if crate::i18n::rtl() {
         egui::Layout::left_to_right(egui::Align::Center)
     } else {
@@ -192,7 +214,7 @@ fn end_dir() -> egui::Layout {
 
 /// A footer/title-bar button: its face is its accessible name, and a
 /// disabled one cannot fire.
-fn action_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
+pub(super) fn action_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
     let r = ui.add_enabled(enabled, egui::Button::new(label));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     r.clicked()
@@ -219,7 +241,7 @@ fn help_button(ui: &mut egui::Ui) {
 /// leading edge; at the trailing edge the ✕ (it closes like Cancel),
 /// with the Help (?) before it where the reference carries it there
 /// (`help`).
-fn title_bar(ui: &mut egui::Ui, title: &str, help: bool, on: &mut Actions) {
+pub(super) fn title_bar(ui: &mut egui::Ui, title: &str, help: bool, on: &mut Actions) {
     crate::app::row(ui, |ui| {
         ui.strong(title);
         ui.with_layout(end_dir(), |ui| {
@@ -235,7 +257,7 @@ fn title_bar(ui: &mut egui::Ui, title: &str, help: bool, on: &mut Actions) {
 
 /// The reference's heading band: the page's bold title (and its
 /// indented subtitle where it has one) on its own band, a rule below.
-fn heading_band(ui: &mut egui::Ui, heading: &str, sub: Option<&str>) {
+pub(super) fn heading_band(ui: &mut egui::Ui, heading: &str, sub: Option<&str>) {
     let h = if sub.is_some() { 60.0 } else { 46.0 };
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
@@ -310,9 +332,9 @@ fn radio_wrap<T: PartialEq>(ui: &mut egui::Ui, current: &mut T, alternative: T, 
     }
 }
 
-/// Quick Import's page and the wizard's workbook page share this
-/// body: the workbook question, its (engine-fed) combo and Browse…,
-/// and the SharePoint note.
+/// Quick Import's page and the wizard's workbook page share the
+/// question; the wizard's body stays the built-not-wired one — the
+/// disabled combo and Browse…, no workbook reader behind them (#605).
 fn workbook_question(ui: &mut egui::Ui) {
     let s = crate::i18n::strs();
     ui.add_space(24.0);
@@ -324,6 +346,51 @@ fn workbook_question(ui: &mut egui::Ui) {
         // No workbook reader behind it yet (#605).
         action_button(ui, &s.msg_browse(), false);
     });
+    ui.add_space(24.0);
+    ui.label(s.msg_ds_sharepoint_note());
+    ui.add_space(24.0);
+}
+
+/// Quick Import's body (#604 W2.9a): the reference's question over a
+/// LIVE source field — the External Data window's own row idiom
+/// (typed or picked through Browse…, a SQLite source asked its
+/// table) — restricted to today's sources: CSV, JSON, SQLite. The
+/// reference's combo face is a text field here for the same reason
+/// the window's Source row is one: functional combos are #452's.
+/// Native only: the reader rides dc-data (#511), and on the web build
+/// the page is unreachable (its ribbon entry is disabled there).
+#[cfg(not(target_arch = "wasm32"))]
+fn quick_import_body(ui: &mut egui::Ui, m: &mut DataSelectorModel, on: &mut Actions) {
+    let s = crate::i18n::strs();
+    ui.add_space(24.0);
+    let question = s.msg_ds_what_workbook();
+    ui.label(question.as_str());
+    ui.add_space(4.0);
+    let shown_before = m.import.path.clone();
+    let edit = ui.add(
+        egui::TextEdit::singleline(&mut m.import.path)
+            .desired_width(ui.available_width().max(80.0))
+            .hint_text(s.msg_quick_import_hint()),
+    );
+    edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, question.as_str()));
+    m.import.field_edited(&shown_before);
+    ui.add_space(4.0);
+    crate::app::row_rev(ui, |ui| {
+        if action_button(ui, &s.msg_browse(), true) {
+            on.browse = true;
+        }
+    });
+    if m.import.is_sqlite() {
+        ui.add_space(4.0);
+        crate::app::row(ui, |ui| {
+            let label = s.msg_data_table_label();
+            ui.label(label.as_str());
+            let edit = ui.add(egui::TextEdit::singleline(&mut m.import.table).desired_width(160.0));
+            edit.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, label.as_str())
+            });
+        });
+    }
     ui.add_space(24.0);
     ui.label(s.msg_ds_sharepoint_note());
     ui.add_space(24.0);
@@ -450,9 +517,16 @@ fn selector_footer(
         ui.with_layout(end_dir(), |ui| {
             match surface {
                 DataSelector::QuickImport => {
-                    // Done runs the import — nothing behind it yet.
-                    if action_button(ui, &s.msg_ds_done(), false) {
-                        on.close = true;
+                    // Done runs the import on the model's source —
+                    // ready when the source resolves (a SQLite source
+                    // names its table). On the web build the page is
+                    // unreachable and Done stays off (#511).
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let ready = m.import.problem().is_none();
+                    #[cfg(target_arch = "wasm32")]
+                    let ready = false;
+                    if action_button(ui, &s.msg_ds_done(), ready) {
+                        on.import = true;
                     }
                     if action_button(ui, &s.msg_cancel(), true) {
                         on.close = true;
@@ -520,6 +594,12 @@ impl App {
         if self.quick_import_progress.take().is_some() {
             return true;
         }
+        if self.link_data.take().is_some() {
+            return true;
+        }
+        if self.refresh_data.take().is_some() {
+            return true;
+        }
         if self.data_selector.take().is_some() {
             // Esc is Cancel (the reference's): the page's draft — the
             // wizard's choices — goes with the page, as it does on
@@ -531,9 +611,14 @@ impl App {
         false
     }
 
-    /// Whether any Data Selector surface is up.
+    /// Whether any Data Selector-tier surface is up — the selector's
+    /// own, or the tier's later siblings (#604's link dialog and
+    /// refresh chooser).
     pub(super) fn data_selector_is_open(&self) -> bool {
-        self.data_selector.is_some() || self.quick_import_progress.is_some()
+        self.data_selector.is_some()
+            || self.quick_import_progress.is_some()
+            || self.link_data.is_some()
+            || self.refresh_data.is_some()
     }
 
     /// Whether a modal painted above the Data Selector takes Escape:
@@ -558,6 +643,11 @@ impl App {
                 match surface {
                     DataSelector::QuickImport => {
                         heading_band(ui, &s.msg_ds_connect_excel(), None);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        quick_import_body(ui, &mut model, &mut on);
+                        // The web build keeps the built-not-wired page
+                        // (#511): nothing can reach it but the seam.
+                        #[cfg(target_arch = "wasm32")]
                         workbook_question(ui);
                     }
                     DataSelector::Wizard(page) => wizard_page(ui, page, &mut model, &mut on),
@@ -567,6 +657,16 @@ impl App {
         });
         // (Esc is Cancel — the reference's — and arrives through
         // `close_front_data_selector`, before this frame's windows.)
+        // Done starts the import (which closes the page itself, or
+        // refuses and leaves it up with the reason in the status
+        // bar) — handled before the close, which would reset the
+        // draft the import reads. Native only: the runner lives in
+        // the native impl, and on the web build Done never fires
+        // (it is disabled there, #511).
+        if on.import {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.run_quick_import(&model.import.clone());
+        }
         // A close (Esc, Cancel, the ✕) wins over a sub-dialog opener
         // hit in the same frame: the page goes, and no child outlives
         // it.
@@ -577,6 +677,9 @@ impl App {
         }
         if on.open_sub.is_some() {
             self.data_selector_sub = on.open_sub;
+        }
+        if on.browse {
+            self.begin_dialog(PendingKind::QuickImportSource);
         }
         match (surface, on.went) {
             (DataSelector::Wizard(page), Some(WizardMove::Back)) => {
@@ -671,15 +774,17 @@ impl App {
     }
 
     /// Quick Import's processing dialog: the four stages in order,
-    /// a tick beside each as it lands. Cancel shows while a stage is
-    /// still running and gives way to Done when all four are ticked
-    /// (the reference's button states); both close it.
+    /// a tick beside each as it lands. Cancel shows while the run is
+    /// still going and gives way to Done when the engine-backed
+    /// stages — identifying, importing — have ticked (#604 W2.9a);
+    /// the linking and data-graphics stages stay unticked, their
+    /// engines unbuilt (#134/#116). Both buttons close it.
     fn quick_import_progress_window(&mut self, ctx: &egui::Context) {
         let s = crate::i18n::strs();
         let Some((ticks, file)) = self.quick_import_progress.clone() else {
             return;
         };
-        let all = ticks.iter().all(|t| *t);
+        let done = ticks[0] && ticks[1];
         let mut on = Actions::default();
         egui::Modal::new(egui::Id::unique("dc-quick-import-progress")).show(ctx, |ui| {
             ui.set_min_width(480.0);
@@ -732,10 +837,10 @@ impl App {
                 ui.add_space(4.0);
                 ui.separator();
                 crate::app::row_rev(ui, |ui| {
-                    if action_button(ui, &s.msg_ds_done(), all) {
+                    if action_button(ui, &s.msg_ds_done(), done) {
                         on.close = true;
                     }
-                    if action_button(ui, &s.msg_cancel(), !all) {
+                    if action_button(ui, &s.msg_cancel(), !done) {
                         on.close = true;
                     }
                 });
@@ -743,6 +848,181 @@ impl App {
         });
         if on.close {
             self.quick_import_progress = None;
+        }
+    }
+}
+
+/// #604 W2.9a: the Quick Import flight — the WORKER reads and
+/// authors the source standalone (I/O of unbounded latency), and the
+/// undoable graft lands on the frame the parts arrive, only if the
+/// document still stands where the flight left it. (The staged model
+/// makes the trip; the command that grafts it is not `Send` and is
+/// built on the landing frame, like the refresh's diff.)
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct QuickImportFlight {
+    /// The document's edit revision when the read began.
+    version: u64,
+    rx: mpsc::Receiver<anyhow::Result<vsdx::model::DataParts>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    /// The ribbon's Quick Import (#604 W2.9a): open the selector's
+    /// single page on a fresh draft. The web build never arrives
+    /// (its entry is disabled — no dc-data reader, #511).
+    pub(super) fn open_quick_import(&mut self) {
+        self.data_selector_model = Default::default();
+        self.data_selector = Some(DataSelector::QuickImport);
+    }
+
+    /// Done on Quick Import's page: start the import flight on the
+    /// model's source. The page closes when the flight starts; a
+    /// refusal leaves it up with the reason in the status bar.
+    fn run_quick_import(&mut self, src: &DataSource) {
+        let s = crate::i18n::strs();
+        if self.quick_import.is_some() {
+            self.status = s.msg_quick_import_running();
+            return;
+        }
+        if let Some(problem) = src.problem() {
+            self.status = problem;
+            return;
+        }
+        // The engine's merge refusal, said before the read: one
+        // recordset per document until the exchange layer (#605).
+        if self.ed().is_some_and(|ed| ed.doc.data_parts.is_some()) {
+            self.status = s.msg_quick_import_already();
+            return;
+        }
+        let path = src.read_path();
+        let table = src.table_arg().map(str::to_owned);
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(dc::data::author_data_parts(&path, table.as_deref()));
+        });
+        self.quick_import = Some(QuickImportFlight {
+            version: self.version,
+            rx,
+        });
+        // The page goes; the processing dialog rides the flight.
+        self.data_selector = None;
+        self.data_selector_sub = None;
+        self.quick_import_progress = Some(([false; 4], file));
+        self.status = s.msg_quick_import_running();
+    }
+
+    /// Poll the import flight (#604 W2.9a). The staged parts that
+    /// arrived are grafted here — model, parts, wiring, ONE undoable
+    /// batch — unless the document was edited while they were in the
+    /// air, or the processing dialog was closed (Cancel, Esc): the
+    /// run is not this flight's to land anymore. On success the
+    /// External Data window opens on the new recordset, the way
+    /// Visio's import does.
+    pub(super) fn poll_quick_import(&mut self, ctx: &egui::Context) {
+        let s = crate::i18n::strs();
+        let Some(flight) = self.quick_import.take() else {
+            return;
+        };
+        let read = match flight.rx.try_recv() {
+            Ok(read) => read,
+            Err(mpsc::TryRecvError::Empty) => {
+                if self.quick_import_progress.is_none() {
+                    // Cancelled while reading: drop the flight.
+                    self.status = s.msg_quick_import_cancelled();
+                    return;
+                }
+                self.quick_import = Some(flight);
+                ctx.request_repaint();
+                return;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("the import worker died")),
+        };
+        if self.quick_import_progress.is_none() {
+            self.status = s.msg_quick_import_cancelled();
+            return;
+        }
+        // A live text edit is a pending document change: it commits
+        // first — the house rule for every operation that touches
+        // the document (the refresh's own landing discipline).
+        if self.text_edit.is_some() {
+            self.end_text_edit(true);
+        }
+        if self.version != flight.version {
+            self.quick_import_progress = None;
+            self.status = s.msg_quick_import_stale();
+            return;
+        }
+        let planned = self
+            .ed()
+            .ok_or_else(|| anyhow::anyhow!("no document open"))
+            .and_then(|ed| match &read {
+                Ok(parts) => dc_core::datalink::import(&ed.doc, parts),
+                Err(e) => Err(anyhow::anyhow!("{e:#}")),
+            });
+        match planned {
+            Ok(cmd) => {
+                let summary = read.as_ref().ok().map(|parts| {
+                    let rs = &parts.recordsets[0];
+                    let rows = parts
+                        .caches
+                        .iter()
+                        .find(|c| Some(&c.part) == rs.cache_part.as_ref())
+                        .map(|c| c.rows.len())
+                        .unwrap_or(0);
+                    (
+                        rs.name.clone().unwrap_or_else(|| "(unnamed)".into()),
+                        rows as i64,
+                    )
+                });
+                if self.apply(cmd) {
+                    if let Some((name, rows)) = summary {
+                        self.status = s.msg_quick_import_done(name, rows);
+                    }
+                    // The source selection belongs to the recordset
+                    // INSTANCE, not its ID: a fresh standalone
+                    // authoring numbers its recordset 1, so an
+                    // undone-then-replaced import reuses the ID, and a
+                    // source named for the FIRST instance would have
+                    // the replacement reading a file its author never
+                    // chose for it. The landing drops any inherited
+                    // entry — the snapshot contract asks again
+                    // (CodeRabbit architecture round on PR #614).
+                    let landed: Vec<i64> = self
+                        .ed()
+                        .and_then(|ed| ed.doc.data_parts.as_ref())
+                        .map(|parts| parts.recordsets.iter().map(|rs| rs.id).collect())
+                        .unwrap_or_default();
+                    for id in landed {
+                        self.external_data_sources.remove(&id);
+                    }
+                    // The window opens on the new recordset, the way
+                    // the reference's import does. The view reset the
+                    // landing owes would take the processing dialog
+                    // with it, so the dialog stands back up, its two
+                    // engine-backed stages ticked.
+                    let file = self
+                        .quick_import_progress
+                        .as_ref()
+                        .map(|(_, f)| f.clone())
+                        .unwrap_or_default();
+                    self.reset_external_data_view();
+                    self.external_data_open = true;
+                    self.quick_import_progress = Some(([true, true, false, false], file));
+                } else {
+                    // The engine's apply-gate refusal, in its words.
+                    let e = std::mem::take(&mut self.status);
+                    self.quick_import_progress = None;
+                    self.status = s.msg_quick_import_failed_e(e);
+                }
+            }
+            Err(e) => {
+                self.quick_import_progress = None;
+                self.status = s.msg_quick_import_failed_e(format!("{e:#}"));
+            }
         }
     }
 }

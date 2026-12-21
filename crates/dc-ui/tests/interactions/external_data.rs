@@ -385,9 +385,10 @@ fn menu_entry<'a>(h: &'a Harness<'_, App>, bottom: f32, label: &'a str) -> egui_
         .unwrap_or_else(|| panic!("the menu's {label:?} entry"))
 }
 
-/// The menu lists the reference's three commands; the two without an
-/// engine behind them are shown and disabled (a click does nothing).
-/// With no source named, Refresh All says so and changes nothing.
+/// The menu lists the reference's three commands; Refresh Data… is
+/// the W2.9d chooser and AutoLink After Refresh stays a disabled
+/// placeholder (a click does nothing). With no source named, Refresh
+/// All says so and changes nothing.
 #[test]
 fn refresh_all_menu_without_named_sources_says_so() {
     let tmp = tempfile::tempdir().unwrap();
@@ -399,20 +400,32 @@ fn refresh_all_menu_without_named_sources_says_so() {
     assert_text(&h, "Refresh Data…");
     assert_text(&h, "AutoLink After Refresh");
 
-    // Refresh Data… and AutoLink After Refresh have nothing behind
-    // them: a click runs nothing.
+    // Refresh Data… (#604 W2.9d) opens the chooser: the recordset
+    // listed with no source named beside it, and Refresh runs the
+    // all-skip report — the W2.8 flight's own words — closing the
+    // chooser.
     menu_entry(&h, bottom, "Refresh Data…").click();
     h.run();
+    assert_text(&h, "Refresh Data");
+    assert_text(&h, "no source named");
     assert_eq!(owner(&h), Some("Draft".into()));
-    assert!(
-        h.state().debug_external_data_note_for_test().is_empty(),
-        "nothing ran"
+    h.get_by_label("Refresh").click();
+    h.run();
+    assert_eq!(
+        strip_bidi(h.state().debug_status()),
+        "No recordset has a named source — name one in the External Data window"
     );
+    assert_no_text(&h, "no source named");
     let bottom = open_refresh_all_menu(&mut h);
     menu_entry(&h, bottom, "AutoLink After Refresh").click();
     h.run();
     assert_eq!(owner(&h), Some("Draft".into()));
-    assert!(h.state().debug_external_data_note_for_test().is_empty());
+    // It ran nothing: the note still carries the chooser's report,
+    // untouched.
+    assert_eq!(
+        strip_bidi(&h.state().debug_external_data_note_for_test()),
+        "No recordset has a named source — name one in the External Data window"
+    );
 
     // Refresh All itself: no recordset has a named source.
     let bottom = open_refresh_all_menu(&mut h);
@@ -857,4 +870,92 @@ fn refresh_flags_a_locally_edited_row_and_keeps_the_edit() {
         gutter_tip(&mut h, "100").starts_with("Drag rows onto the page"),
         "the flag went with the refresh"
     );
+}
+
+/// #604 W2.9d's gate: the chooser — Refresh Data… lists the
+/// document's recordsets, all checked, beside the source Refresh
+/// would re-read; Refresh runs the checked ones through the W2.8
+/// flight (no control anywhere sets the conflict mode — the recordset's
+/// stored one governs), and one undo reverts the batch.
+#[test]
+fn refresh_data_chooser_lists_and_refreshes_the_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (linked, csv) = linked_fixture(&tmp);
+    let mut h = harness_with_blank();
+    h.run();
+    open_file(&mut h, linked);
+    h.state_mut()
+        .debug_set_data_source_for_test(1, &csv.display().to_string(), "");
+    std::fs::write(&csv, "Step_ID,Owner\n100,Review\n200,\n").unwrap();
+
+    let bottom = open_refresh_all_menu(&mut h);
+    menu_entry(&h, bottom, "Refresh Data…").click();
+    h.run();
+    assert_text(&h, "Refresh Data");
+    // The recordset row: its checkbox names it, the source it would
+    // re-read sits beside it.
+    assert_text(&h, "steps");
+    assert_text(&h, &csv.display().to_string());
+
+    h.get_by_label("Refresh").click();
+    h.step();
+    assert!(
+        h.state().debug_data_refresh_for_test(),
+        "the checked recordset's read is in the air"
+    );
+    settle_refresh(&mut h);
+    assert_eq!(
+        owner(&h),
+        Some("Review".into()),
+        "the checked recordset was re-read and the change applied"
+    );
+    assert_eq!(
+        strip_bidi(h.state().debug_status()),
+        "Data refreshed — 1 of 1 recordsets"
+    );
+    // One undo reverts the batch.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(owner(&h), Some("Draft".into()));
+}
+
+/// Nothing checked: Refresh is inert and the chooser stands. It is a
+/// modal of the Data Selector's tier — a document shortcut behind it
+/// stands down, and Esc is Cancel.
+#[test]
+fn refresh_data_chooser_unchecked_is_inert_and_escape_cancels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (linked, csv) = linked_fixture(&tmp);
+    let mut h = harness_with_blank();
+    h.run();
+    open_file(&mut h, linked);
+    h.state_mut()
+        .debug_set_data_source_for_test(1, &csv.display().to_string(), "");
+    std::fs::write(&csv, "Step_ID,Owner\n100,Review\n200,\n").unwrap();
+
+    let bottom = open_refresh_all_menu(&mut h);
+    menu_entry(&h, bottom, "Refresh Data…").click();
+    h.run();
+    assert_text(&h, "Refresh Data");
+    // A document shortcut behind the modal does nothing (the tier's
+    // own rule — Ctrl+Z must not reach the drawing).
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_text(&h, "Refresh Data");
+    assert_eq!(owner(&h), Some("Draft".into()));
+
+    // Uncheck the only recordset: Refresh has nothing to run.
+    h.get_by_label("steps").click();
+    h.run();
+    h.get_by_label("Refresh").click();
+    h.run();
+    assert_text(&h, "Refresh Data");
+    assert!(!h.state().debug_data_refresh_for_test(), "nothing ran");
+    assert_eq!(owner(&h), Some("Draft".into()));
+
+    // Esc cancels: the chooser goes, its draft with it.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_no_text(&h, "Refresh the checked recordsets");
+    assert_eq!(owner(&h), Some("Draft".into()));
 }

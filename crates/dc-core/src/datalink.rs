@@ -1,7 +1,9 @@
 //! Data linking (#32): the binding commands (W2.4's link batch,
 //! W2.5's automatic-link match), the keyed-diff refresh (W2.6), and
 //! its conflict modes (W2.7 — `RefreshOverwriteAll` vs reconcile,
-//! `RefreshConflict` records). One recordset row links onto one
+//! `RefreshConflict` records), plus the recordset import (#604
+//! W2.9a — one authored recordset grafted into the OPEN package, as
+//! one undoable batch). One recordset row links onto one
 //! shape as ONE undoable batch with two halves —
 //!
 //! - the **shape side**: one minted `Row N='_VisDM_<ColumnNameID>'`
@@ -44,6 +46,95 @@ fn attr_of<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .iter()
         .find(|(k, _)| k == name)
         .map(|(_, v)| v.as_str())
+}
+
+/// Import one authored recordset into the OPEN package as a single
+/// undoable batch (#604 W2.9a). `staged` is the parsed model of a
+/// standalone W2.2 authoring (the `dc data import -o` output,
+/// re-parsed — the UI reaches it through `dc::data::author_data_parts`
+/// so this crate never touches dc-data): the graft lands the model
+/// on the document and the container/cache parts in its package,
+/// serialized from the model — the same canonical text a save
+/// writes — with the relationship and manifest wiring the W2.2
+/// embed does.
+///
+/// Refuses a document that already carries data parts: merging a
+/// second recordset into an existing set is the exchange layer's
+/// (#605), and a silent overwrite would strand the standing
+/// recordset's bindings and cache. One undo removes the batch —
+/// the parts, their wiring, and the model — exactly.
+pub fn import(doc: &Document, staged: &DataParts) -> Result<Macro> {
+    if doc.data_parts.is_some() {
+        bail!(
+            "the document already carries a data recordset; merging a second \
+             is the exchange layer's (#605)"
+        );
+    }
+    let [one] = staged.recordsets.as_slice() else {
+        bail!(
+            "the staged parts carry {} recordsets; the import grafts one",
+            staged.recordsets.len()
+        );
+    };
+    if one.cache_part.is_none() {
+        bail!("the staged recordset names no cache part");
+    }
+    let rows = staged
+        .caches
+        .iter()
+        .find(|c| Some(&c.part) == one.cache_part.as_ref())
+        .map(|c| c.rows.len())
+        .unwrap_or(0);
+    let name = one.name.clone().unwrap_or_else(|| "(unnamed)".into());
+    Ok(Macro::new(
+        format!("import recordset {name} ({rows} rows)"),
+        vec![Box::new(ImportRecordset {
+            staged: staged.clone(),
+            undo: None,
+        })],
+    ))
+}
+
+/// #604 W2.9a's import batch: graft the staged model in (apply),
+/// ungraft it (undo) — the vsdx graft pair owns the package surgery;
+/// the command owns the undo record between them, handing the staged
+/// model back on undo for the redo.
+struct ImportRecordset {
+    staged: DataParts,
+    undo: Option<vsdx::write::DataGraftUndo>,
+}
+
+impl crate::Command for ImportRecordset {
+    fn label(&self) -> String {
+        let name = self
+            .staged
+            .recordsets
+            .first()
+            .and_then(|r| r.name.clone())
+            .unwrap_or_else(|| "(unnamed)".into());
+        format!("import recordset {name}")
+    }
+
+    /// The import changes no ink — no shape is touched. The External
+    /// Data window reads the model directly.
+    fn touched(&self, _doc: &Document) -> crate::TouchList {
+        crate::TouchList::none()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        let staged = std::mem::take(&mut self.staged);
+        self.undo = Some(vsdx::write::graft_data_parts(doc, staged)?);
+        Ok(())
+    }
+
+    fn undo(&mut self, doc: &mut Document) -> Result<()> {
+        let undo = self
+            .undo
+            .take()
+            .context("the import batch was undone before it applied")?;
+        self.staged = vsdx::write::ungraft_data_parts(doc, undo)?;
+        Ok(())
+    }
 }
 
 /// Build one row→shape link as a single undoable batch (#32 W2.4).

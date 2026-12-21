@@ -1157,6 +1157,52 @@ impl App {
             false
         }
     }
+    /// kittest (#604 W2.9a): whether a Quick Import's read is in the
+    /// air — same wait discipline as the refresh flight's.
+    #[doc(hidden)]
+    pub fn debug_quick_import_for_test(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.quick_import.is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+    /// kittest (#604 W2.9b): the link dialog's match field draft.
+    #[doc(hidden)]
+    pub fn debug_link_data_field_for_test(&self) -> Option<String> {
+        self.link_data.as_ref().map(|d| d.field.clone())
+    }
+    /// kittest (#604 W2.9b): the open document's `RowMap` binding
+    /// count across every recordset — what a link batch lands and an
+    /// undo removes.
+    #[doc(hidden)]
+    pub fn debug_row_maps_for_test(&self) -> usize {
+        self.ed
+            .as_ref()
+            .and_then(|ed| ed.doc.data_parts.as_ref())
+            .map(|parts| parts.recordsets.iter().map(|rs| rs.row_maps.len()).sum())
+            .unwrap_or(0)
+    }
+    /// kittest (#604 W2.9a): the open document's data recordsets as
+    /// (ID, name) pairs in ID order — what an import lands and an
+    /// undo removes.
+    #[doc(hidden)]
+    pub fn debug_data_recordsets_for_test(&self) -> Vec<(i64, String)> {
+        self.ed
+            .as_ref()
+            .and_then(|ed| ed.doc.data_parts.as_ref())
+            .map(|parts| {
+                parts
+                    .recordsets
+                    .iter()
+                    .map(|rs| (rs.id, rs.name.clone().unwrap_or_default()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     /// kittest (#32 W2.8): the sources named for the document's
     /// recordsets, as (recordset ID, path) pairs in ID order.
     #[doc(hidden)]
@@ -1257,6 +1303,13 @@ impl App {
             data_selector::SourceKind::PreviousConnection => 6,
         });
         (kind, m.first_row_headings, m.key_by_row_order)
+    }
+    /// kittest (#604 W2.9a): Quick Import's source as the page holds
+    /// it — (path, SQLite table).
+    #[doc(hidden)]
+    pub fn debug_quick_import_source_for_test(&self) -> Option<(String, String)> {
+        let m = &self.data_selector_model;
+        Some((m.import.path.clone(), m.import.table.clone()))
     }
 
     /// #242: whether the landed document's first render is still

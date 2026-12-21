@@ -132,6 +132,31 @@ impl Package {
         self.types.effective_content_type(part).map(str::to_owned)
     }
 
+    /// The raw part map, read-only, for the writer's data-parts graft
+    /// (#604): the graft computes the parts and manifest entries it
+    /// adds against the bytes as stored.
+    pub(crate) fn parts_map(&self) -> &HashMap<String, Vec<u8>> {
+        &self.parts
+    }
+
+    /// Replace the raw part map wholesale, re-reading the manifest's
+    /// declarations so the content-type maps stay truthful for the
+    /// parts the replacement added (#604's graft path — its only
+    /// caller, whose manifest bytes it spliced from ones it parsed).
+    pub(crate) fn replace_parts(
+        &mut self,
+        parts: HashMap<String, Vec<u8>>,
+    ) -> Result<(), OpcError> {
+        let ct = parts
+            .get("[Content_Types].xml")
+            .cloned()
+            .ok_or_else(|| OpcError::MissingPart("[Content_Types].xml".into()))?;
+        let types = parse_content_types(&String::from_utf8_lossy(&ct))?.maps;
+        self.parts = parts;
+        self.types = types;
+        Ok(())
+    }
+
     /// The opener's LAST resort for the main document part — the
     /// document relationship and the conventional `visio/document.xml`
     /// path come first (`find_main_part` in `parse.rs`): the first

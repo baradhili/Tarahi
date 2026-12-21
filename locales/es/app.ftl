@@ -83,6 +83,19 @@ autocorrect-options-planned = Opciones de Autocorrección — planeado
 autolink-after-refresh = Vinculación automática tras actualizar
 autolink-after-refresh-tip = Vinculación automática tras actualizar — planeado (#604)
 automatic-resize = Cambio de tamaño automático
+auto-link-done =
+    { $rows ->
+        [one] Se vinculó automáticamente una fila por clave: { $keys }
+       *[other] Se vincularon automáticamente { $rows } filas por clave: { $keys }
+    }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Ninguna forma coincidió por { $fields } — no se vinculó nada
+auto-link-recordset = { $name }: { $linked } de { $total } { $total ->
+        [one] forma vinculada
+       *[other] formas vinculadas
+    } por { $field }
+auto-link-shared = página { $page } forma { $shape }: { $columns } proceden de varios conjuntos de datos — prevalecen los valores del último vínculo
+auto-link-tip = Vincular automáticamente — de un solo clic: vincula filas del conjunto de registros a formas cuyo campo de datos de forma con el mismo nombre lleva la clave
 automatically-link = Vincular automáticamente
 background = Fondo
 background-cleared = fondo quitado
@@ -259,7 +272,6 @@ data-first-row = Primera fila
 data-graphics = Gráficos de datos
 data-graphics-m6 = Gráficos de datos (M6)
 data-last-row = Última fila
-data-linking-m6 = Vinculación de datos (M6)
 data-next-row = Fila siguiente
 data-no-recordsets = Este documento no contiene conjuntos de datos.
 data-previous-row = Fila anterior
@@ -497,20 +509,31 @@ pause-recording = Pausar grabación
 pause-recording-tip = Pausar la grabación en curso — M7 (VBA)
 properties = Propiedades
 properties-tip = Hoja de propiedades del control — decisión de alcance de ActiveX
+quick-import-already = Este documento ya lleva un conjunto de registros — fusionar un segundo está planificado (#605)
+quick-import-cancelled = Importación rápida cancelada
+quick-import-done = { $name } importado — { $rows } filas
+quick-import-failed-e = Error de importación rápida: { $e }
 quick-import-graphics = Aplicando gráficos de datos
+quick-import-hint = Un archivo CSV, JSON o SQLite
 quick-import-identifying = Identificando datos en { $file }
 quick-import-importing-rows = Importando filas de datos
 quick-import-linking = Vinculando los datos con las formas del diagrama
-quick-import-tip = Importación rápida — planeado (libros de Excel, #605)
-quick-import-title = Importación rápida de datos de Excel a Tarahi
+quick-import-running = Importando datos…
+quick-import-stale = El dibujo cambió mientras se leían los datos — ejecute la importación de nuevo
+quick-import-tip = Importación rápida — importar un origen CSV, JSON o SQLite en el dibujo
+quick-import-title = Importación rápida de datos a Tarahi
 record-macro = Grabar macro
 record-macro-tip = Grabar una macro — M7 (VBA)
 rectangle = Rectángulo
 rectangle-tip = Rectángulo, Elipse, Línea, Formas libres, Arco, Lápiz — planeado
 refresh-all-tip = Actualizar todo: actualiza todos los conjuntos de datos cuyo origen esté indicado en la Ventana de datos externos
 refresh-data = Actualizar
+refresh-data-choose = Actualice los conjuntos de datos marcados desde sus orígenes indicados:
 refresh-data-ellipsis = Actualizar datos…
-refresh-data-tip = Actualizar datos… — planeado (#604)
+refresh-data-no-source = sin origen indicado
+refresh-data-tip = Actualizar datos… — actualice los conjuntos de datos que elija desde sus orígenes indicados
+refresh-data-title = Actualizar datos
+
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.
@@ -755,7 +778,23 @@ line-moved-but-name-is-formula-d = línea movida, pero { $name } está controlad
 line-tool = Herramienta Línea
 line-tool-planned = Herramienta Línea — planeado
 line-weight = Grosor de línea
+link-data-done = { $linked } de { $total } formas vinculadas por { $field }
+link-data-failed-e = Error al vincular: { $e }
+link-data-heading = Vincular las filas del conjunto de registros a las formas
+link-data-match-by = Coincidir por campo de datos de forma:
+link-data-match-hint = El campo cuyos valores coinciden con la clave del conjunto de registros
+link-data-none = Ninguna forma coincidió por { $field } — no se vinculó nada
+link-data-recordset = Conjunto de registros:
+link-data-run = Vincular
+link-data-tip = Vincular datos a formas — vincula filas del conjunto de registros a formas mediante un campo de datos de forma que coincida
 link-data-to-shapes = Vincular datos a formas
+link-data-unmatched =
+    { $count ->
+        [one] { $count } forma no llevaba ningún valor coincidente:
+       *[other] { $count } formas no llevaban ningún valor coincidente:
+    }
+link-data-unmatched-no-value = página { $page } forma { $shape }: sin valor de { $field }
+link-data-unmatched-value = página { $page } forma { $shape }: { $value }
 links = Vínculos
 location = Ubicación
 lock-container = Bloquear contenedor

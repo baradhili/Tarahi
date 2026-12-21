@@ -78,6 +78,19 @@ autocorrect-options-planned = AutoKorrektur-Optionen — geplant
 autolink-after-refresh = AutoLink nach Aktualisierung
 autolink-after-refresh-tip = AutoLink nach Aktualisierung — geplant (#604)
 automatic-resize = Automatische Größe
+auto-link-done =
+    { $rows ->
+        [one] Automatisch eine Zeile nach Schlüssel verknüpft: { $keys }
+       *[other] Automatisch { $rows } Zeilen nach Schlüssel verknüpft: { $keys }
+    }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Keine Form entsprach { $fields } — nichts verknüpft
+auto-link-recordset = { $name }: { $linked } von { $total } { $total ->
+        [one] Form
+       *[other] Formen
+    } nach { $field } verknüpft
+auto-link-shared = Seite { $page } Form { $shape }: { $columns } von mehreren Datensätzen erzeugt — die Werte der späteren Verknüpfung gelten
+auto-link-tip = Automatisch anknüpfen — Ein Klick: Recordset-Zeilen werden Formen zugeordnet, deren gleichnamiges Formdatenfeld den Schlüssel trägt
 automatically-link = Automatisch verknüpfen
 background = Hintergrund
 background-cleared = Hintergrund entfernt
@@ -239,7 +252,6 @@ data-first-row = Erste Zeile
 data-graphics = Datengrafiken
 data-graphics-m6 = Datengrafiken (M6)
 data-last-row = Letzte Zeile
-data-linking-m6 = Datenverknüpfung (M6)
 data-next-row = Nächste Zeile
 data-no-recordsets = Dieses Dokument enthält keine Datensätze.
 data-previous-row = Vorherige Zeile
@@ -474,20 +486,31 @@ pause-recording = Aufzeichnung anhalten
 pause-recording-tip = Laufende Aufzeichnung anhalten — M7 (VBA)
 properties = Eigenschaften
 properties-tip = Eigenschaftenblatt des Steuerelements — ActiveX-Rahmenentscheidung ausstehend
+quick-import-already = Dieses Dokument trägt bereits ein Recordset — ein zweites zusammenzuführen ist geplant (#605)
+quick-import-cancelled = Schnellimport abgebrochen
+quick-import-done = { $name } importiert — { $rows } Zeilen
+quick-import-failed-e = Schnellimport fehlgeschlagen: { $e }
 quick-import-graphics = Datengrafiken werden angewendet
+quick-import-hint = Eine CSV-, JSON- oder SQLite-Datei
 quick-import-identifying = Daten in { $file } werden ermittelt
 quick-import-importing-rows = Datenzeilen werden importiert
 quick-import-linking = Daten werden mit den Formen im Diagramm verknüpft
-quick-import-tip = Schnellimport — geplant (Excel-Arbeitsmappen, #605)
-quick-import-title = Excel-Daten schnell nach Tarahi importieren
+quick-import-running = Daten werden importiert…
+quick-import-stale = Die Zeichnung wurde während des Lesens der Daten geändert — führen Sie den Import erneut aus
+quick-import-tip = Schnellimport — eine CSV-, JSON- oder SQLite-Quelle in die Zeichnung importieren
+quick-import-title = Daten schnell nach Tarahi importieren
 record-macro = Makro aufzeichnen
 record-macro-tip = Makro aufzeichnen — M7 (VBA)
 rectangle = Rechteck
 rectangle-tip = Rechteck, Ellipse, Linie, Freihandform, Bogen, Stift — geplant
 refresh-all-tip = Alle aktualisieren — jeden Datensatz aktualisieren, dessen Quelle im Fenster für externe Daten angegeben ist
 refresh-data = Aktualisieren
+refresh-data-choose = Die markierten Datensätze aus ihren angegebenen Quellen aktualisieren:
 refresh-data-ellipsis = Daten aktualisieren …
-refresh-data-tip = Daten aktualisieren … — geplant (#604)
+refresh-data-no-source = keine Quelle angegeben
+refresh-data-tip = Daten aktualisieren … — die ausgewählten Datensätze aus ihren angegebenen Quellen aktualisieren
+refresh-data-title = Daten aktualisieren
+
 routing-appearance = Darstellung:
 
 routing-deferred = Konnektor-Routing ist noch nicht verfügbar.
@@ -720,7 +743,23 @@ line-moved-but-name-is-formula-d = Linie verschoben, aber { $name } ist formelge
 line-tool = Linienwerkzeug
 line-tool-planned = Linienwerkzeug — geplant
 line-weight = Linienstärke
+link-data-done = { $linked } von { $total } Formen nach { $field } verknüpft
+link-data-failed-e = Verknüpfen fehlgeschlagen: { $e }
+link-data-heading = Die Zeilen des Recordsets an Formen verknüpfen
+link-data-match-by = Abgleichen nach Formdatenfeld:
+link-data-match-hint = Das Feld, dessen Werte dem Schlüssel des Recordsets entsprechen
+link-data-none = Keine Form entsprach { $field } — nichts verknüpft
+link-data-recordset = Recordset:
+link-data-run = Verknüpfen
+link-data-tip = Daten an Formen anknüpfen — Recordset-Zeilen über ein passendes Formdatenfeld an Formen anknüpfen
 link-data-to-shapes = Daten an Formen anknüpfen
+link-data-unmatched =
+    { $count ->
+        [one] { $count } Form trug keinen passenden Wert:
+       *[other] { $count } Formen trugen keinen passenden Wert:
+    }
+link-data-unmatched-no-value = Seite { $page } Form { $shape }: kein { $field }-Wert
+link-data-unmatched-value = Seite { $page } Form { $shape }: { $value }
 links = Verknüpfungen
 location = Ort
 lock-container = Container sperren

@@ -77,6 +77,23 @@ autocorrect-options-planned = Параметры автозамены — зап
 autolink-after-refresh = Автосвязывание после обновления
 autolink-after-refresh-tip = Автосвязывание после обновления — запланировано (#604)
 automatic-resize = Автоматическое изменение размера
+auto-link-done =
+    { $rows ->
+        [one] Автоматически связана { $rows } строка по ключу: { $keys }
+        [few] Автоматически связано { $rows } строки по ключу: { $keys }
+        [many] Автоматически связано { $rows } строк по ключу: { $keys }
+       *[other] Автоматически связано { $rows } строки по ключу: { $keys }
+    }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Ни одна фигура не сопоставлена по { $fields } — связи не созданы
+auto-link-recordset = { $name }: связано { $linked } из { $total } { $total ->
+        [one] фигуры
+        [few] фигур
+        [many] фигур
+       *[other] фигур
+    } по полю { $field }
+auto-link-shared = страница { $page } фигура { $shape }: { $columns } создаются несколькими наборами записей — применяются значения более поздней связи
+auto-link-tip = Автосвязывание — один щелчок: строки набора записей связываются с фигурами, чьё одноимённое поле данных фигуры несёт ключ
 automatically-link = Автоматически связать
 background = Фон
 background-cleared = фон очищен
@@ -228,7 +245,6 @@ data-first-row = Первая строка
 data-graphics = Графические элементы данных
 data-graphics-m6 = Графические элементы данных (M6)
 data-last-row = Последняя строка
-data-linking-m6 = Связывание данных (M6)
 data-next-row = Следующая строка
 data-no-recordsets = Этот документ не содержит наборов записей.
 data-previous-row = Предыдущая строка
@@ -459,20 +475,36 @@ pause-recording = Приостановить запись
 pause-recording-tip = Приостановка текущей записи — M7 (VBA)
 properties = Свойства
 properties-tip = Окно свойств элемента управления — решение по области для ActiveX
+quick-import-already = Этот документ уже содержит набор записей — слияние второго запланировано на будущее (#605)
+quick-import-cancelled = Быстрый импорт отменён
+quick-import-done = Импортировано: { $name } — { $rows } { $rows ->
+        [one] строка
+        [few] строки
+        [many] строк
+       *[other] строки
+    }
+quick-import-failed-e = Ошибка быстрого импорта: { $e }
 quick-import-graphics = Применение графических элементов данных
+quick-import-hint = Файл CSV, JSON или SQLite
 quick-import-identifying = Идентификация данных в { $file }
 quick-import-importing-rows = Импорт строк данных
 quick-import-linking = Связывание данных с фигурами на схеме
-quick-import-tip = Быстрый импорт — запланировано (книги Excel, #605)
-quick-import-title = Быстрый импорт данных Excel в Tarahi
+quick-import-running = Импорт данных…
+quick-import-stale = Чертёж изменился во время чтения данных — запустите импорт ещё раз
+quick-import-tip = Быстрый импорт — импорт источника CSV, JSON или SQLite в чертёж
+quick-import-title = Быстрый импорт данных в Tarahi
 record-macro = Записать макрос
 record-macro-tip = Запись макроса — M7 (VBA)
 rectangle = Прямоугольник
 rectangle-tip = Прямоугольник, овал, линия, произвольная фигура, дуга, карандаш — запланировано
 refresh-all-tip = Обновить все — обновить все наборы записей, источник которых указан в окне внешних данных
 refresh-data = Обновить
+refresh-data-choose = Обновите отмеченные наборы записей из их указанных источников:
 refresh-data-ellipsis = Обновить данные…
-refresh-data-tip = Обновить данные… — запланировано (#604)
+refresh-data-no-source = источник не указан
+refresh-data-tip = Обновить данные… — обновите выбранные наборы записей из их указанных источников
+refresh-data-title = Обновить данные
+
 routing-appearance = Оформление:
 
 routing-deferred = Маршрутизация соединителей пока недоступна.
@@ -700,7 +732,25 @@ line-moved-but-name-is-formula-d = линия перемещена, но { $name
 line-tool = Линия
 line-tool-planned = Инструмент «Линия» — запланировано
 line-weight = Толщина линии
+link-data-done = Связано { $linked } из { $total } фигур по полю { $field }
+link-data-failed-e = Ошибка связывания: { $e }
+link-data-heading = Связать строки набора записей с фигурами
+link-data-match-by = Сопоставление по полю данных фигуры:
+link-data-match-hint = Поле, значения которого совпадают с ключом набора записей
+link-data-none = Ни одна фигура не сопоставлена по { $field } — связи не созданы
+link-data-recordset = Набор записей:
+link-data-run = Связать
+link-data-tip = Связать данные с фигурами — связывает строки набора записей с фигурами по совпадающему полю данных фигуры
 link-data-to-shapes = Связать данные с фигурами
+link-data-unmatched =
+    { $count ->
+        [one] { $count } фигура не имела совпадающего значения:
+        [few] { $count } фигуры не имели совпадающего значения:
+        [many] { $count } фигур не имели совпадающего значения:
+       *[other] { $count } фигуры не имели совпадающего значения:
+    }
+link-data-unmatched-no-value = страница { $page } фигура { $shape }: нет значения { $field }
+link-data-unmatched-value = страница { $page } фигура { $shape }: { $value }
 links = Связи
 location = Расположение
 lock-container = Заблокировать контейнер

@@ -81,6 +81,19 @@ autocorrect-options-planned = AutoKorrektur-Optionen — geplant
 autolink-after-refresh = AutoLink nach Aktualisierung
 autolink-after-refresh-tip = AutoLink nach Aktualisierung — geplant (#604)
 automatic-resize = Automatische Größe
+auto-link-done =
+    { $rows ->
+        [one] Automatisch eine Zeile nach Schlüssel verknüpft: { $keys }
+       *[other] Automatisch { $rows } Zeilen nach Schlüssel verknüpft: { $keys }
+    }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Keine Form entsprach { $fields } — nichts verknüpft
+auto-link-recordset = { $name }: { $linked } von { $total } { $total ->
+        [one] Form
+       *[other] Formen
+    } nach { $field } verknüpft
+auto-link-shared = Seite { $page } Form { $shape }: { $columns } von mehreren Datensätzen erzeugt — die Werte der späteren Verknüpfung gelten
+auto-link-tip = Automatisch anknüpfen — Ein Klick: Recordset-Zeilen werden Formen zugeordnet, deren gleichnamiges Formdatenfeld den Schlüssel trägt
 automatically-link = Automatisch verknüpfen
 background = Hintergrund
 background-cleared = Hintergrund entfernt
@@ -242,7 +255,6 @@ data-first-row = Erste Zeile
 data-graphics = Datengrafiken
 data-graphics-m6 = Datengrafiken (M6)
 data-last-row = Letzte Zeile
-data-linking-m6 = Datenverknüpfung (M6)
 data-next-row = Nächste Zeile
 data-no-recordsets = Dieses Dokument enthält keine Datensätze.
 data-previous-row = Vorherige Zeile
@@ -477,20 +489,31 @@ pause-recording = Aufzeichnung anhalten
 pause-recording-tip = Laufende Aufzeichnung anhalten — M7 (VBA)
 properties = Eigenschaften
 properties-tip = Eigenschaftenblatt des Steuerelements — ActiveX-Rahmenentscheidung ausstehend
+quick-import-already = Dieses Dokument trägt bereits ein Recordset — ein zweites zusammenzuführen ist geplant (#605)
+quick-import-cancelled = Schnellimport abgebrochen
+quick-import-done = { $name } importiert — { $rows } Zeilen
+quick-import-failed-e = Schnellimport fehlgeschlagen: { $e }
 quick-import-graphics = Datengrafiken werden angewendet
+quick-import-hint = Eine CSV-, JSON- oder SQLite-Datei
 quick-import-identifying = Daten in { $file } werden ermittelt
 quick-import-importing-rows = Datenzeilen werden importiert
 quick-import-linking = Daten werden mit den Formen im Diagramm verknüpft
-quick-import-tip = Schnellimport — geplant (Excel-Arbeitsmappen, #605)
-quick-import-title = Excel-Daten schnell nach Tarahi importieren
+quick-import-running = Daten werden importiert…
+quick-import-stale = Die Zeichnung wurde während des Lesens der Daten geändert — führen Sie den Import erneut aus
+quick-import-tip = Schnellimport — eine CSV-, JSON- oder SQLite-Quelle in die Zeichnung importieren
+quick-import-title = Daten schnell nach Tarahi importieren
 record-macro = Makro aufzeichnen
 record-macro-tip = Makro aufzeichnen — M7 (VBA)
 rectangle = Rechteck
 rectangle-tip = Rechteck, Ellipse, Linie, Freihandform, Bogen, Stift — geplant
 refresh-all-tip = Alle aktualisieren — jeden Datensatz aktualisieren, dessen Quelle im Fenster für externe Daten angegeben ist
 refresh-data = Aktualisieren
+refresh-data-choose = Die markierten Datensätze aus ihren angegebenen Quellen aktualisieren:
 refresh-data-ellipsis = Daten aktualisieren …
-refresh-data-tip = Daten aktualisieren … — geplant (#604)
+refresh-data-no-source = keine Quelle angegeben
+refresh-data-tip = Daten aktualisieren … — die ausgewählten Datensätze aus ihren angegebenen Quellen aktualisieren
+refresh-data-title = Daten aktualisieren
+
 routing-appearance = Darstellung:
 
 routing-deferred = Konnektor-Routing ist noch nicht verfügbar.
@@ -723,7 +746,23 @@ line-moved-but-name-is-formula-d = Linie verschoben, aber { $name } ist formelge
 line-tool = Linienwerkzeug
 line-tool-planned = Linienwerkzeug — geplant
 line-weight = Linienstärke
+link-data-done = { $linked } von { $total } Formen nach { $field } verknüpft
+link-data-failed-e = Verknüpfen fehlgeschlagen: { $e }
+link-data-heading = Die Zeilen des Recordsets an Formen verknüpfen
+link-data-match-by = Abgleichen nach Formdatenfeld:
+link-data-match-hint = Das Feld, dessen Werte dem Schlüssel des Recordsets entsprechen
+link-data-none = Keine Form entsprach { $field } — nichts verknüpft
+link-data-recordset = Recordset:
+link-data-run = Verknüpfen
+link-data-tip = Daten an Formen anknüpfen — Recordset-Zeilen über ein passendes Formdatenfeld an Formen anknüpfen
 link-data-to-shapes = Daten an Formen anknüpfen
+link-data-unmatched =
+    { $count ->
+        [one] { $count } Form trug keinen passenden Wert:
+       *[other] { $count } Formen trugen keinen passenden Wert:
+    }
+link-data-unmatched-no-value = Seite { $page } Form { $shape }: kein { $field }-Wert
+link-data-unmatched-value = Seite { $page } Form { $shape }: { $value }
 links = Verknüpfungen
 location = Ort
 lock-container = Container sperren
@@ -1512,6 +1551,29 @@ autocorrect-options-planned = AutoCorrect options — planned
 autolink-after-refresh = AutoLink After Refresh
 autolink-after-refresh-tip = AutoLink After Refresh — planned (#604)
 automatic-resize = Automatic Resize
+# $rows (Number) - the bindings the one-shot minted
+# $keys (String) - the key columns that linked, comma-joined
+auto-link-done = Automatically linked { $rows } { $rows ->
+        [one] row
+       *[other] rows
+    } by key: { $keys }
+# $name (String) - the recordset the one-shot failed on
+# $e (String) - the engine's error
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = No shape matched by { $fields } — nothing linked
+# $name (String) - the recordset's name
+# $linked (Number) - the shapes this recordset bound
+# $total (Number) - the shapes this recordset examined
+# $field (String) - the key column matched by
+auto-link-recordset = { $name }: linked { $linked } of { $total } { $total ->
+        [one] shape
+       *[other] shapes
+    } by { $field }
+# $page (Number) - the page of the shared shape
+# $shape (Number) - the shape two recordsets mint onto
+# $columns (String) - the shared column names, comma-joined
+auto-link-shared = page { $page } shape { $shape }: { $columns } minted by several recordsets — the later link's values stand
+auto-link-tip = Automatically Link — one-shot: match recordset rows onto shapes whose same-named shape-data field carries the key
 automatically-link = Automatically Link
 background = Background
 background-cleared = background cleared
@@ -1688,7 +1750,6 @@ data-first-row = First row
 data-graphics = Data Graphics
 data-graphics-m6 = Data graphics (M6)
 data-last-row = Last row
-data-linking-m6 = Data linking (M6)
 data-next-row = Next row
 data-no-recordsets = This document carries no data recordsets.
 data-previous-row = Previous row
@@ -1939,21 +2000,35 @@ pause-recording = Pause Recording
 pause-recording-tip = Pause the running recording — M7 (VBA)
 properties = Properties
 properties-tip = The control's property sheet — ActiveX scope call
+quick-import-already = This document already carries a recordset — merging a second is planned (#605)
+quick-import-cancelled = Quick Import cancelled
+# $name (String) - the imported recordset's name
+# $rows (Number) - the recordset's row count
+quick-import-done = Imported { $name } — { $rows } rows
+# $e (String) - the failure's error text
+quick-import-failed-e = Quick Import failed: { $e }
 quick-import-graphics = Applying data graphics
+quick-import-hint = A CSV, JSON, or SQLite file
 # $file (String) - the workbook file name
 quick-import-identifying = Identifying data within { $file }
 quick-import-importing-rows = Importing data rows
 quick-import-linking = Linking data to the shapes in the diagram
-quick-import-tip = Quick Import — planned (Excel workbooks, #605)
-quick-import-title = Quick Import Excel Data to Tarahi
+quick-import-running = Importing data…
+quick-import-stale = The drawing changed while the data was being read — run the import again
+quick-import-tip = Quick Import — import a CSV, JSON, or SQLite source into the drawing
+quick-import-title = Quick Import Data to Tarahi
 record-macro = Record Macro
 record-macro-tip = Record a macro — M7 (VBA)
 rectangle = Rectangle
 rectangle-tip = Rectangle, Ellipse, Line, Freeform, Arc, Pencil — planned
 refresh-all-tip = Refresh All — refresh every data recordset whose source is named in the External Data window
 refresh-data = Refresh
+refresh-data-choose = Refresh the checked recordsets from their named sources:
 refresh-data-ellipsis = Refresh Data…
-refresh-data-tip = Refresh Data… — planned (#604)
+refresh-data-no-source = no source named
+refresh-data-tip = Refresh Data… — refresh the recordsets you choose from their named sources
+refresh-data-title = Refresh Data
+
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.
@@ -2201,7 +2276,35 @@ line-moved-but-name-is-formula-d = line moved, but { $name } is formula-driven a
 line-tool = Line Tool
 line-tool-planned = Line tool — planned
 line-weight = Line weight
+# $linked (Number) - shapes linked
+# $total (Number) - shapes the match ran over
+# $field (String) - the shape-data field matched by
+link-data-done = Linked { $linked } of { $total } shapes by { $field }
+# $e (String) - the failure's error text
+link-data-failed-e = Link failed: { $e }
+link-data-heading = Link the recordset's rows to shapes
+link-data-match-by = Match by shape-data field:
+link-data-match-hint = The field whose values match the recordset's key
+# $field (String) - the shape-data field matched by
+link-data-none = No shape matched by { $field } — nothing linked
+link-data-recordset = Recordset:
+link-data-run = Link
+link-data-tip = Link Data to Shapes — link recordset rows onto shapes by a matching shape-data field
 link-data-to-shapes = Link Data to Shapes
+# $count (Number) - unmatched shapes
+link-data-unmatched =
+    { $count ->
+        [one] { $count } shape carried no matching value:
+       *[other] { $count } shapes carried no matching value:
+    }
+# $page (Number) - the shape's page id
+# $shape (Number) - the unmatched shape's id
+# $field (String) - the shape-data field matched by
+link-data-unmatched-no-value = page { $page } shape { $shape }: no { $field } value
+# $page (Number) - the shape's page id
+# $shape (Number) - the unmatched shape's id
+# $value (String) - the value the shape carried
+link-data-unmatched-value = page { $page } shape { $shape }: { $value }
 links = Links
 location = Location
 lock-container = Lock Container
@@ -3037,6 +3140,19 @@ autocorrect-options-planned = Opciones de Autocorrección — planeado
 autolink-after-refresh = Vinculación automática tras actualizar
 autolink-after-refresh-tip = Vinculación automática tras actualizar — planeado (#604)
 automatic-resize = Cambio de tamaño automático
+auto-link-done =
+    { $rows ->
+        [one] Se vinculó automáticamente una fila por clave: { $keys }
+       *[other] Se vincularon automáticamente { $rows } filas por clave: { $keys }
+    }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Ninguna forma coincidió por { $fields } — no se vinculó nada
+auto-link-recordset = { $name }: { $linked } de { $total } { $total ->
+        [one] forma vinculada
+       *[other] formas vinculadas
+    } por { $field }
+auto-link-shared = página { $page } forma { $shape }: { $columns } proceden de varios conjuntos de datos — prevalecen los valores del último vínculo
+auto-link-tip = Vincular automáticamente — de un solo clic: vincula filas del conjunto de registros a formas cuyo campo de datos de forma con el mismo nombre lleva la clave
 automatically-link = Vincular automáticamente
 background = Fondo
 background-cleared = fondo quitado
@@ -3213,7 +3329,6 @@ data-first-row = Primera fila
 data-graphics = Gráficos de datos
 data-graphics-m6 = Gráficos de datos (M6)
 data-last-row = Última fila
-data-linking-m6 = Vinculación de datos (M6)
 data-next-row = Fila siguiente
 data-no-recordsets = Este documento no contiene conjuntos de datos.
 data-previous-row = Fila anterior
@@ -3451,20 +3566,31 @@ pause-recording = Pausar grabación
 pause-recording-tip = Pausar la grabación en curso — M7 (VBA)
 properties = Propiedades
 properties-tip = Hoja de propiedades del control — decisión de alcance de ActiveX
+quick-import-already = Este documento ya lleva un conjunto de registros — fusionar un segundo está planificado (#605)
+quick-import-cancelled = Importación rápida cancelada
+quick-import-done = { $name } importado — { $rows } filas
+quick-import-failed-e = Error de importación rápida: { $e }
 quick-import-graphics = Aplicando gráficos de datos
+quick-import-hint = Un archivo CSV, JSON o SQLite
 quick-import-identifying = Identificando datos en { $file }
 quick-import-importing-rows = Importando filas de datos
 quick-import-linking = Vinculando los datos con las formas del diagrama
-quick-import-tip = Importación rápida — planeado (libros de Excel, #605)
-quick-import-title = Importación rápida de datos de Excel a Tarahi
+quick-import-running = Importando datos…
+quick-import-stale = El dibujo cambió mientras se leían los datos — ejecute la importación de nuevo
+quick-import-tip = Importación rápida — importar un origen CSV, JSON o SQLite en el dibujo
+quick-import-title = Importación rápida de datos a Tarahi
 record-macro = Grabar macro
 record-macro-tip = Grabar una macro — M7 (VBA)
 rectangle = Rectángulo
 rectangle-tip = Rectángulo, Elipse, Línea, Formas libres, Arco, Lápiz — planeado
 refresh-all-tip = Actualizar todo: actualiza todos los conjuntos de datos cuyo origen esté indicado en la Ventana de datos externos
 refresh-data = Actualizar
+refresh-data-choose = Actualice los conjuntos de datos marcados desde sus orígenes indicados:
 refresh-data-ellipsis = Actualizar datos…
-refresh-data-tip = Actualizar datos… — planeado (#604)
+refresh-data-no-source = sin origen indicado
+refresh-data-tip = Actualizar datos… — actualice los conjuntos de datos que elija desde sus orígenes indicados
+refresh-data-title = Actualizar datos
+
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.
@@ -3709,7 +3835,23 @@ line-moved-but-name-is-formula-d = línea movida, pero { $name } está controlad
 line-tool = Herramienta Línea
 line-tool-planned = Herramienta Línea — planeado
 line-weight = Grosor de línea
+link-data-done = { $linked } de { $total } formas vinculadas por { $field }
+link-data-failed-e = Error al vincular: { $e }
+link-data-heading = Vincular las filas del conjunto de registros a las formas
+link-data-match-by = Coincidir por campo de datos de forma:
+link-data-match-hint = El campo cuyos valores coinciden con la clave del conjunto de registros
+link-data-none = Ninguna forma coincidió por { $field } — no se vinculó nada
+link-data-recordset = Conjunto de registros:
+link-data-run = Vincular
+link-data-tip = Vincular datos a formas — vincula filas del conjunto de registros a formas mediante un campo de datos de forma que coincida
 link-data-to-shapes = Vincular datos a formas
+link-data-unmatched =
+    { $count ->
+        [one] { $count } forma no llevaba ningún valor coincidente:
+       *[other] { $count } formas no llevaban ningún valor coincidente:
+    }
+link-data-unmatched-no-value = página { $page } forma { $shape }: sin valor de { $field }
+link-data-unmatched-value = página { $page } forma { $shape }: { $value }
 links = Vínculos
 location = Ubicación
 lock-container = Bloquear contenedor
@@ -4530,6 +4672,12 @@ autocorrect-options-planned = گزینه‌های خودتصحیح — برنا�
 autolink-after-refresh = پیوند خودکار پس از بازخوانی
 autolink-after-refresh-tip = پیوند خودکار پس از بازخوانی — برنامه‌ریزی شده (#604)
 automatic-resize = تغییر اندازهٔ خودکار
+auto-link-done = به‌طور خودکار { $rows } ردیف بر اساس کلید پیوند شد: { $keys }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = هیچ شکلی با { $fields } تطبیق نیافت — چیزی پیوند نشد
+auto-link-recordset = { $name }: { $linked } از { $total } شکل بر اساس { $field } پیوند شد
+auto-link-shared = صفحهٔ { $page } شکل { $shape }: { $columns } از چند مجموعه‌ردیف ساخته شده — مقادیر پیوندِ بعدی معیار است
+auto-link-tip = پیوند خودکار — یک‌ضربه: ردیف‌های مجموعه‌ردیف به شکل‌هایی وصل می‌شوند که فیلد دادهٔ هم‌نامشان کلید را دارد
 automatically-link = پیوند خودکار
 background = پس‌زمینه
 background-cleared = پس‌زمینه پاک شد
@@ -4691,7 +4839,6 @@ data-first-row = ردیف اول
 data-graphics = نمودارهای داده
 data-graphics-m6 = نمودارهای داده (M6)
 data-last-row = ردیف آخر
-data-linking-m6 = پیوند داده (M6)
 data-next-row = ردیف بعدی
 data-no-recordsets = این سند هیچ مجموعه‌داده‌ای ندارد.
 data-previous-row = ردیف قبلی
@@ -4926,20 +5073,31 @@ pause-recording = توقف ضبط
 pause-recording-tip = توقف ضبط جاری — M7 (VBA)
 properties = خصیصه‌ها
 properties-tip = برگهٔ خصیصه‌های کنترل — تصمیم دامنهٔ ActiveX
+quick-import-already = این سند از قبل یک مجموعه‌ردیف دارد — ادغام دومی برنامه‌ریزی شده است (#605)
+quick-import-cancelled = درون‌ریزی سریع لغو شد
+quick-import-done = { $name } درون‌ریزی شد — { $rows } ردیف
+quick-import-failed-e = شکست درون‌ریزی سریع: { $e }
 quick-import-graphics = اعمال نمودارهای داده
+quick-import-hint = یک پروندهٔ CSV یا JSON یا SQLite
 quick-import-identifying = شناسایی داده‌ها در { $file }
 quick-import-importing-rows = درون‌ریزی ردیف‌های داده
 quick-import-linking = پیوند داده‌ها به شکل‌های نمودار
-quick-import-tip = درون‌ریزی سریع — برنامه‌ریزی شده (کتاب‌های کار Excel، #605)
-quick-import-title = درون‌ریزی سریع داده‌های Excel در Tarahi
+quick-import-running = در حال درون‌ریزی داده…
+quick-import-stale = نقشه حین خواندن داده‌ها تغییر کرد — درون‌ریزی را دوباره اجرا کنید
+quick-import-tip = درون‌ریزی سریع — درون‌ریزی یک منبع CSV یا JSON یا SQLite در نقشه
+quick-import-title = درون‌ریزی سریع داده‌ها در Tarahi
 record-macro = ضبط ماکرو
 record-macro-tip = ضبط ماکرو — M7 (VBA)
 rectangle = مستطیل
 rectangle-tip = مستطیل، بیضی، خط، دست‌آزاد، کمان، مداد — برنامه‌ریزی شده
 refresh-all-tip = بازخوانی همه — بازخوانی هر مجموعه‌داده‌ای که منبعش در پنجرهٔ دادهٔ بیرونی نام برده شده است
 refresh-data = بازخوانی
+refresh-data-choose = مجموعه‌داده‌های نشان‌خورده را از منابع نام‌برده‌شان بازخوانید:
 refresh-data-ellipsis = بازخوانی داده…
-refresh-data-tip = بازخوانی داده… — برنامه‌ریزی شده (#604)
+refresh-data-no-source = منبعی نام برده نشده
+refresh-data-tip = بازخوانی داده… — مجموعه‌داده‌های انتخابی را از منابع نام‌برده‌شان بازخوانید
+refresh-data-title = بازخوانی داده
+
 routing-appearance = نمود:
 
 routing-deferred = مسیریابی اتصال‌دهنده‌ها هنوز در دسترس نیست.
@@ -5172,7 +5330,23 @@ line-moved-but-name-is-formula-d = خط جابه‌جا شد، اما { $name } 
 line-tool = ابزار خط
 line-tool-planned = ابزار خط — برنامه‌ریزی شده
 line-weight = ضخامت خط
+link-data-done = { $linked } از { $total } شکل بر اساس { $field } پیوند شد
+link-data-failed-e = شکست در پیوند: { $e }
+link-data-heading = پیوند ردیف‌های مجموعه‌ردیف به شکل‌ها
+link-data-match-by = تطبیق بر اساس فیلد دادهٔ شکل:
+link-data-match-hint = فیلدی که مقادیرش با کلید مجموعه‌ردیف یکی است
+link-data-none = هیچ شکلی با { $field } تطبیق نیافت — چیزی پیوند نشد
+link-data-recordset = مجموعه‌ردیف:
+link-data-run = پیوند
+link-data-tip = پیوند داده به شکل‌ها — پیوند ردیف‌های مجموعه‌ردیف به شکل‌ها از طریق یک فیلد دادهٔ شکلِ همتا
 link-data-to-shapes = پیوند داده به شکل‌ها
+link-data-unmatched =
+    { $count ->
+        [one] { $count } شکل مقدار همتایی نداشت:
+       *[other] { $count } شکل مقدار همتایی نداشتند:
+    }
+link-data-unmatched-no-value = صفحهٔ { $page } شکل { $shape }: بدون مقدار { $field }
+link-data-unmatched-value = صفحهٔ { $page } شکل { $shape }: { $value }
 links = پیوندها
 location = مکان
 lock-container = قفل ظرف
@@ -5950,6 +6124,12 @@ autocorrect-options-planned = オートコレクトのオプション — 予定
 autolink-after-refresh = 更新後に自動リンク
 autolink-after-refresh-tip = 更新後に自動リンク — 予定 (#604)
 automatic-resize = 自動サイズ変更
+auto-link-done = キー { $keys } で { $rows } 行を自動リンクしました
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = { $fields } で一致する図形がありません — 何もリンクされませんでした
+auto-link-recordset = { $name }: { $field } で { $total } 個の図形のうち { $linked } 個をリンクしました
+auto-link-shared = ページ { $page } 図形 { $shape }: { $columns } は複数のレコードセットから書き込まれます — 後のリンクの値が優先されます
+auto-link-tip = 自動リンク — ワンクリック: 同名の図形データ フィールドにキーを持つ図形にレコードセットの行をリンクします
 automatically-link = 自動リンク
 background = 背景
 background-cleared = 背景を解除しました
@@ -6100,7 +6280,6 @@ data-first-row = 先頭行
 data-graphics = データ グラフィック
 data-graphics-m6 = データ グラフィック（M6）
 data-last-row = 最終行
-data-linking-m6 = データ リンク（M6）
 data-next-row = 次の行
 data-no-recordsets = このドキュメントにはデータ レコードセットがありません。
 data-previous-row = 前の行
@@ -6331,20 +6510,31 @@ pause-recording = 記録の一時停止
 pause-recording-tip = 実行中の記録を一時停止 — M7 (VBA)
 properties = プロパティ
 properties-tip = コントロールのプロパティ シート — ActiveX のスコープ判断
+quick-import-already = このドキュメントには既にレコードセットがあります — 2 つ目の結合は今後の計画です (#605)
+quick-import-cancelled = クイック インポートを取り消しました
+quick-import-done = { $name } をインポートしました — { $rows } 行
+quick-import-failed-e = クイック インポートに失敗しました: { $e }
 quick-import-graphics = データ グラフィックを適用しています
+quick-import-hint = CSV、JSON、または SQLite ファイル
 quick-import-identifying = { $file } 内のデータを識別しています
 quick-import-importing-rows = データ行をインポートしています
 quick-import-linking = データを図面内の図形にリンクしています
-quick-import-tip = クイック インポート — 予定 (Excel ブック、#605)
-quick-import-title = Excel データの Tarahi へのクイック インポート
+quick-import-running = データをインポートしています…
+quick-import-stale = データの読み取り中に図面が変更されました — インポートをもう一度実行してください
+quick-import-tip = クイック インポート — CSV、JSON、または SQLite のソースを図面にインポートします
+quick-import-title = データの Tarahi へのクイック インポート
 record-macro = マクロの記録
 record-macro-tip = マクロを記録 — M7 (VBA)
 rectangle = 四角形
 rectangle-tip = 四角形、楕円、直線、フリーフォーム、円弧、鉛筆 — 予定
 refresh-all-tip = すべて更新 — 外部データ ウィンドウでソースが指定されているすべてのレコードセットを更新します
 refresh-data = 更新
+refresh-data-choose = チェックを入れたレコードセットを指定されたソースから更新します:
 refresh-data-ellipsis = データの更新…
-refresh-data-tip = データの更新… — 予定 (#604)
+refresh-data-no-source = ソース未指定
+refresh-data-tip = データの更新… — 選択したレコードセットを指定されたソースから更新します
+refresh-data-title = データの更新
+
 routing-appearance = 外観：
 
 routing-deferred = コネクタのルーティングはまだ利用できません。
@@ -6562,7 +6752,19 @@ line-moved-but-name-is-formula-d = 線を移動しましたが、{ $name } は�
 line-tool = 線ツール
 line-tool-planned = 線ツール — 予定
 line-weight = 線の太さ
+link-data-done = { $field } で { $total } 個の図形のうち { $linked } 個をリンクしました
+link-data-failed-e = リンクに失敗しました: { $e }
+link-data-heading = レコードセットの行を図形にリンクする
+link-data-match-by = 一致させる図形データ フィールド:
+link-data-match-hint = レコードセットのキーと値が一致するフィールド
+link-data-none = { $field } で一致する図形がありません — 何もリンクされませんでした
+link-data-recordset = レコードセット:
+link-data-run = リンク
+link-data-tip = 図形へのデータのリンク — 一致する図形データ フィールドを介してレコードセットの行を図形にリンクします
 link-data-to-shapes = 図形へのデータのリンク
+link-data-unmatched = { $count } 個の図形に一致する値がありませんでした:
+link-data-unmatched-no-value = ページ { $page } 図形 { $shape }: { $field } の値なし
+link-data-unmatched-value = ページ { $page } 図形 { $shape }: { $value }
 links = リンク
 location = 場所
 lock-container = コンテナーをロック
@@ -7271,6 +7473,12 @@ autocorrect-options-planned = 자동 고침 옵션 — 예정
 autolink-after-refresh = 새로 고침 후 자동 연결
 autolink-after-refresh-tip = 새로 고침 후 자동 연결 — 예정 (#604)
 automatic-resize = 자동 크기 조정
+auto-link-done = 키 { $keys }별로 { $rows }개 행을 자동으로 연결했습니다
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = { $fields }와(과) 일치하는 셰이프가 없습니다 — 아무것도 연결되지 않았습니다
+auto-link-recordset = { $name }: { $field }별로 { $total }개 셰이프 중 { $linked }개를 연결했습니다
+auto-link-shared = 페이지 { $page } 셰이프 { $shape }: { $columns }이(가) 여러 레코드 집합에서 기록됨 — 나중 연결의 값이 적용됩니다
+auto-link-tip = 자동 연결 — 원클릭: 같은 이름의 셰이프 데이터 필드에 키가 있는 셰이프에 레코드 집합의 행을 연결합니다
 automatically-link = 자동 연결(링크)
 background = 배경
 background-cleared = 배경을 해제했습니다
@@ -7421,7 +7629,6 @@ data-first-row = 첫 행
 data-graphics = 데이터 그래픽
 data-graphics-m6 = 데이터 그래픽(M6)
 data-last-row = 마지막 행
-data-linking-m6 = 데이터 연결(M6)
 data-next-row = 다음 행
 data-no-recordsets = 이 문서에는 데이터 레코드 집합이 없습니다.
 data-previous-row = 이전 행
@@ -7652,20 +7859,31 @@ pause-recording = 기록 일시 중지
 pause-recording-tip = 진행 중인 기록 일시 중지 — M7(VBA)
 properties = 속성
 properties-tip = 컨트롤의 속성 시트 — ActiveX 범위 판단
+quick-import-already = 이 문서에는 이미 레코드 집합이 있습니다 — 두 번째 집합 병합은 향후 계획입니다 (#605)
+quick-import-cancelled = 빠른 가져오기가 취소되었습니다
+quick-import-done = { $name }을(를) 가져왔습니다 — { $rows }행
+quick-import-failed-e = 빠른 가져오기 실패: { $e }
 quick-import-graphics = 데이터 그래픽 적용 중
+quick-import-hint = CSV, JSON 또는 SQLite 파일
 quick-import-identifying = { $file }에서 데이터 식별 중
 quick-import-importing-rows = 데이터 행 가져오는 중
 quick-import-linking = 다이어그램의 셰이프에 데이터 연결 중
-quick-import-tip = 빠른 가져오기 — 예정 (Excel 통합 문서, #605)
-quick-import-title = Excel 데이터를 Tarahi로 빠르게 가져오기
+quick-import-running = 데이터 가져오는 중…
+quick-import-stale = 데이터를 읽는 동안 도면이 변경되었습니다 — 가져오기를 다시 실행하세요
+quick-import-tip = 빠른 가져오기 — CSV, JSON 또는 SQLite 원본을 도면으로 가져옵니다
+quick-import-title = 데이터를 Tarahi로 빠르게 가져오기
 record-macro = 매크로 기록
 record-macro-tip = 매크로 기록 — M7(VBA)
 rectangle = 사각형
 rectangle-tip = 사각형, 타원, 선, 자유형, 호, 연필 — 예정
 refresh-all-tip = 모두 새로 고침 — 외부 데이터 창에서 원본이 지정된 모든 데이터 레코드 집합을 새로 고칩니다
 refresh-data = 새로 고침
+refresh-data-choose = 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다:
 refresh-data-ellipsis = 데이터 새로 고침…
-refresh-data-tip = 데이터 새로 고침… — 예정 (#604)
+refresh-data-no-source = 지정된 원본 없음
+refresh-data-tip = 데이터 새로 고침… — 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다
+refresh-data-title = 데이터 새로 고침
+
 routing-appearance = 모양:
 
 routing-deferred = 연결선 라우팅은 아직 사용할 수 없습니다.
@@ -7883,7 +8101,19 @@ line-moved-but-name-is-formula-d = 선을 이동했지만 { $name }은(는) 수�
 line-tool = 선 도구
 line-tool-planned = 선 도구 — 예정
 line-weight = 선 굵기
+link-data-done = { $field }별로 { $total }개 셰이프 중 { $linked }개를 연결했습니다
+link-data-failed-e = 연결 실패: { $e }
+link-data-heading = 레코드 집합의 행을 셰이프에 연결
+link-data-match-by = 일치시킬 셰이프 데이터 필드:
+link-data-match-hint = 값이 레코드 집합의 키와 일치하는 필드
+link-data-none = { $field }와(과) 일치하는 셰이프가 없습니다 — 아무것도 연결되지 않았습니다
+link-data-recordset = 레코드 집합:
+link-data-run = 연결
+link-data-tip = 셰이프에 데이터 연결 — 일치하는 셰이프 데이터 필드를 통해 레코드 집합의 행을 셰이프에 연결합니다
 link-data-to-shapes = 셰이프에 데이터 연결
+link-data-unmatched = { $count }개 셰이프에 일치하는 값이 없었습니다:
+link-data-unmatched-no-value = 페이지 { $page } 셰이프 { $shape }: { $field } 값 없음
+link-data-unmatched-value = 페이지 { $page } 셰이프 { $shape }: { $value }
 links = 링크
 location = 위치
 lock-container = 컨테이너 잠금
@@ -8592,6 +8822,23 @@ autocorrect-options-planned = Параметры автозамены — зап
 autolink-after-refresh = Автосвязывание после обновления
 autolink-after-refresh-tip = Автосвязывание после обновления — запланировано (#604)
 automatic-resize = Автоматическое изменение размера
+auto-link-done =
+    { $rows ->
+        [one] Автоматически связана { $rows } строка по ключу: { $keys }
+        [few] Автоматически связано { $rows } строки по ключу: { $keys }
+        [many] Автоматически связано { $rows } строк по ключу: { $keys }
+       *[other] Автоматически связано { $rows } строки по ключу: { $keys }
+    }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Ни одна фигура не сопоставлена по { $fields } — связи не созданы
+auto-link-recordset = { $name }: связано { $linked } из { $total } { $total ->
+        [one] фигуры
+        [few] фигур
+        [many] фигур
+       *[other] фигур
+    } по полю { $field }
+auto-link-shared = страница { $page } фигура { $shape }: { $columns } создаются несколькими наборами записей — применяются значения более поздней связи
+auto-link-tip = Автосвязывание — один щелчок: строки набора записей связываются с фигурами, чьё одноимённое поле данных фигуры несёт ключ
 automatically-link = Автоматически связать
 background = Фон
 background-cleared = фон очищен
@@ -8743,7 +8990,6 @@ data-first-row = Первая строка
 data-graphics = Графические элементы данных
 data-graphics-m6 = Графические элементы данных (M6)
 data-last-row = Последняя строка
-data-linking-m6 = Связывание данных (M6)
 data-next-row = Следующая строка
 data-no-recordsets = Этот документ не содержит наборов записей.
 data-previous-row = Предыдущая строка
@@ -8974,20 +9220,36 @@ pause-recording = Приостановить запись
 pause-recording-tip = Приостановка текущей записи — M7 (VBA)
 properties = Свойства
 properties-tip = Окно свойств элемента управления — решение по области для ActiveX
+quick-import-already = Этот документ уже содержит набор записей — слияние второго запланировано на будущее (#605)
+quick-import-cancelled = Быстрый импорт отменён
+quick-import-done = Импортировано: { $name } — { $rows } { $rows ->
+        [one] строка
+        [few] строки
+        [many] строк
+       *[other] строки
+    }
+quick-import-failed-e = Ошибка быстрого импорта: { $e }
 quick-import-graphics = Применение графических элементов данных
+quick-import-hint = Файл CSV, JSON или SQLite
 quick-import-identifying = Идентификация данных в { $file }
 quick-import-importing-rows = Импорт строк данных
 quick-import-linking = Связывание данных с фигурами на схеме
-quick-import-tip = Быстрый импорт — запланировано (книги Excel, #605)
-quick-import-title = Быстрый импорт данных Excel в Tarahi
+quick-import-running = Импорт данных…
+quick-import-stale = Чертёж изменился во время чтения данных — запустите импорт ещё раз
+quick-import-tip = Быстрый импорт — импорт источника CSV, JSON или SQLite в чертёж
+quick-import-title = Быстрый импорт данных в Tarahi
 record-macro = Записать макрос
 record-macro-tip = Запись макроса — M7 (VBA)
 rectangle = Прямоугольник
 rectangle-tip = Прямоугольник, овал, линия, произвольная фигура, дуга, карандаш — запланировано
 refresh-all-tip = Обновить все — обновить все наборы записей, источник которых указан в окне внешних данных
 refresh-data = Обновить
+refresh-data-choose = Обновите отмеченные наборы записей из их указанных источников:
 refresh-data-ellipsis = Обновить данные…
-refresh-data-tip = Обновить данные… — запланировано (#604)
+refresh-data-no-source = источник не указан
+refresh-data-tip = Обновить данные… — обновите выбранные наборы записей из их указанных источников
+refresh-data-title = Обновить данные
+
 routing-appearance = Оформление:
 
 routing-deferred = Маршрутизация соединителей пока недоступна.
@@ -9215,7 +9477,25 @@ line-moved-but-name-is-formula-d = линия перемещена, но { $name
 line-tool = Линия
 line-tool-planned = Инструмент «Линия» — запланировано
 line-weight = Толщина линии
+link-data-done = Связано { $linked } из { $total } фигур по полю { $field }
+link-data-failed-e = Ошибка связывания: { $e }
+link-data-heading = Связать строки набора записей с фигурами
+link-data-match-by = Сопоставление по полю данных фигуры:
+link-data-match-hint = Поле, значения которого совпадают с ключом набора записей
+link-data-none = Ни одна фигура не сопоставлена по { $field } — связи не созданы
+link-data-recordset = Набор записей:
+link-data-run = Связать
+link-data-tip = Связать данные с фигурами — связывает строки набора записей с фигурами по совпадающему полю данных фигуры
 link-data-to-shapes = Связать данные с фигурами
+link-data-unmatched =
+    { $count ->
+        [one] { $count } фигура не имела совпадающего значения:
+        [few] { $count } фигуры не имели совпадающего значения:
+        [many] { $count } фигур не имели совпадающего значения:
+       *[other] { $count } фигуры не имели совпадающего значения:
+    }
+link-data-unmatched-no-value = страница { $page } фигура { $shape }: нет значения { $field }
+link-data-unmatched-value = страница { $page } фигура { $shape }: { $value }
 links = Связи
 location = Расположение
 lock-container = Заблокировать контейнер
@@ -9955,6 +10235,12 @@ autocorrect-options-planned = 自动更正选项 — 计划中
 autolink-after-refresh = 更新后自动链接
 autolink-after-refresh-tip = 更新后自动链接 — 计划中 (#604)
 automatic-resize = 自动调整大小
+auto-link-done = 已按键 { $keys } 自动链接 { $rows } 行
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = 没有形状按 { $fields } 匹配 — 未链接任何内容
+auto-link-recordset = { $name }: 已按 { $field } 链接 { $total } 个形状中的 { $linked } 个
+auto-link-shared = 页面 { $page } 形状 { $shape }：{ $columns } 由多个记录集写入 — 后一次链接的值生效
+auto-link-tip = 自动链接 — 一次点击：将记录集行链接到同名形状数据字段携带键的形状
 automatically-link = 自动链接
 background = 背景
 background-cleared = 已清除背景
@@ -10104,7 +10390,6 @@ data-first-row = 第一行
 data-graphics = 数据图形
 data-graphics-m6 = 数据图形（M6）
 data-last-row = 最后一行
-data-linking-m6 = 数据链接（M6）
 data-next-row = 下一行
 data-no-recordsets = 本文档不包含任何数据记录集。
 data-previous-row = 上一行
@@ -10335,20 +10620,31 @@ pause-recording = 暂停录制
 pause-recording-tip = 暂停正在进行的录制 — M7（VBA）
 properties = 属性
 properties-tip = 控件的属性表——ActiveX 范围裁定
+quick-import-already = 此文档已包含一个记录集 — 合并第二个记录集已列入计划 (#605)
+quick-import-cancelled = 快速导入已取消
+quick-import-done = 已导入 { $name } — { $rows } 行
+quick-import-failed-e = 快速导入失败：{ $e }
 quick-import-graphics = 正在应用数据图形
+quick-import-hint = CSV、JSON 或 SQLite 文件
 quick-import-identifying = 正在识别 { $file } 中的数据
 quick-import-importing-rows = 正在导入数据行
 quick-import-linking = 正在将数据链接到关系图中的形状
-quick-import-tip = 快速导入 — 计划中（Excel 工作簿，#605）
-quick-import-title = 快速将 Excel 数据导入 Tarahi
+quick-import-running = 正在导入数据…
+quick-import-stale = 读取数据期间图纸发生了更改 — 请重新运行导入
+quick-import-tip = 快速导入 — 将 CSV、JSON 或 SQLite 数据源导入图纸
+quick-import-title = 快速将数据导入 Tarahi
 record-macro = 录制宏
 record-macro-tip = 录制宏 — M7（VBA）
 rectangle = 矩形
 rectangle-tip = 矩形、椭圆、直线、任意多边形、圆弧、铅笔——计划中
 refresh-all-tip = 全部刷新 — 刷新每个在外部数据窗口中指定了源的数据记录集
 refresh-data = 刷新
+refresh-data-choose = 从已命名的源刷新勾选的记录集：
 refresh-data-ellipsis = 刷新数据…
-refresh-data-tip = 刷新数据… — 计划中 (#604)
+refresh-data-no-source = 未指定源
+refresh-data-tip = 刷新数据… — 从已命名的源刷新您选择的记录集
+refresh-data-title = 刷新数据
+
 routing-appearance = 外观：
 
 routing-deferred = 连接线布线尚不可用。
@@ -10567,7 +10863,19 @@ line-moved-but-name-is-formula-d = 线条已移动，但 { $name } 由公式驱�
 line-tool = 线条工具
 line-tool-planned = 线条工具 — 计划中
 line-weight = 线条粗细
+link-data-done = 已按 { $field } 链接 { $total } 个形状中的 { $linked } 个
+link-data-failed-e = 链接失败：{ $e }
+link-data-heading = 将记录集的行链接到形状
+link-data-match-by = 按形状数据字段匹配：
+link-data-match-hint = 其值与记录集键匹配的字段
+link-data-none = 没有形状按 { $field } 匹配 — 未链接任何内容
+link-data-recordset = 记录集：
+link-data-run = 链接
+link-data-tip = 将数据链接到形状 — 通过匹配的形状数据字段将记录集行链接到形状
 link-data-to-shapes = 将数据链接到形状
+link-data-unmatched = { $count } 个形状未携带匹配值:
+link-data-unmatched-no-value = 页 { $page } 形状 { $shape }: 无 { $field } 值
+link-data-unmatched-value = 页 { $page } 形状 { $shape }: { $value }
 links = 链接
 location = 位置
 lock-container = 锁定容器

@@ -27,6 +27,9 @@ pub mod view;
 #[derive(Debug, Clone, Copy)]
 pub struct TabCtx {
     pub has_doc: bool,
+    /// The open document carries at least one data recordset (the
+    /// link commands' enablement, #604).
+    pub has_recordsets: bool,
     pub has_sel: bool,
     /// 2+ shapes selected on the current page (aligns arm).
     pub multi_sel: bool,
@@ -294,6 +297,17 @@ pub enum Action {
     /// #32 W2.8: the Data tab's Refresh All — every recordset with a
     /// named source, one undoable batch each.
     RefreshAll,
+    RefreshData,
+    /// #604 W2.9a: the Data tab's Quick Import — the single-page
+    /// selector over today's sources (CSV/JSON/SQLite), embedding the
+    /// recordset into the open package as one undoable batch.
+    QuickImport,
+    /// #604 W2.9b: the Data tab's Link Data to Shapes — the key-based
+    /// link flow over the W2.4/W2.5 binding engine.
+    LinkData,
+    /// #604 W2.9c: the Data tab's Automatically Link — the one-shot
+    /// key match, no picks.
+    AutoLink,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
