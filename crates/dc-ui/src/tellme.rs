@@ -384,6 +384,7 @@ mod tests {
     fn ctx() -> TabCtx {
         TabCtx {
             has_doc: false,
+            has_recordsets: false,
             has_sel: false,
             multi_sel: false,
             tri_sel: false,

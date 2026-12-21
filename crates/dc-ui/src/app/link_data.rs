@@ -18,7 +18,7 @@ use super::data_selector::{action_button, end_dir, heading_band, title_bar, Acti
 use super::*;
 
 /// The dialog's draft — what Link runs on.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct LinkDataDraft {
     /// The recordset the link runs over.
     pub recordset: i64,
@@ -214,15 +214,6 @@ impl App {
             Err(e) => {
                 self.status = s.msg_link_data_failed_e(format!("{e:#}"));
             }
-        }
-    }
-}
-
-impl Default for LinkDataDraft {
-    fn default() -> Self {
-        LinkDataDraft {
-            recordset: 0,
-            field: String::new(),
         }
     }
 }
