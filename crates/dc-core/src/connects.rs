@@ -221,6 +221,12 @@ fn ensure_editable(doc: &Document, owner: &ConnectsOwner) -> Result<()> {
     Ok(())
 }
 
+fn bail_missing_endpoint(end: &str, id: i64, owner: &ConnectsOwner) -> Result<()> {
+    Err(anyhow::anyhow!(
+        "{end} shape {id} not found on {owner}; the connection would dangle"
+    ))
+}
+
 fn bail_edit(owner: &ConnectsOwner) -> Result<()> {
     Err(anyhow::anyhow!(
         "{owner} has no contents part (partless stencil page); connection edits would be lost on save"
@@ -295,6 +301,30 @@ impl ConnectsOwner {
                 Ok(m.connects())
             }
         }
+    }
+
+    /// Refuse a connection whose `FromSheet`/`ToSheet` names no shape on
+    /// this owner (page shapes, or master shapes), so a saved `<Connect>`
+    /// always resolves. Assumes the owner exists (checked by the caller).
+    pub fn ensure_endpoints(&self, doc: &Document, c: &Connect) -> Result<()> {
+        let resolves = |id: i64| match self {
+            ConnectsOwner::Page(pid) => doc
+                .pages
+                .iter()
+                .find(|p| p.id == *pid)
+                .is_some_and(|p| crate::scope::find_shape(&p.shapes, id).is_some()),
+            ConnectsOwner::Master(mid) => doc
+                .masters
+                .iter()
+                .find(|m| m.id == *mid)
+                .is_some_and(|m| crate::scope::find_shape(&m.shapes, id).is_some()),
+        };
+        for (end, id) in [("FromSheet", c.from_sheet), ("ToSheet", c.to_sheet)] {
+            if !resolves(id) {
+                bail_missing_endpoint(end, id, self)?;
+            }
+        }
+        Ok(())
     }
 
     /// Like [`read_connects`] but also rejects partless owners, whose

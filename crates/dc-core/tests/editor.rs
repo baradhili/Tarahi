@@ -1393,6 +1393,27 @@ fn connects_edit_survives_save_and_reparse() {
     assert_eq!(conns.list[1].from_part, 12);
 }
 
+#[test]
+fn add_connect_to_a_nonexistent_shape_refuses() {
+    // A <Connect> naming a shape the owner does not have would be saved
+    // as a dangling record nothing can resolve; the command refuses it.
+    let (mut ed, _tmp) = open_fixture();
+    let before = ConnectsOwner::Page(0).read_connects(&ed.doc).unwrap();
+    let r = ed.apply(AddConnect {
+        owner: ConnectsOwner::Page(0),
+        connect: Connect::new(2, "EndX", 12, 999, "PinX", 0),
+    });
+    assert!(
+        r.is_err(),
+        "a Connect to a nonexistent ToSheet must be refused"
+    );
+    assert_eq!(
+        ConnectsOwner::Page(0).read_connects(&ed.doc).unwrap(),
+        before
+    );
+    assert!(ed.undo().unwrap().is_none());
+}
+
 // ---------------------------------------------------------------------------
 // Layers
 // ---------------------------------------------------------------------------

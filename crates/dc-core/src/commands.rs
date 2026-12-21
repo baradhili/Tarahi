@@ -5119,6 +5119,7 @@ impl crate::Command for AddConnect {
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
         let mut list = self.owner.read_connects_editable(doc)?;
+        self.owner.ensure_endpoints(doc, &self.connect)?;
         list.list.push(self.connect.clone());
         self.owner.host(doc)?.set_connects(&list);
         Ok(())

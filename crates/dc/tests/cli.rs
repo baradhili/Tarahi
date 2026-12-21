@@ -392,8 +392,8 @@ fn edit_flags_roundtrip_every_mutation_family() {
         .iter()
         .any(|r| dc_core::layers::layer_name(r) == Some("Annotations")));
 
-    // connect (page owner, glue shape 1 Begin → shape 3 End; shape 3 is
-    // the placeholder added in the same invocation)
+    // connect (page owner, glue shape 1 Begin → shape 2 End; shape 2 is
+    // the placeholder added in the same invocation, the next free ID)
     let out = run(
         tmp.path(),
         &[
@@ -408,7 +408,7 @@ fn edit_flags_roundtrip_every_mutation_family() {
             "1",
             "Begin",
             "3",
-            "3",
+            "2",
             "End",
             "3",
         ],
