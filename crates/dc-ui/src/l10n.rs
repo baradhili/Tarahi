@@ -3145,6 +3145,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "refresh-data-choose",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "refresh-data-ellipsis",
         attribute: None,
         vars: &[],
@@ -3152,7 +3159,21 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "refresh-data-no-source",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "refresh-data-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "refresh-data-title",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8715,14 +8736,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..63744,
-            Self::En => 63744..126006,
-            Self::Es => 126006..192819,
-            Self::Fa => 192819..273211,
-            Self::Ja => 273211..342043,
-            Self::Ko => 342043..405282,
-            Self::Ru => 405282..496357,
-            Self::ZhHans => 496357..550924,
+            Self::De => 0..63987,
+            Self::En => 63987..126448,
+            Self::Es => 126448..193497,
+            Self::Fa => 193497..274220,
+            Self::Ja => 274220..343322,
+            Self::Ko => 343322..406811,
+            Self::Ru => 406811..498217,
+            Self::ZhHans => 498217..552954,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10446,11 +10467,20 @@ impl L10nLanguage {
     pub fn msg_refresh_data(&self) -> String {
         self.0.msg("refresh-data", None).unwrap()
     }
+    pub fn msg_refresh_data_choose(&self) -> String {
+        self.0.msg("refresh-data-choose", None).unwrap()
+    }
     pub fn msg_refresh_data_ellipsis(&self) -> String {
         self.0.msg("refresh-data-ellipsis", None).unwrap()
     }
+    pub fn msg_refresh_data_no_source(&self) -> String {
+        self.0.msg("refresh-data-no-source", None).unwrap()
+    }
     pub fn msg_refresh_data_tip(&self) -> String {
         self.0.msg("refresh-data-tip", None).unwrap()
+    }
+    pub fn msg_refresh_data_title(&self) -> String {
+        self.0.msg("refresh-data-title", None).unwrap()
     }
     pub fn msg_routing_appearance(&self) -> String {
         self.0.msg("routing-appearance", None).unwrap()

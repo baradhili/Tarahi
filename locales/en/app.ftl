@@ -540,8 +540,12 @@ rectangle = Rectangle
 rectangle-tip = Rectangle, Ellipse, Line, Freeform, Arc, Pencil — planned
 refresh-all-tip = Refresh All — refresh every data recordset whose source is named in the External Data window
 refresh-data = Refresh
+refresh-data-choose = Refresh the checked recordsets from their named sources:
 refresh-data-ellipsis = Refresh Data…
-refresh-data-tip = Refresh Data… — planned (#604)
+refresh-data-no-source = no source named
+refresh-data-tip = Refresh Data… — refresh the recordsets you choose from their named sources
+refresh-data-title = Refresh Data
+
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.

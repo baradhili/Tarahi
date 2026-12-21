@@ -110,6 +110,13 @@ impl App {
             // #604 W2.9c: the Data tab's Automatically Link — the
             // one-shot match, no picks (same engine, wasm-safe).
             Action::AutoLink => self.run_auto_link(),
+            // #604 W2.9d: Refresh Data… — the Refresh All menu's
+            // chooser. Native only (it drives the W2.8 read flight);
+            // the entry is disabled on the web build.
+            #[cfg(not(target_arch = "wasm32"))]
+            Action::RefreshData => self.open_refresh_data(),
+            #[cfg(target_arch = "wasm32")]
+            Action::RefreshData => {}
             // #211 (URS-1051): the Pan & Zoom window and the Task
             // Panes dropdown that opens it — anchored at the pointer's
             // last position (the click sits on the ribbon button; a

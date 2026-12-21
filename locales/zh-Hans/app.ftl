@@ -476,8 +476,12 @@ rectangle = 矩形
 rectangle-tip = 矩形、椭圆、直线、任意多边形、圆弧、铅笔——计划中
 refresh-all-tip = 全部刷新 — 刷新每个在外部数据窗口中指定了源的数据记录集
 refresh-data = 刷新
+refresh-data-choose = 从已命名的源刷新勾选的记录集：
 refresh-data-ellipsis = 刷新数据…
-refresh-data-tip = 刷新数据… — 计划中 (#604)
+refresh-data-no-source = 未指定源
+refresh-data-tip = 刷新数据… — 从已命名的源刷新您选择的记录集
+refresh-data-title = 刷新数据
+
 routing-appearance = 外观：
 
 routing-deferred = 连接线布线尚不可用。

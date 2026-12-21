@@ -257,6 +257,11 @@ impl App {
         if self.link_data.is_some() {
             self.link_data_window(&ctx);
         }
+        // #604 W2.9d: the Refresh Data… chooser (native only).
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.refresh_data.is_some() {
+            self.refresh_data_window(&ctx);
+        }
         self.size_pos_window(&ctx);
         // #211: the Pan & Zoom window and the View ▸ Task Panes
         // dropdown that opens it.

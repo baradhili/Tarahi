@@ -31,8 +31,9 @@
 //! unbounded latency that never blocks a frame — and the diff and its
 //! batch land on the frame the reads arrive, only if the document
 //! still stands where the flight left it. The conflict mode is the
-//! recordset's stored `RefreshOverwriteAll` (W2.7) — a mode picker
-//! rides the ribbon surface (#604), not the window.
+//! recordset's stored `RefreshOverwriteAll` (W2.7) — no control
+//! anywhere in this surface sets it (#604 W2.9d: the reference
+//! pictures no mode picker; the CLI's `--overwrite-all` persists it).
 
 use super::*;
 
@@ -995,6 +996,7 @@ impl App {
         self.data_selector_sub = None;
         self.quick_import_progress = None;
         self.link_data = None;
+        self.refresh_data = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.data_refresh = None;
@@ -1070,7 +1072,7 @@ impl App {
     /// of unbounded latency (a big file, slow mounted storage), and it
     /// does not belong on the frame. One flight at a time: a Refresh
     /// asked for while one reads waits (the status says so).
-    fn start_data_refresh(&mut self, targets: Vec<RefreshTarget>) {
+    pub(super) fn start_data_refresh(&mut self, targets: Vec<RefreshTarget>) {
         let s = crate::i18n::strs();
         if self.data_refresh.is_some() {
             self.status = s.msg_data_refreshing();
@@ -1231,12 +1233,12 @@ impl App {
 
 /// One recordset whose named source a refresh reads.
 #[cfg(not(target_arch = "wasm32"))]
-struct RefreshTarget {
-    id: i64,
+pub(super) struct RefreshTarget {
+    pub(super) id: i64,
     /// The recordset's name — Refresh All's report names it; the
     /// window's own Refresh does not.
-    name: Option<String>,
-    src: DataSource,
+    pub(super) name: Option<String>,
+    pub(super) src: DataSource,
 }
 
 /// #32 W2.8: one in-flight data refresh. The WORKER reads the named

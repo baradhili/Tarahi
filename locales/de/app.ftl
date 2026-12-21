@@ -495,8 +495,12 @@ rectangle = Rechteck
 rectangle-tip = Rechteck, Ellipse, Linie, Freihandform, Bogen, Stift — geplant
 refresh-all-tip = Alle aktualisieren — jeden Datensatz aktualisieren, dessen Quelle im Fenster für externe Daten angegeben ist
 refresh-data = Aktualisieren
+refresh-data-choose = Die markierten Datensätze aus ihren angegebenen Quellen aktualisieren:
 refresh-data-ellipsis = Daten aktualisieren …
-refresh-data-tip = Daten aktualisieren … — geplant (#604)
+refresh-data-no-source = keine Quelle angegeben
+refresh-data-tip = Daten aktualisieren … — die ausgewählten Datensätze aus ihren angegebenen Quellen aktualisieren
+refresh-data-title = Daten aktualisieren
+
 routing-appearance = Darstellung:
 
 routing-deferred = Konnektor-Routing ist noch nicht verfügbar.

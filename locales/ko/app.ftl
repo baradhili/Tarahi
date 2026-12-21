@@ -479,8 +479,12 @@ rectangle = 사각형
 rectangle-tip = 사각형, 타원, 선, 자유형, 호, 연필 — 예정
 refresh-all-tip = 모두 새로 고침 — 외부 데이터 창에서 원본이 지정된 모든 데이터 레코드 집합을 새로 고칩니다
 refresh-data = 새로 고침
+refresh-data-choose = 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다:
 refresh-data-ellipsis = 데이터 새로 고침…
-refresh-data-tip = 데이터 새로 고침… — 예정 (#604)
+refresh-data-no-source = 지정된 원본 없음
+refresh-data-tip = 데이터 새로 고침… — 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다
+refresh-data-title = 데이터 새로 고침
+
 routing-appearance = 모양:
 
 routing-deferred = 연결선 라우팅은 아직 사용할 수 없습니다.

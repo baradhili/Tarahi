@@ -597,6 +597,9 @@ impl App {
         if self.link_data.take().is_some() {
             return true;
         }
+        if self.refresh_data.take().is_some() {
+            return true;
+        }
         if self.data_selector.take().is_some() {
             // Esc is Cancel (the reference's): the page's draft — the
             // wizard's choices — goes with the page, as it does on
@@ -609,12 +612,13 @@ impl App {
     }
 
     /// Whether any Data Selector-tier surface is up — the selector's
-    /// own, or the tier's later siblings (#604's link dialog, and the
-    /// refresh chooser when it lands).
+    /// own, or the tier's later siblings (#604's link dialog and
+    /// refresh chooser).
     pub(super) fn data_selector_is_open(&self) -> bool {
         self.data_selector.is_some()
             || self.quick_import_progress.is_some()
             || self.link_data.is_some()
+            || self.refresh_data.is_some()
     }
 
     /// Whether a modal painted above the Data Selector takes Escape:

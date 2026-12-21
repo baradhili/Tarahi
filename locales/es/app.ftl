@@ -518,8 +518,12 @@ rectangle = Rectángulo
 rectangle-tip = Rectángulo, Elipse, Línea, Formas libres, Arco, Lápiz — planeado
 refresh-all-tip = Actualizar todo: actualiza todos los conjuntos de datos cuyo origen esté indicado en la Ventana de datos externos
 refresh-data = Actualizar
+refresh-data-choose = Actualice los conjuntos de datos marcados desde sus orígenes indicados:
 refresh-data-ellipsis = Actualizar datos…
-refresh-data-tip = Actualizar datos… — planeado (#604)
+refresh-data-no-source = sin origen indicado
+refresh-data-tip = Actualizar datos… — actualice los conjuntos de datos que elija desde sus orígenes indicados
+refresh-data-title = Actualizar datos
+
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.

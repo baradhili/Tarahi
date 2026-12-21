@@ -478,8 +478,12 @@ rectangle = 四角形
 rectangle-tip = 四角形、楕円、直線、フリーフォーム、円弧、鉛筆 — 予定
 refresh-all-tip = すべて更新 — 外部データ ウィンドウでソースが指定されているすべてのレコードセットを更新します
 refresh-data = 更新
+refresh-data-choose = チェックを入れたレコードセットを指定されたソースから更新します:
 refresh-data-ellipsis = データの更新…
-refresh-data-tip = データの更新… — 予定 (#604)
+refresh-data-no-source = ソース未指定
+refresh-data-tip = データの更新… — 選択したレコードセットを指定されたソースから更新します
+refresh-data-title = データの更新
+
 routing-appearance = 外観：
 
 routing-deferred = コネクタのルーティングはまだ利用できません。

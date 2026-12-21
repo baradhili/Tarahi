@@ -498,8 +498,12 @@ rectangle = Rechteck
 rectangle-tip = Rechteck, Ellipse, Linie, Freihandform, Bogen, Stift — geplant
 refresh-all-tip = Alle aktualisieren — jeden Datensatz aktualisieren, dessen Quelle im Fenster für externe Daten angegeben ist
 refresh-data = Aktualisieren
+refresh-data-choose = Die markierten Datensätze aus ihren angegebenen Quellen aktualisieren:
 refresh-data-ellipsis = Daten aktualisieren …
-refresh-data-tip = Daten aktualisieren … — geplant (#604)
+refresh-data-no-source = keine Quelle angegeben
+refresh-data-tip = Daten aktualisieren … — die ausgewählten Datensätze aus ihren angegebenen Quellen aktualisieren
+refresh-data-title = Daten aktualisieren
+
 routing-appearance = Darstellung:
 
 routing-deferred = Konnektor-Routing ist noch nicht verfügbar.
@@ -1993,8 +1997,12 @@ rectangle = Rectangle
 rectangle-tip = Rectangle, Ellipse, Line, Freeform, Arc, Pencil — planned
 refresh-all-tip = Refresh All — refresh every data recordset whose source is named in the External Data window
 refresh-data = Refresh
+refresh-data-choose = Refresh the checked recordsets from their named sources:
 refresh-data-ellipsis = Refresh Data…
-refresh-data-tip = Refresh Data… — planned (#604)
+refresh-data-no-source = no source named
+refresh-data-tip = Refresh Data… — refresh the recordsets you choose from their named sources
+refresh-data-title = Refresh Data
+
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.
@@ -3541,8 +3549,12 @@ rectangle = Rectángulo
 rectangle-tip = Rectángulo, Elipse, Línea, Formas libres, Arco, Lápiz — planeado
 refresh-all-tip = Actualizar todo: actualiza todos los conjuntos de datos cuyo origen esté indicado en la Ventana de datos externos
 refresh-data = Actualizar
+refresh-data-choose = Actualice los conjuntos de datos marcados desde sus orígenes indicados:
 refresh-data-ellipsis = Actualizar datos…
-refresh-data-tip = Actualizar datos… — planeado (#604)
+refresh-data-no-source = sin origen indicado
+refresh-data-tip = Actualizar datos… — actualice los conjuntos de datos que elija desde sus orígenes indicados
+refresh-data-title = Actualizar datos
+
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.
@@ -5041,8 +5053,12 @@ rectangle = مستطیل
 rectangle-tip = مستطیل، بیضی، خط، دست‌آزاد، کمان، مداد — برنامه‌ریزی شده
 refresh-all-tip = بازخوانی همه — بازخوانی هر مجموعه‌داده‌ای که منبعش در پنجرهٔ دادهٔ بیرونی نام برده شده است
 refresh-data = بازخوانی
+refresh-data-choose = مجموعه‌داده‌های نشان‌خورده را از منابع نام‌برده‌شان بازخوانید:
 refresh-data-ellipsis = بازخوانی داده…
-refresh-data-tip = بازخوانی داده… — برنامه‌ریزی شده (#604)
+refresh-data-no-source = منبعی نام برده نشده
+refresh-data-tip = بازخوانی داده… — مجموعه‌داده‌های انتخابی را از منابع نام‌برده‌شان بازخوانید
+refresh-data-title = بازخوانی داده
+
 routing-appearance = نمود:
 
 routing-deferred = مسیریابی اتصال‌دهنده‌ها هنوز در دسترس نیست.
@@ -6471,8 +6487,12 @@ rectangle = 四角形
 rectangle-tip = 四角形、楕円、直線、フリーフォーム、円弧、鉛筆 — 予定
 refresh-all-tip = すべて更新 — 外部データ ウィンドウでソースが指定されているすべてのレコードセットを更新します
 refresh-data = 更新
+refresh-data-choose = チェックを入れたレコードセットを指定されたソースから更新します:
 refresh-data-ellipsis = データの更新…
-refresh-data-tip = データの更新… — 予定 (#604)
+refresh-data-no-source = ソース未指定
+refresh-data-tip = データの更新… — 選択したレコードセットを指定されたソースから更新します
+refresh-data-title = データの更新
+
 routing-appearance = 外観：
 
 routing-deferred = コネクタのルーティングはまだ利用できません。
@@ -7813,8 +7833,12 @@ rectangle = 사각형
 rectangle-tip = 사각형, 타원, 선, 자유형, 호, 연필 — 예정
 refresh-all-tip = 모두 새로 고침 — 외부 데이터 창에서 원본이 지정된 모든 데이터 레코드 집합을 새로 고칩니다
 refresh-data = 새로 고침
+refresh-data-choose = 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다:
 refresh-data-ellipsis = 데이터 새로 고침…
-refresh-data-tip = 데이터 새로 고침… — 예정 (#604)
+refresh-data-no-source = 지정된 원본 없음
+refresh-data-tip = 데이터 새로 고침… — 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다
+refresh-data-title = 데이터 새로 고침
+
 routing-appearance = 모양:
 
 routing-deferred = 연결선 라우팅은 아직 사용할 수 없습니다.
@@ -9161,8 +9185,12 @@ rectangle = Прямоугольник
 rectangle-tip = Прямоугольник, овал, линия, произвольная фигура, дуга, карандаш — запланировано
 refresh-all-tip = Обновить все — обновить все наборы записей, источник которых указан в окне внешних данных
 refresh-data = Обновить
+refresh-data-choose = Обновите отмеченные наборы записей из их указанных источников:
 refresh-data-ellipsis = Обновить данные…
-refresh-data-tip = Обновить данные… — запланировано (#604)
+refresh-data-no-source = источник не указан
+refresh-data-tip = Обновить данные… — обновите выбранные наборы записей из их указанных источников
+refresh-data-title = Обновить данные
+
 routing-appearance = Оформление:
 
 routing-deferred = Маршрутизация соединителей пока недоступна.
@@ -10549,8 +10577,12 @@ rectangle = 矩形
 rectangle-tip = 矩形、椭圆、直线、任意多边形、圆弧、铅笔——计划中
 refresh-all-tip = 全部刷新 — 刷新每个在外部数据窗口中指定了源的数据记录集
 refresh-data = 刷新
+refresh-data-choose = 从已命名的源刷新勾选的记录集：
 refresh-data-ellipsis = 刷新数据…
-refresh-data-tip = 刷新数据… — 计划中 (#604)
+refresh-data-no-source = 未指定源
+refresh-data-tip = 刷新数据… — 从已命名的源刷新您选择的记录集
+refresh-data-title = 刷新数据
+
 routing-appearance = 外观：
 
 routing-deferred = 连接线布线尚不可用。

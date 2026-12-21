@@ -225,6 +225,9 @@ pub struct App {
     quick_import: Option<data_selector::QuickImportFlight>,
     /// #604 W2.9b: the Link Data to Shapes dialog's draft.
     link_data: Option<link_data::LinkDataDraft>,
+    /// #604 W2.9d: the Refresh Data… chooser's draft (native only —
+    /// the flight it drives reads sources through dc-data).
+    refresh_data: Option<refresh_data::RefreshDataDraft>,
     /// #32 W2.8: the Data Selector surface showing (Quick Import's
     /// page or a Custom Import wizard page), its open sub-dialog and
     /// model, and Quick Import's processing dialog — its four stage
@@ -1464,6 +1467,7 @@ mod pages;
 mod panzoom;
 mod pictures;
 mod pointer;
+mod refresh_data;
 mod selection;
 mod shell;
 mod sizepos;

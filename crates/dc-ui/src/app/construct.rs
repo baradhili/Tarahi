@@ -171,6 +171,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             quick_import: None,
             link_data: None,
+            refresh_data: None,
             data_selector: None,
             data_selector_sub: None,
             data_selector_model: Default::default(),

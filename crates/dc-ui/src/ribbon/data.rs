@@ -38,16 +38,20 @@ fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Ve
         ),
         // Refresh All ▾. Until the ribbon's split hit zoning lands
         // (#452) the click opens the menu and the command is its
-        // first row; Refresh Data… (the chooser) and AutoLink After
-        // Refresh have nothing behind them.
+        // first row; Refresh Data… is the W2.9d chooser; AutoLink
+        // After Refresh has nothing behind it yet.
         big(
             RibbonButton::new(Icon::Refresh, s.msg_refresh_all(), Action::RefreshAll)
                 .enabled(native_doc)
                 .split()
                 .menu(vec![
                     MenuEntry::new(s.msg_refresh_all(), native_doc, Action::RefreshAll),
-                    MenuEntry::new(s.msg_refresh_data_ellipsis(), false, Action::Macros)
-                        .tip(s.msg_refresh_data_tip()),
+                    MenuEntry::new(
+                        s.msg_refresh_data_ellipsis(),
+                        native_doc && ctx.has_recordsets,
+                        Action::RefreshData,
+                    )
+                    .tip(s.msg_refresh_data_tip()),
                     MenuEntry::new(s.msg_autolink_after_refresh(), false, Action::Macros)
                         .separator()
                         .tip(s.msg_autolink_after_refresh_tip()),
