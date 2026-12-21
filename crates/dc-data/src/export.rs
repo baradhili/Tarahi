@@ -189,24 +189,31 @@ fn decimal_key(text: &str) -> Option<(bool, Vec<u8>, i32)> {
     Some((negative, digits, exponent))
 }
 
-/// A recordset name as a worksheet name: at most 31 characters and
-/// none of Excel's forbidden `: \ / ? * [ ]` — the offending
-/// characters become `_`, an over-long name truncates, a leading or
-/// trailing apostrophe becomes `_` (interior ones stay — `O'Brien`
-/// is legal; the edges are what `set_name` refuses), and a name that
-/// sanitizes to nothing (or was empty), or is `History` in any
-/// case — which Excel reserves — becomes `Data`. The reader takes
-/// any single visible worksheet, so the sanitized name never gates
-/// the re-import.
+/// A recordset name as a worksheet name: at most 31 UTF-16 code
+/// units (Excel's own count — sixteen emoji are thirty-two units and
+/// over) and none of Excel's forbidden `: \ / ? * [ ]` — the
+/// offending characters become `_`, an over-long name truncates, a
+/// leading or trailing apostrophe becomes `_` (interior ones stay —
+/// `O'Brien` is legal; the edges are what `set_name` refuses), and a
+/// name that sanitizes to nothing (or was empty), or is `History`
+/// in any case — which Excel reserves — becomes `Data`. The reader
+/// takes any single visible worksheet, so the sanitized name never
+/// gates the re-import.
 fn sanitize_sheet_name(name: &str) -> String {
-    let mut out: String = name
-        .chars()
-        .map(|c| match c {
+    let mut out = String::new();
+    let mut units = 0usize;
+    for c in name.chars() {
+        let c = match c {
             ':' | '\\' | '/' | '?' | '*' | '[' | ']' => '_',
             c => c,
-        })
-        .take(31)
-        .collect();
+        };
+        let len = c.len_utf16();
+        if units + len > 31 {
+            break; // Excel's 31 is UTF-16 code units, not chars
+        }
+        units += len;
+        out.push(c);
+    }
     // After truncation, so a 31st-character apostrophe is caught too.
     if out.starts_with('\'') {
         out.replace_range(0..1, "_");
@@ -275,6 +282,27 @@ mod tests {
                 want: 2
             })
         ));
+
+        // A numeric-LOOKING identifier ("00123", a text cell the
+        // workbook reader keeps as text) rides the CSV as the text
+        // it is — and the CSV READER's shared inference types it on
+        // re-import, the same thing importing a CSV carrying
+        // "00123" directly does (`Value::from_raw_field`): the
+        // writer wrote the cached text verbatim; the typing is the
+        // reader's, pinned here as the answered review question.
+        let ids = vec![vec![Some("00123".to_string()), None]];
+        let mut buf: Vec<u8> = Vec::new();
+        to_csv(&columns, &ids, &mut buf).unwrap();
+        assert!(std::str::from_utf8(&buf).unwrap().contains("00123"));
+        let (dir, path) = {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("ids.csv");
+            std::fs::write(&path, &buf).unwrap();
+            (dir, path)
+        };
+        let rs = crate::from_csv(&path).unwrap();
+        drop(dir);
+        assert_eq!(rs.rows[0][0].render(), "123");
     }
 
     /// The workbook gate (#605 W4.5a's acceptance, writer half): an
@@ -440,13 +468,14 @@ mod tests {
     }
 
     /// The sheet-name sanitizer: Excel's forbidden characters become
-    /// `_`, 31 characters is the ceiling, edge apostrophes become `_`
-    /// (after truncation, so the 31st character counts; interior ones
-    /// stay), `History` in any case and a name that sanitizes to
-    /// nothing become `Data` (all-underscore is a legal sheet name
-    /// and stays) — the names a recordset can carry are the file
-    /// stems and table names of the world, and any of them must
-    /// export.
+    /// `_`, 31 UTF-16 code units is the ceiling (sixteen emoji are
+    /// thirty-two units and over; an ASCII name is its own length),
+    /// edge apostrophes become `_` (after truncation, so the 31st
+    /// unit counts; interior ones stay), `History` in any case and a
+    /// name that sanitizes to nothing become `Data` (all-underscore
+    /// is a legal sheet name and stays) — the names a recordset can
+    /// carry are the file stems and table names of the world, and any
+    /// of them must export.
     #[test]
     fn sheet_names_sanitize_to_what_excel_allows() {
         assert_eq!(sanitize_sheet_name("Q1/Data"), "Q1_Data");
@@ -455,6 +484,21 @@ mod tests {
         assert_eq!(
             sanitize_sheet_name("0123456789012345678901234567890123456").len(),
             31
+        );
+        // Excel's 31 counts UTF-16 code units, not chars: a name of
+        // sixteen emoji is 32 units and truncates to fifteen, and an
+        // astral character sitting exactly at the unit boundary keeps
+        // the ASCII character after it.
+        let emoji_16: String = "😀".repeat(16);
+        let emoji_15: String = "😀".repeat(15);
+        assert_eq!(sanitize_sheet_name(&emoji_16), emoji_15);
+        assert_eq!(
+            sanitize_sheet_name(&format!("{}X", "😀".repeat(15))),
+            format!("{}X", "😀".repeat(15))
+        );
+        assert_eq!(
+            sanitize_sheet_name(&"😀".repeat(16)).encode_utf16().count(),
+            30
         );
         assert_eq!(sanitize_sheet_name(""), "Data");
         assert_eq!(sanitize_sheet_name("   "), "Data");

@@ -10,7 +10,7 @@
 //! workbook carrying exactly one visible worksheet answers it.
 
 use std::fs::File;
-use std::io::{BufReader, Read as _};
+use std::io::{BufReader, Cursor, Read as _};
 use std::path::Path;
 
 use crate::error::DataError;
@@ -59,9 +59,17 @@ use calamine::{DataRef, DataType as _, Reader, SheetType, SheetVisible, Xlsx};
 /// error, not a silent column drop — the header names every column a
 /// keyable recordset relies on.
 pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataError> {
-    check_source_size(path)?;
-    check_expanded_size(path)?;
-    let mut book: Xlsx<BufReader<File>> = Xlsx::new(BufReader::new(File::open(path)?))?;
+    // One read, into bytes the checks and the parse SHARE: opening
+    // the path twice would let a concurrent replacement slip an
+    // unchecked workbook past the expansion budget between the
+    // pre-pass and `Xlsx::new` (round 3 on W3.1). The buffer is
+    // bounded by the byte cap the metadata check already enforced —
+    // re-checked on the bytes actually read, so even a concurrent
+    // append cannot grow it past the cap — and it is the same budget
+    // the materialized-value cap already spends.
+    let bytes = read_bounded(path)?;
+    check_expanded_size(&bytes)?;
+    let mut book: Xlsx<BufReader<Cursor<Vec<u8>>>> = Xlsx::new(BufReader::new(Cursor::new(bytes)))?;
 
     // The worksheets (never chartsheets or VBA modules), in workbook
     // order — both the named pick's lookup and the refusal's listing.
@@ -308,6 +316,27 @@ fn budget_row(rows: &mut Vec<Row>, cells_seen: &mut usize, width: usize) -> Resu
     Ok(())
 }
 
+/// Read the source once, refusing anything past the byte cap ON THE
+/// BYTES ACTUALLY READ (round 3 on W3.1): the metadata check bounds
+/// the open, and the bound re-asserted here is what a concurrent
+/// append cannot slip past — the returned bytes are the immutable
+/// input every later check and the parse itself work on.
+fn read_bounded(path: &Path) -> Result<Vec<u8>, DataError> {
+    let mut file = File::open(path)?;
+    check_source_size(path)?;
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(model::MAX_SOURCE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > model::MAX_SOURCE_BYTES {
+        return Err(DataError::SourceTooLarge {
+            bytes: bytes.len() as u64,
+            limit: model::MAX_SOURCE_BYTES,
+        });
+    }
+    Ok(bytes)
+}
+
 /// Bound the workbook's EXPANSION before `calamine` reads a byte of
 /// XML (CodeRabbit round 1 on W3.1): a zip is a compression
 /// container, and `Xlsx::new` eagerly materializes the shared-strings
@@ -317,8 +346,8 @@ fn budget_row(rows: &mut Vec<Row>, cells_seen: &mut usize, width: usize) -> Resu
 /// cap: the same budget a plain file source's whole bytes already
 /// obey, applied to what the workbook DECODES to. It costs one extra
 /// decompression of a source the import reads once either way.
-fn check_expanded_size(path: &Path) -> Result<(), DataError> {
-    let mut zip = zip::ZipArchive::new(BufReader::new(File::open(path)?))?;
+fn check_expanded_size(bytes: &[u8]) -> Result<(), DataError> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut budget = model::MAX_SOURCE_BYTES;
     let mut buf = [0u8; 64 * 1024];
     for i in 0..zip.len() {
