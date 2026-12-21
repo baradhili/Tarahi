@@ -24,6 +24,12 @@ fn web_pick_filters(kind: PendingKind) -> (Option<String>, Vec<String>) {
             Some(s.msg_data_source_files()),
             &["csv", "json", "db", "sqlite", "sqlite3"],
         ),
+        // Not offered on the web either — Quick Import's reader is
+        // native-only (#604 W2.9a, #511).
+        PendingKind::QuickImportSource => (
+            Some(s.msg_data_source_files()),
+            &["csv", "json", "db", "sqlite", "sqlite3"],
+        ),
         // Not offered on the web (the pane's Export button downloads
         // directly); kept for symmetry with the native dialog.
         PendingKind::ExportSave(format) => {
@@ -461,13 +467,18 @@ impl App {
     /// Whether a picker that belongs to the ACTIVE document is
     /// pending: a Save As (its write targets the active editor), or
     /// the External Data window's source browse (#32 W2.8: its pick
-    /// names a recordset of the active document). A document swap or
-    /// a load landing under it would retarget the result, so those
-    /// sites wait the picker out.
+    /// names a recordset of the active document), or Quick Import's
+    /// (#604 W2.9a: its page imports into the active document). A
+    /// document swap or a load landing under it would retarget the
+    /// result, so those sites wait the picker out.
     pub(super) fn doc_bound_picker_pending(&self) -> bool {
         matches!(
             self.dialog,
-            Some(PendingDialog::SaveAs(_) | PendingDialog::DataSource(..))
+            Some(
+                PendingDialog::SaveAs(_)
+                    | PendingDialog::DataSource(..)
+                    | PendingDialog::QuickImportSource(_)
+            )
         )
     }
 
@@ -587,6 +598,14 @@ impl App {
                             &["csv", "json", "db", "sqlite", "sqlite3"],
                         )
                         .pick_file(),
+                    // Quick Import's Browse… (#604 W2.9a): the import
+                    // source file, same filter.
+                    PendingKind::QuickImportSource => rfd::FileDialog::new()
+                        .add_filter(
+                            crate::i18n::strs().msg_data_source_files(),
+                            &["csv", "json", "db", "sqlite", "sqlite3"],
+                        )
+                        .pick_file(),
                     PendingKind::ExportSave(format) => {
                         // bound so the catalog Strings outlive the call
                         let label = match format {
@@ -611,6 +630,7 @@ impl App {
             PendingKind::HyperlinkAddress => PendingDialog::HyperlinkAddress(rx),
             PendingKind::ExportSave(_) => PendingDialog::ExportSave(rx),
             PendingKind::DataSource(id) => PendingDialog::DataSource(rx, id),
+            PendingKind::QuickImportSource => PendingDialog::QuickImportSource(rx),
         });
     }
 
@@ -661,7 +681,8 @@ impl App {
             | PendingDialog::OpenPicture(rx)
             | PendingDialog::ExportSave(rx)
             | PendingDialog::HyperlinkAddress(rx)
-            | PendingDialog::DataSource(rx, _) => match rx.try_recv() {
+            | PendingDialog::DataSource(rx, _)
+            | PendingDialog::QuickImportSource(rx) => match rx.try_recv() {
                 Ok(picked) => (picked, false),
                 Err(mpsc::TryRecvError::Empty) => (None, true),
                 Err(mpsc::TryRecvError::Disconnected) => (None, false),
@@ -704,6 +725,17 @@ impl App {
                         .entry(id)
                         .or_default()
                         .set_picked(path);
+                }
+                // The picked source lands in the Quick Import page's
+                // field (#604 W2.9a) — dropped when the page is no
+                // longer up (a swap closed it; reset_external_data_view).
+                PendingDialog::QuickImportSource(_) => {
+                    if matches!(
+                        self.data_selector,
+                        Some(data_selector::DataSelector::QuickImport)
+                    ) {
+                        self.data_selector_model.import.set_picked(path);
+                    }
                 }
                 PendingDialog::ExportSave(_) => self.export_pane.set_path(path.clone()),
                 // The picked target lands in the open draft's Address
@@ -748,8 +780,9 @@ impl App {
                         d.address = stored;
                     }
                 }
-                // The source browse is native-only (#32 W2.8).
-                PendingDialog::DataSource(..) => {}
+                // The source browse is native-only (#32 W2.8), and so
+                // is Quick Import's (#604 W2.9a).
+                PendingDialog::DataSource(..) | PendingDialog::QuickImportSource(_) => {}
                 PendingDialog::ExportSave(_) => {
                     self.export_pane.set_path(std::path::PathBuf::from(name));
                 }

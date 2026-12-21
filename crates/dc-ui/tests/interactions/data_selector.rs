@@ -560,56 +560,72 @@ fn wizard_source_kind_heading_toggle_and_key_mode_are_live() {
     assert!(!model(&h).2);
 }
 
-/// Quick Import's page: the reference's single page, with its combo,
-/// Browse… and Done disabled until a workbook reader lands.
+/// Show the Data tab (the ribbon opens on Home).
+fn show_data_tab(h: &mut Harness<'_, App>) {
+    h.get_by_label("Data").click();
+    for _ in 0..5 {
+        h.run();
+        if frame_texts(h).iter().any(|t| t == "External Data Window") {
+            return;
+        }
+    }
+    panic!("the Data tab never showed its groups");
+}
+
+/// Quick Import's page (#604 W2.9a): the reference's single page with
+/// a LIVE source field over today's sources, Browse… through the
+/// native picker, and Done armed once the source resolves. The
+/// ribbon's entry opens it (the web build's stays disabled, #511).
 #[test]
-fn quick_import_page_is_built_and_waits_for_its_engine() {
+fn quick_import_page_takes_a_source() {
     let mut h = harness_with_blank();
     h.run();
-    h.state_mut().debug_open_data_selector_for_test(true, 0);
+    // The ribbon's Quick Import opens the page.
+    show_data_tab(&mut h);
+    h.get_by_label("Quick Import").click();
     h.run();
     assert_eq!(page(&h), Some(0));
     assert_text(&h, "Data Selector");
     assert_text(&h, "Connect to Microsoft Excel Workbook");
     assert_text(&h, "What workbook do you want to import?");
-    assert_text(&h, "<Select Excel Workbook>");
     assert_text(&h, "Browse…");
-    assert_text(&h, "Done");
-    // Done would run the import: a click leaves the page up.
+    // Done needs a source: a click on the empty page leaves it up.
     h.get_by_label("Done").click();
     h.run();
     assert_eq!(page(&h), Some(0));
+    // A picked file fills the field (the picker's own path bytes).
+    let tmp = tempfile::tempdir().unwrap();
+    let (_embedded, csv) = common::recordset_fixture(tmp.path(), 2);
+    h.state_mut().preset_file_dialog_for_test(Some(csv.clone()));
+    h.get_by_label("Browse…").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        h.state().debug_quick_import_source_for_test().unwrap().0,
+        csv.display().to_string()
+    );
     h.get_by_label("Cancel").click();
     h.run();
     assert_eq!(page(&h), None);
 }
 
 /// The processing dialog: the four stages with their ticks; Cancel
-/// while a stage runs, Done once all four are ticked.
+/// while the run is going, Done once the ENGINE-BACKED stages
+/// (identifying, importing) have ticked — the linking and graphics
+/// stages stay unticked, their engines unbuilt (#134/#116).
 #[test]
 fn quick_import_progress_dialog_ticks_and_buttons() {
     let mut h = harness_with_blank();
     h.run();
     h.state_mut()
-        .debug_open_quick_import_progress_for_test([true, true, false, false], "flow.xlsx".into());
+        .debug_open_quick_import_progress_for_test([true, true, false, false], "flow.csv".into());
     h.run();
     assert_text(&h, "Quick Import Excel Data to Tarahi");
-    assert_text(&h, "Identifying data within flow.xlsx");
+    assert_text(&h, "Identifying data within flow.csv");
     assert_text(&h, "Importing data rows");
     assert_text(&h, "Linking data to the shapes in the diagram");
     assert_text(&h, "Applying data graphics");
-    // Still running: Done is disabled.
-    h.get_by_label("Done").click();
-    h.run();
-    assert!(h.state().debug_quick_import_progress_for_test().is_some());
-    h.get_by_label("Cancel").click();
-    h.run();
-    assert!(h.state().debug_quick_import_progress_for_test().is_none());
-
-    // Complete: Cancel is disabled, Done closes.
-    h.state_mut()
-        .debug_open_quick_import_progress_for_test([true; 4], "flow.xlsx".into());
-    h.run();
+    // The engine-backed stages done: Cancel is disabled, Done closes.
     h.get_by_label("Cancel").click();
     h.run();
     assert!(h.state().debug_quick_import_progress_for_test().is_some());
@@ -617,11 +633,169 @@ fn quick_import_progress_dialog_ticks_and_buttons() {
     h.run();
     assert!(h.state().debug_quick_import_progress_for_test().is_none());
 
-    // Esc closes it too.
+    // Still running: Done is disabled, Cancel closes, Esc closes.
     h.state_mut()
-        .debug_open_quick_import_progress_for_test([false; 4], "flow.xlsx".into());
+        .debug_open_quick_import_progress_for_test([false; 4], "flow.csv".into());
     h.run();
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_some());
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(h.state().debug_quick_import_progress_for_test().is_none());
+}
+
+/// #604 W2.9a's gate: Quick Import on a CSV embeds the recordset into
+/// the open package — one undoable batch — opens the External Data
+/// window on it, and one Ctrl+Z removes the batch.
+#[test]
+fn quick_import_embeds_a_recordset_and_undo_removes_it() {
+    let mut h = harness_with_blank();
+    h.run();
+    assert!(h.state().debug_data_recordsets_for_test().is_empty());
+    let tmp = tempfile::tempdir().unwrap();
+    let (_embedded, csv) = common::recordset_fixture(tmp.path(), 2);
+
+    h.state_mut().debug_open_data_selector_for_test(true, 0);
+    h.run();
+    h.state_mut().preset_file_dialog_for_test(Some(csv));
+    h.get_by_label("Browse…").click();
+    h.run();
+    h.run();
+    h.get_by_label("Done").click();
+    // One frame: the page went, the processing dialog rides the
+    // flight, and the read is in the air (the landing is later
+    // frames' work).
+    h.step();
+    assert_eq!(page(&h), None);
+    assert!(h.state().debug_quick_import_progress_for_test().is_some());
+    assert!(
+        h.state().debug_quick_import_for_test(),
+        "the import read is in the air"
+    );
+    settle_import(&mut h);
+    assert!(!h.state().debug_quick_import_for_test());
+
+    // The recordset landed, and the window opened on it.
+    assert_eq!(
+        h.state().debug_data_recordsets_for_test(),
+        vec![(1, "steps".to_string())],
+    );
+    assert!(h.state().debug_external_data_open_for_test());
+    // The status bar sits behind the modal; read it through the seam.
+    assert!(strip_bidi(h.state().debug_status()).contains("Imported steps"));
+    // The dialog completed: Done (not Cancel) closes it.
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_none());
+
+    // One undo removes the batch.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert!(
+        h.state().debug_data_recordsets_for_test().is_empty(),
+        "one undo removes the imported recordset"
+    );
+}
+
+/// The engine's merge refusal, said on the page (#604 W2.9a): a
+/// second import into a document that carries a recordset leaves
+/// the page up with the reason in the status bar — nothing lands.
+#[test]
+fn quick_import_refuses_a_second_recordset() {
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    let (_embedded, csv) = common::recordset_fixture(tmp.path(), 2);
+    import_once(&mut h, &csv);
+    assert_eq!(
+        h.state().debug_data_recordsets_for_test(),
+        vec![(1, "steps".to_string())],
+    );
+    // The landing opened the External Data window; close it so the
+    // page's Browse… is the only one on screen.
+    show_data_tab(&mut h);
+    h.get_by_label("External Data Window").click();
+    h.run();
+    assert!(!h.state().debug_external_data_open_for_test());
+
+    h.state_mut().debug_open_data_selector_for_test(true, 0);
+    h.run();
+    h.state_mut().preset_file_dialog_for_test(Some(csv));
+    h.get_by_label("Browse…").click();
+    h.run();
+    h.run();
+    h.get_by_label("Done").click();
+    h.run();
+    assert_eq!(page(&h), Some(0), "the refusal leaves the page up");
+    assert!(
+        strip_bidi(h.state().debug_status()).contains("This document already carries a recordset")
+    );
+    assert_eq!(
+        h.state().debug_data_recordsets_for_test(),
+        vec![(1, "steps".to_string())],
+    );
+    assert!(
+        !h.state().debug_quick_import_for_test(),
+        "no second flight started"
+    );
+}
+
+/// A landing is dropped when the drawing changed while the source
+/// was being read (#604 W2.9a — the refresh's own flight rule):
+/// nothing grafts, and the status asks for the import again.
+#[test]
+fn quick_import_drops_a_stale_landing() {
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    let (_embedded, csv) = common::recordset_fixture(tmp.path(), 2);
+    h.state_mut().debug_open_data_selector_for_test(true, 0);
+    h.run();
+    h.state_mut().preset_file_dialog_for_test(Some(csv));
+    h.get_by_label("Browse…").click();
+    h.run();
+    h.run();
+    h.get_by_label("Done").click();
+    h.step();
+    assert!(h.state().debug_quick_import_for_test());
+    // The drawing moves under the read.
+    h.state_mut().simulate_edit_for_test();
+    settle_import(&mut h);
+    assert!(h.state().debug_data_recordsets_for_test().is_empty());
+    assert!(strip_bidi(h.state().debug_status()).contains("run the import again"));
+    assert!(h.state().debug_quick_import_progress_for_test().is_none());
+}
+
+/// Drive one full Quick Import over `csv`, settle the flight, and
+/// dismiss the processing dialog through its own Done — leaving the
+/// landing's External Data window open.
+fn import_once(h: &mut Harness<'_, App>, csv: &std::path::Path) {
+    h.state_mut().debug_open_data_selector_for_test(true, 0);
+    h.run();
+    h.state_mut()
+        .preset_file_dialog_for_test(Some(csv.to_path_buf()));
+    h.get_by_label("Browse…").click();
+    h.run();
+    h.run();
+    h.get_by_label("Done").click();
+    settle_import(h);
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(h.state().debug_quick_import_progress_for_test().is_none());
+}
+
+/// Wait a Quick Import flight out (the refresh tests' own deadline
+/// discipline), then let the report reach the frame.
+fn settle_import(h: &mut Harness<'_, App>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while h.state().debug_quick_import_for_test() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the import never landed"
+        );
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    h.run();
 }

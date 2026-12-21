@@ -74,7 +74,7 @@ impl DataSource {
     /// A SQLite database — the one source kind needing a table. The
     /// web build shows no source row, so nothing reads it there.
     #[cfg(not(target_arch = "wasm32"))]
-    fn is_sqlite(&self) -> bool {
+    pub(crate) fn is_sqlite(&self) -> bool {
         let p = self.path.trim().to_ascii_lowercase();
         [".db", ".sqlite", ".sqlite3"]
             .iter()
@@ -89,7 +89,7 @@ impl DataSource {
     /// in the CLI's `--table` wording, for a reason nothing on screen
     /// shows.
     #[cfg(not(target_arch = "wasm32"))]
-    fn table_arg(&self) -> Option<&str> {
+    pub(crate) fn table_arg(&self) -> Option<&str> {
         if !self.is_sqlite() {
             return None;
         }
@@ -135,7 +135,7 @@ impl DataSource {
     /// reader's error for the second case is the CLI's `--table`
     /// wording — not this surface's.
     #[cfg(not(target_arch = "wasm32"))]
-    fn problem(&self) -> Option<String> {
+    pub(crate) fn problem(&self) -> Option<String> {
         let s = crate::i18n::strs();
         if self.path.trim().is_empty() {
             Some(s.msg_data_source_missing())
@@ -997,6 +997,7 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.data_refresh = None;
+            self.quick_import = None;
         }
     }
 }

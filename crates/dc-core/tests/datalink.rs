@@ -9,6 +9,7 @@
 //! data parts are modeled (W2.3) — the exact `dc data import -o
 //! --base` flow the W2.5 CLI will drive.
 
+use dc_core::datalink::import;
 use dc_core::datalink::link_data_row;
 use dc_core::datalink::refresh;
 use dc_core::datalink::RefreshMode;
@@ -252,6 +253,160 @@ fn linked_doc_with(page1: &str) -> (Editor, tempfile::TempDir) {
 fn part_text(path: &std::path::Path, name: &str) -> String {
     let pkg = vsdx::Package::open(path).unwrap();
     String::from_utf8(pkg.part(name).unwrap().to_vec()).unwrap()
+}
+
+/// The staged model of one standalone W2.2 authoring — the parsed
+/// `data_parts` of the embedded file, plus that file's path (the
+/// byte-parity reference): exactly what `dc::data::author_data_parts`
+/// hands the UI (#604 W2.9a's seam shape, built here with the
+/// crate's own dev-dependency).
+fn staged_parts() -> (
+    vsdx::model::DataParts,
+    std::path::PathBuf,
+    tempfile::TempDir,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let authored = dc_data::author(&recordset(), Some("Step_ID"), "2026-12-20T00:00:00").unwrap();
+    ed.doc.authored_data = Some(vsdx::AuthoredDataParts {
+        recordsets_xml: authored.recordsets_xml,
+        cache_xml: authored.cache_xml,
+    });
+    let embedded = tmp.path().join("embedded.vsdx");
+    ed.save_as(&embedded).unwrap();
+    let parts = Editor::open(&embedded)
+        .unwrap()
+        .doc
+        .data_parts
+        .expect("the embedded data parts parse (W2.3)");
+    (parts, embedded, tmp)
+}
+
+/// #604 W2.9a: the import grafts the staged recordset into an OPEN
+/// package — model, parts, and wiring — writes on save exactly what
+/// the standalone W2.2 embed wrote, and ONE undo removes the batch:
+/// the parts gone, the rels and manifest back to their before-bytes.
+#[test]
+fn import_grafts_into_an_open_package_and_one_undo_removes_the_batch() {
+    let (staged, embedded, _keep) = staged_parts();
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    assert!(
+        ed.doc.data_parts.is_none(),
+        "the bare fixture carries no data parts"
+    );
+    let rels_before = ed
+        .doc
+        .package
+        .as_ref()
+        .unwrap()
+        .part("visio/_rels/document.xml.rels")
+        .unwrap()
+        .to_vec();
+    let manifest_before = ed
+        .doc
+        .package
+        .as_ref()
+        .unwrap()
+        .part("[Content_Types].xml")
+        .unwrap()
+        .to_vec();
+
+    let cmd = import(&ed.doc, &staged).unwrap();
+    let (label, _) = ed.apply(cmd).unwrap();
+    assert!(label.contains("import recordset steps"), "{label}");
+
+    // The model landed, live in-session.
+    let data = ed.doc.data_parts.as_ref().unwrap();
+    assert_eq!(data.recordsets.len(), 1);
+    assert_eq!(data.recordsets[0].name.as_deref(), Some("steps"));
+    assert_eq!(
+        data.caches
+            .iter()
+            .find(|c| c.part == data.recordsets[0].cache_part.as_deref().unwrap())
+            .unwrap()
+            .rows
+            .len(),
+        2,
+        "the cache carries both rows"
+    );
+
+    // A save writes the parts — canonically identical to the
+    // standalone W2.2 embed's own model (the graft serializes from
+    // the same parsed model; raw bytes differ only where the W2.2
+    // author writes a self-closed tag the canonical serializer
+    // expands, the W2.3 stance).
+    let saved = tmp.path().join("imported.vsdx");
+    ed.save_as(&saved).unwrap();
+    let embedded_parts = Editor::open(&embedded).unwrap().doc.data_parts.unwrap();
+    assert_eq!(
+        part_text(&saved, "visio/data/recordsets.xml"),
+        vsdx::write::data_recordsets_xml(&embedded_parts),
+        "the grafted container matches the standalone embed's model"
+    );
+    assert_eq!(
+        part_text(&saved, "visio/data/recordset1.xml"),
+        vsdx::write::ado_cache_xml(&embedded_parts.caches[0]),
+        "the grafted cache matches the standalone embed's model"
+    );
+    // And the saved file re-opens with the parts modeled.
+    assert!(
+        Editor::open(&saved).unwrap().doc.data_parts.is_some(),
+        "the imported package re-opens with modeled data parts"
+    );
+
+    // One undo removes the batch: model gone, parts gone, wiring
+    // back to its before-bytes — a save writes no data parts.
+    ed.undo().unwrap();
+    assert!(ed.doc.data_parts.is_none());
+    let pkg = ed.doc.package.as_ref().unwrap();
+    assert!(pkg.part("visio/data/recordsets.xml").is_none());
+    assert!(pkg.part("visio/data/recordset1.xml").is_none());
+    assert!(pkg.part("visio/data/_rels/recordsets.xml.rels").is_none());
+    assert_eq!(
+        pkg.part("visio/_rels/document.xml.rels").unwrap(),
+        rels_before.as_slice(),
+        "undo restores the document rels byte-identically"
+    );
+    assert_eq!(
+        pkg.part("[Content_Types].xml").unwrap(),
+        manifest_before.as_slice(),
+        "undo restores the manifest byte-identically"
+    );
+    let undone = tmp.path().join("undone.vsdx");
+    ed.save_as(&undone).unwrap();
+    assert!(
+        vsdx::Package::open(&undone)
+            .unwrap()
+            .part("visio/data/recordsets.xml")
+            .is_none(),
+        "the undone save carries no data parts"
+    );
+
+    // Redo re-lands the same batch.
+    ed.redo().unwrap();
+    assert!(ed.doc.data_parts.is_some());
+}
+
+/// #604 W2.9a's refusal: a document that already carries data parts
+/// gets no merge — that is the exchange layer's (#605) — and no
+/// history entry lands.
+#[test]
+fn import_refuses_a_document_that_already_carries_data_parts() {
+    let (ed, _tmp) = linked_doc();
+    let (staged, _embedded, _keep) = staged_parts();
+    let err = match import(&ed.doc, &staged) {
+        Err(e) => e,
+        Ok(_) => panic!("the import must refuse a document that already carries data parts"),
+    };
+    assert!(
+        format!("{err:#}").contains("already carries"),
+        "the refusal names the merge: {err:#}"
+    );
 }
 
 #[test]

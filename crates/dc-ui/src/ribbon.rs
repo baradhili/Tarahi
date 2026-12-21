@@ -294,6 +294,10 @@ pub enum Action {
     /// #32 W2.8: the Data tab's Refresh All — every recordset with a
     /// named source, one undoable batch each.
     RefreshAll,
+    /// #604 W2.9a: the Data tab's Quick Import — the single-page
+    /// selector over today's sources (CSV/JSON/SQLite), embedding the
+    /// recordset into the open package as one undoable batch.
+    QuickImport,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

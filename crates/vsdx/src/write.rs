@@ -2717,43 +2717,69 @@ fn embed_authored_data(
     let Some(authored) = authored else {
         return Ok(());
     };
-    // The refusal contract, under OPC name equivalence in both
-    // directions: any stored data part, or a document relationship
-    // of the recordsets type (a package whose container part sits
-    // under a name this pass does not spell).
-    let doc_rels = rels_part_of(doc_part);
-    let stored_rels = get_folded(parts, &doc_rels).cloned();
-    let rel_entries: Vec<RelEntry> = stored_rels.as_deref().map(parse_rels).unwrap_or_default();
-    let already_linked = rel_entries
-        .iter()
-        .any(|e| !e.external && e.type_ == rel_type("recordsets"));
-    if already_linked
-        || [DATA_RECORDSETS_PART, DATA_CACHE_PART, DATA_CACHE_RELS_PART]
-            .iter()
-            .any(|p| get_folded(parts, p).is_some())
-    {
+    if data_parts_present(parts, doc_part) {
         anyhow::bail!(
             "the package already carries data-linking parts; merging a second \
              recordset is later work (#32)"
         );
     }
+    embed_data_parts_bytes(
+        parts,
+        doc_part,
+        &authored.recordsets_xml,
+        DATA_CACHE_PART,
+        &authored.cache_xml,
+        "rId1",
+    )
+}
 
+/// The refusal contract both embed paths share, under OPC name
+/// equivalence in both directions: any stored data part, or a
+/// document relationship of the recordsets type (a package whose
+/// container part sits under a name this pass does not spell).
+fn data_parts_present(parts: &BTreeMap<String, Vec<u8>>, doc_part: &str) -> bool {
+    let doc_rels = rels_part_of(doc_part);
+    let stored_rels = get_folded(parts, &doc_rels).cloned();
+    let rel_entries: Vec<RelEntry> = stored_rels.as_deref().map(parse_rels).unwrap_or_default();
+    rel_entries
+        .iter()
+        .any(|e| !e.external && e.type_ == rel_type("recordsets"))
+        || [DATA_RECORDSETS_PART, DATA_CACHE_PART, DATA_CACHE_RELS_PART]
+            .iter()
+            .any(|p| get_folded(parts, p).is_some())
+}
+
+/// The wiring half of an embed, shared by the W2.2 authored-bytes
+/// channel and #604's model-driven graft: store the container and
+/// cache parts, the container's own rels sidecar (one relationship,
+/// `rel_id` → the cache part's basename — matching the `Rel r:id` the
+/// container carries), the document's relationship to the container,
+/// and the manifest declarations.
+fn embed_data_parts_bytes(
+    parts: &mut BTreeMap<String, Vec<u8>>,
+    doc_part: &str,
+    container_xml: &str,
+    cache_part: &str,
+    cache_xml: &str,
+    rel_id: &str,
+) -> Result<()> {
     // The parts themselves.
     parts.insert(
         DATA_RECORDSETS_PART.to_string(),
-        authored.recordsets_xml.clone().into_bytes(),
+        container_xml.as_bytes().to_vec(),
     );
-    parts.insert(
-        DATA_CACHE_PART.to_string(),
-        authored.cache_xml.clone().into_bytes(),
-    );
+    parts.insert(cache_part.to_string(), cache_xml.as_bytes().to_vec());
     // The wiring's second level: the container's own rels part, one
-    // relationship — rId1 → the cache — matching the `Rel r:id='rId1'`
-    // the authored container carries.
+    // relationship — `rel_id` → the cache — matching the `Rel r:id`
+    // the container carries.
+    let target = std::path::Path::new(cache_part)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("recordset1.xml");
     let mut sidecar = String::from(decl());
     sidecar.push_str(&format!("<Relationships xmlns=\"{REL_NS}\">"));
     sidecar.push_str(&format!(
-        "<Relationship Id=\"rId1\" Type=\"{}\" Target=\"recordset1.xml\"/>",
+        "<Relationship Id=\"{rel_id}\" Type=\"{}\" Target=\"{target}\"/>",
         rel_type("recordset")
     ));
     sidecar.push_str("</Relationships>");
@@ -2763,6 +2789,9 @@ fn embed_authored_data(
     // container — appended surgically past every stored entry (the
     // sidecar may be one this same save generated; the path is
     // identical), under the next free id.
+    let doc_rels = rels_part_of(doc_part);
+    let stored_rels = get_folded(parts, &doc_rels).cloned();
+    let rel_entries: Vec<RelEntry> = stored_rels.as_deref().map(parse_rels).unwrap_or_default();
     let ids: Vec<String> = rel_entries.iter().map(|e| e.id.clone()).collect();
     let entry = RelEntry {
         id: next_free_rid(&ids),
@@ -2803,7 +2832,7 @@ fn embed_authored_data(
     })?;
     let wanted = [
         (DATA_RECORDSETS_PART, CT_RECORDSETS),
-        (DATA_CACHE_PART, CT_RECORDSET),
+        (cache_part, CT_RECORDSET),
         (DATA_CACHE_RELS_PART, CT_RELS),
     ];
     let (defaults, overrides) = match parse_content_types(&ct_bytes) {
@@ -2914,13 +2943,131 @@ fn embed_authored_data(
             }
             let mut fixed = overrides.clone();
             ensure_override(&mut fixed, DATA_RECORDSETS_PART, CT_RECORDSETS);
-            ensure_override(&mut fixed, DATA_CACHE_PART, CT_RECORDSET);
+            ensure_override(&mut fixed, cache_part, CT_RECORDSET);
             ensure_override(&mut fixed, DATA_CACHE_RELS_PART, CT_RELS);
             build_content_types(&defaults, &fixed)
         }
     };
     parts.insert(MANIFEST.to_string(), new_manifest);
     Ok(())
+}
+
+/// What [`graft_data_parts`] changed, for [`ungraft_data_parts`] to
+/// restore exactly: the parts it ADDED, the parts it REWROTE with
+/// their before-bytes (the document rels and the manifest), and the
+/// `data_parts` the document carried before (None on the only path
+/// that reaches a graft).
+#[derive(Debug, Clone)]
+pub struct DataGraftUndo {
+    inserted: Vec<String>,
+    rewritten: Vec<(String, Vec<u8>)>,
+    prev: Option<DataParts>,
+}
+
+/// Graft one authored recordset's parsed model into an OPEN
+/// document (#604 W2.9a): the container and cache parts land in the
+/// package — serialized from the model, the same canonical text a
+/// save writes — with the document relationship and manifest
+/// declarations spliced in, and the model lands on the document so
+/// the recordset is live in-session and every later save
+/// re-serializes it from the model (W2.3's canonical path). The
+/// refusal contract is the W2.2 embed's own: a package that already
+/// carries data parts gets no merge — that is the exchange layer's
+/// (#605). The parts are grafted under their model names (the
+/// standalone authoring's `visio/data/recordsets.xml` and
+/// `recordsetN.xml`).
+pub fn graft_data_parts(doc: &mut Document, staged: DataParts) -> Result<DataGraftUndo> {
+    let pkg = doc
+        .package
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("the document carries no package to graft into"))?;
+    let mut work: BTreeMap<String, Vec<u8>> = pkg
+        .parts_map()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if data_parts_present(&work, &doc.doc_part) {
+        anyhow::bail!(
+            "the package already carries data-linking parts; merging a second \
+             recordset is the exchange layer's (#605)"
+        );
+    }
+    let [one] = staged.recordsets.as_slice() else {
+        anyhow::bail!(
+            "the staged parts carry {} recordsets; the graft wires one",
+            staged.recordsets.len()
+        );
+    };
+    let cache_part = one
+        .cache_part
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("the staged recordset names no cache part"))?;
+    let cache = staged
+        .caches
+        .iter()
+        .find(|c| c.part == cache_part)
+        .ok_or_else(|| anyhow::anyhow!("no staged cache for part {cache_part}"))?;
+    let rel_id = staged.recordsets[0]
+        .rel
+        .as_ref()
+        .and_then(|r| r.r_id.clone())
+        .unwrap_or_else(|| "rId1".to_string());
+    let container = data_recordsets_xml(&staged);
+    let cache_xml = ado_cache_xml(cache);
+    embed_data_parts_bytes(
+        &mut work,
+        &doc.doc_part,
+        &container,
+        &cache_part,
+        &cache_xml,
+        &rel_id,
+    )?;
+    // The undo record, read off the diff: parts the graft added, and
+    // parts it rewrote with their before-bytes.
+    let mut inserted = Vec::new();
+    let mut rewritten = Vec::new();
+    for (name, bytes) in &work {
+        match pkg.parts_map().get(name) {
+            None => inserted.push(name.clone()),
+            Some(before) if before != bytes => rewritten.push((name.clone(), before.clone())),
+            _ => {}
+        }
+    }
+    let undo = DataGraftUndo {
+        inserted,
+        rewritten,
+        prev: doc.data_parts.take(),
+    };
+    let replaced: std::collections::HashMap<String, Vec<u8>> = work.into_iter().collect();
+    doc.package
+        .as_mut()
+        .expect("the package was there when the work map was built")
+        .replace_parts(replaced)?;
+    doc.data_parts = Some(staged);
+    Ok(undo)
+}
+
+/// Revert a [`graft_data_parts`]: the added parts leave the package,
+/// the rewritten ones (the document rels, the manifest) get their
+/// before-bytes back, and the document's `data_parts` returns to
+/// what it carried. Returns the model the graft had landed, for the
+/// caller's redo.
+pub fn ungraft_data_parts(doc: &mut Document, undo: DataGraftUndo) -> Result<DataParts> {
+    let pkg = doc
+        .package
+        .as_mut()
+        .ok_or_else(|| anyhow::anyhow!("the document carries no package to ungraft from"))?;
+    let mut work: std::collections::HashMap<String, Vec<u8>> = pkg.parts_map().clone();
+    for name in &undo.inserted {
+        work.remove(name);
+    }
+    for (name, bytes) in &undo.rewritten {
+        work.insert(name.clone(), bytes.clone());
+    }
+    pkg.replace_parts(work)?;
+    let removed = doc.data_parts.take().unwrap_or_default();
+    doc.data_parts = undo.prev;
+    Ok(removed)
 }
 
 /// Make a written package one Visio 2021 opens (#345):

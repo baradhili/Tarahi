@@ -202,9 +202,12 @@ impl App {
         }
         self.poll_os_image();
         // #32 W2.8: a data refresh's source reads land here, on the
-        // frame they arrive.
+        // frame they arrive; #604 W2.9a: so does a Quick Import's
+        // authored parts.
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_data_refresh(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_quick_import(&ctx);
         self.update_drag(&ctx);
         self.poll_dialog(&ctx);
         self.poll_stencil_extraction(&ctx);

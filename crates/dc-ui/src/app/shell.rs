@@ -97,6 +97,13 @@ impl App {
             Action::RefreshAll => self.refresh_all_data(),
             #[cfg(target_arch = "wasm32")]
             Action::RefreshAll => {}
+            // #604 W2.9a: the Data tab's Quick Import — the selector's
+            // single page. Native only (the reader rides dc-data); the
+            // button is disabled on the web build.
+            #[cfg(not(target_arch = "wasm32"))]
+            Action::QuickImport => self.open_quick_import(),
+            #[cfg(target_arch = "wasm32")]
+            Action::QuickImport => {}
             // #211 (URS-1051): the Pan & Zoom window and the Task
             // Panes dropdown that opens it — anchored at the pointer's
             // last position (the click sits on the ribbon button; a

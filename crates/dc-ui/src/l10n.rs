@@ -2998,7 +2998,42 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "quick-import-already",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-cancelled",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-done",
+        attribute: None,
+        vars: &["name", "rows"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-failed-e",
+        attribute: None,
+        vars: &["e"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "quick-import-graphics",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-hint",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3020,6 +3055,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "quick-import-linking",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-running",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "quick-import-stale",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8568,14 +8617,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..62007,
-            Self::En => 62007..121882,
-            Self::Es => 121882..186874,
-            Self::Fa => 186874..265070,
-            Self::Ja => 265070..331832,
-            Self::Ko => 331832..393165,
-            Self::Ru => 393165..481473,
-            Self::ZhHans => 481473..534585,
+            Self::De => 0..62555,
+            Self::En => 62555..123034,
+            Self::Es => 123034..188541,
+            Self::Fa => 188541..267387,
+            Self::Ja => 267387..334857,
+            Self::Ko => 334857..396790,
+            Self::Ru => 396790..485783,
+            Self::ZhHans => 485783..539351,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10206,8 +10255,35 @@ impl L10nLanguage {
     pub fn msg_properties_tip(&self) -> String {
         self.0.msg("properties-tip", None).unwrap()
     }
+    pub fn msg_quick_import_already(&self) -> String {
+        self.0.msg("quick-import-already", None).unwrap()
+    }
+    pub fn msg_quick_import_cancelled(&self) -> String {
+        self.0.msg("quick-import-cancelled", None).unwrap()
+    }
+    /// $name (String) - the imported recordset's name
+    /// $rows (Number) - the recordset's row count
+    pub fn msg_quick_import_done<F0: AsRef<str>, F1: Into<FluentNumber>>(
+        &self,
+        name: F0,
+        rows: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("name", name.as_ref());
+        _args.set("rows", rows.into());
+        self.0.msg("quick-import-done", Some(_args)).unwrap()
+    }
+    /// $e (String) - the failure's error text
+    pub fn msg_quick_import_failed_e<F0: AsRef<str>>(&self, e: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("e", e.as_ref());
+        self.0.msg("quick-import-failed-e", Some(_args)).unwrap()
+    }
     pub fn msg_quick_import_graphics(&self) -> String {
         self.0.msg("quick-import-graphics", None).unwrap()
+    }
+    pub fn msg_quick_import_hint(&self) -> String {
+        self.0.msg("quick-import-hint", None).unwrap()
     }
     /// $file (String) - the workbook file name
     pub fn msg_quick_import_identifying<F0: AsRef<str>>(&self, file: F0) -> String {
@@ -10220,6 +10296,12 @@ impl L10nLanguage {
     }
     pub fn msg_quick_import_linking(&self) -> String {
         self.0.msg("quick-import-linking", None).unwrap()
+    }
+    pub fn msg_quick_import_running(&self) -> String {
+        self.0.msg("quick-import-running", None).unwrap()
+    }
+    pub fn msg_quick_import_stale(&self) -> String {
+        self.0.msg("quick-import-stale", None).unwrap()
     }
     pub fn msg_quick_import_tip(&self) -> String {
         self.0.msg("quick-import-tip", None).unwrap()

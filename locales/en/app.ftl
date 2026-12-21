@@ -511,12 +511,22 @@ pause-recording = Pause Recording
 pause-recording-tip = Pause the running recording — M7 (VBA)
 properties = Properties
 properties-tip = The control's property sheet — ActiveX scope call
+quick-import-already = This document already carries a recordset — merging a second is planned (#605)
+quick-import-cancelled = Quick Import cancelled
+# $name (String) - the imported recordset's name
+# $rows (Number) - the recordset's row count
+quick-import-done = Imported { $name } — { $rows } rows
+# $e (String) - the failure's error text
+quick-import-failed-e = Quick Import failed: { $e }
 quick-import-graphics = Applying data graphics
+quick-import-hint = A CSV, JSON, or SQLite file
 # $file (String) - the workbook file name
 quick-import-identifying = Identifying data within { $file }
 quick-import-importing-rows = Importing data rows
 quick-import-linking = Linking data to the shapes in the diagram
-quick-import-tip = Quick Import — planned (Excel workbooks, #605)
+quick-import-running = Importing data…
+quick-import-stale = The drawing changed while the data was being read — run the import again
+quick-import-tip = Quick Import — import a CSV, JSON, or SQLite source into the drawing
 quick-import-title = Quick Import Excel Data to Tarahi
 record-macro = Record Macro
 record-macro-tip = Record a macro — M7 (VBA)
