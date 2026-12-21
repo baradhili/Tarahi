@@ -43,8 +43,10 @@ use vsdx::AuthoredDataParts;
 
 /// Read one tier-1 source as a snapshot recordset — the reader the
 /// source's extension selects (`import` and `refresh` share it). A
-/// `--table` against a non-SQLite source is an error, not a silent
-/// ignore; a SQLite source without one names the flag it needs.
+/// `--table` against a single-recordset source is an error, not a
+/// silent ignore; a SQLite source without one names the flag it
+/// needs, and an Excel workbook without one takes its only visible
+/// worksheet (#605 W3.1) — a multi-sheet workbook names its sheets.
 fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
     let ext = source
         .extension()
@@ -59,6 +61,10 @@ fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
             reject_table(source, table, "JSON")?;
             dc_data::from_json(source)
         }
+        // `--table` names the worksheet (a workbook is
+        // multi-recordset the way a database is; the single visible
+        // sheet is its own answer).
+        Some("xlsx") => dc_data::from_xlsx(source, table),
         Some("db" | "sqlite" | "sqlite3") => match table {
             Some(table) => dc_data::from_sqlite(source, table),
             None => bail!(
@@ -67,7 +73,8 @@ fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
             ),
         },
         _ => bail!(
-            "cannot infer a source format from {} — use .csv, .json or .db/.sqlite/.sqlite3",
+            "cannot infer a source format from {} — use .csv, .json, .xlsx \
+             or .db/.sqlite/.sqlite3",
             source.display()
         ),
     }
@@ -78,11 +85,13 @@ fn read_source(source: &Path, table: Option<&str>) -> Result<Recordset> {
 /// snapshot recordset, report it (W2.1), and with `-o` embed it in a
 /// package (W2.2).
 ///
-/// The extension selects the reader: `.csv`, `.json`, and
-/// `.db`/`.sqlite`/`.sqlite3` (the last requiring `--table` — a
-/// database holds several recordsets and Visio's model is that the
-/// author picks one). A `--table` against a non-SQLite source is an
-/// error, not a silent ignore — the report must reflect the flags
+/// The extension selects the reader: `.csv`, `.json`, `.xlsx` (#605
+/// W3.1 — `--table` names the worksheet; a workbook with one visible
+/// sheet needs no name), and `.db`/`.sqlite`/`.sqlite3` (requiring
+/// `--table` — a database holds several recordsets and Visio's model
+/// is that the author picks one). A `--table` against a source it
+/// does not apply to is an error, not a silent ignore — the report
+/// must reflect the flags
 /// the author typed.
 ///
 /// `--key` names the primary-key column the embedding writes; it
@@ -408,6 +417,95 @@ pub fn run_refresh(
     Ok(())
 }
 
+/// `dc data export <file> -o <out.csv|out.xlsx> [--recordset ID]`
+/// (#605 W4.4, W4.5a) — the export direction: the recordset's cached
+/// snapshot written back out, CSV or an Excel workbook by the
+/// output's extension. The recordset is `--recordset`'s, or the
+/// package's only one — the same resolution the other verbs use. The
+/// export reads the SNAPSHOT the package carries (the cache the
+/// refresh keeps current); it never re-reads the source — that is
+/// refresh's act — and it mutates nothing, so the input is parsed,
+/// not opened as an editor.
+///
+/// The report is the import report's own shape, so an export-read
+/// pair reads the same at both ends:
+///
+/// ```text
+/// recordset: 1
+/// name: visio_basic_flowchart_test
+/// rows: 8
+/// columns: 6
+/// wrote: out.csv
+/// ```
+pub fn run_export(file: &Path, out: &Path, recordset: Option<i64>) -> Result<()> {
+    // The copy contract, same as every verb's: `-o` may not name the
+    // input (or an alias of it) — the export writes a copy beside
+    // the package, never over it. Resolved before anything opens.
+    if same_file::is_same_file(file, out).unwrap_or(false) {
+        bail!(
+            "-o {} names the input file itself — the export writes a \
+             copy; pick a different -o path",
+            out.display()
+        );
+    }
+    let doc = vsdx::parse::parse(file).with_context(|| format!("opening {}", file.display()))?;
+    let id = resolve_recordset_id(doc.data_parts.as_ref(), recordset, file)?;
+    let snap = dc_core::datalink::snapshot(&doc, id)?;
+    let ext = out
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    // Stage BESIDE the target, then rename over it — the embed's own
+    // crash discipline (a plain rename replaces a symlink at the
+    // target; a crash mid-write leaves a staged file, never a
+    // truncated `-o`).
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("staging the export beside {}", out.display()))?;
+    match ext.as_deref() {
+        Some("csv") => {
+            let names: Vec<String> = snap.columns.iter().map(|c| c.name.clone()).collect();
+            dc_data::to_csv(&names, &snap.rows, staged.as_file_mut())?;
+        }
+        // The workbook writer (W4.5a): the recordset's name rides the
+        // worksheet, its numeric columns ride the workbook's own
+        // typing — an exported workbook re-imports through W3.1 as
+        // the recordset it came from.
+        Some("xlsx") => {
+            let columns: Vec<(String, bool)> = snap
+                .columns
+                .iter()
+                .map(|c| (c.name.clone(), c.numeric))
+                .collect();
+            dc_data::to_xlsx(
+                snap.name.as_deref().unwrap_or("Data"),
+                &columns,
+                &snap.rows,
+                staged.as_file_mut(),
+            )?;
+        }
+        _other => bail!(
+            "cannot infer an export format from {} — use .csv or .xlsx",
+            out.display()
+        ),
+    }
+    staged
+        .persist(out)
+        .with_context(|| format!("moving the staged export onto {}", out.display()))?;
+    println!("recordset: {id}");
+    println!(
+        "name: {}",
+        escape_name(snap.name.as_deref().unwrap_or("(unnamed)"))
+    );
+    println!("rows: {}", snap.rows.len());
+    println!("columns: {}", snap.columns.len());
+    println!("wrote: {}", escape_name(&out.display().to_string()));
+    Ok(())
+}
+
 /// One read recordset as the refresh engine's input: columns and
 /// rendered cells, `Value::Empty` (the reader's absent cell) mapping
 /// to the ADO null and every other value to its rendered text — the
@@ -607,7 +705,8 @@ fn reject_table(source: &Path, table: Option<&str>, format: &str) -> Result<()> 
     if let Some(table) = table {
         bail!(
             "--table {table:?} does not apply to the {format} source {} \
-             (a file is one recordset; --table picks a SQLite table)",
+             (the file is one recordset; --table picks a SQLite table or \
+             an Excel worksheet)",
             source.display()
         );
     }

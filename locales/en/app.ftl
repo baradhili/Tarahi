@@ -305,12 +305,13 @@ data-refresh-stale = The drawing changed while the data was being read — run t
 # $conflicts (Number) - bindings flagged RefreshConflict
 data-refreshed-summary = Data refreshed — { $updated } updated, { $added } added, { $removed } removed, { $conflicts } flagged
 data-refreshing = Refreshing data…
-data-source-files = Data sources (CSV, JSON, SQLite)
+data-source-files = Data sources (CSV, JSON, Excel workbook, SQLite)
 data-source-label = Source:
 data-source-missing = Name the recordset's source file to refresh.
 data-table-label = Table:
 data-table-missing = Name the table to read from this SQLite source.
 data-web-refresh = Refreshing needs a local source file — not available in the web build.
+data-worksheet-label = Worksheet:
 date-time = Date & Time
 date-time-field-planned = Date & time field — planned
 decrease-indent = Decrease Indent
@@ -541,14 +542,14 @@ quick-import-done = Imported { $name } — { $rows } rows
 # $e (String) - the failure's error text
 quick-import-failed-e = Quick Import failed: { $e }
 quick-import-graphics = Applying data graphics
-quick-import-hint = A CSV, JSON, or SQLite file
+quick-import-hint = A CSV, JSON, Excel workbook, or SQLite file
 # $file (String) - the workbook file name
 quick-import-identifying = Identifying data within { $file }
 quick-import-importing-rows = Importing data rows
 quick-import-linking = Linking data to the shapes in the diagram
 quick-import-running = Importing data…
 quick-import-stale = The drawing changed while the data was being read — run the import again
-quick-import-tip = Quick Import — import a CSV, JSON, or SQLite source into the drawing
+quick-import-tip = Quick Import — import a CSV, JSON, Excel workbook, or SQLite source into the drawing
 quick-import-title = Quick Import Data to Tarahi
 record-macro = Record Macro
 record-macro-tip = Record a macro — M7 (VBA)

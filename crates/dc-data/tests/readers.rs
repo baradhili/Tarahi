@@ -785,3 +785,517 @@ fn sqlite_reads_one_snapshot_in_both_journal_modes() {
         drop(conn);
     }
 }
+
+// --- Excel (#605 W3.1) ----------------------------------------------------
+
+/// A multi-sheet workbook fixture: the named sheets carry distinct
+/// data so a wrong pick cannot pass as a right one.
+fn workbook(name: &str) -> (tempfile::TempDir, PathBuf) {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("{name}.xlsx"));
+    let mut book = Workbook::new();
+    let data = book.add_worksheet();
+    data.set_name("Data").unwrap();
+    data.write(0, 0, "id").unwrap();
+    data.write(0, 1, "name").unwrap();
+    data.write(1, 0, 1).unwrap();
+    data.write(1, 1, "alpha").unwrap();
+    let notes = book.add_worksheet();
+    notes.set_name("Notes").unwrap();
+    notes.write(0, 0, "note").unwrap();
+    notes.write(1, 0, "scratch").unwrap();
+    book.save(&path).unwrap();
+    (dir, path)
+}
+
+/// A multi-sheet workbook is never silently picked: the nameless read
+/// refuses naming the visible worksheets, a named pick reads that
+/// sheet, and an unknown name refuses naming what is available.
+#[test]
+fn xlsx_multi_sheet_workbooks_name_their_worksheet() {
+    let (dir, path) = workbook("multi");
+
+    let err = dc_data::from_xlsx(&path, None).unwrap_err();
+    assert!(
+        matches!(&err, DataError::PickWorksheet { sheets } if sheets == &["Data".to_string(), "Notes".to_string()]),
+        "{err}"
+    );
+
+    let rs = dc_data::from_xlsx(&path, Some("Notes")).unwrap();
+    drop(dir);
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["note"]);
+    assert_eq!(rs.rows[0][0], Value::String("scratch".into()));
+    // The recordset is named after the file stem, not the sheet.
+    assert_eq!(rs.name, "multi");
+
+    let (dir, path) = workbook("named");
+    let err = dc_data::from_xlsx(&path, Some("nope")).unwrap_err();
+    drop(dir);
+    assert!(
+        matches!(&err, DataError::SheetNotFound { name, sheets } if name == "nope"
+            && sheets == &["Data".to_string(), "Notes".to_string()]),
+        "{err}"
+    );
+}
+
+/// A hidden worksheet is not a silent pick either — but the author's
+/// explicit name reads it: the one visible sheet is the nameless
+/// read's answer, and naming the hidden sheet imports its data.
+#[test]
+fn xlsx_hidden_worksheets_are_named_picks() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hidden.xlsx");
+    let mut book = Workbook::new();
+    let data = book.add_worksheet();
+    data.set_name("Data").unwrap();
+    data.write(0, 0, "id").unwrap();
+    data.write(1, 0, 1).unwrap();
+    let secret = book.add_worksheet();
+    secret.set_name("Secret").unwrap();
+    secret.set_hidden(true);
+    secret.write(0, 0, "key").unwrap();
+    secret.write(1, 0, "x").unwrap();
+    book.save(&path).unwrap();
+
+    // The nameless read takes the ONLY VISIBLE worksheet.
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    assert_eq!(rs.columns[0].name, "id");
+
+    // The explicit pick may name the hidden one.
+    let rs = dc_data::from_xlsx(&path, Some("Secret")).unwrap();
+    drop(dir);
+    assert_eq!(rs.columns[0].name, "key");
+    assert_eq!(rs.rows[0][0], Value::String("x".into()));
+}
+
+/// The typing the workbook itself carries: a number cell is a number,
+/// and a text cell STAYS text however numeric it looks — the one
+/// deliberate divergence from the text readers' shared classifier.
+/// A date-formatted number imports as its serial; a boolean as its
+/// display text.
+#[test]
+fn xlsx_cell_types_follow_the_workbook() {
+    use rust_xlsxwriter::{Format, Workbook};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kinds.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "num").unwrap();
+    ws.write(0, 1, "textnum").unwrap();
+    ws.write(0, 2, "date").unwrap();
+    ws.write(0, 3, "flag").unwrap();
+    ws.write(1, 0, 100).unwrap();
+    ws.write_string(1, 1, "00123").unwrap();
+    ws.write_number_with_format(1, 2, 45291.0, &Format::new().set_num_format("yyyy-mm-dd"))
+        .unwrap();
+    ws.write_boolean(1, 3, true).unwrap();
+    book.save(&path).unwrap();
+
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    drop(dir);
+    let row = &rs.rows[0];
+    assert_eq!(row[0], Value::Number(100.0));
+    // Typed text is text: no re-classification, and the column stays
+    // String against the numeric-looking values.
+    assert_eq!(row[1], Value::String("00123".into()));
+    assert_eq!(rs.columns[1].ty, ColumnType::String);
+    // A date cell is its serial number — the value the file stores
+    // (typed date text is #605 W3.4b's coercion boundary).
+    assert_eq!(row[2], Value::Number(45291.0));
+    assert_eq!(row[3], Value::String("TRUE".into()));
+}
+
+/// Trailing styled-blank rows are the sheet's padding, not data — but
+/// an interior all-empty row IS a row of empty cells; and a value
+/// sitting under no header cell is a refusal, never a dropped column.
+#[test]
+fn xlsx_padding_rows_and_values_beyond_the_header() {
+    use rust_xlsxwriter::{Format, Workbook};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("padding.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    ws.write(0, 1, "b").unwrap();
+    ws.write(1, 0, 1).unwrap();
+    // An interior gap: a row of styled-but-empty cells.
+    ws.write_string_with_format(2, 0, "", &Format::new().set_bold())
+        .unwrap();
+    ws.write(3, 1, "tail").unwrap();
+    // Trailing padding: two more styled-blank rows below the data.
+    ws.write_string_with_format(4, 0, "", &Format::new().set_italic())
+        .unwrap();
+    ws.write_string_with_format(5, 0, "", &Format::new().set_italic())
+        .unwrap();
+    book.save(&path).unwrap();
+
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    assert_eq!(rs.rows.len(), 3, "the two trailing pad rows are not data");
+    assert!(rs.rows[1][0].is_empty(), "the interior gap is empty cells");
+    assert_eq!(rs.rows[2][1], Value::String("tail".into()));
+
+    // A value in a column the header never named.
+    let path = dir.path().join("beyond.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    // B1 left empty: the header names one column.
+    ws.write(1, 1, "under no header").unwrap();
+    book.save(&path).unwrap();
+    assert!(matches!(
+        dc_data::from_xlsx(&path, None),
+        Err(DataError::RowWidth {
+            row: 1,
+            got: 2,
+            want: 1
+        })
+    ));
+}
+
+/// The sparse-extent bomb (CodeRabbit round 1 on W3.1): two cells at
+/// A1 and CV1000000 would ask a dense range for a ~100-million-cell
+/// rectangle — GiBs before any cap could speak. The STREAMING read
+/// refuses it (the far cell sits under no header) at bounded cost:
+/// the gap rows the stream steps over materialize under the caps,
+/// never as one dense allocation.
+#[test]
+fn xlsx_sparse_extent_bomb_is_refused_not_allocated() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sparse-bomb.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    // Row 1,000,000, column CV (100) — a ~250 KB file whose dense
+    // rectangle is 100M cells.
+    ws.write(999_999, 99, "far").unwrap();
+    book.save(&path).unwrap();
+
+    let start = std::time::Instant::now();
+    let result = dc_data::from_xlsx(&path, None);
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "the sparse bomb must not import");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost, not ground through: {elapsed:?}"
+    );
+}
+
+/// The zip-bomb door (CodeRabbit round 1 on W3.1): a few hundred KiB
+/// of compressed XML expanding past the byte cap must be refused
+/// BEFORE `Xlsx::new` eagerly materializes the shared strings — the
+/// pre-pass streams every entry's decompressed bytes past a counting
+/// sink, so the refusal is a budget trip, not an OOM.
+#[test]
+fn xlsx_expanding_container_is_refused_before_the_workbook_loads() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zip-bomb.xlsx");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
+    let options: zip::write::SimpleFileOptions = Default::default();
+    zip.start_file("xl/sharedStrings.xml", options).unwrap();
+    // 256 MiB + 1 of perfectly compressible XML: a ~quarter-MiB file
+    // whose expansion is over the cap.
+    let zero_kb = [b'x'; 1024];
+    for _ in 0..(dc_data::MAX_SOURCE_BYTES / 1024 + 1) {
+        zip.write_all(&zero_kb).unwrap();
+    }
+    zip.finish().unwrap();
+
+    let start = std::time::Instant::now();
+    let err = dc_data::from_xlsx(&path, None).unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(
+        matches!(err, DataError::WorkbookExpandsTooLarge { limit, .. } if limit == dc_data::MAX_SOURCE_BYTES),
+        "{err}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost: {elapsed:?}"
+    );
+}
+
+/// The used range's own top-left is the table's corner (CodeRabbit
+/// round 2): a table at B5 is a two-column recordset — no phantom
+/// nameless column A — and a value LEFT of the header's start is
+/// under no header, refused like one past its end.
+#[test]
+fn xlsx_the_used_ranges_left_boundary_is_the_tables_corner() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("b5.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(4, 1, "x").unwrap();
+    ws.write(4, 2, "y").unwrap();
+    ws.write(5, 1, 1).unwrap();
+    ws.write(5, 2, "beta").unwrap();
+    ws.write(6, 1, 2).unwrap();
+    // C7 left EMPTY on purpose: trailing empties are not columns.
+    book.save(&path).unwrap();
+
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["x", "y"], "the table starts where its header does");
+    assert_eq!(rs.rows.len(), 2);
+    assert_eq!(rs.rows[0][0], Value::Number(1.0));
+    assert_eq!(rs.rows[0][1], Value::String("beta".into()));
+    assert!(rs.rows[1][1].is_empty(), "C7 was never written");
+
+    // A value left of the header's start.
+    let path = dir.path().join("left.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(4, 1, "x").unwrap();
+    ws.write(5, 0, "left of the table").unwrap();
+    book.save(&path).unwrap();
+    assert!(matches!(
+        dc_data::from_xlsx(&path, None),
+        Err(DataError::RowWidth {
+            row: 5,
+            want: 1,
+            ..
+        })
+    ));
+}
+
+/// A header-only worksheet keeps its declared columns (CodeRabbit
+/// round 2): no data row ever arrives to finalize the header, so the
+/// EOF path must — zero rows, both columns.
+#[test]
+fn xlsx_a_header_only_sheet_keeps_its_columns() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("header-only.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "id").unwrap();
+    ws.write(0, 1, "name").unwrap();
+    book.save(&path).unwrap();
+
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    drop(dir);
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "name"]);
+    assert!(rs.rows.is_empty());
+}
+
+/// The shared-string multiplier (CodeRabbit round 2): the workbook's
+/// XML stores one string, the cells REFERENCE it, and the snapshot
+/// copies per cell — a file under every byte cap can still materialize
+/// many times its size. The materialized-byte budget counts each copy
+/// as it is made and refuses. (Excel caps a cell's own text at 32,767
+/// characters, so the multiplier rides REFERENCES, not one giant
+/// cell: one 32 KB shared string × 8,400 cells.)
+#[test]
+fn xlsx_shared_string_references_cannot_multiply_past_the_budget() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("multiplied.xlsx");
+    let big = "x".repeat(32_000);
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    for r in 1..=8_400 {
+        ws.write_string(r, 0, &big).unwrap();
+    }
+    book.save(&path).unwrap();
+    drop(book);
+    let file_bytes = std::fs::metadata(&path).unwrap().len();
+    assert!(
+        file_bytes < 8 * 1024 * 1024,
+        "the fixture stays small: {file_bytes}"
+    );
+
+    let start = std::time::Instant::now();
+    let err = dc_data::from_xlsx(&path, None).unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(matches!(err, DataError::ValuesTooLarge { .. }), "{err}");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost: {elapsed:?}"
+    );
+}
+
+/// The styles part's font MULTIPLICATION is refused before the
+/// workbook loads (PR #620 review): `Xlsx::new` keeps one owned font
+/// clone per `cellXfs` `<xf>`, so one font with a huge name
+/// referenced by many cell formats retains far past what the
+/// decoded-parts budget ever sees — the audit charges each xf its
+/// referenced font's name bytes and refuses past the same cap.
+#[test]
+fn xlsx_styles_font_multiplication_is_refused_before_the_workbook_loads() {
+    use std::io::Write as _;
+    let (dir, path) = workbook("styled");
+    // Surgery: replace xl/styles.xml with one huge-named font under
+    // three hundred cell formats — a part that DECODES to about a
+    // megabyte and a half but asks the parse to RETAIN ~300 MiB of
+    // font-name copies.
+    let bomb = dir.path().join("font-bomb.xlsx");
+    let mut src = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::BufWriter::new(
+        std::fs::File::create(&bomb).unwrap(),
+    ));
+    let big_name = "x".repeat(1024 * 1024);
+    let mut styles = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+         <fonts count=\"2\">\
+         <font><sz val=\"11\"/><name val=\"",
+    );
+    styles.push_str(&big_name);
+    styles.push_str(
+        "\"/></font>\
+         <font><sz val=\"11\"/><name val=\"Calibri\"/></font>\
+         </fonts>\
+         <fills count=\"1\"><fill><patternFill patternType=\"none\"/></fill></fills>\
+         <borders count=\"1\"><border/></borders>\
+         <cellStyleXfs count=\"1\">\
+         <xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\"/>\
+         </cellStyleXfs>",
+    );
+    // cellStyleXfs names the SMALL font on purpose: the audit leaves
+    // that section alone, exactly as calamine's own parse does — only
+    // the cellXfs copies are charged.
+    styles.push_str("<cellXfs count=\"300\">");
+    for _ in 0..300 {
+        styles.push_str("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>");
+    }
+    styles.push_str("</cellXfs></styleSheet>");
+
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let name = entry.name().map(|n| n.into_owned()).unwrap();
+        let options: zip::write::SimpleFileOptions = Default::default();
+        if name == "xl/styles.xml" {
+            out.start_file(name, options).unwrap();
+            out.write_all(styles.as_bytes()).unwrap();
+        } else {
+            out.start_file(name, options).unwrap();
+            std::io::copy(&mut entry, &mut out).unwrap();
+        }
+    }
+    out.finish().unwrap();
+
+    let start = std::time::Instant::now();
+    let err = dc_data::from_xlsx(&bomb, Some("Data")).unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(
+        matches!(err, DataError::StylesAmplifyTooLarge { bytes, limit }
+            if bytes == 300 * 1024 * 1024 && limit == dc_data::MAX_SOURCE_BYTES),
+        "{err}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost: {elapsed:?}"
+    );
+    // The untouched original still reads — the audit charges nothing
+    // a normal workbook writes.
+    let rs = dc_data::from_xlsx(&path, Some("Data")).unwrap();
+    drop(dir);
+    assert_eq!(rs.rows.len(), 1);
+}
+
+/// The stream is XML DOCUMENT order, not sorted (calamine says so in
+/// so many words), and a crafted sheet can walk coordinates backwards
+/// — every offset in the reader assumes the walk only moves forward.
+/// The order guard refuses the step back (CodeRabbit round 3): the
+/// underflow arithmetic is never reached, duplicates included.
+#[test]
+fn xlsx_cells_that_step_backwards_are_refused() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ordered.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    ws.write(1, 0, "second").unwrap();
+    ws.write(2, 0, "third").unwrap();
+    book.save(&path).unwrap();
+
+    // The surgery: swap the two data ROW BLOCKS in the sheet XML, so
+    // the stream reads row 3's cell before row 2's. Same entries,
+    // same names — only the order walks backwards.
+    let patched = dir.path().join("backwards.xlsx");
+    let mut src = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::BufWriter::new(
+        std::fs::File::create(&patched).unwrap(),
+    ));
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let name = entry.name().map(|n| n.into_owned()).unwrap();
+        let options: zip::write::SimpleFileOptions = Default::default();
+        if name == "xl/worksheets/sheet1.xml" {
+            let mut xml = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut xml).unwrap();
+            // One full row BLOCK: its opening tag through the next
+            // `</row>` after it.
+            let block = |tag: &str| -> String {
+                let s = xml.find(tag).unwrap();
+                let e = xml[s..].find("</row>").unwrap() + s + "</row>".len();
+                xml[s..e].to_string()
+            };
+            let second = block("<row r=\"2\"");
+            let third = block("<row r=\"3\"");
+            let swapped = xml
+                .replacen(&second, "\u{0}", 1)
+                .replacen(&third, &second, 1)
+                .replacen("\u{0}", &third, 1);
+            assert_ne!(swapped, xml, "the surgery must swap something");
+            out.start_file(name, options).unwrap();
+            std::io::Write::write_all(&mut out, swapped.as_bytes()).unwrap();
+        } else {
+            out.start_file(name, options).unwrap();
+            std::io::copy(&mut entry, &mut out).unwrap();
+        }
+    }
+    out.finish().unwrap();
+
+    let err = dc_data::from_xlsx(&patched, None).unwrap_err();
+    assert!(
+        matches!(err, DataError::CellsOutOfOrder { row: 1, col: 0 }),
+        "{err}"
+    );
+    // The untouched original still reads.
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    drop(dir);
+    assert_eq!(rs.rows.len(), 2);
+    assert_eq!(rs.rows[1][0], Value::String("third".into()));
+}
+
+/// The header's own copies pay the caps as they are made (CodeRabbit
+/// round 3): a header row of shared-string names multiplies like the
+/// data cells do, and without a per-copy budget it would run to the
+/// column cap — 8,400 names × 32 KB — before any count fired.
+#[test]
+fn xlsx_header_names_cannot_multiply_past_the_budget() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fat-header.xlsx");
+    let big = "h".repeat(32_000);
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    for c in 0..8_400 {
+        ws.write_string(0, c, &big).unwrap();
+    }
+    book.save(&path).unwrap();
+    drop(book);
+    let file_bytes = std::fs::metadata(&path).unwrap().len();
+    assert!(
+        file_bytes < 8 * 1024 * 1024,
+        "the fixture stays small: {file_bytes}"
+    );
+
+    let start = std::time::Instant::now();
+    let err = dc_data::from_xlsx(&path, None).unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(matches!(err, DataError::ValuesTooLarge { .. }), "{err}");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost: {elapsed:?}"
+    );
+}

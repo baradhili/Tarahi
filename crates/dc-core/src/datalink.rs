@@ -285,6 +285,100 @@ fn recordset_link_inputs<'a>(
     Ok((rs, columns, key_col, cache))
 }
 
+/// One cached recordset read back out as pre-rendered cells — the
+/// EXPORT direction's read (#605 W4.4): the same recordset → columns
+/// → cache resolution the linking paths share ([`snapshot`]), with
+/// every cell the text the ADO cache carries (`None` = the null, an
+/// absent attribute). No `PrimaryKey` is required — a keyless
+/// recordset still exports (it only cannot link).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snapshot {
+    /// The recordset's `Name` (the source stem at import time), when
+    /// it carries one.
+    pub name: Option<String>,
+    /// The columns in `DataColumns` order, with the numeric flag a
+    /// typed export writer wants (`DataType="2"`, the witnessed
+    /// spelling the grid and the writer both read).
+    pub columns: Vec<SnapshotColumn>,
+    /// The cached rows, each aligned with `columns` by index.
+    pub rows: Vec<Vec<Option<String>>>,
+}
+
+/// One column of a [`Snapshot`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SnapshotColumn {
+    /// The column's `ColumnNameID` — the source field name.
+    pub name: String,
+    /// `DataType="2"` — the column cached its values as numbers.
+    pub numeric: bool,
+}
+
+/// Read one recordset's cached snapshot back out (#605 W4.4) — the
+/// export direction's resolution. The refusals are the linking
+/// paths' own (no data parts, unknown recordset, no `DataColumns`,
+/// unresolved cache part, duplicate column names); a recordset
+/// without a `PrimaryKey` exports fine, it only cannot link. The
+/// cache is the snapshot the document actually carries — the export
+/// never re-reads the source (that is refresh's act, and its writes
+/// are what the export then sees).
+pub fn snapshot(doc: &Document, recordset_id: i64) -> Result<Snapshot> {
+    let data = doc.data_parts.as_ref().ok_or_else(|| {
+        anyhow::anyhow!("the document carries no data-linking parts — import a recordset first")
+    })?;
+    let rs = data
+        .recordsets
+        .iter()
+        .find(|r| r.id == recordset_id)
+        .ok_or_else(|| anyhow::anyhow!("no data recordset with ID {recordset_id}"))?;
+    let declared = rs
+        .columns
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("recordset {recordset_id} carries no DataColumns"))?;
+    let cache_part = rs.cache_part.as_deref().ok_or_else(|| {
+        anyhow::anyhow!("recordset {recordset_id}'s snapshot cache did not resolve")
+    })?;
+    let cache = data
+        .caches
+        .iter()
+        .find(|c| c.part == cache_part)
+        .ok_or_else(|| anyhow::anyhow!("the snapshot cache {cache_part} is not modeled"))?;
+    let mut columns: Vec<SnapshotColumn> = Vec::with_capacity(declared.columns.len());
+    for column in &declared.columns {
+        if columns
+            .iter()
+            .any(|c| c.name == column.column_name_id.as_str())
+        {
+            bail!(
+                "the recordset carries duplicate column name {:?} — \
+                 columns must be distinct to export",
+                column.column_name_id
+            );
+        }
+        columns.push(SnapshotColumn {
+            name: column.column_name_id.clone(),
+            numeric: column.data_type.as_deref() == Some("2"),
+        });
+    }
+    // Each cached row read by column NAME — the same lookup the grid
+    // and the refresh's resolver do; an attribute the row does not
+    // carry is the ADO null.
+    let rows = cache
+        .rows
+        .iter()
+        .map(|row| {
+            columns
+                .iter()
+                .map(|c| attr_of(&row.attrs, &c.name).map(str::to_string))
+                .collect()
+        })
+        .collect();
+    Ok(Snapshot {
+        name: rs.name.clone(),
+        columns,
+        rows,
+    })
+}
+
 /// Resolve `key_value` against recordset `recordset_id`'s
 /// `PrimaryKey` column and read the matched cache row — the row's
 /// RowID plus the minted-row cells per column.
@@ -5612,5 +5706,66 @@ mod tests {
                 .as_deref(),
             Some("Draft")
         );
+    }
+    /// The export direction's read (#605 W4.4): the snapshot carries
+    /// the columns with their numeric flags and every cached row by
+    /// NAME — an attribute a row does not carry reads as the ADO null
+    /// (`None`), exactly the cell the writer renders as an empty
+    /// field. A recordset without a PrimaryKey still exports; a
+    /// duplicate column name refuses.
+    #[test]
+    fn snapshot_reads_columns_and_cells_by_name() {
+        let mut doc = doc_with_parts();
+        // A keyless recordset exports fine (it only cannot link).
+        let rs = doc
+            .data_parts
+            .as_mut()
+            .unwrap()
+            .recordsets
+            .get_mut(0)
+            .unwrap();
+        rs.primary_key = None;
+        let snap = snapshot(&doc, 1).unwrap();
+        assert_eq!(snap.name, None);
+        assert_eq!(
+            snap.columns,
+            vec![
+                SnapshotColumn {
+                    name: "Step_ID".into(),
+                    numeric: true
+                },
+                SnapshotColumn {
+                    name: "Name".into(),
+                    numeric: false
+                },
+            ]
+        );
+        assert_eq!(
+            snap.rows,
+            vec![
+                vec![Some("100".into()), Some("Draft".into())],
+                vec![Some("200".into()), None],
+            ]
+        );
+
+        // An unknown recordset and a duplicate column name refuse.
+        assert!(snapshot(&doc, 9).is_err());
+        let doc = {
+            let mut doc = doc_with_parts();
+            let rs = doc
+                .data_parts
+                .as_mut()
+                .unwrap()
+                .recordsets
+                .get_mut(0)
+                .unwrap();
+            let cols = rs.columns.as_mut().unwrap();
+            cols.columns.push(DataColumn {
+                column_name_id: "Name".into(),
+                ..Default::default()
+            });
+            doc
+        };
+        assert!(snapshot(&doc, 1).is_err());
     }
 }

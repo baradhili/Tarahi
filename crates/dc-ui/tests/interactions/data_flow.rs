@@ -237,3 +237,56 @@ fn quick_import_link_refresh_and_round_trip() {
         "the minted row (and the refresh's write) survived the round trip"
     );
 }
+
+/// #605 W3.1's UI gate: Quick Import takes an Excel workbook — the
+/// corpus `.xlsx` (the workbook its CSV sibling was exported from)
+/// embeds through the same ribbon path a CSV does, and the page asks
+/// the workbook's worksheet (the ask a database's table ask became:
+/// optional, a one-visible-sheet workbook being its own answer).
+#[test]
+fn quick_import_from_an_excel_workbook() {
+    let mut h = harness_with_blank();
+    h.run();
+    let tmp = tempfile::tempdir().unwrap();
+    let package = common::keyed_shapes_package(tmp.path(), "book-base", &["100"]);
+    open_file(&mut h, package);
+    let book = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/imported/visio_basic_flowchart_test.xlsx");
+
+    show_data_tab(&mut h);
+    h.get_by_label("Quick Import").click();
+    h.run();
+    assert_text(&h, "Data Selector");
+    h.state_mut()
+        .preset_file_dialog_for_test(Some(book.clone()));
+    h.get_by_label("Browse…").click();
+    {
+        let want = book.display().to_string();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while h.state().debug_quick_import_source_for_test() != Some((want.clone(), String::new()))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the picked workbook never reached the page"
+            );
+            h.run();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    // The workbook ask shows — labeled as the worksheet it is.
+    assert!(
+        frame_texts(&h).iter().any(|t| t == "Worksheet:"),
+        "the workbook source asks its worksheet"
+    );
+    // One visible worksheet: no name needed — Done stands ready and
+    // the import lands the workbook's eight rows.
+    h.get_by_label("Done").click();
+    settle_import(&mut h);
+    h.get_by_label("Done").click();
+    h.run();
+    assert_eq!(
+        h.state().debug_data_recordsets_for_test(),
+        vec![(1, "visio_basic_flowchart_test".to_string())],
+        "the workbook imported, named for its file stem"
+    );
+}

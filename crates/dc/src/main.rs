@@ -204,9 +204,10 @@ enum DataCmd {
     /// columns, inferred types, key suggestion, row count (#32 W2.1);
     /// with -o, embed the recordset's data parts in a package (#32 W2.2)
     Import {
-        /// Source file (.csv, .json, or .db/.sqlite/.sqlite3)
+        /// Source file (.csv, .json, .xlsx, or .db/.sqlite/.sqlite3)
         source: PathBuf,
-        /// The table to import (required for SQLite sources)
+        /// The SQLite table or Excel worksheet to import (required
+        /// for SQLite; an .xlsx with one visible worksheet needs none)
         #[arg(long, value_name = "TABLE")]
         table: Option<String>,
         /// Write a package carrying the recordset (fresh, or a copy
@@ -252,11 +253,12 @@ enum DataCmd {
         /// The linked package to refresh
         file: PathBuf,
         /// The fresh source to diff against the cached snapshot
-        /// (.csv, .json, or .db/.sqlite/.sqlite3) — the package
+        /// (.csv, .json, .xlsx, or .db/.sqlite/.sqlite3) — the package
         /// stores no connection, so the refresh is told the source
         #[arg(long, value_name = "SOURCE")]
         source: PathBuf,
-        /// The table to read (required for SQLite sources)
+        /// The SQLite table or Excel worksheet to read (required for
+        /// SQLite; an .xlsx with one visible worksheet needs none)
         #[arg(long, value_name = "TABLE")]
         table: Option<String>,
         /// Write the refreshed copy here
@@ -276,6 +278,21 @@ enum DataCmd {
         /// the recordset never chose a mode
         #[arg(long, conflicts_with = "overwrite_all")]
         reconcile: bool,
+    },
+    /// Export a recordset's cached snapshot back out (#605 W4.4/W4.5a)
+    /// — the export direction: the rows the package carries (the
+    /// cache the refresh keeps current) written as a source file, CSV
+    /// or an Excel workbook by the -o extension; the source is never
+    /// re-read and the input file is untouched
+    Export {
+        /// The package carrying the recordset
+        file: PathBuf,
+        /// Write the export here (.csv or .xlsx)
+        #[arg(short, long, value_name = "OUT")]
+        out: PathBuf,
+        /// The recordset to export (default: the package's only one)
+        #[arg(long, value_name = "ID")]
+        recordset: Option<i64>,
     },
 }
 
@@ -427,6 +444,11 @@ fn main() -> Result<()> {
                     None
                 },
             ),
+            DataCmd::Export {
+                file,
+                out,
+                recordset,
+            } => data::run_export(&file, &out, recordset),
         },
         #[cfg(not(target_arch = "wasm32"))]
         Cmd::Perf {

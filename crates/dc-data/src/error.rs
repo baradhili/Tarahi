@@ -15,8 +15,94 @@ pub enum DataError {
     #[error("SQLite read failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
+    #[error("Excel workbook read failed: {0}")]
+    Xlsx(#[from] calamine::XlsxError),
+
+    #[error("Excel workbook write failed: {0}")]
+    XlsxWrite(#[from] rust_xlsxwriter::XlsxError),
+
+    #[error(
+        "the numeric column {column:?} carries the value {value:?} at row \
+         {row} (0-based), which is not a number — a typed export cannot \
+         write it without changing it (the coercion boundary is W3.4b's, \
+         not the writer's guess)"
+    )]
+    NumericColumnText {
+        /// The numeric column's name.
+        column: String,
+        /// The non-numeric cached text.
+        value: String,
+        /// The 0-based row the text sits on.
+        row: usize,
+    },
+
+    #[error("the workbook's container could not be read: {0}")]
+    Zip(#[from] zip::result::ZipError),
+
+    #[error(
+        "the workbook's parts expand to {bytes} bytes, over the \
+         {limit}-byte import cap — a compressed source is bounded by \
+         what it decodes to, not what it compresses to"
+    )]
+    WorkbookExpandsTooLarge {
+        /// The aggregate expanded bytes when the budget tripped.
+        bytes: u64,
+        /// The cap ([`crate::MAX_SOURCE_BYTES`]).
+        limit: u64,
+    },
+
+    #[error(
+        "the workbook's styles multiply their fonts into {bytes} bytes \
+         of retained copies, over the {limit}-byte import cap — one \
+         font clone is kept per cell format, so a styles part that \
+         decodes small can amplify huge"
+    )]
+    StylesAmplifyTooLarge {
+        /// The retained font-copy bytes the audit charged.
+        bytes: u64,
+        /// The cap ([`crate::MAX_SOURCE_BYTES`]).
+        limit: u64,
+    },
+
     #[error("the JSON source must be an array of row objects")]
     JsonShape,
+
+    #[error(
+        "worksheet {name:?} is not among the workbook's worksheets \
+         (available: {})",
+        sheets.join(", ")
+    )]
+    SheetNotFound {
+        /// The requested worksheet name.
+        name: String,
+        /// The workbook's worksheets, in workbook order.
+        sheets: Vec<String>,
+    },
+
+    #[error(
+        "the workbook carries several worksheets — name one to import \
+         (available: {})",
+        sheets.join(", ")
+    )]
+    PickWorksheet {
+        /// The workbook's visible worksheets, in workbook order.
+        sheets: Vec<String>,
+    },
+
+    #[error("the workbook carries no worksheets to import")]
+    NoWorksheets,
+
+    #[error(
+        "the worksheet's cells step backwards at row {row} column {col} \
+         (0-based) — a workbook this reader cannot stream (Excel writes \
+         cells in row order)"
+    )]
+    CellsOutOfOrder {
+        /// The 0-based row of the backwards step.
+        row: u32,
+        /// The 0-based column of the backwards step.
+        col: u32,
+    },
 
     #[error("table name {0:?} is not a quotable identifier")]
     BadTable(String),
@@ -33,6 +119,17 @@ pub enum DataError {
         row: usize,
         got: usize,
         want: usize,
+    },
+
+    #[error(
+        "row {row} (0-based) is entirely the null — a trailing empty \
+         row cannot survive the Excel round-trip (the reader trims \
+         the sheet's own trailing padding), so the export refuses \
+         rather than silently drop the record"
+    )]
+    TrailingEmptyRow {
+        /// 0-based row index of the first all-null trailing row.
+        row: usize,
     },
 
     #[error("column {column:?} carries a BLOB value, which linking does not support")]

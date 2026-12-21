@@ -79,10 +79,21 @@ fn corpus_csv_imports_as_the_witnessed_recordset() {
 
 /// The parity statement the tier-1 readers owe: the same source data,
 /// whatever its format, yields the same recordset (columns, types,
-/// rows — the name is the source's own: stem vs table).
+/// rows — the name is the source's own: stem vs table). The Excel
+/// half is #605 W3.1's acceptance gate verbatim: the corpus Excel
+/// sibling imports as the same recordset as its CSV.
 #[test]
-fn corpus_rows_round_trip_through_sqlite_and_json_readers() {
+fn corpus_rows_round_trip_through_sqlite_json_and_xlsx_readers() {
     let csv = dc_data::from_csv(&corpus_csv()).unwrap();
+
+    // The corpus's own Excel sibling — same stem, one visible
+    // worksheet, so the nameless read takes it.
+    let xlsx = dc_data::from_xlsx(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/imported/visio_basic_flowchart_test.xlsx"),
+        None,
+    )
+    .unwrap();
 
     // The same eight rows in a SQLite table.
     let tmp = tempfile::tempdir().unwrap();
@@ -127,7 +138,7 @@ fn corpus_rows_round_trip_through_sqlite_and_json_readers() {
     std::fs::write(&json_path, format!("[{}]", rows_json.join(","))).unwrap();
     let json = dc_data::from_json(&json_path).unwrap();
 
-    for (format, rs) in [("sqlite", &sql), ("json", &json)] {
+    for (format, rs) in [("sqlite", &sql), ("json", &json), ("xlsx", &xlsx)] {
         assert_eq!(rs.columns, csv.columns, "{format}: same columns and types");
         assert_eq!(rs.rows, csv.rows, "{format}: same rows");
         assert_eq!(rs.detect_key(), Some(0), "{format}: same key suggestion");
@@ -135,4 +146,7 @@ fn corpus_rows_round_trip_through_sqlite_and_json_readers() {
     // Names are each source's own: stem for files, table for SQLite.
     assert_eq!(sql.name, "visio_basic_flowchart_test");
     assert_eq!(json.name, "visio_basic_flowchart_test");
+    // The workbook names the recordset after its FILE stem, the W0
+    // witness — not the worksheet.
+    assert_eq!(xlsx.name, "visio_basic_flowchart_test");
 }

@@ -1,15 +1,16 @@
 //! `dc data import` CLI contract (#32 W2.1): the subcommand the
 //! issue calls "the stable test driver for W2–W4". The acceptance
-//! gate — CSV/JSON/SQLite import reports the W0-witnessed
+//! gate — CSV/JSON/SQLite/Excel import reports the W0-witnessed
 //! recordset (6 columns, 8 rows, key = Step_ID) — runs the BINARY,
 //! not the library: what these tests pin is what every later wave's
 //! CLI tests will grep. The CSV is the tracked corpus fixture (the
-//! flat export of the workbook the owner data-linked in Visio
-//! 2016); the JSON and SQLite siblings are authored beside it in a
-//! tempdir from the SAME rows through dc-data's own model, so the
-//! three reports come out byte-identical (each source names its
-//! recordset `visio_basic_flowchart_test`: file stem twice, table
-//! name once).
+//! flat export of the workbook the owner data-linked in Visio 2016)
+//! and the `.xlsx` beside it is that workbook itself (#605 W3.1);
+//! the JSON and SQLite siblings are authored beside it in a tempdir
+//! from the SAME rows through dc-data's own model, so the four
+//! reports come out byte-identical (each source names its
+//! recordset `visio_basic_flowchart_test`: file stem three times,
+//! table name once).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -237,4 +238,39 @@ fn table_against_a_file_source_is_refused() {
     let out = run(&["data", "import", "flowchart.csv", "--table", "whatever"]);
     let stderr = fails(&out);
     assert!(stderr.contains("does not apply"), "stderr: {stderr}");
+}
+
+/// The corpus Excel sibling (#605 W3.1's gate, CLI half): the
+/// workbook reports the same recordset as its CSV, and `--table`
+/// naming its single worksheet reads the same data — the flag is the
+/// multi-recordset picker for workbooks exactly as for databases.
+#[test]
+fn xlsx_import_reports_the_witnessed_recordset() {
+    let xlsx = corpus_csv().with_extension("xlsx");
+    let out = run(&["data", "import", &xlsx.display().to_string()]);
+    assert_eq!(ok(&out), WITNESSED_REPORT);
+
+    let out = run(&[
+        "data",
+        "import",
+        &xlsx.display().to_string(),
+        "--table",
+        "visio_basic_flowchart_test",
+    ]);
+    assert_eq!(ok(&out), WITNESSED_REPORT);
+
+    // An unknown worksheet is refused naming the workbook's sheets.
+    let out = run(&[
+        "data",
+        "import",
+        &xlsx.display().to_string(),
+        "--table",
+        "nope",
+    ]);
+    let stderr = fails(&out);
+    assert!(
+        stderr.contains("is not among the workbook's worksheets")
+            && stderr.contains("visio_basic_flowchart_test"),
+        "stderr: {stderr}"
+    );
 }
