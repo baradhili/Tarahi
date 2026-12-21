@@ -1018,3 +1018,105 @@ fn xlsx_expanding_container_is_refused_before_the_workbook_loads() {
         "refused at bounded cost: {elapsed:?}"
     );
 }
+
+/// The used range's own top-left is the table's corner (CodeRabbit
+/// round 2): a table at B5 is a two-column recordset — no phantom
+/// nameless column A — and a value LEFT of the header's start is
+/// under no header, refused like one past its end.
+#[test]
+fn xlsx_the_used_ranges_left_boundary_is_the_tables_corner() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("b5.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(4, 1, "x").unwrap();
+    ws.write(4, 2, "y").unwrap();
+    ws.write(5, 1, 1).unwrap();
+    ws.write(5, 2, "beta").unwrap();
+    ws.write(6, 1, 2).unwrap();
+    // C7 left EMPTY on purpose: trailing empties are not columns.
+    book.save(&path).unwrap();
+
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["x", "y"], "the table starts where its header does");
+    assert_eq!(rs.rows.len(), 2);
+    assert_eq!(rs.rows[0][0], Value::Number(1.0));
+    assert_eq!(rs.rows[0][1], Value::String("beta".into()));
+    assert!(rs.rows[1][1].is_empty(), "C7 was never written");
+
+    // A value left of the header's start.
+    let path = dir.path().join("left.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(4, 1, "x").unwrap();
+    ws.write(5, 0, "left of the table").unwrap();
+    book.save(&path).unwrap();
+    assert!(matches!(
+        dc_data::from_xlsx(&path, None),
+        Err(DataError::RowWidth {
+            row: 5,
+            want: 1,
+            ..
+        })
+    ));
+}
+
+/// A header-only worksheet keeps its declared columns (CodeRabbit
+/// round 2): no data row ever arrives to finalize the header, so the
+/// EOF path must — zero rows, both columns.
+#[test]
+fn xlsx_a_header_only_sheet_keeps_its_columns() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("header-only.xlsx");
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "id").unwrap();
+    ws.write(0, 1, "name").unwrap();
+    book.save(&path).unwrap();
+
+    let rs = dc_data::from_xlsx(&path, None).unwrap();
+    drop(dir);
+    let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "name"]);
+    assert!(rs.rows.is_empty());
+}
+
+/// The shared-string multiplier (CodeRabbit round 2): the workbook's
+/// XML stores one string, the cells REFERENCE it, and the snapshot
+/// copies per cell — a file under every byte cap can still materialize
+/// many times its size. The materialized-byte budget counts each copy
+/// as it is made and refuses. (Excel caps a cell's own text at 32,767
+/// characters, so the multiplier rides REFERENCES, not one giant
+/// cell: one 32 KB shared string × 8,400 cells.)
+#[test]
+fn xlsx_shared_string_references_cannot_multiply_past_the_budget() {
+    use rust_xlsxwriter::Workbook;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("multiplied.xlsx");
+    let big = "x".repeat(32_000);
+    let mut book = Workbook::new();
+    let ws = book.add_worksheet();
+    ws.write(0, 0, "a").unwrap();
+    for r in 1..=8_400 {
+        ws.write_string(r, 0, &big).unwrap();
+    }
+    book.save(&path).unwrap();
+    drop(book);
+    let file_bytes = std::fs::metadata(&path).unwrap().len();
+    assert!(
+        file_bytes < 8 * 1024 * 1024,
+        "the fixture stays small: {file_bytes}"
+    );
+
+    let start = std::time::Instant::now();
+    let err = dc_data::from_xlsx(&path, None).unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(matches!(err, DataError::ValuesTooLarge { .. }), "{err}");
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost: {elapsed:?}"
+    );
+}

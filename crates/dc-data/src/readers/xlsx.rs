@@ -100,15 +100,18 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
     };
     let mut cells = book.worksheet_cells_reader(&sheet)?;
 
-    // The first cell decides the header row (the used range's own
-    // first row — a sheet whose data starts at A5 heads at row 5).
-    // The header is that row's cells; the stream reads in row order,
-    // so the header is FINISHED the moment a cell from a later row
-    // arrives — that cell is data, processed in the same pass (the
-    // stream yields each cell once, and its borrowed value cannot be
-    // held past the read).
+    // The first cell decides the header row AND the used range's left
+    // boundary (a sheet whose table starts anywhere heads and lefts
+    // there — B5:C6 is a two-column recordset, not one with a phantom
+    // nameless A). The header is the header row's cells; the stream
+    // reads in row order, so the header is FINISHED the moment a cell
+    // from a later row arrives — that cell is data, processed in the
+    // same pass (the stream yields each cell once, and its borrowed
+    // value cannot be held past the read). A sheet that never leaves
+    // the header row finalizes at EOF instead: its columns stand,
+    // with no rows under them.
     let first = cells.next_cell()?;
-    let header_row = first.as_ref().map_or(0, |c| c.get_position().0);
+    let (header_row, header_col) = first.as_ref().map_or((0, 0), |c| c.get_position());
     let mut header: Vec<(u32, String)> = first
         .map(|c| (c.get_position().1, header_name(c.get_value())))
         .into_iter()
@@ -116,8 +119,39 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
     let mut names: Vec<String> = Vec::new();
     let mut width = 0usize;
     let mut header_done = false;
+    let finalize = |header: &[(u32, String)]| -> Result<Vec<String>, DataError> {
+        let mut names: Vec<String> = Vec::new();
+        for (col, name) in header {
+            // Column GAPS INSIDE the table read as empty names — an
+            // interior one is refused by the builder, exactly as a
+            // CSV source's empty header name is. Trailing empty
+            // header cells are the dimension's padding, not columns.
+            let at = (col - header_col) as usize;
+            while names.len() < at {
+                names.push(String::new());
+            }
+            names.push(name.clone());
+        }
+        while names.last().is_some_and(String::is_empty) {
+            names.pop();
+        }
+        if names.len() > model::MAX_COLUMNS {
+            return Err(DataError::TooManyColumns {
+                count: names.len(),
+                limit: model::MAX_COLUMNS,
+            });
+        }
+        Ok(names)
+    };
     let mut rows: Vec<Row> = Vec::new();
     let mut cells_seen = 0usize;
+    // Shared strings are the one place a workbook's values MULTIPLY:
+    // the XML stores one string, the CELLS reference it many times,
+    // and the snapshot copies per cell. The materialized-byte budget
+    // (the builder's own) counts every copy as it is made, so one
+    // giant string referenced from many cells is a refusal, not a
+    // many-times-the-file allocation (CodeRabbit round 2).
+    let mut value_bytes = 0usize;
     while let Some(cell) = cells.next_cell()? {
         let (row, col) = cell.get_position();
         if row == header_row {
@@ -126,25 +160,7 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
         }
         debug_assert!(row > header_row, "the stream reads in row order");
         if !header_done {
-            for (col, name) in &header {
-                while names.len() < *col as usize {
-                    names.push(String::new());
-                }
-                names.push(name.clone());
-            }
-            // Trailing empty header cells are the dimension's padding,
-            // not columns. An interior empty header cell stays and is
-            // refused by the builder, exactly as a CSV source's empty
-            // header name is.
-            while names.last().is_some_and(String::is_empty) {
-                names.pop();
-            }
-            if names.len() > model::MAX_COLUMNS {
-                return Err(DataError::TooManyColumns {
-                    count: names.len(),
-                    limit: model::MAX_COLUMNS,
-                });
-            }
+            names = finalize(&header)?;
             width = names.len();
             header_done = true;
         }
@@ -161,15 +177,20 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
         while rows.len() + 1 < target {
             budget_row(&mut rows, &mut cells_seen, width)?;
         }
-        // A value under no header cell is data the model would have
-        // to drop to import — refuse it instead (`got` is the row's
+        // This cell's column offset from the table's left boundary.
+        let off = col as i64 - header_col as i64;
+        // A value under no header cell — left of the table's start or
+        // past its last named column — is data the model would have
+        // to drop to import: refuse it instead (`got` is the row's
         // width through this cell, the last the stream yields in its
-        // row). An EMPTY cell out there is stored padding, ignored as
-        // the trailing-header trim ignores its own.
-        if col as usize >= width && !cell.get_value().is_empty() {
+        // row; a LEFT overflow reports one past the width, the value
+        // being outside the named span). An EMPTY cell out there is
+        // stored padding, ignored as the trailing-header trim ignores
+        // its own.
+        if (off < 0 || off as usize >= width) && !cell.get_value().is_empty() {
             return Err(DataError::RowWidth {
                 row: row as usize,
-                got: col as usize + 1,
+                got: usize::try_from(off).map_or(width + 1, |o| o + 1),
                 want: width,
             });
         }
@@ -177,9 +198,25 @@ pub fn from_xlsx(path: &Path, sheet: Option<&str>) -> Result<Recordset, DataErro
         if rows.len() + 1 == target {
             budget_row(&mut rows, &mut cells_seen, width)?;
         }
-        if let Some(slot) = rows[target - 1].get_mut(col as usize) {
-            *slot = cell_value(cell.get_value());
+        if let Ok(at) = usize::try_from(off) {
+            if let Some(slot) = rows[target - 1].get_mut(at) {
+                *slot = cell_value(cell.get_value());
+                if let Value::String(s) = slot {
+                    value_bytes += s.len();
+                    if value_bytes > model::MAX_SOURCE_BYTES as usize {
+                        return Err(DataError::ValuesTooLarge {
+                            bytes: value_bytes,
+                            limit: model::MAX_SOURCE_BYTES as usize,
+                        });
+                    }
+                }
+            }
         }
+    }
+    // The header-only sheet: no data cell ever finalized it — its
+    // columns stand, with no rows under them.
+    if !header_done {
+        names = finalize(&header)?;
     }
     // Trailing fully-empty rows are not data: a styled blank row is a
     // stored cell (a `<c>` with a style and no value) and arrives as
