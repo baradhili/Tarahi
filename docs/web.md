@@ -43,6 +43,12 @@ The platform seam (`crates/dc-ui/src/platform.rs`):
   image API is a different, async surface).
 - **No AutoRecover.** Snapshots need a filesystem; the browser's own
   tab/session recovery is the net.
+- **Data import and refresh are native-only.** The recordset readers
+  (`dc-data`) have no wasm32 build: Quick Import, Refresh All, and
+  Refresh Data… are disabled in the web build (#32 W2.9). Linking a
+  recordset a package already carries — Link Data to Shapes,
+  Automatically Link — is pure model work and works on an opened
+  file; only the readers and the source-naming refresh are missing.
 - **No system spell-check dictionary discovery.** The embedded
   dictionaries (en/de/fa) are the whole set.
 - **Save writes browser downloads**, not disk paths of your

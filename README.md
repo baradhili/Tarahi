@@ -43,8 +43,10 @@ It's sort of usable! How can you help?
 - **`crates/dc-core`** — the editing core: `Command` trait, undo/redo
   history, scope addressing (`page:1/shape:5`), shape/page/layer/connect
   edits, stencil-master import, crash-safe saves.
-- **`crates/dc-data`** — the data-linking readers: CSV/JSON/SQLite
-  recordset snapshots for shape data (#32, in flight).
+- **`crates/dc-data`** — the data-linking layer: CSV/JSON/SQLite
+  recordset readers and the authoring half that renders a recordset
+  into its package parts (`recordsets.xml` + the ADO snapshot cache)
+  for embedding (#32 W2.1/W2.2).
 - **`crates/dc-ui`** — the native desktop GUI (egui/eframe): Visio-2016
   shell with ribbon/QAT/status bar and per-tab fidelity, backstage
   New/Open/Export, canvas with rulers/grid/zoom, the Shapes pane (multiple
@@ -52,7 +54,10 @@ It's sort of usable! How can you help?
   Visio-derived stencils, offline starter templates), drag-to-page
   placement, selection / resize / 1D-endpoint handles with live drag
   previews, double-click text editing, context menus (including master
-  Actions), ShapeSheet inspector, seven UI languages including RTL Persian,
+  Actions), ShapeSheet inspector, the Data tab (Quick Import, Link
+  Data to Shapes, Automatically Link, Refresh Data… over the External
+  Data window — #32 W2.8/W2.9, desktop only: the web build carries no
+  readers #511), eight UI languages including RTL Persian,
   off-thread progressive rasterization, and headless kittest pixel/
   interaction tests.
 - **`third_party/craft-ui`** — vendored egui widget library (see its
@@ -79,6 +84,16 @@ cargo run -p dc -- roundtrip path/to/file.vsdx -o out.vsdx --verify
 # Undoable edits through the command layer
 cargo run -p dc -- edit path/to/file.vsdx -o out.vsdx \
     --cell page:0/shape:1 LineWeight 0.02 --text page:0/shape:1 "label"
+
+# Data linking (#32): the recordset lifecycle — import a source as a
+# snapshot recordset, link rows onto shapes by key, refresh from the
+# changed source (each writes its own output; inputs are untouched)
+cargo run -p dc -- data import steps.csv -o with-data.vsdx --base drawing.vsdx
+cargo run -p dc -- data link with-data.vsdx -o linked.vsdx --match Step_ID
+cargo run -p dc -- data refresh linked.vsdx -o refreshed.vsdx --source steps.csv
+#                                                               (--overwrite-all
+# replaces locally-edited bindings; the default reconcile mode flags
+# them RefreshConflict and keeps them)
 
 # Native GUI
 cargo run -p dc-ui -- path/to/file.vsdx
@@ -171,8 +186,15 @@ and has deepened through the 0.2.x waves (v0.2.24 current):
   mode (#130), bounded pan with keyboard-accessible scrollbars (#286 #287).
 - **Shell fidelity** — per-tab ribbon sweep against Visio reference
   screenshots (#252), backstage New/Open/Export, offline starter templates
-  with a New-page section (#111), seven UI languages including RTL Persian
+  with a New-page section (#111), eight UI languages including RTL Persian
   and CJK with vendored fonts (#282).
+- **Data linking** — the recordset lifecycle end to end (#32): the
+  `dc data import/link/refresh` CLI (W2.1–W2.7), the External Data
+  window with per-recordset sources and keyed-diff refreshes (W2.8),
+  and the Data tab's Quick Import (one undoable batch into the open
+  package), Link Data to Shapes, Automatically Link, and the Refresh
+  Data… chooser (W2.9, #604) — one undo step per batch, unmatched
+  shapes reported, never guessed.
 - **Shapes pane** — multiple open stencils, pane-wide search, Quick
   Shapes, and the built-in Visio-derived stencil catalog (#87) with
   master import on first placement.
@@ -194,8 +216,11 @@ indicators, and routing depth (#431 lane packing, #563 direction masks).
 
 ### M6 — Ecosystem
 
-- Data linking (`dc-data`): CSV/JSON/SQLite recordsets → shape data
-  (#32, in flight; spec'd in VeeTrace).
+- Data linking (`dc-data`): the core loop — import, link, refresh,
+  and the Data-tab surfaces — landed through #604; the remainders are
+  the exchange layer (multi-recordset merge, the Excel-first Custom
+  Import wizard, #605), Data Graphics (#116), and modeled data
+  connections (W3.3, `connections.xml` still rides unmodeled).
 - Validation rules; automatic diagram layout (#134) and org-chart
   layout (`layout` crate — cleanroom analog of `@Visgrf` concepts).
 - Export beyond SVG/PNG/PDF: interactive HTML (#127), PowerPoint
