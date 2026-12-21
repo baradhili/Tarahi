@@ -24,8 +24,8 @@ use anyhow::{Context, Result};
 use crate::model::{
     AdoCache, Attrs, AuthoredDataParts, CacheAttributeType, CacheRow, Cell, DataColumn,
     DataColumns, DataParts, DataRecordSet, Document, IndexChild, Issue, Master, Page, PrimaryKey,
-    RawEl, RefreshConflict, RowKeyValue, RowMap, Rule, RuleSet, Section, Shape, ShapeFlow, Sheet,
-    Validation, ValidationProperties,
+    RawEl, RecordsetRel, RefreshConflict, RowKeyValue, RowMap, Rule, RuleSet, Section, Shape,
+    ShapeFlow, Sheet, Validation, ValidationProperties,
 };
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -2976,7 +2976,7 @@ pub struct DataGraftUndo {
 /// (#605). The parts are grafted under their model names (the
 /// standalone authoring's `visio/data/recordsets.xml` and
 /// `recordsetN.xml`).
-pub fn graft_data_parts(doc: &mut Document, staged: DataParts) -> Result<DataGraftUndo> {
+pub fn graft_data_parts(doc: &mut Document, mut staged: DataParts) -> Result<DataGraftUndo> {
     let pkg = doc
         .package
         .as_ref()
@@ -2992,13 +2992,13 @@ pub fn graft_data_parts(doc: &mut Document, staged: DataParts) -> Result<DataGra
              recordset is the exchange layer's (#605)"
         );
     }
-    let [one] = staged.recordsets.as_slice() else {
+    if staged.recordsets.len() != 1 {
         anyhow::bail!(
             "the staged parts carry {} recordsets; the graft wires one",
             staged.recordsets.len()
         );
-    };
-    let cache_part = one
+    }
+    let cache_part = staged.recordsets[0]
         .cache_part
         .clone()
         .ok_or_else(|| anyhow::anyhow!("the staged recordset names no cache part"))?;
@@ -3007,11 +3007,25 @@ pub fn graft_data_parts(doc: &mut Document, staged: DataParts) -> Result<DataGra
         .iter()
         .find(|c| c.part == cache_part)
         .ok_or_else(|| anyhow::anyhow!("no staged cache for part {cache_part}"))?;
-    let rel_id = staged.recordsets[0]
+    // A staged recordset without a `Rel` would serialize disconnected
+    // from the cache the graft wires — the sidecar would name a part
+    // its own container never references. Give it the authored
+    // spelling (rId1) before serializing, preserving any explicit id
+    // a caller's model carries.
+    let rel_id = match staged.recordsets[0]
         .rel
         .as_ref()
         .and_then(|r| r.r_id.clone())
-        .unwrap_or_else(|| "rId1".to_string());
+    {
+        Some(id) => id,
+        None => {
+            staged.recordsets[0].rel = Some(RecordsetRel {
+                r_id: Some("rId1".to_string()),
+                attrs: vec![("r:id".to_string(), "rId1".to_string())],
+            });
+            "rId1".to_string()
+        }
+    };
     let container = data_recordsets_xml(&staged);
     let cache_xml = ado_cache_xml(cache);
     embed_data_parts_bytes(

@@ -8623,8 +8623,8 @@ impl L10n {
             Self::Fa => 188541..267387,
             Self::Ja => 267387..334857,
             Self::Ko => 334857..396790,
-            Self::Ru => 396790..485783,
-            Self::ZhHans => 485783..539351,
+            Self::Ru => 396790..485898,
+            Self::ZhHans => 485898..539466,
         }
     }
     /// Load a L10nLanguage from the embedded data.

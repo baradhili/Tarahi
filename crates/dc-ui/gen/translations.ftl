@@ -9021,7 +9021,12 @@ properties = Свойства
 properties-tip = Окно свойств элемента управления — решение по области для ActiveX
 quick-import-already = Этот документ уже содержит набор записей — слияние второго запланировано на будущее (#605)
 quick-import-cancelled = Быстрый импорт отменён
-quick-import-done = Импортировано: { $name } — { $rows } строк
+quick-import-done = Импортировано: { $name } — { $rows } { $rows ->
+        [one] строка
+        [few] строки
+        [many] строк
+       *[other] строки
+    }
 quick-import-failed-e = Ошибка быстрого импорта: { $e }
 quick-import-graphics = Применение графических элементов данных
 quick-import-hint = Файл CSV, JSON или SQLite

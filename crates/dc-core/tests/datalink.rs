@@ -392,6 +392,43 @@ fn import_grafts_into_an_open_package_and_one_undo_removes_the_batch() {
     assert!(ed.doc.data_parts.is_some());
 }
 
+/// A staged model whose recordset carries no `Rel` still grafts
+/// connected: the graft gives it the authored reference (rId1), and
+/// a save + re-open resolves the cache through it (CodeRabbit round
+/// 1 on W2.9a — the sidecar must never name a part its own container
+/// does not reference).
+#[test]
+fn import_gives_a_reiless_recordset_the_authored_reference() {
+    let (mut staged, _embedded, _keep) = staged_parts();
+    staged.recordsets[0].rel = None;
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = tmp.path().join("fixture.vsdx");
+    write_fixture(&fixture);
+    let mut ed = Editor::open(&fixture).unwrap();
+    let cmd = import(&ed.doc, &staged).unwrap();
+    ed.apply(cmd).unwrap();
+    let saved = tmp.path().join("imported.vsdx");
+    ed.save_as(&saved).unwrap();
+    let parts = Editor::open(&saved).unwrap().doc.data_parts.unwrap();
+    assert_eq!(parts.recordsets.len(), 1);
+    assert!(
+        parts.recordsets[0].rel.is_some(),
+        "the created Rel round-trips"
+    );
+    let cache = parts.recordsets[0].cache_part.as_ref().unwrap();
+    assert_eq!(
+        parts
+            .caches
+            .iter()
+            .find(|c| &c.part == cache)
+            .unwrap()
+            .rows
+            .len(),
+        2,
+        "the cache resolves through the created reference"
+    );
+}
+
 /// #604 W2.9a's refusal: a document that already carries data parts
 /// gets no merge — that is the exchange layer's (#605) — and no
 /// history entry lands.

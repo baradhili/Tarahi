@@ -649,8 +649,11 @@ impl App {
         // Done starts the import (which closes the page itself, or
         // refuses and leaves it up with the reason in the status
         // bar) — handled before the close, which would reset the
-        // draft the import reads.
+        // draft the import reads. Native only: the runner lives in
+        // the native impl, and on the web build Done never fires
+        // (it is disabled there, #511).
         if on.import {
+            #[cfg(not(target_arch = "wasm32"))]
             self.run_quick_import(&model.import.clone());
         }
         // A close (Esc, Cancel, the ✕) wins over a sub-dialog opener

@@ -786,8 +786,12 @@ fn import_once(h: &mut Harness<'_, App>, csv: &std::path::Path) {
 }
 
 /// Wait a Quick Import flight out (the refresh tests' own deadline
-/// discipline), then let the report reach the frame.
+/// discipline), then let the report reach the frame. The first step
+/// advances the frame that STARTS the flight — the loop's first
+/// check must not race it (a click still queued would end the wait
+/// with the run unstarted).
 fn settle_import(h: &mut Harness<'_, App>) {
+    h.step();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while h.state().debug_quick_import_for_test() {
         assert!(
