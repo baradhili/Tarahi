@@ -12,9 +12,11 @@ use crate::error::DataError;
 
 /// Write one snapshot as RFC 4180 CSV (#605 W4.4): the header record
 /// (the column names), then every row — a `None` cell as an empty
-/// field, the ADO null's own text. Quoting is the `csv` crate's, the
-/// same dialect [`crate::from_csv`] reads, so an export re-imports as
-/// the recordset it came from (the wave's acceptance gate).
+/// field, the ADO null's own text, and CRLF record terminators the
+/// RFC itself specifies (PR #620 review). Quoting is the `csv`
+/// crate's, the same dialect [`crate::from_csv`] reads — it takes
+/// either line ending back — so an export re-imports as the
+/// recordset it came from (the wave's acceptance gate).
 ///
 /// A row not aligned with the columns is a refusal, never a
 /// truncated or padded line — the same stance the readers take on
@@ -24,7 +26,10 @@ pub fn to_csv(
     rows: &[Vec<Option<String>>],
     out: impl Write,
 ) -> Result<(), DataError> {
-    let mut writer = csv::WriterBuilder::new().flexible(false).from_writer(out);
+    let mut writer = csv::WriterBuilder::new()
+        .flexible(false)
+        .terminator(csv::Terminator::CRLF)
+        .from_writer(out);
     writer.write_record(columns)?;
     for (r, row) in rows.iter().enumerate() {
         if row.len() != columns.len() {
@@ -233,8 +238,8 @@ mod tests {
     use super::*;
 
     /// The export's own dialect: quoting only where RFC 4180 needs
-    /// it, null cells as empty fields, CRLF-free lines the reader
-    /// takes back — and a ragged row is refused, not padded.
+    /// it, null cells as empty fields, CRLF record terminators the
+    /// reader takes back — and a ragged row is refused, not padded.
     #[test]
     fn csv_export_quotes_minimally_and_reads_back() {
         let columns = vec!["Name".to_string(), "Note".to_string()];
@@ -248,12 +253,12 @@ mod tests {
         let mut buf: Vec<u8> = Vec::new();
         to_csv(&columns, &rows, &mut buf).unwrap();
         let text = String::from_utf8(buf).unwrap();
-        // The csv crate's writer dialect: `\n` terminators, quoting
-        // only where a field needs it — the reader takes both line
-        // endings back.
+        // RFC 4180's own dialect: CRLF record terminators, quoting
+        // only where a field needs it, and an embedded newline stays
+        // the LF it was — the reader takes either line ending back.
         assert_eq!(
             text,
-            "Name,Note\n\"Comma, in name\",\"line one\nline two\"\nplain,\n"
+            "Name,Note\r\n\"Comma, in name\",\"line one\nline two\"\r\nplain,\r\n"
         );
 
         // And the round trip through the crate's own reader.

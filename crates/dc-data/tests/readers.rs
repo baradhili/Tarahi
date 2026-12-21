@@ -1121,6 +1121,85 @@ fn xlsx_shared_string_references_cannot_multiply_past_the_budget() {
     );
 }
 
+/// The styles part's font MULTIPLICATION is refused before the
+/// workbook loads (PR #620 review): `Xlsx::new` keeps one owned font
+/// clone per `cellXfs` `<xf>`, so one font with a huge name
+/// referenced by many cell formats retains far past what the
+/// decoded-parts budget ever sees — the audit charges each xf its
+/// referenced font's name bytes and refuses past the same cap.
+#[test]
+fn xlsx_styles_font_multiplication_is_refused_before_the_workbook_loads() {
+    use std::io::Write as _;
+    let (dir, path) = workbook("styled");
+    // Surgery: replace xl/styles.xml with one huge-named font under
+    // three hundred cell formats — a part that DECODES to about a
+    // megabyte and a half but asks the parse to RETAIN ~300 MiB of
+    // font-name copies.
+    let bomb = dir.path().join("font-bomb.xlsx");
+    let mut src = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::BufWriter::new(
+        std::fs::File::create(&bomb).unwrap(),
+    ));
+    let big_name = "x".repeat(1024 * 1024);
+    let mut styles = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+         <fonts count=\"2\">\
+         <font><sz val=\"11\"/><name val=\"",
+    );
+    styles.push_str(&big_name);
+    styles.push_str(
+        "\"/></font>\
+         <font><sz val=\"11\"/><name val=\"Calibri\"/></font>\
+         </fonts>\
+         <fills count=\"1\"><fill><patternFill patternType=\"none\"/></fill></fills>\
+         <borders count=\"1\"><border/></borders>\
+         <cellStyleXfs count=\"1\">\
+         <xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\"/>\
+         </cellStyleXfs>",
+    );
+    // cellStyleXfs names the SMALL font on purpose: the audit leaves
+    // that section alone, exactly as calamine's own parse does — only
+    // the cellXfs copies are charged.
+    styles.push_str("<cellXfs count=\"300\">");
+    for _ in 0..300 {
+        styles.push_str("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>");
+    }
+    styles.push_str("</cellXfs></styleSheet>");
+
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let name = entry.name().map(|n| n.into_owned()).unwrap();
+        let options: zip::write::SimpleFileOptions = Default::default();
+        if name == "xl/styles.xml" {
+            out.start_file(name, options).unwrap();
+            out.write_all(styles.as_bytes()).unwrap();
+        } else {
+            out.start_file(name, options).unwrap();
+            std::io::copy(&mut entry, &mut out).unwrap();
+        }
+    }
+    out.finish().unwrap();
+
+    let start = std::time::Instant::now();
+    let err = dc_data::from_xlsx(&bomb, Some("Data")).unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(
+        matches!(err, DataError::StylesAmplifyTooLarge { bytes, limit }
+            if bytes == 300 * 1024 * 1024 && limit == dc_data::MAX_SOURCE_BYTES),
+        "{err}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "refused at bounded cost: {elapsed:?}"
+    );
+    // The untouched original still reads — the audit charges nothing
+    // a normal workbook writes.
+    let rs = dc_data::from_xlsx(&path, Some("Data")).unwrap();
+    drop(dir);
+    assert_eq!(rs.rows.len(), 1);
+}
+
 /// The stream is XML DOCUMENT order, not sorted (calamine says so in
 /// so many words), and a crafted sheet can walk coordinates backwards
 /// — every offset in the reader assumes the walk only moves forward.

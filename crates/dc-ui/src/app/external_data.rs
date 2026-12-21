@@ -119,11 +119,19 @@ impl DataSource {
     /// source stays in the field after the source changes to a CSV or
     /// JSON file — the field is hidden then, and the reader refuses a
     /// table for those, in the CLI's `--table` wording, for a reason
-    /// nothing on screen shows.
+    /// nothing on screen shows. A WORKSHEET name is the sheet's own
+    /// text — Excel keeps leading and trailing spaces as part of the
+    /// name and the reader matches exactly, so the field passes
+    /// through untouched (`" Data "` and `"Data"` are different
+    /// sheets, PR #620 review); trim only to recognize a blank
+    /// field, the way a SQLite identifier still trims.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn table_arg(&self) -> Option<&str> {
         if !self.asks_table() {
             return None;
+        }
+        if self.is_workbook() {
+            return (!self.table.trim().is_empty()).then_some(self.table.as_str());
         }
         let t = self.table.trim();
         (!t.is_empty()).then_some(t)
@@ -1482,14 +1490,23 @@ mod tests {
         assert_eq!(sqlite.table_arg(), Some("steps"));
         assert_eq!(DataSource::typed("/tmp/steps.db", "").table_arg(), None);
         assert_eq!(DataSource::typed("/tmp/steps.db", "  ").table_arg(), None);
-        // A workbook's worksheet rides the same argument.
+        // A workbook's worksheet rides the same argument — as its own
+        // text: a sheet named " Data " is not the sheet "Data", and
+        // the field passes through untouched (blank still means
+        // unnamed).
         let book = DataSource::typed("/tmp/steps.xlsx", " Data ");
-        assert_eq!(book.table_arg(), Some("Data"));
+        assert_eq!(book.table_arg(), Some(" Data "));
+        assert_eq!(
+            DataSource::typed("/tmp/steps.xlsx", "Data").table_arg(),
+            Some("Data"),
+            "the two spellings ask for different sheets"
+        );
         assert!(book.asks_table());
         // An unnamed workbook asks nothing — the one-visible-sheet
         // default is the reader's, and no problem is reported.
         let bare = DataSource::typed("/tmp/steps.xlsx", "");
         assert_eq!(bare.table_arg(), None);
+        assert_eq!(DataSource::typed("/tmp/steps.xlsx", "  ").table_arg(), None);
         assert!(bare.asks_table());
         assert!(bare.problem().is_none());
         // The same table, a source that takes none.

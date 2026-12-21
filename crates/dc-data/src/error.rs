@@ -51,6 +51,19 @@ pub enum DataError {
         limit: u64,
     },
 
+    #[error(
+        "the workbook's styles multiply their fonts into {bytes} bytes \
+         of retained copies, over the {limit}-byte import cap — one \
+         font clone is kept per cell format, so a styles part that \
+         decodes small can amplify huge"
+    )]
+    StylesAmplifyTooLarge {
+        /// The retained font-copy bytes the audit charged.
+        bytes: u64,
+        /// The cap ([`crate::MAX_SOURCE_BYTES`]).
+        limit: u64,
+    },
+
     #[error("the JSON source must be an array of row objects")]
     JsonShape,
 
