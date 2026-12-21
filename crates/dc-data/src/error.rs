@@ -108,6 +108,17 @@ pub enum DataError {
         want: usize,
     },
 
+    #[error(
+        "row {row} (0-based) is entirely the null — a trailing empty \
+         row cannot survive the Excel round-trip (the reader trims \
+         the sheet's own trailing padding), so the export refuses \
+         rather than silently drop the record"
+    )]
+    TrailingEmptyRow {
+        /// 0-based row index of the first all-null trailing row.
+        row: usize,
+    },
+
     #[error("column {column:?} carries a BLOB value, which linking does not support")]
     Blob {
         /// The column the BLOB was read from.
