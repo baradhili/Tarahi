@@ -78,7 +78,7 @@ impl App {
                         parts
                             .recordsets
                             .iter()
-                            .map(|rs| (rs.id, rs.name.clone().unwrap_or_default()))
+                            .map(|rs| (rs.id, super::external_data::recordset_name(rs)))
                             .collect()
                     })
                     .unwrap_or_default();
@@ -181,31 +181,34 @@ impl App {
         match planned {
             Ok(plan) => {
                 let total = plan.linked.len() + plan.unmatched.len();
+                let linked = plan.linked.len();
+                let unmatched = plan.unmatched.clone();
+                // The unmatched detail lines, built for both arms —
+                // the reporting contract does not stop at "nothing
+                // linked" (CodeRabbit round on W2.9b).
+                let mut details = String::new();
+                if !unmatched.is_empty() {
+                    details.push('\n');
+                    details.push_str(&s.msg_link_data_unmatched(unmatched.len() as i64));
+                    for (page, shape, value) in unmatched {
+                        details.push('\n');
+                        details.push_str(&match value {
+                            Some(v) if !v.is_empty() => {
+                                s.msg_link_data_unmatched_value(page, shape, v.clone())
+                            }
+                            _ => s.msg_link_data_unmatched_no_value(page, shape, field.clone()),
+                        });
+                    }
+                }
                 if plan.linked.is_empty() {
                     let text = s.msg_link_data_none(field.clone());
                     self.status = text.clone();
-                    self.external_data_note = text;
+                    self.external_data_note = text + &details;
                     return;
                 }
-                let linked = plan.linked.len();
-                let unmatched = plan.unmatched.clone();
                 if self.apply(plan.cmd) {
                     self.status = s.msg_link_data_done(linked as i64, total as i64, field.clone());
-                    let mut note = self.status.clone();
-                    if !unmatched.is_empty() {
-                        note.push('\n');
-                        note.push_str(&s.msg_link_data_unmatched(unmatched.len() as i64));
-                        for (page, shape, value) in unmatched {
-                            note.push('\n');
-                            note.push_str(&match value {
-                                Some(v) if !v.is_empty() => {
-                                    s.msg_link_data_unmatched_value(page, shape, v.clone())
-                                }
-                                _ => s.msg_link_data_unmatched_no_value(page, shape, field.clone()),
-                            });
-                        }
-                    }
-                    self.external_data_note = note;
+                    self.external_data_note = self.status.clone() + &details;
                 } else {
                     let e = std::mem::take(&mut self.status);
                     self.status = s.msg_link_data_failed_e(e);

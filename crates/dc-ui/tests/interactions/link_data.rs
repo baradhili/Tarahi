@@ -117,6 +117,17 @@ fn link_data_with_no_matching_shape_reports_and_links_nothing() {
     h.run();
     assert_eq!(h.state().debug_row_maps_for_test(), 0);
     assert!(strip_bidi(h.state().debug_status()).contains("No shape matched by Nope"));
+    // Every unmatched shape is still listed — an empty match is the
+    // fullest report of all.
+    let note = h.state().debug_external_data_note_for_test();
+    assert!(
+        strip_bidi(&note).contains("3 shapes carried no matching value"),
+        "{note}"
+    );
+    assert!(
+        strip_bidi(&note).contains("page 0 shape 1: no Nope value"),
+        "{note}"
+    );
 }
 
 /// Esc on the dialog is Cancel — the draft goes with it, and the

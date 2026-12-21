@@ -247,7 +247,7 @@ enum Nav {
 
 /// A recordset's tab name: its `Name` (the source stem), `#id` when
 /// it carries none.
-fn recordset_name(rs: &vsdx::model::DataRecordSet) -> String {
+pub(crate) fn recordset_name(rs: &vsdx::model::DataRecordSet) -> String {
     rs.name
         .clone()
         .filter(|n| !n.trim().is_empty())
