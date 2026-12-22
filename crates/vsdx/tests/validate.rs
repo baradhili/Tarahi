@@ -3439,6 +3439,69 @@ fn an_unreadable_sidecar_on_an_alternate_main_leaves_discovery_unclean() {
 }
 
 #[test]
+fn an_unreadable_primary_sidecar_keeps_the_alternates_roles_for_coverage() {
+    // The mirror of the gate above (CodeRabbit's round on #491): the
+    // PRIMARY candidate's sidecar cannot be trusted to name ITS
+    // indexes — but the readable ALTERNATE's roles are still
+    // evidence, and discovery used to return before collecting them,
+    // typing the alternate's uncovered page `octet-stream` where its
+    // own index named it a page. Discovery now goes unclean (the
+    // drop pass stands down — the malformed `z.xml` keeps its bytes)
+    // and falls through to the content-role union.
+    let malformed_z = r#"<?xml version="1.0" encoding="utf-8"?>
+<Zed><Open></Zed>"#;
+    let primary_rels = DOC_RELS.replace("pages/pages.xml", "a_pages/pages.xml");
+    // One invalid UTF-8 byte mid-sidecar: undecodable as a whole.
+    let mut undecodable = primary_rels.as_bytes().to_vec();
+    undecodable.insert(undecodable.len() / 2, 0xFF);
+    // Decodable XML whose root never closes: malformed markup.
+    let malformed_rels = primary_rels.replace("</Relationships>", "");
+    // No Override and no `.xml` Default covers `visio/pages/page1.xml`:
+    // the coverage repair has to name a type for it.
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/visio/A.XML" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/a.xml" ContentType="application/xml"/>
+<Override PartName="/visio/b.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/>
+<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>
+<Override PartName="/visio/z.xml" ContentType="application/xml"/>
+</Types>"#;
+    for sidecar in [undecodable, malformed_rels.into_bytes()] {
+        let bytes = build_pkg(vec![
+            ("[Content_Types].xml".into(), ct.into()),
+            ("_rels/.rels".into(), LINK_ONLY_ROOT_RELS.into()),
+            ("visio/A.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/A.xml.rels".into(), sidecar),
+            ("visio/b.xml".into(), DOCUMENT.into()),
+            ("visio/_rels/b.xml.rels".into(), DOC_RELS.into()),
+            ("visio/pages/pages.xml".into(), PAGES.into()),
+            (
+                "visio/pages/_rels/pages.xml.rels".into(),
+                pages_rels(false).into_bytes(),
+            ),
+            ("visio/pages/page1.xml".into(), PAGE1.into()),
+            ("visio/z.xml".into(), malformed_z.into()),
+        ]);
+        let (fixed, applied) = repair_package(&bytes);
+        assert!(
+            !applied.iter().any(|r| r.rule_id == "xml-malformed"),
+            "an unclean discovery drops nothing: {applied:?}"
+        );
+        assert_eq!(extract_part(&fixed, "visio/z.xml"), malformed_z);
+        // The readable alternate's role survives the unreadable
+        // primary: the uncovered page is typed by its index.
+        let rebuilt_ct = extract_part(&fixed, "[Content_Types].xml");
+        assert!(
+            rebuilt_ct.contains(
+                r#"PartName="/visio/pages/page1.xml" ContentType="application/vnd.ms-visio.page+xml""#
+            ),
+            "the alternate's role survives the unreadable primary: {rebuilt_ct}"
+        );
+    }
+}
+
+#[test]
 fn a_certain_first_main_part_leaves_the_next_main_typed_part_droppable() {
     // The protection is only as wide as the opener's doubt: when the
     // walk's first main-typed part is certain, the opener never

@@ -1521,18 +1521,20 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
     // have named went unprotected.
     if let Some(raw) = stored_part(parts, &ci, &doc_rels) {
         // Same rule one level down: a malformed doc rels cannot be
-        // trusted to name the indexes.
-        let Ok(doc_text) = decode_xml(raw) else {
-            out.clean = false;
-            return out;
-        };
-        if check_well_formed(&doc_text).is_err() {
-            out.clean = false;
-            return out;
+        // trusted to name the indexes — but only ITS indexes. The
+        // readable candidates above keep their roles, so discovery
+        // marks itself unclean and falls through to the content-role
+        // union below instead of returning (CodeRabbit on #491's
+        // round: the early return left an uncovered alternate page
+        // typed octet-stream where its own index named it a page).
+        match decode_xml(raw) {
+            Ok(doc_text) if check_well_formed(&doc_text).is_ok() => {
+                let (pages, masters) = indexes_from_rels(&ci, &doc_rels, &doc_text);
+                out.pages = pages;
+                out.masters = masters;
+            }
+            _ => out.clean = false,
         }
-        let (pages, masters) = indexes_from_rels(&ci, &doc_rels, &doc_text);
-        out.pages = pages;
-        out.masters = masters;
     }
     // Page/master content roles straight from the index
     // relationships (round 4): a page at ANY path carries the
