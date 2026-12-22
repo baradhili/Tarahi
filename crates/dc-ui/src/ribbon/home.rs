@@ -1,15 +1,15 @@
 //! Home tab content (#252 fidelity sweep). Visio group order:
 //! **Clipboard · Font · Paragraph · Tools · Shape Styles · Arrange ·
-//! Editing**. The Select cluster (Select All / Select by Type /
-//! Lasso) rides beside Clipboard pending Visio's Select split-button
-//! dropdown; Sub/Superscript, Clear Formatting and Line Spacing moved
+//! Editing**. The Select cluster lives in the Editing group's Select
+//! dropdown since the owner ruling on #456 (2026-12-22) — Visio's
+//! layout; Sub/Superscript, Clear Formatting and Line Spacing moved
 //! to the text dialog's tabs per the #252 disposition. Compact tiers
 //! (icon-only tool grid, 2-wide Arrange clusters) keep the WIRED
 //! groups inside a 1280 px window; the Editing group (#115 phase 4)
 //! carries the FS 1 layout — Change Shape placeholder plus the
-//! Find/Layers dropdown stack.
+//! Find/Layers/Select dropdown stack.
 
-use super::{big, grid, stack, Action, Group, Icon, RibbonButton, TabCtx};
+use super::{big, grid, stack, Action, Group, Icon, MenuEntry, RibbonButton, TabCtx};
 use crate::app::Tool;
 
 pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<Group> {
@@ -28,15 +28,17 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
         // chrome now, the real swap-master gallery is #131 — beside
         // the small dropdown stack. Find… opens the Find dialog
         // (#115 phase 2) with Replace… behind it (phase 3); Layers is
-        // the spec's third dropdown, a placeholder until its issue.
-        // Select stays beside Clipboard until the Select dropdown
-        // lands (#252 note); Clear is not in the spec's group.
+        // a placeholder until its issue. Select is the stack's third
+        // dropdown (owner ruling on #456, 2026-12-22 — Visio folds
+        // Select All / Select by Type / Area Select / Lasso Select
+        // here): wired where the mechanism exists, the Area Select
+        // row disabled until #628; Clear is not in the spec's group.
         Group::new(s.msg_editing(), editing_cols(s, ctx)),
     ]
 }
 
 /// FS 1 §3.1–3.2: the large Change Shape split button, then the small
-/// dropdown stack (Find, Layers).
+/// dropdown stack (Find, Layers, Select).
 fn editing_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
     vec![
         big(
@@ -56,6 +58,27 @@ fn editing_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<supe
                 .enabled(false)
                 .split()
                 .tip(s.msg_layers_planned()),
+            // The owner ruling on #456 (2026-12-22): Visio's Select
+            // dropdown rides the stack now. Wired where the mechanism
+            // exists — Select All, Select by Type, Lasso (the former
+            // beside-Clipboard cluster folded in) — and the Area
+            // Select row stays disabled until #628 builds the tool
+            // ("disabled if there is no mech behind it").
+            RibbonButton::new(Icon::Pointer, "", Action::Macros)
+                .alt(s.msg_select())
+                .enabled(ctx.has_doc)
+                .split()
+                .menu(vec![
+                    MenuEntry::new(s.msg_select_all(), true, Action::SelectAll)
+                        .tip(s.msg_select_every_shape_on_the_page_c()),
+                    MenuEntry::new(s.msg_select_by_type_menu(), true, Action::SelectByType)
+                        .tip(s.msg_select_shapes_by_type_master_or()),
+                    MenuEntry::new(s.msg_lasso_select(), true, Action::LassoTool)
+                        .tip(s.msg_lasso_select_drag_a_freehand_tra()),
+                    MenuEntry::new(s.msg_area_select(), false, Action::Macros)
+                        .tip(s.msg_area_select_planned()),
+                ])
+                .tip(s.msg_select()),
         ]),
     ]
 }
@@ -87,33 +110,8 @@ fn clipboard_cols(
                 RibbonButton::new(Icon::Painter, s.msg_format_painter(), Action::FormatPainter)
                     .enabled(has_sel)
                     .selected(ctx.painter_armed)
-                    .tip(
-                        "Copy the selection's formatting to the next shape you click; \
-             double-click to keep painting until Esc",
-                    ),
+                    .tip(s.msg_copy_the_selection_s_formatting()),
             ],
-        ]),
-        // Visio folds these into the Editing group's Select dropdown;
-        // they stay a painted cluster beside Clipboard until that
-        // dropdown lands (#110: Select All + Select by Type +
-        // URS-1160, plus the freehand-trail Lasso).
-        grid(vec![
-            vec![
-                RibbonButton::new(Icon::Shapes, "", Action::SelectAll)
-                    .alt(s.msg_select_all())
-                    .tip(s.msg_select_every_shape_on_the_page_c()),
-                RibbonButton::new(Icon::Shapes, "", Action::SelectByType)
-                    .alt(s.msg_select_by_type_menu())
-                    .selected(ctx.selby_open)
-                    .tip(s.msg_select_shapes_by_type_master_or()),
-            ],
-            vec![RibbonButton::new(Icon::Lasso, "", Action::LassoTool)
-                .alt(s.msg_lasso_select())
-                .selected(ctx.tool == Tool::Lasso)
-                .tip(
-                    "Draw a freehand trail; shapes the trail touches or encloses \
-                 are selected (Esc to finish)",
-                )],
         ]),
     ]
 }

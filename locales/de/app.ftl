@@ -62,6 +62,8 @@ already-aligned = bereits ausgerichtet
 applies-to-the-ribbon-menus-and = Gilt für Menüband, Menüs und Dialoge. Zeichnungstext bleibt unverändert.
 apply = Übernehmen
 apply-custom-size = Benutzerdefinierte Größe anwenden
+area-select = Bereichsauswahl
+area-select-planned = Bereichsauswahl — geplant (#628)
 arrange = Anordnen
 arrange-all = Alle anordnen
 arrange-windows-planned = Fenster anordnen — geplant
@@ -226,6 +228,7 @@ copy-as-picture-failed-e = Als Bild kopieren fehlgeschlagen: { $e }
 copy-as-picture-menu = Als Bild kopieren …
 copy-picture = Bild kopieren
 copy-planned = Kopieren — geplant
+copy-the-selection-s-formatting = Kopiert die Formatierung der Auswahl auf die nächste Form, auf die Sie klicken; Doppelklick, um weiter anzuwenden, bis Esc
 could-not-open-address-e = { $address } konnte nicht geöffnet werden: { $e }
 # $path - Dateipfad
 # $e - Fehlertext

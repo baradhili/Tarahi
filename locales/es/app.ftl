@@ -67,6 +67,8 @@ already-aligned = ya está alineado
 applies-to-the-ribbon-menus-and = Se aplica a la cinta de opciones, los menús y los cuadros de diálogo. El texto del dibujo no se ve afectado.
 apply = Aplicar
 apply-custom-size = Aplicar tamaño personalizado
+area-select = Selección de área
+area-select-planned = Selección de área — previsto (#628)
 arrange = Organizar
 arrange-all = Organizar todo
 arrange-windows-planned = Organizar ventanas — planeado
@@ -243,6 +245,7 @@ copy-as-picture-failed-e = falló copiar como imagen: { $e }
 copy-as-picture-menu = Copiar como imagen…
 copy-picture = Copiar imagen
 copy-planned = Copiar — planeado
+copy-the-selection-s-formatting = Copia el formato de la selección a la siguiente forma en la que haga clic; doble clic para seguir aplicando hasta Esc
 # $address - argumento
 # $e - argumento
 could-not-open-address-e = no se pudo abrir { $address }: { $e }

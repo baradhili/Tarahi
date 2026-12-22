@@ -127,7 +127,9 @@ fn distribute_evens_spacing() {
 /// Master criterion (URS-1160), plus an Ellipse staying out.
 #[test]
 fn select_by_type_master_criterion() {
-    let mut h = harness_with_blank();
+    // The Editing group hides behind the 1280 px scroll arrows since
+    // the Select dropdown moved into it (#456 ruling) — wide harness.
+    let mut h = find_harness_with_width(1680.0);
     h.run();
     h.run();
     let (page, a) = place_master(&mut h, 2);
@@ -136,7 +138,11 @@ fn select_by_type_master_criterion() {
 
     h.get_by_label_contains("Home").click();
     h.run();
-    h.get_by_label_contains("Select by Type").click();
+    // Home ▸ Editing ▸ Select ▸ Select by Type… (#456 ruling: the
+    // dropdown replaced the beside-Clipboard button).
+    h.get_by_label("Select").click();
+    h.run();
+    h.get_by_label("Select by Type…").click();
     h.run();
     h.get_by_label_contains("Master").click();
     h.run();
@@ -145,7 +151,12 @@ fn select_by_type_master_criterion() {
         .expect("the Rectangle value row")
         .click();
     h.run();
-    h.get_by_label("Select").click();
+    // The dialog's apply button shares the ribbon Select stack
+    // button's name — take the one below the ribbon band.
+    h.get_all_by_label("Select")
+        .find(|n| n.rect().top() > 140.0)
+        .expect("the dialog's Select button")
+        .click();
     h.run();
     let sel = h.state().debug_sel_set();
     assert_eq!(sel.len(), 2, "both rectangles: {sel:?}");
@@ -520,7 +531,9 @@ fn format_painter_double_click_stays_armed() {
 /// trail never meets stays unselected.
 #[test]
 fn lasso_select_trail_picks_touched_shapes() {
-    let mut h = harness_with_blank();
+    // The Editing group hides behind the 1280 px scroll arrows since
+    // the Select dropdown moved into it (#456 ruling) — wide harness.
+    let mut h = find_harness_with_width(1680.0);
     h.run();
     h.run();
     let (page, a) = place_master(&mut h, 2);
@@ -531,10 +544,14 @@ fn lasso_select_trail_picks_touched_shapes() {
     let br = h.state().debug_shape_screen_rect_for_test(b).unwrap();
     assert!(ar.left() > br.right(), "A sits clear right of B");
 
-    // Home ▸ Editing ▸ Lasso Select (Visio's Select menu entry).
+    // Home ▸ Editing ▸ Select ▸ Lasso Select (Visio's Select menu
+    // entry, #456 ruling: the dropdown replaced the beside-Clipboard
+    // button).
     h.get_by_label_contains("Home").click();
     h.run();
-    h.get_by_label_contains("Lasso Select").click();
+    h.get_by_label("Select").click();
+    h.run();
+    h.get_by_label("Lasso Select").click();
     h.run();
     assert_eq!(h.state().debug_tool(), dc_ui::app::Tool::Lasso);
 
@@ -565,17 +582,26 @@ fn lasso_select_trail_picks_touched_shapes() {
 /// instead of falling through to the tool/painter shortcuts.
 #[test]
 fn esc_closes_an_open_dialog() {
-    let mut h = harness_with_blank();
+    // The Editing group hides behind the 1280 px scroll arrows since
+    // the Select dropdown moved into it (#456 ruling) — wide harness.
+    let mut h = find_harness_with_width(1680.0);
     h.run();
     h.run();
     let (_, _a) = place_master(&mut h, 2);
 
     h.get_by_label_contains("Home").click();
     h.run();
-    h.get_by_label_contains("Select by Type…").click();
+    // The ribbon's Select stack button is itself labeled "Select"
+    // (#456 ruling) — the dialog-up check counts above that baseline
+    // (the dialog's own apply button shares the name).
+    let baseline = h.query_all_by_label("Select").count();
+    assert!(baseline > 0, "the Select stack button is present");
+    h.get_by_label("Select").click();
+    h.run();
+    h.get_by_label("Select by Type…").click();
     h.run();
     assert!(
-        h.query_all_by_label("Select").count() > 0,
+        h.query_all_by_label("Select").count() > baseline,
         "the Select by Type dialog is up"
     );
 
@@ -583,7 +609,7 @@ fn esc_closes_an_open_dialog() {
     h.run();
     assert_eq!(
         h.query_all_by_label("Select").count(),
-        0,
+        baseline,
         "Esc dismissed the dialog"
     );
 }
@@ -1096,5 +1122,64 @@ fn curve_controls_and_relative_rows_edit() {
     assert_eq!(
         h.state().debug_geo_row_type_for_test(rect, 4).as_deref(),
         Some("RelLineTo")
+    );
+}
+
+// ---- #418 / #456 owner ruling: the Editing ▸ Select dropdown ---------------
+
+/// The Editing ▸ Select dropdown — the stack's third row (owner ruling
+/// on #456, 2026-12-22, with the owner's Visio 2016 screenshot): the
+/// four observed rows, Select All / Select by Type… / Lasso Select /
+/// Area Select, wired where the mechanism exists, and Select All
+/// selects every shape — Ctrl+A's row twin. Area Select stays
+/// disabled until #628 builds the tool ("disabled if there is no mech
+/// behind it"). Needs the wide harness: the Editing group hides
+/// behind the 1280 px scroll arrows.
+#[test]
+fn editing_select_dropdown_selects_all_and_gates_area_select() {
+    let mut h = find_harness_with_width(1680.0);
+    h.run();
+    h.run();
+    place_master(&mut h, 2);
+    place_master(&mut h, 2);
+    h.get_by_label_contains("Home").click();
+    h.run();
+
+    // The Select stack row opens the dropdown; the four observed rows
+    // render.
+    h.get_by_label("Select").click();
+    h.run();
+    for row in [
+        "Select All",
+        "Select by Type…",
+        "Lasso Select",
+        "Area Select",
+    ] {
+        assert!(
+            frame_texts(&h).iter().any(|t| t == row),
+            "the Select dropdown's {row:?} row did not render"
+        );
+    }
+
+    // The wired headline row: Select All selects every shape.
+    h.get_by_label("Select All").click();
+    h.run();
+    assert_eq!(
+        h.state().debug_sel_set_len(),
+        2,
+        "Select All selected both placed shapes"
+    );
+
+    // The menu closed on the pick; re-open for the inert row. Area
+    // Select has no mechanism yet (#628) — disabled, and its click
+    // must not touch the selection.
+    h.get_by_label("Select").click();
+    h.run();
+    h.get_by_label("Area Select").click();
+    h.run();
+    assert_eq!(
+        h.state().debug_sel_set_len(),
+        2,
+        "the disabled Area Select row is inert"
     );
 }
