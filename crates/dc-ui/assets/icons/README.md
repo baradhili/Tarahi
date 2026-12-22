@@ -55,6 +55,7 @@ File names map 1:1 to the `Icon` enum asset stems in
 | rulers | ruler-square |
 | shapes | shape |
 | shape-outline | shape-outline (Editing ▸ Change Shape — the observed Visio 2016 overlapping-shapes glyph, #418, 2026-12-22) |
+| bullets | format-list-bulleted (Home ▸ Paragraph ▸ Bullets; vendored with the #626 arm sweep — the stem was mapped without a file) |
 | layers | layers (Editing ▸ Layers, #115 phase 4, 2026-11-28; kept over the capture per #418's small-size check) |
 | format-letter-case | format-letter-case (Text Case, #115 phase 4, 2026-11-28) |
 | format-text-rotation-none | format-text-rotation-none (Text Direction, #115 phase 4, 2026-11-28) |

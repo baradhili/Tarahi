@@ -238,3 +238,27 @@ fn play_icon_rasterizes_in_full_shell_view_tab() {
     // half of its viewBox — ~130 saturated pixels is a full triangle.
     assert!(green > 100, "shell View tab play icon: {green} green px");
 }
+
+/// #626 reopen guard: every `Icon::asset()` stem must have an icontex
+/// registry arm — a mapped stem without an arm paints its fallback
+/// chip or drawn glyph forever (the #212 review's finding class, one
+/// wave earlier than the ones it fixed; the sweep landed with #626).
+/// `strum::EnumIter` keeps the enumeration complete by construction:
+/// a new `Icon` variant without an arm fails here the moment it
+/// exists.
+#[test]
+fn every_asset_stem_has_a_registry_arm() {
+    use strum::IntoEnumIterator;
+    let mut missing: Vec<&'static str> = Vec::new();
+    for icon in dc_ui::ribbon::Icon::iter() {
+        if let Some(stem) = icon.asset() {
+            if !dc_ui::icontex::has_arm(stem) {
+                missing.push(stem);
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "Icon asset stems without icontex registry arms: {missing:?}"
+    );
+}

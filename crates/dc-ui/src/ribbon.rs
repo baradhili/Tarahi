@@ -282,6 +282,12 @@ pub enum Action {
     /// dropdown — Find… (and Replace…, phase 3). The anchor is the
     /// dispatch frame's pointer (the Task Panes rule).
     FindMenu,
+    /// #456/#418: open the Editing group's Select dropdown — Select
+    /// All / Select by Type… / Lasso Select / Area Select (disabled,
+    /// #628). The command-activation route Tell Me and the Select
+    /// keytip take; the mouse keeps the button's own flyout. The
+    /// anchor is the dispatch frame's pointer (the Task Panes rule).
+    SelectMenu,
     /// #131: Home ▸ Editing ▸ Change Shape — open the master picker.
     ChangeShape,
     /// #115 phase 2: open the Find dialog (spec 2).
@@ -340,8 +346,10 @@ pub const TABS: &[Tab] = &[
 ];
 
 /// Icon glyphs drawn with epaint primitives. One enum per ribbon icon;
-/// cheap and colorful like the Office ribbon, but ours.
-#[derive(Debug, Clone, Copy)]
+/// cheap and colorful like the Office ribbon, but ours. `EnumIter` is
+/// the #626 reopen guard's enumeration — every variant walks the
+/// stem→registry-arm check in `tests/icon_pixels.rs`.
+#[derive(Debug, Clone, Copy, strum::EnumIter)]
 pub enum Icon {
     Save,
     Undo,

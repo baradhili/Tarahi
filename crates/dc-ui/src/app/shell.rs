@@ -183,6 +183,14 @@ impl App {
                 self.find_menu = Some(self.pointer_last);
                 self.find_menu_fresh = true;
             }
+            // #456/#418: the Editing group's Select dropdown — the
+            // command-activation route (Tell Me / the Select keytip);
+            // the mouse opens the button's own flyout. The anchor is
+            // the dispatch frame's pointer (the Task Panes rule).
+            Action::SelectMenu => {
+                self.select_menu = Some(self.pointer_last);
+                self.select_menu_fresh = true;
+            }
             // #115 phase 2: the Find dialog (modeless, spec 2).
             Action::FindDialog => {
                 self.find.open = true;

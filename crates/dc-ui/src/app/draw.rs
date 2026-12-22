@@ -268,6 +268,7 @@ impl App {
         self.panzoom_window(&ctx);
         self.task_panes_menu(&ctx);
         self.find_menu(&ctx);
+        self.select_menu(&ctx);
         self.color_palette_window(&ctx);
 
         // The eframe root Ui paints no background and eframe's clear

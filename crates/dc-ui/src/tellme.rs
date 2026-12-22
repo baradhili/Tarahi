@@ -80,7 +80,50 @@ pub fn registry(ctx: &TabCtx) -> Vec<CommandEntry> {
         // with its OWN English name.
         debug_assert_eq!(act.len(), anchor.len(), "dual builds must match");
         for (b, eb) in act.into_iter().zip(anchor) {
-            out.push(entry(tab, b, eb));
+            out.push(entry(
+                tab,
+                b.icon,
+                b.a11y_label(),
+                eb.a11y_label(),
+                &b.tip,
+                b.enabled,
+                b.action,
+            ));
+            // The Select dropdown's owner ruling (#456/#418) demoted
+            // wired commands (Select All, Select by Type, Lasso) into
+            // a button's menu — Tell Me walks the rows too, so they
+            // stay findable the way Visio's Tell Me surfaces dropdown
+            // rows. The dual builds stay structurally identical (the
+            // #257 invariant), so the positional zip pairs each row
+            // with its own English anchor.
+            for (m, em) in b.menu.iter().zip(eb.menu.iter()) {
+                // The parent command is already indexed — an identical
+                // child row (Refresh All's own first row) would show
+                // twice in the results and consume two slots (PR
+                // #630's CodeRabbit round 3). Identical means label,
+                // English anchor AND action all equal: a same-action
+                // row with a DISTINCT label keeps — the Developer
+                // dropdown's "Shape" row is separately searchable from
+                // its parent (round 4).
+                if m.action == b.action && m.label == b.a11y_label() && em.label == eb.a11y_label()
+                {
+                    continue;
+                }
+                out.push(entry(
+                    tab,
+                    b.icon,
+                    &m.label,
+                    &em.label,
+                    m.tip.as_deref().unwrap_or(""),
+                    // The row rides its parent's availability too: a
+                    // disabled split cannot open its flyout, so the
+                    // snapshot the ribbon renders from disables the
+                    // whole control (the no-document Select stack;
+                    // CodeRabbit round on this branch).
+                    b.enabled && m.enabled,
+                    m.action,
+                ));
+            }
         }
     }
     out
@@ -106,16 +149,24 @@ fn buttons(groups: Vec<ribbon::Group>) -> Vec<RibbonButton> {
     out
 }
 
-fn entry(tab: Tab, b: RibbonButton, en: RibbonButton) -> CommandEntry {
-    let (keywords, shortcut) = overlay(b.action);
+fn entry(
+    tab: Tab,
+    icon: Icon,
+    label: &str,
+    anchor: &str,
+    tip: &str,
+    enabled: bool,
+    action: Action,
+) -> CommandEntry {
+    let (keywords, shortcut) = overlay(action);
     CommandEntry {
         tab,
-        icon: b.icon,
-        label: b.a11y_label().to_string(),
-        anchor: en.a11y_label().to_string(),
-        tip: b.tip,
-        enabled: b.enabled,
-        action: b.action,
+        icon,
+        label: label.to_string(),
+        anchor: anchor.to_string(),
+        tip: tip.to_string(),
+        enabled,
+        action,
         keywords,
         shortcut,
     }
@@ -489,6 +540,38 @@ mod tests {
         assert!(find(&working, Action::NewPage).enabled);
         assert!(find(&working, Action::Group).enabled);
         assert!(find(&working, Action::ContainerDisband).enabled);
+    }
+
+    /// PR #630's CodeRabbit round 3: the identical parent/child dedup —
+    /// Refresh All's first menu row IS its own command, and the
+    /// registry indexes the parent once.
+    #[test]
+    fn identical_parent_and_menu_row_index_once() {
+        let reg = registry(&ctx());
+        assert_eq!(
+            reg.iter()
+                .filter(|e| e.action == Action::RefreshAll)
+                .count(),
+            1,
+            "the Refresh All parent command is indexed once"
+        );
+        // The distinct rows keep: the Select dropdown's child commands
+        // ride their own actions (the parent routes SelectMenu).
+        assert!(!find(&reg, Action::SelectAll).label.is_empty());
+        assert!(!find(&reg, Action::LassoTool).label.is_empty());
+        // PR #630's CodeRabbit round 4: a same-action row with a
+        // DISTINCT label keeps — the Developer dropdown's "Shape" row
+        // is separately searchable from its parent.
+        let shape_rows: Vec<&str> = reg
+            .iter()
+            .filter(|e| e.action == Action::ShowShapeSheet)
+            .map(|e| e.label.as_str())
+            .collect();
+        assert_eq!(
+            shape_rows.len(),
+            2,
+            "the parent and the distinct-label Shape row both index: {shape_rows:?}"
+        );
     }
 
     /// The overlay: synonyms the labels lack, accelerators the app

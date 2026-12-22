@@ -68,6 +68,8 @@ already-aligned = already aligned
 applies-to-the-ribbon-menus-and = Applies to the ribbon, menus, and dialogs. Drawing text is unaffected.
 apply = Apply
 apply-custom-size = Apply custom size
+area-select = Area Select
+area-select-planned = Area Select — planned (#628)
 arrange = Arrange
 arrange-all = Arrange All
 arrange-windows-planned = Arrange windows — planned
@@ -254,6 +256,7 @@ copy-as-picture-failed-e = copy as picture failed: { $e }
 copy-as-picture-menu = Copy as Picture…
 copy-picture = Copy Picture
 copy-planned = Copy — planned
+copy-the-selection-s-formatting = Copy the selection's formatting to the next shape you click; double-click to keep painting until Esc
 # $address (String) - argument
 # $e (String) - argument
 could-not-open-address-e = could not open { $address }: { $e }

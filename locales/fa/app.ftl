@@ -62,6 +62,8 @@ already-aligned = از قبل تراز است
 applies-to-the-ribbon-menus-and = روی نوار، منوها و گفت‌وگوها اعمال می‌شود؛ متنِ نقاشی بی‌تأثیر است.
 apply = اعمال
 apply-custom-size = اعمال اندازهٔ سفارشی
+area-select = گزینش ناحیه‌ای
+area-select-planned = گزینش ناحیه‌ای — برنامه‌ریزی‌شده (#628)
 arrange = چیدمان
 arrange-all = چیدمان همه
 arrange-windows-planned = چیدمان پنجره‌ها — برنامه‌ریزی شده
@@ -219,6 +221,7 @@ copy-as-picture-failed-e = رونوشت تصویری شکست خورد: { $e }
 copy-as-picture-menu = رونوشت به‌صورت تصویر…
 copy-picture = رونوشت تصویر
 copy-planned = رونوشت — برنامه‌ریزی شده
+copy-the-selection-s-formatting = قالب‌بندی گزینش را روی شکلی که بعد کلیک می‌کنید اعمال می‌کند؛ دوبار کلیک برای ادامه تا Esc
 could-not-open-address-e = بازکردن { $address } ممکن نشد: { $e }
 # $path - مسیر پرونده
 # $e - متن خطا

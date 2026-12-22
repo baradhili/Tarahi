@@ -387,6 +387,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "area-select",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "area-select-planned",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "arrange",
         attribute: None,
         vars: &[],
@@ -1375,6 +1389,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "copy-planned",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "copy-the-selection-s-formatting",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8764,14 +8785,14 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..64532,
-            Self::En => 64532..127813,
-            Self::Es => 127813..195392,
-            Self::Fa => 195392..276562,
-            Self::Ja => 276562..346076,
-            Self::Ko => 346076..409967,
-            Self::Ru => 409967..502307,
-            Self::ZhHans => 502307..557373,
+            Self::De => 0..64777,
+            Self::En => 64777..128272,
+            Self::Es => 128272..196100,
+            Self::Fa => 196100..277607,
+            Self::Ja => 277607..347373,
+            Self::Ko => 347373..411523,
+            Self::Ru => 411523..504287,
+            Self::ZhHans => 504287..559571,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9023,6 +9044,12 @@ impl L10nLanguage {
     }
     pub fn msg_apply_custom_size(&self) -> String {
         self.0.msg("apply-custom-size", None).unwrap()
+    }
+    pub fn msg_area_select(&self) -> String {
+        self.0.msg("area-select", None).unwrap()
+    }
+    pub fn msg_area_select_planned(&self) -> String {
+        self.0.msg("area-select-planned", None).unwrap()
     }
     pub fn msg_arrange(&self) -> String {
         self.0.msg("arrange", None).unwrap()
@@ -9634,6 +9661,9 @@ impl L10nLanguage {
     }
     pub fn msg_copy_planned(&self) -> String {
         self.0.msg("copy-planned", None).unwrap()
+    }
+    pub fn msg_copy_the_selection_s_formatting(&self) -> String {
+        self.0.msg("copy-the-selection-s-formatting", None).unwrap()
     }
     /// $address (String) - argument
     /// $e (String) - argument

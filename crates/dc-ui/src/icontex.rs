@@ -112,8 +112,59 @@ fn svg(name: &str) -> Option<&'static str> {
         "shape-outline" => include_str!("../assets/icons/shape-outline.svg"),
         "magnify" => include_str!("../assets/icons/magnify.svg"),
         "layers" => include_str!("../assets/icons/layers.svg"),
+        // #626: the arm sweep — every remaining mapped stem gets its
+        // registry arm. These commands painted fallback glyphs or
+        // plain chips forever (the #212 review's finding class, one
+        // wave earlier than the ones it fixed); the vendored assets
+        // are the glyphs. The `every_asset_stem_has_a_registry_arm`
+        // guard keeps the gap closed.
+        "aligncenter" => include_str!("../assets/icons/aligncenter.svg"),
+        "alignright" => include_str!("../assets/icons/alignright.svg"),
+        "arrow-expand-horizontal" => include_str!("../assets/icons/arrow-expand-horizontal.svg"),
+        "arrow-expand-vertical" => include_str!("../assets/icons/arrow-expand-vertical.svg"),
+        "bullets" => include_str!("../assets/icons/bullets.svg"),
+        "cloud-download" => include_str!("../assets/icons/cloud-download.svg"),
+        "connector" => include_str!("../assets/icons/connector.svg"),
+        "datetime" => include_str!("../assets/icons/datetime.svg"),
+        "eye" => include_str!("../assets/icons/eye.svg"),
+        "findreplace" => include_str!("../assets/icons/findreplace.svg"),
+        "format-letter-case" => include_str!("../assets/icons/format-letter-case.svg"),
+        "format-text-rotation-none" => {
+            include_str!("../assets/icons/format-text-rotation-none.svg")
+        }
+        "format-vertical-align-bottom" => {
+            include_str!("../assets/icons/format-vertical-align-bottom.svg")
+        }
+        "format-vertical-align-center" => {
+            include_str!("../assets/icons/format-vertical-align-center.svg")
+        }
+        "format-vertical-align-top" => {
+            include_str!("../assets/icons/format-vertical-align-top.svg")
+        }
+        "hand" => include_str!("../assets/icons/hand.svg"),
+        "help-circle-outline" => include_str!("../assets/icons/help-circle-outline.svg"),
+        "justify" => include_str!("../assets/icons/justify.svg"),
+        "line" => include_str!("../assets/icons/line.svg"),
+        "lock" => include_str!("../assets/icons/lock.svg"),
+        "magnet" => include_str!("../assets/icons/magnet.svg"),
+        "magnify-expand" => include_str!("../assets/icons/magnify-expand.svg"),
+        "rect" => include_str!("../assets/icons/rect.svg"),
+        "selection-ellipse" => include_str!("../assets/icons/selection-ellipse.svg"),
+        "selectionpane" => include_str!("../assets/icons/selectionpane.svg"),
+        "stamp" => include_str!("../assets/icons/stamp.svg"),
+        "texttool" => include_str!("../assets/icons/texttool.svg"),
+        "title" => include_str!("../assets/icons/title.svg"),
+        "vector-point" => include_str!("../assets/icons/vector-point.svg"),
         _ => return None,
     })
+}
+
+/// Whether the asset stem has a registry arm — the #626 reopen
+/// guard's probe (`svg` stays private; this is the test's only
+/// surface: a mapped stem without an arm paints its fallback chip or
+/// glyph forever).
+pub fn has_arm(name: &str) -> bool {
+    svg(name).is_some()
 }
 
 /// Tint an MDI svg: MDI paths inherit the root `fill` (or use

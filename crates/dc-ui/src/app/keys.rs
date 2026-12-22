@@ -202,6 +202,13 @@ impl App {
                 && !kb_owned
                 && self.page_menu.is_none()
                 && !self.popup_open_last_frame
+                // #456/#418: a PENDING Select menu (dispatched this
+                // frame — Tell Me's route) owns Esc before its first
+                // draw too: the mirror only knows popups once drawn,
+                // and without this the same press both closed the
+                // menu and reset the Lasso tool (PR #630's CodeRabbit
+                // round 4).
+                && self.select_menu.is_none()
             {
                 let consumed = self.close_front_dialog();
                 if consumed {
@@ -583,6 +590,7 @@ impl App {
             || self.find.open
             || self.repl.open
             || self.find_menu.is_some()
+            || self.select_menu.is_some()
             || self.snap_dlg_open
             || self.zoom_dlg_open
             || self.pagesetup_open

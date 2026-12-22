@@ -1118,3 +1118,49 @@ fn tellme_document_rows_match_and_navigate() {
         "the footer pre-filled the Find dialog with the query"
     );
 }
+
+/// PR #630's CodeRabbit round 3: Tell Me activating Select opens the
+/// selection dropdown — the SelectMenu command-activation route —
+/// instead of the macro-placeholder. Needs a document: the Select
+/// control is doc-gated. (The keytip route does not reach Select: the
+/// Home letter pool exhausts before the Editing group — Find carries
+/// no keytip either — so Tell Me is the activation surface.)
+#[test]
+fn tellme_select_entry_opens_the_selection_menu() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = common::shell_fixture(tmp.path());
+    let mut harness = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            App::with_doc(&doc),
+        );
+    harness.run();
+    harness.get_by_label("Tell Me").click();
+    harness.run();
+    harness.get_by_label("Tell Me").type_text("select");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(
+        !harness.state().debug_tellme_open(),
+        "Enter dispatched the top hit and closed the panel"
+    );
+    for row in [
+        "Select All",
+        "Select by Type…",
+        "Lasso Select",
+        "Area Select",
+    ] {
+        assert!(
+            harness.query_all_by_label_contains(row).count() > 0,
+            "the Select dropdown's {row:?} row did not render"
+        );
+    }
+}
