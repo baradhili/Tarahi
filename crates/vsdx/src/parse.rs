@@ -336,8 +336,25 @@ fn next(r: &mut quick_xml::Reader<&[u8]>) -> Result<Ev> {
             // Text/CData (handled by raw capture), Decl, comments, PIs,
             // doctypes: transparent.
             Ok(_) => continue,
-            Err(e) => bail!("XML error: {e}"),
+            Err(e) => bail!("XML error: {}", xml_err_text(&e)),
         }
+    }
+}
+
+/// quick-xml 0.43 collapsed `Error`'s `Display` to bare category
+/// strings — `IllFormed` prints "ill-formed XML" and never says WHICH
+/// element broke (0.42 printed the inner
+/// `IllFormedError::MissingEndTag`/`MismatchedEndTag` detail). The
+/// repair diagnostics and the tests pinning them need the element
+/// name: format the payloads the way 0.42's `Display` did (#629).
+fn xml_err_text(e: &quick_xml::Error) -> String {
+    match e {
+        quick_xml::Error::Io(e) => format!("I/O error: {e}"),
+        quick_xml::Error::Syntax(e) => format!("syntax error: {e}"),
+        quick_xml::Error::IllFormed(e) => format!("ill-formed document: {e}"),
+        quick_xml::Error::InvalidAttr(e) => format!("error while parsing attribute: {e}"),
+        // Encoding/Escape/Namespace keep their own detail in 0.43.
+        other => other.to_string(),
     }
 }
 
@@ -414,7 +431,7 @@ fn read_raw_inner(r: &mut quick_xml::Reader<&[u8]>) -> Result<String> {
         let mut buf = Vec::new();
         let ev = r
             .read_event_into(&mut buf)
-            .map_err(|e| anyhow::anyhow!("XML error in raw element: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("XML error in raw element: {}", xml_err_text(&e)))?;
         match ev {
             Event::Start(e) => {
                 push_reconstructed_open(&mut out, &e, false);
@@ -1187,7 +1204,7 @@ fn next_val_child(r: &mut quick_xml::Reader<&[u8]>, eof_is_end: bool) -> Result<
         let mut buf = Vec::new();
         let ev = r
             .read_event_into(&mut buf)
-            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("XML error: {}", xml_err_text(&e)))?;
         match ev {
             Event::Start(e) => {
                 let (name, attrs) = (e.name().as_ref().to_string(), attrs_of(&e));
@@ -1239,7 +1256,7 @@ fn expect_bare_tail(r: &mut quick_xml::Reader<&[u8]>) -> Result<()> {
             Ok(Event::Eof) => return Ok(()),
             Ok(e) if is_ignorable(&e) => {}
             Ok(_) => bail!("validation part carries content after its root"),
-            Err(e) => bail!("XML error after the validation root: {e}"),
+            Err(e) => bail!("XML error after the validation root: {}", xml_err_text(&e)),
         }
     }
 }
@@ -1328,7 +1345,7 @@ pub(crate) fn parse_validation_xml(xml: &str) -> Result<Validation> {
         let mut buf = Vec::new();
         let ev = r
             .read_event_into(&mut buf)
-            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("XML error: {}", xml_err_text(&e)))?;
         match ev {
             Event::Start(e) => {
                 take_root(&e)?;
@@ -1451,7 +1468,12 @@ fn formula_text(raw: &str) -> Result<String> {
             }
             Ok(Event::Eof) => return Ok(out),
             Ok(_) => {}
-            Err(e) => return Err(anyhow::anyhow!("XML error in a formula: {e}")),
+            Err(e) => {
+                return Err(anyhow::anyhow!(
+                    "XML error in a formula: {}",
+                    xml_err_text(&e)
+                ))
+            }
         }
     }
 }
@@ -1619,7 +1641,7 @@ pub(crate) fn parse_data_recordsets_xml(xml: &str) -> Result<DataParts> {
         let mut buf = Vec::new();
         let ev = r
             .read_event_into(&mut buf)
-            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("XML error: {}", xml_err_text(&e)))?;
         match ev {
             Event::Start(e) => {
                 take_root(&e)?;
@@ -1872,7 +1894,7 @@ pub(crate) fn parse_ado_cache_xml(xml: &str) -> Result<AdoCache> {
         let mut buf = Vec::new();
         let ev = r
             .read_event_into(&mut buf)
-            .map_err(|e| anyhow::anyhow!("XML error: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("XML error: {}", xml_err_text(&e)))?;
         match ev {
             Event::Start(e) => {
                 take_root(&e)?;
