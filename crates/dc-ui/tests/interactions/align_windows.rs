@@ -1171,8 +1171,11 @@ fn editing_select_dropdown_selects_all_and_gates_area_select() {
     );
 
     // The menu closed on the pick; re-open for the inert row. Area
-    // Select has no mechanism yet (#628) — disabled, and its click
-    // must not touch the selection.
+    // Select has no mechanism yet (#628) — the row renders disabled,
+    // and its click must dispatch nothing: no selection change AND no
+    // tool swap (a selection-only check would pass even if the row
+    // wired Tool::Lasso — CodeRabbit round on this branch).
+    let tool_before = h.state().debug_tool();
     h.get_by_label("Select").click();
     h.run();
     h.get_by_label("Area Select").click();
@@ -1181,5 +1184,10 @@ fn editing_select_dropdown_selects_all_and_gates_area_select() {
         h.state().debug_sel_set_len(),
         2,
         "the disabled Area Select row is inert"
+    );
+    assert_eq!(
+        h.state().debug_tool(),
+        tool_before,
+        "the disabled Area Select row dispatches nothing"
     );
 }

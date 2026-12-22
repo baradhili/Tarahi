@@ -340,8 +340,10 @@ pub const TABS: &[Tab] = &[
 ];
 
 /// Icon glyphs drawn with epaint primitives. One enum per ribbon icon;
-/// cheap and colorful like the Office ribbon, but ours.
-#[derive(Debug, Clone, Copy)]
+/// cheap and colorful like the Office ribbon, but ours. `EnumIter` is
+/// the #626 reopen guard's enumeration — every variant walks the
+/// stem→registry-arm check in `tests/icon_pixels.rs`.
+#[derive(Debug, Clone, Copy, strum::EnumIter)]
 pub enum Icon {
     Save,
     Undo,
