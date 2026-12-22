@@ -1511,6 +1511,172 @@ fn a_character_reference_after_a_balanced_rels_root_is_malformed() {
     );
 }
 
+/// #493: a page referencing entities nothing declares — in text and in
+/// an attribute value. The opener keeps both verbatim (the part opens
+/// here), Visio refuses the file, so the validator WARNS naming the
+/// part and the reference — never an `xml-malformed` error, which
+/// would make repair drop readable content.
+const ENTITY_PAGE1: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Cell N='Comment' V='see &bar; for details'/>
+  <Text>Budget &foo; total</Text>
+</Shape>
+</Shapes>
+</PageContents>"#;
+
+#[test]
+fn undeclared_entity_references_warn_and_never_drop() {
+    let pkg = Pkg {
+        page1: ENTITY_PAGE1,
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    let entity: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-entity-undeclared")
+        .collect();
+    assert_eq!(entity.len(), 2, "got: {diags:?}");
+    for d in &entity {
+        assert_eq!(d.part, "visio/pages/page1.xml");
+        assert_eq!(d.severity, Severity::Warning);
+    }
+    // Document order: the Cell's attribute reference, then the Text
+    // content one — each named with where it sits.
+    assert!(
+        entity[0].message.contains("&bar; in attribute V of <Cell>"),
+        "got: {:?}",
+        entity[0].message
+    );
+    assert!(
+        entity[1].message.contains("&foo; in text content"),
+        "got: {:?}",
+        entity[1].message
+    );
+    // The part is WELL-FORMED — the symptom the rule exists for.
+    assert!(!rules(&diags).contains(&"xml-malformed"), "got: {diags:?}");
+    // The opener accepts the part unchanged.
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(doc.pages[0].shapes.len(), 1);
+    // Repair leaves it untouched: no applied row, byte-identical part.
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(extract_part(&fixed, "visio/pages/page1.xml"), ENTITY_PAGE1);
+}
+
+#[test]
+fn declared_references_and_cdata_never_warn() {
+    // The references XML itself declares — the five predefined
+    // entities and decimal/hex character references, in text and in
+    // attribute values — and a reference inside CDATA (literal text,
+    // never a reference) stay silent.
+    let page1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Cell N='Comment' V='a &quot;quoted&quot; word'/>
+  <Text>AT&amp;T grew &#65;&#x41;<![CDATA[&undeclared;]]></Text>
+</Shape>
+</Shapes>
+</PageContents>"#;
+    let pkg = Pkg {
+        page1,
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    assert!(diags.is_empty(), "got: {diags:?}");
+}
+
+#[test]
+fn the_undeclared_reference_list_is_bounded() {
+    // The warning list is diagnostic, not an inventory: a part of
+    // repeated references names the first hundred and reports the
+    // remainder once, so a crafted part cannot grow the report (and
+    // its allocations) without bound.
+    let refs = "&foo;".repeat(105);
+    let page1 = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Text>{refs}</Text>
+</Shape>
+</Shapes>
+</PageContents>"#
+    );
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), page1.into_bytes()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    let entity: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-entity-undeclared")
+        .collect();
+    assert_eq!(entity.len(), 101, "got {} rows", entity.len());
+    assert!(
+        entity[100].message.contains("...and 5 more"),
+        "got: {:?}",
+        entity[100].message
+    );
+}
+
+#[test]
+fn a_doctype_part_is_not_judged_for_entity_references() {
+    // A DOCTYPE can declare entities this validator does not read
+    // (quick-xml never expands them either way) — the rule stays
+    // silent for a part carrying one instead of guessing. The control:
+    // the same reference without the DOCTYPE warns (the test above).
+    let page1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE PageContents [<!ENTITY foo "declared">]>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Text>&foo;</Text>
+</Shape>
+</Shapes>
+</PageContents>"#;
+    let pkg = Pkg {
+        page1,
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    assert!(
+        !rules(&diags).contains(&"xml-entity-undeclared"),
+        "a DOCTYPE part is not judged: {diags:?}"
+    );
+    assert!(
+        !rules(&diags).contains(&"xml-malformed"),
+        "a DOCTYPE before the root is legal: {diags:?}"
+    );
+}
+
 #[test]
 fn an_undecodable_relationship_value_leaves_the_sidecar_untouched() {
     // `rel_from` reads through the opener's decoder, which takes a
