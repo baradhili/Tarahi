@@ -652,9 +652,10 @@ fn add_page_materializes_part_rels_and_content_type() {
 fn remove_page_undo_restores_it() {
     let (ed, tmp) = open_fixture();
     let mut ed = ed;
+    ed.apply(AddPage::new("Page-2")).unwrap();
     ed.apply(RemovePage::new(0)).unwrap();
-    assert_eq!(ed.doc.pages.len(), 0);
-    let out = tmp.path().join("nopages.vsdx");
+    assert_eq!(ed.doc.pages.len(), 1);
+    let out = tmp.path().join("onepage.vsdx");
     ed.save_as(&out).unwrap();
     let pkg = vsdx::Package::open(&out).unwrap();
     assert!(!pkg.part_names().contains(&"visio/pages/page1.xml"));
@@ -662,9 +663,22 @@ fn remove_page_undo_restores_it() {
     assert!(!ct.contains("page1.xml"));
 
     ed.undo().unwrap();
-    assert_eq!(ed.doc.pages.len(), 1);
+    assert_eq!(ed.doc.pages.len(), 2);
     assert_eq!(ed.doc.pages[0].name, "Page-1");
     assert_eq!(ed.doc.pages[0].part, "visio/pages/page1.xml");
+}
+
+#[test]
+fn remove_last_page_is_refused() {
+    let (ed, _tmp) = open_fixture();
+    let mut ed = ed;
+    assert_eq!(ed.doc.pages.len(), 1);
+    let res = ed.apply(RemovePage::new(0));
+    assert!(
+        res.is_err(),
+        "removing the last page must be refused, but it succeeded"
+    );
+    assert_eq!(ed.doc.pages.len(), 1, "the refused page must stay");
 }
 
 /// #137: a geometry vertex edit is one reversible row-cell pair —

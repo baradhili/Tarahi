@@ -508,6 +508,37 @@ fn edit_rejects_malformed_input_on_stderr_with_a_nonzero_exit() {
     assert!(!stderr.is_empty());
 }
 
+/// #618: `--remove-page` on the only page must be refused on stderr with
+/// a nonzero exit, and no output package may be written.
+#[test]
+fn edit_remove_last_page_is_refused_and_writes_no_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The blank starter has exactly one page.
+    let doc = blank_doc(tmp.path(), "one.vsdx");
+    let page_id = dc_core::Editor::new_blank().doc.pages[0].id;
+    let out_path = tmp.path().join("no-pages.vsdx");
+    let out = run(
+        tmp.path(),
+        &[
+            "edit",
+            arg(&doc),
+            "-o",
+            "no-pages.vsdx",
+            "--remove-page",
+            &page_id.to_string(),
+        ],
+    );
+    let stderr = fails(&out);
+    assert!(
+        stderr.contains("keeps at least one page"),
+        "stderr should explain the refusal: {stderr}"
+    );
+    assert!(
+        !out_path.exists(),
+        "a refused edit must not write the output package"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // info/inspect: the read-only subcommands succeed on a real package
 // and report missing files on stderr.

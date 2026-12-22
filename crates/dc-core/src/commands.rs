@@ -4889,6 +4889,9 @@ impl crate::Command for RemovePage {
         format!("remove page {}", self.page)
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        if doc.pages.len() <= 1 {
+            bail!("a document keeps at least one page — Visio refuses to delete the last page");
+        }
         let pos = doc
             .pages
             .iter()
