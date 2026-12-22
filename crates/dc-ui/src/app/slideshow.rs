@@ -40,6 +40,12 @@ impl App {
         self.quick_menu = None;
         self.ctx_menu = None;
         self.page_menu = None;
+        // #456/#418: a pending Select menu dies with the shell it
+        // belongs to — a picked row would otherwise dispatch from
+        // behind the show (PR #630's CodeRabbit round 4; the
+        // find_menu twin predates this PR).
+        self.select_menu = None;
+        self.select_menu_fresh = false;
         // A live drag cannot survive into a mode whose canvas is
         // gone — dropping it cancels the drag without a commit.
         self.drag = None;

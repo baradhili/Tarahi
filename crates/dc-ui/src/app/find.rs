@@ -496,9 +496,15 @@ impl App {
             self.select_menu_fresh = false;
             return;
         }
-        let outside_primary = ctx.input(|i| i.pointer.primary_clicked());
+        // Outside-CLICK close (the Task Panes idiom), gated one frame
+        // so the opening dispatch's frame cannot shut the menu it
+        // made. ANY button closes — a secondary click outside the
+        // menu dismisses it too (PR #630's CodeRabbit round 4); the
+        // egui CloseOnClickOutside flag never engages because the
+        // popup's id is unique per frame.
+        let outside_click = ctx.input(|i| i.pointer.any_click());
         if let Some(ir) = &popup {
-            if outside_primary
+            if outside_click
                 && !ir
                     .response
                     .rect

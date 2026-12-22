@@ -100,8 +100,13 @@ pub fn registry(ctx: &TabCtx) -> Vec<CommandEntry> {
                 // The parent command is already indexed — an identical
                 // child row (Refresh All's own first row) would show
                 // twice in the results and consume two slots (PR
-                // #630's CodeRabbit round 3). Distinct rows keep.
-                if m.action == b.action {
+                // #630's CodeRabbit round 3). Identical means label,
+                // English anchor AND action all equal: a same-action
+                // row with a DISTINCT label keeps — the Developer
+                // dropdown's "Shape" row is separately searchable from
+                // its parent (round 4).
+                if m.action == b.action && m.label == b.a11y_label() && em.label == eb.a11y_label()
+                {
                     continue;
                 }
                 out.push(entry(
@@ -554,6 +559,19 @@ mod tests {
         // ride their own actions (the parent routes SelectMenu).
         assert!(!find(&reg, Action::SelectAll).label.is_empty());
         assert!(!find(&reg, Action::LassoTool).label.is_empty());
+        // PR #630's CodeRabbit round 4: a same-action row with a
+        // DISTINCT label keeps — the Developer dropdown's "Shape" row
+        // is separately searchable from its parent.
+        let shape_rows: Vec<&str> = reg
+            .iter()
+            .filter(|e| e.action == Action::ShowShapeSheet)
+            .map(|e| e.label.as_str())
+            .collect();
+        assert_eq!(
+            shape_rows.len(),
+            2,
+            "the parent and the distinct-label Shape row both index: {shape_rows:?}"
+        );
     }
 
     /// The overlay: synonyms the labels lack, accelerators the app
