@@ -1355,7 +1355,8 @@ fn rels_name_for(part: &str) -> String {
 /// The structural discovery: the main document part and the
 /// pages/masters indexes, with `clean` saying every rels part it
 /// consulted parsed (a malformed root rels yields an unreliable set,
-/// and repair must not drop anything on it). The main part carries
+/// and repair must not drop anything on it; the walk candidates'
+/// sidecars meet the same gate, #491). The main part carries
 /// the opener's own fallbacks (`parse::find_main_part`) — the
 /// `/document` relationship, then the conventional `visio/document.xml`
 /// path, then the content-type walk — so repair never drops a part the
@@ -1475,8 +1476,26 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
         for other in mains.iter().skip(1) {
             let rels = rels_name_for(other);
             out.also_structural.insert(other.clone());
-            if let Some(text) = stored_part(parts, &ci, &rels).and_then(|raw| decode_xml(raw).ok())
-            {
+            // The primary candidate's gate, one candidate out (#491):
+            // an undecodable or malformed sidecar cannot be trusted
+            // to name this candidate's indexes, so the pages or
+            // masters part behind it would stay unprotected and the
+            // drop pass could delete it as malformed — discovery goes
+            // unclean (the drop pass stands down) and the candidate
+            // is SKIPPED, while every readable candidate, and the
+            // primary below, keep feeding the coverage pass their
+            // roles: `clean` gates drops alone, not the typing
+            // repairs that still run (CodeRabbit on #491). A MISSING
+            // sidecar names nothing: there is no index to protect.
+            if let Some(raw) = stored_part(parts, &ci, &rels) {
+                let Ok(text) = decode_xml(raw) else {
+                    out.clean = false;
+                    continue;
+                };
+                if check_well_formed(&text).is_err() {
+                    out.clean = false;
+                    continue;
+                }
                 let (pages, masters) = indexes_from_rels(&ci, &rels, &text);
                 if let Some(p) = pages {
                     out.also_pages.insert(p.clone());
@@ -1502,18 +1521,20 @@ fn index_parts(parts: &BTreeMap<String, Vec<u8>>) -> Structural {
     // have named went unprotected.
     if let Some(raw) = stored_part(parts, &ci, &doc_rels) {
         // Same rule one level down: a malformed doc rels cannot be
-        // trusted to name the indexes.
-        let Ok(doc_text) = decode_xml(raw) else {
-            out.clean = false;
-            return out;
-        };
-        if check_well_formed(&doc_text).is_err() {
-            out.clean = false;
-            return out;
+        // trusted to name the indexes — but only ITS indexes. The
+        // readable candidates above keep their roles, so discovery
+        // marks itself unclean and falls through to the content-role
+        // union below instead of returning (CodeRabbit on #491's
+        // round: the early return left an uncovered alternate page
+        // typed octet-stream where its own index named it a page).
+        match decode_xml(raw) {
+            Ok(doc_text) if check_well_formed(&doc_text).is_ok() => {
+                let (pages, masters) = indexes_from_rels(&ci, &doc_rels, &doc_text);
+                out.pages = pages;
+                out.masters = masters;
+            }
+            _ => out.clean = false,
         }
-        let (pages, masters) = indexes_from_rels(&ci, &doc_rels, &doc_text);
-        out.pages = pages;
-        out.masters = masters;
     }
     // Page/master content roles straight from the index
     // relationships (round 4): a page at ANY path carries the
@@ -1727,9 +1748,10 @@ pub fn repair_package(bytes: &[u8]) -> (Vec<u8>, Vec<AppliedRepair>) {
     // `applied`, so empty means unchanged).
     // -- malformed parts --------------------------------------------------
     // Drops run ONLY on a clean structural discovery: a malformed
-    // `_rels/.rels` (or the document part's own rels) makes the
-    // protected set unreliable, and an unreliable set could name the
-    // main document part as droppable (CodeRabbit round 2).
+    // `_rels/.rels` (or the document part's own rels — any candidate
+    // the content-type walk protects, #491) makes the protected set
+    // unreliable, and an unreliable set could name the main document
+    // part as droppable (CodeRabbit round 2).
     let structural = index_parts(&parts);
     let protected = structural.protected();
     // The manifest, read BEFORE any drop — both the drop filter (what
