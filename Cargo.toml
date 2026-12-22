@@ -25,7 +25,7 @@ rusqlite = { version = "0.44", features = ["bundled", "limits"] }
 # library — the same CI-legs rule as rusqlite's `bundled`); W4.5a's
 # writer beside it.
 calamine = { version = "0.40", default-features = false }
-rust_xlsxwriter = { version = "0.106", default-features = false }
+rust_xlsxwriter = { version = "0.107", default-features = false }
 
 # #539: the vendored font consts' bytes materialize once per codegen
 # unit that references them (consts carry no stable symbol), so a
