@@ -1601,7 +1601,10 @@ fn the_undeclared_reference_list_is_bounded() {
     // The warning list is diagnostic, not an inventory: a part of
     // repeated references names the first hundred and reports the
     // remainder once, so a crafted part cannot grow the report (and
-    // its allocations) without bound.
+    // its allocations) without bound. The attribute references AFTER
+    // the text budget is spent are counted but never retained — the
+    // cap applies before the key copy (CodeRabbit on #631), so a huge
+    // attribute key beside thousands of references cannot amplify.
     let refs = "&foo;".repeat(105);
     let page1 = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -1612,6 +1615,7 @@ fn the_undeclared_reference_list_is_bounded() {
   <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
   <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
   <Text>{refs}</Text>
+  <Cell N='Note' V='&z1;&z2;&z3;'/>
 </Shape>
 </Shapes>
 </PageContents>"#
@@ -1637,11 +1641,62 @@ fn the_undeclared_reference_list_is_bounded() {
         .filter(|d| d.rule_id == "xml-entity-undeclared")
         .collect();
     assert_eq!(entity.len(), 101, "got {} rows", entity.len());
+    // 105 text + 3 attribute occurrences: the first hundred named
+    // (all of them text — the attribute's budget is spent), the eight
+    // beyond reported once.
     assert!(
-        entity[100].message.contains("...and 5 more"),
+        entity[100].message.contains("...and 8 more"),
         "got: {:?}",
         entity[100].message
     );
+}
+
+#[test]
+fn malformed_character_references_warn() {
+    // CodeRabbit on #631: only a WELL-FORMED character reference is
+    // one XML declares — `&#xZZ;`, `&#;`, `&#abc;` and `&#0;` (XML has
+    // no character 0) are not. A blanket `#` prefix let each pass
+    // silently in text and in attribute values while the opener
+    // reconstructs them verbatim and Visio refuses the file — they
+    // warn like any undeclared reference. The well-formed decimal and
+    // hex forms stay silent (declared_references_and_cdata_never_warn).
+    let page1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Cell N='Comment' V='&#abc;'/>
+  <Text>&#xZZ;&#0;&#;</Text>
+</Shape>
+</Shapes>
+</PageContents>"#;
+    let pkg = Pkg {
+        page1,
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    let entity: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-entity-undeclared")
+        .collect();
+    assert_eq!(entity.len(), 4, "got: {diags:?}");
+    for reference in ["&#xZZ;", "&#0;", "&#;", "&#abc;"] {
+        assert!(
+            entity
+                .iter()
+                .any(|d| d.message.contains(&format!("entity reference {reference}"))),
+            "{reference} not named: {:?}",
+            entity.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        !rules(&diags).contains(&"xml-malformed"),
+        "still a warning, never a drop criterion: {diags:?}"
+    );
+    // The opener reconstructs these verbatim too — the part opens.
+    assert!(vsdx::parse::parse_bytes(&pkg_bytes(&pkg)).is_ok());
 }
 
 #[test]

@@ -1101,17 +1101,28 @@ fn decode_xml(data: &[u8]) -> Result<String, String> {
 /// it away never saw the error (CodeRabbit round 6). While iterating,
 /// collect the undeclared entity references in the RAW values (#493)
 /// as `(attribute key, reference name)` pairs: quick-xml leaves
-/// attribute references unexpanded, so only this scan sees them.
+/// attribute references unexpanded, so only this scan sees them. The
+/// [`MAX_UNDECLARED_REFS_NAMED`] cap applies BEFORE the key copy
+/// (CodeRabbit on #631): only pairs the bounded report can still name
+/// are retained — a pathological element (a huge attribute key beside
+/// thousands of references) must not amplify a small part into
+/// unbounded retained pairs. The rest are counted into `seen`, and
+/// iteration always continues so a malformed attribute still errors.
 fn check_attributes(
     e: &quick_xml::events::BytesStart,
     undeclared: &mut Vec<(String, String)>,
+    named_so_far: usize,
+    seen: &mut usize,
 ) -> Result<(), quick_xml::events::attributes::AttrError> {
     let mut attributes = e.attributes();
     loop {
         match attributes.next() {
             Some(Ok(a)) => {
                 scan_undeclared_refs(a.value.as_ref(), |name| {
-                    undeclared.push((a.key.as_ref().to_string(), name.to_string()));
+                    if named_so_far + undeclared.len() < MAX_UNDECLARED_REFS_NAMED {
+                        undeclared.push((a.key.as_ref().to_string(), name.to_string()));
+                    }
+                    *seen += 1;
                 });
                 continue;
             }
@@ -1127,16 +1138,6 @@ fn check_attributes(
 /// bound the way the part-read limits bound the parts themselves. Past
 /// the cap the scan keeps counting and reports the remainder once.
 const MAX_UNDECLARED_REFS_NAMED: usize = 100;
-
-/// Record one undeclared-reference finding under
-/// [`MAX_UNDECLARED_REFS_NAMED`] — `seen` counts every occurrence so
-/// the truncation note can name the remainder.
-fn note_undeclared(message: String, named: &mut Vec<String>, seen: &mut usize) {
-    if named.len() < MAX_UNDECLARED_REFS_NAMED {
-        named.push(message);
-    }
-    *seen += 1;
-}
 
 /// The undeclared entity references in a raw value run, reported
 /// left-to-right. Pairing mirrors the reader's own tokenizer: `&`
@@ -1166,12 +1167,36 @@ fn scan_undeclared_refs(value: &str, mut found: impl FnMut(&str)) {
 
 /// Whether `name` — what stands between `&` and `;` — is a reference
 /// XML itself declares: the five predefined entities (case-sensitive;
-/// `&AMP;` is as undeclared as `&foo;`) or a character reference
-/// (`#65`, `#x41`). The opener resolves exactly these and keeps
-/// anything else verbatim ([`crate::opc::unescape`]); Visio refuses
-/// the file for the rest.
+/// `&AMP;` is as undeclared as `&foo;`) or a WELL-FORMED character
+/// reference (`#65`, `#x41`) — `#xZZ;`, `#abc;`, `#;` and `#0;` are
+/// not ones (CodeRabbit on #631): quick-xml emits them unchecked and
+/// the opener reconstructs them verbatim, Visio refuses the file. The
+/// opener resolves exactly the declared forms and keeps anything else
+/// verbatim ([`crate::opc::unescape`]).
 fn is_undeclared(name: &str) -> bool {
-    !matches!(name, "amp" | "lt" | "gt" | "quot" | "apos") && !name.starts_with('#')
+    !matches!(name, "amp" | "lt" | "gt" | "quot" | "apos") && !is_char_ref_name(name)
+}
+
+/// Whether `name` is a well-formed numeric character reference body:
+/// `#` plus decimal digits, or `#x` plus hex digits, naming a code
+/// point other than U+0000 (XML has no character 0). Code points XML
+/// 1.0 forbids beyond that (for example `#1`) are not rejected here —
+/// this checks the reference's FORM, not the document's character
+/// legality.
+fn is_char_ref_name(name: &str) -> bool {
+    let (digits, radix) = match name.strip_prefix("#x") {
+        Some(hex) => (hex, 16),
+        None => match name.strip_prefix('#') {
+            Some(dec) => (dec, 10),
+            None => return false,
+        },
+    };
+    !digits.is_empty()
+        && digits.chars().all(|c| c.is_digit(radix))
+        && u32::from_str_radix(digits, radix)
+            .ok()
+            .and_then(char::from_u32)
+            .is_some_and(|c| c != '\0')
 }
 
 /// A full pull-parse of the document — well-formedness plus the ONE
@@ -1212,23 +1237,23 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                 // so a checker that never looked let a
                 // `Target="a" Target="b"` relationship pass (CodeRabbit
                 // round 6).
-                if let Err(ae) = check_attributes(&e, &mut attr_refs) {
+                if let Err(ae) =
+                    check_attributes(&e, &mut attr_refs, undeclared.len(), &mut undeclared_seen)
+                {
                     return Err(format!(
                         "{ae} in <{}> at offset {}",
                         e.name().as_ref(),
                         r.buffer_position()
                     ));
                 }
+                // The pairs arrive already capped (see check_attributes),
+                // so each drain fits the report's remaining budget.
                 for (key, name) in attr_refs.drain(..) {
-                    note_undeclared(
-                        format!(
-                            "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
-                            e.name().as_ref(),
-                            r.buffer_position()
-                        ),
-                        &mut undeclared,
-                        &mut undeclared_seen,
-                    );
+                    undeclared.push(format!(
+                        "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
+                        e.name().as_ref(),
+                        r.buffer_position()
+                    ));
                 }
                 saw_element = true;
                 stack.push(e.name().as_ref().to_string());
@@ -1240,7 +1265,9 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                     }
                     roots += 1;
                 }
-                if let Err(ae) = check_attributes(&e, &mut attr_refs) {
+                if let Err(ae) =
+                    check_attributes(&e, &mut attr_refs, undeclared.len(), &mut undeclared_seen)
+                {
                     return Err(format!(
                         "{ae} in <{}> at offset {}",
                         e.name().as_ref(),
@@ -1248,15 +1275,11 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                     ));
                 }
                 for (key, name) in attr_refs.drain(..) {
-                    note_undeclared(
-                        format!(
-                            "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
-                            e.name().as_ref(),
-                            r.buffer_position()
-                        ),
-                        &mut undeclared,
-                        &mut undeclared_seen,
-                    );
+                    undeclared.push(format!(
+                        "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
+                        e.name().as_ref(),
+                        r.buffer_position()
+                    ));
                 }
                 saw_element = true;
             }
@@ -1326,14 +1349,13 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
             Ok(Event::GeneralRef(reference)) => {
                 let name: &str = reference.as_ref();
                 if is_undeclared(name) {
-                    note_undeclared(
-                        format!(
+                    if undeclared.len() < MAX_UNDECLARED_REFS_NAMED {
+                        undeclared.push(format!(
                             "undeclared entity reference &{name}; in text content at offset {}",
                             r.buffer_position()
-                        ),
-                        &mut undeclared,
-                        &mut undeclared_seen,
-                    );
+                        ));
+                    }
+                    undeclared_seen += 1;
                 }
             }
             Err(e) => return Err(format!("{e} at offset {}", r.buffer_position())),
