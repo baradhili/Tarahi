@@ -156,6 +156,12 @@ pub struct App {
     /// `Some` while the menu is open (the Task Panes pattern).
     find_menu: Option<Pos2>,
     find_menu_fresh: bool,
+    /// #456/#418: the Select dropdown's anchor for the
+    /// command-activation route (Tell Me / the Select keytip) — the
+    /// Find-menu's Task Panes pattern; the mouse opens the button's
+    /// own flyout instead.
+    select_menu: Option<Pos2>,
+    select_menu_fresh: bool,
     /// File ▸ Options (#268): the dialog's open flag and draft (the
     /// domain lives in `options.rs`; the app shell keeps the state
     /// fields + glue — the decomposition direction).

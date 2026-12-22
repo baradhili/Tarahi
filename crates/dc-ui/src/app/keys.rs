@@ -583,6 +583,7 @@ impl App {
             || self.find.open
             || self.repl.open
             || self.find_menu.is_some()
+            || self.select_menu.is_some()
             || self.snap_dlg_open
             || self.zoom_dlg_open
             || self.pagesetup_open

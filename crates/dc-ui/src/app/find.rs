@@ -438,6 +438,76 @@ impl App {
             }
         }
     }
+
+    /// #456/#418: the Editing group's Select dropdown — the
+    /// command-activation route (Tell Me / the Select keytip), the
+    /// Task Panes pattern beside `find_menu`. The rows are the ONE
+    /// list the ribbon button's flyout also renders
+    /// (`ribbon::home::select_menu_entries`); a disabled entry's tip
+    /// reads on hover — the only way a greyed command can say what it
+    /// is.
+    pub(super) fn select_menu(&mut self, ctx: &egui::Context) {
+        let Some(anchor) = self.select_menu else {
+            return;
+        };
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.select_menu = None;
+            self.select_menu_fresh = false;
+            return;
+        }
+        let s = crate::i18n::strs();
+        let mut pick: Option<Action> = None;
+        let menu = egui::Popup::new(
+            egui::Id::unique("dc-select-menu"),
+            ctx.clone(),
+            anchor,
+            egui::LayerId::background(),
+        )
+        .kind(egui::PopupKind::Menu)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let popup = menu.show(|ui| {
+            ui.set_min_width(150.0);
+            for e in crate::ribbon::home::select_menu_entries(s) {
+                let b = ui.add_enabled(e.enabled, egui::Button::new(e.label.clone()).small());
+                match &e.tip {
+                    Some(tip) if e.enabled => {
+                        b.clone().on_hover_text(tip);
+                    }
+                    Some(tip) => {
+                        b.clone().on_disabled_hover_text(tip);
+                    }
+                    None => {}
+                }
+                if b.clicked() {
+                    pick = Some(e.action);
+                }
+            }
+        });
+        if let Some(a) = pick {
+            self.select_menu = None;
+            self.select_menu_fresh = false;
+            self.dispatch(a);
+            return;
+        }
+        // Outside-primary close (the Task Panes idiom), gated one
+        // frame so the opening dispatch's frame cannot shut the menu
+        // it made.
+        if self.select_menu_fresh {
+            self.select_menu_fresh = false;
+            return;
+        }
+        let outside_primary = ctx.input(|i| i.pointer.primary_clicked());
+        if let Some(ir) = &popup {
+            if outside_primary
+                && !ir
+                    .response
+                    .rect
+                    .contains(ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default())
+            {
+                self.select_menu = None;
+            }
+        }
+    }
 }
 
 /// The index in a FRESH match list to resume from after a

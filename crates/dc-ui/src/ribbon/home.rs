@@ -63,23 +63,32 @@ fn editing_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<supe
             // exists — Select All, Select by Type, Lasso (the former
             // beside-Clipboard cluster folded in) — and the Area
             // Select row stays disabled until #628 builds the tool
-            // ("disabled if there is no mech behind it").
-            RibbonButton::new(Icon::Pointer, "", Action::Macros)
+            // ("disabled if there is no mech behind it"). The nominal
+            // action is the command-activation route (Tell Me / the
+            // keytip); the mouse keeps the button's own flyout.
+            RibbonButton::new(Icon::Pointer, "", Action::SelectMenu)
                 .alt(s.msg_select())
                 .enabled(ctx.has_doc)
                 .split()
-                .menu(vec![
-                    MenuEntry::new(s.msg_select_all(), true, Action::SelectAll)
-                        .tip(s.msg_select_every_shape_on_the_page_c()),
-                    MenuEntry::new(s.msg_select_by_type_menu(), true, Action::SelectByType)
-                        .tip(s.msg_select_shapes_by_type_master_or()),
-                    MenuEntry::new(s.msg_lasso_select(), true, Action::LassoTool)
-                        .tip(s.msg_lasso_select_drag_a_freehand_tra()),
-                    MenuEntry::new(s.msg_area_select(), false, Action::Macros)
-                        .tip(s.msg_area_select_planned()),
-                ])
+                .menu(select_menu_entries(s))
                 .tip(s.msg_select()),
         ]),
+    ]
+}
+
+/// The Select dropdown's four rows — the ONE definition both surfaces
+/// share: the ribbon button's flyout (mouse) and the app-owned
+/// pointer-anchored popup (Tell Me / the Select keytip — the
+/// command-activation route, PR #630's CodeRabbit round 3).
+pub(crate) fn select_menu_entries(s: &'static crate::l10n::L10nLanguage) -> Vec<MenuEntry> {
+    vec![
+        MenuEntry::new(s.msg_select_all(), true, Action::SelectAll)
+            .tip(s.msg_select_every_shape_on_the_page_c()),
+        MenuEntry::new(s.msg_select_by_type_menu(), true, Action::SelectByType)
+            .tip(s.msg_select_shapes_by_type_master_or()),
+        MenuEntry::new(s.msg_lasso_select(), true, Action::LassoTool)
+            .tip(s.msg_lasso_select_drag_a_freehand_tra()),
+        MenuEntry::new(s.msg_area_select(), false, Action::Macros).tip(s.msg_area_select_planned()),
     ]
 }
 

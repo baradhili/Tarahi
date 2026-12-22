@@ -142,6 +142,8 @@ impl App {
             repl: crate::replace_dlg::ReplaceState::default(),
             find_menu: None,
             find_menu_fresh: false,
+            select_menu: None,
+            select_menu_fresh: false,
             options_open: false,
             lang_write_failed: false,
             settings_write_failed: false,

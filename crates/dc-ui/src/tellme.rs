@@ -97,6 +97,13 @@ pub fn registry(ctx: &TabCtx) -> Vec<CommandEntry> {
             // #257 invariant), so the positional zip pairs each row
             // with its own English anchor.
             for (m, em) in b.menu.iter().zip(eb.menu.iter()) {
+                // The parent command is already indexed — an identical
+                // child row (Refresh All's own first row) would show
+                // twice in the results and consume two slots (PR
+                // #630's CodeRabbit round 3). Distinct rows keep.
+                if m.action == b.action {
+                    continue;
+                }
                 out.push(entry(
                     tab,
                     b.icon,
@@ -528,6 +535,25 @@ mod tests {
         assert!(find(&working, Action::NewPage).enabled);
         assert!(find(&working, Action::Group).enabled);
         assert!(find(&working, Action::ContainerDisband).enabled);
+    }
+
+    /// PR #630's CodeRabbit round 3: the identical parent/child dedup —
+    /// Refresh All's first menu row IS its own command, and the
+    /// registry indexes the parent once.
+    #[test]
+    fn identical_parent_and_menu_row_index_once() {
+        let reg = registry(&ctx());
+        assert_eq!(
+            reg.iter()
+                .filter(|e| e.action == Action::RefreshAll)
+                .count(),
+            1,
+            "the Refresh All parent command is indexed once"
+        );
+        // The distinct rows keep: the Select dropdown's child commands
+        // ride their own actions (the parent routes SelectMenu).
+        assert!(!find(&reg, Action::SelectAll).label.is_empty());
+        assert!(!find(&reg, Action::LassoTool).label.is_empty());
     }
 
     /// The overlay: synonyms the labels lack, accelerators the app
