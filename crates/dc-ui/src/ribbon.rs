@@ -424,6 +424,9 @@ pub enum Icon {
     EllipseTool,
     LineTool,
     Stamp,
+    /// Home ▸ Editing ▸ Find (MDI magnify — the observed Visio 2016
+    /// plain-magnifier glyph remap, #418; the expand-arrows zoom
+    /// affordance stays on ZoomSelection).
     Find,
     FindReplace,
     SelectionPane,
@@ -459,8 +462,9 @@ pub enum Icon {
     /// #396: the Options ▸ Language page header (MDI translate; the
     /// asset has been vendored since #246, now mapped).
     Translate,
-    /// #115 phase 4: Home ▸ Editing ▸ Change Shape (MDI shape-plus —
-    /// the shape gallery placeholder; the real swap is #131).
+    /// Home ▸ Editing ▸ Change Shape (MDI shape-outline — the
+    /// observed Visio 2016 overlapping-shapes glyph remap, #418;
+    /// the shape gallery placeholder stays, the real swap is #131).
     ChangeShape,
     /// #115 phase 4: Home ▸ Editing ▸ Layers (MDI layers).
     Layers,
@@ -532,7 +536,7 @@ impl Icon {
             Icon::EllipseTool => "selection-ellipse",
             Icon::LineTool => "line",
             Icon::Stamp => "stamp",
-            Icon::Find => "magnify-expand",
+            Icon::Find => "magnify",
             Icon::FindReplace => "findreplace",
             Icon::SelectionPane => "selectionpane",
             Icon::Eraser => "clear",
@@ -597,7 +601,7 @@ impl Icon {
             Icon::DockTop => "dock-top",
             Icon::Puzzle => "puzzle",
             Icon::Translate => "translate",
-            Icon::ChangeShape => "shape-plus",
+            Icon::ChangeShape => "shape-outline",
             Icon::Layers => "layers",
             Icon::TextCase => "format-letter-case",
             Icon::TextDirection => "format-text-rotation-none",
