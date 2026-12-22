@@ -54,8 +54,8 @@ File names map 1:1 to the `Icon` enum asset stems in
 | grid | grid |
 | rulers | ruler-square |
 | shapes | shape |
-| shape-plus | shape-plus (Change Shape, #115 phase 4, 2026-11-28) |
-| layers | layers (Editing ▸ Layers, #115 phase 4, 2026-11-28) |
+| shape-outline | shape-outline (Editing ▸ Change Shape — the observed Visio 2016 overlapping-shapes glyph, #418, 2026-12-22) |
+| layers | layers (Editing ▸ Layers, #115 phase 4, 2026-11-28; kept over the capture per #418's small-size check) |
 | format-letter-case | format-letter-case (Text Case, #115 phase 4, 2026-11-28) |
 | format-text-rotation-none | format-text-rotation-none (Text Direction, #115 phase 4, 2026-11-28) |
 | macro | script-text-outline |
@@ -78,7 +78,8 @@ File names map 1:1 to the `Icon` enum asset stems in
 | selection-ellipse | selection-ellipse (#252, 2026-11-09; file present since #110 wave, now mapped) |
 | line | vector-line (#252, 2026-11-09) |
 | stamp | stamper (#252, 2026-11-09) |
-| magnify-expand | magnify-expand (#252, 2026-11-09; file present since #110 wave, now mapped) |
+| magnify-expand | magnify-expand (#252, 2026-11-09; file present since #110 wave, now mapped; Zoom Selection keeps the zoom affordance per #418) |
+| magnify | magnify (Editing ▸ Find — the observed Visio 2016 plain-magnifier glyph, #418, 2026-12-22) |
 | findreplace | find-replace (#252, 2026-11-09) |
 | selectionpane | file-tree-outline (#252, 2026-11-09) |
 | datetime | clock-outline (#252, 2026-11-09) |

@@ -103,6 +103,15 @@ fn svg(name: &str) -> Option<&'static str> {
         "pin" => include_str!("../assets/icons/pin.svg"),
         "window-close" => include_str!("../assets/icons/window-close.svg"),
         "key" => include_str!("../assets/icons/key.svg"),
+        // #418: the Editing group's MDI glyphs actually paint —
+        // Change Shape's overlapping-shapes remap, the plain Find
+        // magnifier, and the Layers arm (the #115 phase-4 asset was
+        // vendored and mapped but never had a registry arm, so the
+        // stack painted two identical fallback chips — the
+        // "near-indistinguishable dots" read).
+        "shape-outline" => include_str!("../assets/icons/shape-outline.svg"),
+        "magnify" => include_str!("../assets/icons/magnify.svg"),
+        "layers" => include_str!("../assets/icons/layers.svg"),
         _ => return None,
     })
 }
