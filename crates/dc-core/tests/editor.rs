@@ -1629,6 +1629,270 @@ fn duplicate_shape_clones_offsets_and_undoes() {
     assert_eq!(shapes[0].id, first);
 }
 
+/// #637: duplicating a group renumbers the cloned descendants — the
+/// deep clone used to keep the source's IDs, so two live trees
+/// collided and every first-match ID lookup resolved the copy's
+/// members into the original. In-tree `Sheet.<id>!` formulas follow
+/// the fresh IDs (a member's reference to a sibling names the clone's
+/// sibling, at any nesting depth), references to shapes OUTSIDE the
+/// subtree keep pointing at the originals, and the rewrite is
+/// case-insensitive (real files write `sheet.7!` inside quoted
+/// arguments) while re-emitting the canonical `Sheet.` form. Undo
+/// still removes the whole clone.
+#[test]
+fn duplicate_group_renumbers_descendants_and_rewires_in_tree_refs() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let base = dc_core::commands::next_shape_id(&ed.doc, page);
+    let (outside, gid, a, b, sub, c) = (base, base + 1, base + 2, base + 3, base + 4, base + 5);
+    ed.apply(AddShape {
+        page,
+        parent: None,
+        shape: Shape {
+            id: outside,
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    // The group: member a references SIBLING b (in-tree), member b
+    // references the OUTSIDE shape, and the nested sub's member c
+    // references UNCLE a (in-tree, cross-level, lowercase `sheet.`).
+    let cell = |f: String| vsdx::model::Cell {
+        f: Some(f),
+        ..Default::default()
+    };
+    let mut c_shape = Shape {
+        id: c,
+        ..Default::default()
+    };
+    c_shape
+        .sheet
+        .set_cell("Width", cell(format!("sheet.{a}!Width+0.5")));
+    let mut sub_shape = Shape {
+        id: sub,
+        type_: Some("Group".into()),
+        ..Default::default()
+    };
+    sub_shape.sub_shapes.push(c_shape);
+    let mut a_shape = Shape {
+        id: a,
+        ..Default::default()
+    };
+    a_shape
+        .sheet
+        .set_cell("PinX", cell(format!("Sheet.{b}!PinX*2")));
+    let mut b_shape = Shape {
+        id: b,
+        ..Default::default()
+    };
+    b_shape
+        .sheet
+        .set_cell("PinX", cell(format!("Sheet.{outside}!PinX")));
+    let mut group = Shape {
+        id: gid,
+        type_: Some("Group".into()),
+        ..Default::default()
+    };
+    group.sub_shapes = vec![a_shape, b_shape, sub_shape];
+    ed.apply(AddShape {
+        page,
+        parent: None,
+        shape: group,
+    })
+    .unwrap();
+
+    // Duplicate the whole group: the copy lands top-level at the
+    // page's next ID, members renumbered in document order beneath it.
+    let new_root = dc_core::commands::next_shape_id(&ed.doc, page);
+    ed.apply(dc_core::DuplicateShape::new(page, gid, (0.25, -0.25)))
+        .unwrap();
+
+    // No ID collisions anywhere on the page — the whole point.
+    fn collect(shapes: &[Shape], ids: &mut Vec<i64>) {
+        for s in shapes {
+            ids.push(s.id);
+            collect(&s.sub_shapes, ids);
+        }
+    }
+    fn formula(shapes: &[Shape], id: i64, name: &str) -> String {
+        vsdx::model::find_shape_by_id(shapes, id)
+            .unwrap_or_else(|| panic!("shape {id} missing"))
+            .sheet
+            .cell(name)
+            .and_then(|cel| cel.f.clone())
+            .unwrap_or_else(|| panic!("shape {id} has no {name} formula"))
+    }
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    let mut ids = Vec::new();
+    collect(&page_shapes, &mut ids);
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(ids.len(), unique.len(), "no colliding IDs: {ids:?}");
+
+    let clone = vsdx::model::find_shape_by_id(&page_shapes, new_root).unwrap();
+    // The clone's members are fresh document-order IDs (a', b', sub',
+    // then c' one level deeper); the originals keep theirs.
+    assert_eq!(
+        clone.sub_shapes.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![new_root + 1, new_root + 2, new_root + 3],
+        "the clone's members are fresh, document-order IDs"
+    );
+    assert_eq!(
+        clone.sub_shapes[2]
+            .sub_shapes
+            .iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>(),
+        vec![new_root + 4],
+        "the nested sub renumbered one level deeper"
+    );
+    // In-tree references follow the clone's fresh IDs at any depth;
+    // the rewrite emits the canonical `Sheet.` form whatever case it
+    // matched. The reference to the OUTSIDE shape stays original.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "PinX"),
+        format!("Sheet.{}!PinX*2", new_root + 2),
+        "a's reference to sibling b follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 4, "Width"),
+        format!("Sheet.{}!Width+0.5", new_root + 1),
+        "c's lowercase cross-level reference to uncle a follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 2, "PinX"),
+        format!("Sheet.{outside}!PinX"),
+        "b's reference to the outside shape keeps pointing at the original"
+    );
+    // The originals are untouched, original case included.
+    assert_eq!(formula(&page_shapes, a, "PinX"), format!("Sheet.{b}!PinX*2"));
+    assert_eq!(
+        formula(&page_shapes, c, "Width"),
+        format!("sheet.{a}!Width+0.5")
+    );
+    assert_eq!(
+        formula(&page_shapes, b, "PinX"),
+        format!("Sheet.{outside}!PinX")
+    );
+
+    // Undo removes the whole clone and disturbs nothing else.
+    ed.undo().unwrap();
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    assert!(
+        page_shapes.iter().all(|s| s.id != new_root),
+        "undo removes the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, a, "PinX"),
+        format!("Sheet.{b}!PinX*2")
+    );
+}
+
+/// #637 against the real glue corpus: connectors1.vsdx carries two
+/// 3-member groups (IDs 5 and 9) and 20 top-level connectors glued to
+/// them with `Sheet.5!` / `Sheet.9!` formulas. Duplicating group 5
+/// must leave the page free of ID collisions, keep the original
+/// members under their IDs, and leave every connector formula
+/// pointing at the ORIGINAL groups — references from OUTSIDE the
+/// cloned subtree stay put, and with the renumbering in place they
+/// still resolve uniquely.
+#[test]
+fn duplicate_corpus_group_leaves_no_id_collisions_and_keeps_outside_glue() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/imported/connectors1.vsdx");
+    let mut ed = Editor::open(&path).unwrap();
+    let page = ed.doc.pages[0].id;
+    // The glued connectors (IDs 13..=32) sit OUTSIDE the group that is
+    // about to be duplicated; keep their formulas to compare after.
+    let glue_formulas = |shapes: &[Shape]| -> Vec<(i64, String, Option<String>)> {
+        let mut out = Vec::new();
+        for s in shapes {
+            if (13..=32).contains(&s.id) {
+                for child in &s.sheet.children {
+                    if let vsdx::model::SheetChild::Cell(name, cel) = child {
+                        if cel.f.is_some() {
+                            out.push((s.id, name.clone(), cel.f.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    };
+    let new_root = dc_core::commands::next_shape_id(&ed.doc, page);
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    let before = glue_formulas(&page_shapes);
+    assert!(before.len() >= 20, "the corpus drawing carries glued connectors");
+
+    ed.apply(dc_core::DuplicateShape::new(page, 5, (0.25, -0.25)))
+        .unwrap();
+
+    fn collect(shapes: &[Shape], ids: &mut Vec<i64>) {
+        for s in shapes {
+            ids.push(s.id);
+            collect(&s.sub_shapes, ids);
+        }
+    }
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    let mut ids = Vec::new();
+    collect(&page_shapes, &mut ids);
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(ids.len(), unique.len(), "no colliding IDs after the duplicate");
+
+    // The original group 5 keeps its members; the clone carries the
+    // fresh document-order block above every existing ID.
+    let original = vsdx::model::find_shape_by_id(&page_shapes, 5).unwrap();
+    assert_eq!(
+        original.sub_shapes.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![6, 7, 8],
+        "the original keeps its members"
+    );
+    let clone = vsdx::model::find_shape_by_id(&page_shapes, new_root).unwrap();
+    assert_eq!(
+        clone.sub_shapes.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![new_root + 1, new_root + 2, new_root + 3],
+        "the clone's members are fresh IDs"
+    );
+    // Every outside connector keeps its glue formulas verbatim — they
+    // still resolve to the surviving originals.
+    assert_eq!(
+        glue_formulas(&page_shapes),
+        before,
+        "outside glue formulas are untouched"
+    );
+}
+
 /// #236: a duplicate of a NESTED member lands top-level (apply pushes
 /// the clone to page.shapes), so its touched() is the clone's new
 /// membership — not Ink on the containing group, which never changed.

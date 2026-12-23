@@ -3745,7 +3745,24 @@ impl crate::Command for DuplicateShape {
         let src = take_shape(&mut page.shapes, self.shape)
             .ok_or_else(|| anyhow::anyhow!("shape {} vanished", self.shape))?;
         let mut copy = src.clone();
+        let old_root = copy.id;
         copy.id = new_id;
+        // #637: the deep clone kept the source's descendant IDs — two
+        // live trees would share them, and every ID-based lookup
+        // (`find_shape_by_id` returns the FIRST match) would resolve
+        // the copy's members into the original. Renumber the whole
+        // subtree (fresh IDs from `new_id + 1`, above every ID on the
+        // page), then rewrite the clone's formulas so its internal
+        // wiring follows the copy: `Sheet.<old>!` references to shapes
+        // INSIDE the subtree name the fresh IDs, references to shapes
+        // OUTSIDE keep pointing at the originals (the duplicate stays
+        // glued where the original was glued).
+        let mut map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+        map.insert(old_root, new_id);
+        let mut next = new_id + 1;
+        assign_fresh_ids(&mut copy.sub_shapes, &mut map, &mut next);
+        remap_sheet_refs(&mut copy.sheet, &map);
+        remap_tree_sheet_refs(&mut copy.sub_shapes, &map);
         // Offset the pin; strip the instance name suffix so the copy reads
         // as a fresh instance (NameU stays, Visio appends .N itself).
         for (name, dv) in [("PinX", self.offset.0), ("PinY", self.offset.1)] {
@@ -3786,6 +3803,118 @@ impl crate::Command for DuplicateShape {
         }
         Ok(())
     }
+}
+
+/// #637: stamp fresh IDs (depth-first, document order) on every
+/// descendant of a cloned subtree, recording `old → new` in `map`.
+/// Callers hand out IDs from a counter that starts above every ID on
+/// the page, so the fresh set cannot collide with anything live.
+fn assign_fresh_ids(
+    shapes: &mut [Shape],
+    map: &mut std::collections::HashMap<i64, i64>,
+    next: &mut i64,
+) {
+    for s in shapes {
+        map.insert(s.id, *next);
+        s.id = *next;
+        *next += 1;
+        assign_fresh_ids(&mut s.sub_shapes, map, next);
+    }
+}
+
+/// Rewrite `Sheet.<old>!` → `Sheet.<new>!` in EVERY formula of one
+/// sheet — top-level cells and every section row — for old IDs in
+/// `map`. Only formulas carry live sheet references: the corpus audit
+/// (685 shipped packages + the committed drawings; 528 carry
+/// references, 428k+ occurrences) found every one in a cell `F` —
+/// glue (`BeginX`/`EndX`/`BegTrigger`/…), theme and guard formulas
+/// alike — never in a `V`, and `RefBy` only ever names pages. The
+/// match is case-insensitive (real files write `sheet.7!` inside
+/// quoted arguments) and re-emits the canonical `Sheet.<new>!` form.
+/// The lossless attribute list is kept in lockstep with `f`: the
+/// writer emits the attribute list verbatim whenever it is non-empty.
+fn remap_sheet_refs(sheet: &mut vsdx::model::Sheet, map: &std::collections::HashMap<i64, i64>) {
+    let fix = |c: &mut Cell| {
+        if let Some(f) = &mut c.f {
+            if let Some(nf) = remap_formula(f, map) {
+                *f = nf;
+            }
+        }
+        for (k, v) in &mut c.attrs {
+            if k == "F" {
+                if let Some(nv) = remap_formula(v, map) {
+                    *v = nv;
+                }
+            }
+        }
+    };
+    for child in &mut sheet.children {
+        match child {
+            vsdx::model::SheetChild::Cell(_, c) => fix(c),
+            vsdx::model::SheetChild::Section(sec) => {
+                for row in &mut sec.rows {
+                    for (_, c) in &mut row.cells {
+                        fix(c);
+                    }
+                }
+            }
+            vsdx::model::SheetChild::Raw(_) => {}
+        }
+    }
+}
+
+/// [`remap_sheet_refs`] over a whole cloned subtree (depth-first).
+fn remap_tree_sheet_refs(shapes: &mut [Shape], map: &std::collections::HashMap<i64, i64>) {
+    for s in shapes {
+        remap_sheet_refs(&mut s.sheet, map);
+        remap_tree_sheet_refs(&mut s.sub_shapes, map);
+    }
+}
+
+/// One formula's `Sheet.<old>!` rewrite: `None` when nothing maps.
+/// A hand-rolled scan (no `regex` dependency): find the word
+/// case-insensitively, parse the decimal ID, require the `!` — so
+/// `Sheet.12!` never matches `Sheet.2!`, and IDs outside the map
+/// (targets outside the cloned subtree) pass through untouched.
+fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<String> {
+    if map.is_empty() {
+        return None;
+    }
+    let b = f.as_bytes();
+    let mut out = String::with_capacity(f.len());
+    let mut copied = 0usize;
+    let mut i = 0usize;
+    while i + 6 <= b.len() {
+        if b[i..i + 6].eq_ignore_ascii_case(b"sheet.") {
+            let mut j = i + 6;
+            let mut id: i64 = 0;
+            let mut digits = 0;
+            while j < b.len() && b[j].is_ascii_digit() && digits < 10 {
+                id = id.saturating_mul(10).saturating_add((b[j] - b'0') as i64);
+                digits += 1;
+                j += 1;
+            }
+            if digits > 0 && j < b.len() && b[j] == b'!' {
+                if let Some(new) = map.get(&id).copied() {
+                    out.push_str(&f[copied..i]);
+                    out.push_str("Sheet.");
+                    out.push_str(&new.to_string());
+                    out.push('!');
+                    copied = j + 1;
+                    i = j + 1;
+                    continue;
+                }
+            }
+            i += 6;
+        } else {
+            i += 1;
+        }
+    }
+    if copied == 0 {
+        return None;
+    }
+    out.push_str(&f[copied..]);
+    Some(out)
 }
 
 /// A plain container around the given members (GitHub #27): a
