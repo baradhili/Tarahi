@@ -1042,16 +1042,27 @@ fn xml_rules(parts: &BTreeMap<String, Vec<u8>>, manifest: &Manifest, out: &mut V
             continue;
         }
         match decode_xml(data) {
-            Ok(text) => {
-                if let Err(message) = check_well_formed(&text) {
-                    out.push(Diagnostic {
-                        rule_id: "xml-malformed",
-                        severity: Severity::Error,
-                        part: name.clone(),
-                        message,
-                    });
-                }
-            }
+            Ok(text) => match check_well_formed(&text) {
+                Err(message) => out.push(Diagnostic {
+                    rule_id: "xml-malformed",
+                    severity: Severity::Error,
+                    part: name.clone(),
+                    message,
+                }),
+                // The Ok payload is the part's undeclared-entity
+                // references (#493): the opener keeps them verbatim (the
+                // part opens here) while Visio refuses it, so they WARN
+                // — never a drop criterion, or repair would delete
+                // readable content. They ride the Ok payload because a
+                // part that reports itself malformed does not also carry
+                // an arbitrary partial list from the aborted scan.
+                Ok(entity_refs) => out.extend(entity_refs.into_iter().map(|message| Diagnostic {
+                    rule_id: "xml-entity-undeclared",
+                    severity: Severity::Warning,
+                    part: name.clone(),
+                    message,
+                })),
+            },
             Err(why) => out.push(Diagnostic {
                 rule_id: "xml-encoding-unsupported",
                 severity: Severity::Error,
@@ -1087,25 +1098,142 @@ fn decode_xml(data: &[u8]) -> Result<String, String> {
 /// Iterate one element's attributes to completion — the pull parse
 /// surfaces forbidden markup (a DUPLICATED attribute, an unquoted
 /// value) only through this iterator, and callers that `flatten()ed`
-/// it away never saw the error (CodeRabbit round 6).
+/// it away never saw the error (CodeRabbit round 6). While iterating,
+/// collect the undeclared entity references in the RAW values (#493)
+/// as `(attribute key, reference name)` pairs: quick-xml leaves
+/// attribute references unexpanded, so only this scan sees them. The
+/// [`MAX_UNDECLARED_REFS_NAMED`] cap applies BEFORE the key copy
+/// (CodeRabbit on #631): only pairs the bounded report can still name
+/// are retained — a pathological element (a huge attribute key beside
+/// thousands of references) must not amplify a small part into
+/// unbounded retained pairs. The rest are counted into `seen`, and
+/// iteration always continues so a malformed attribute still errors.
 fn check_attributes(
     e: &quick_xml::events::BytesStart,
+    undeclared: &mut Vec<(String, String)>,
+    named_so_far: usize,
+    seen: &mut usize,
 ) -> Result<(), quick_xml::events::attributes::AttrError> {
     let mut attributes = e.attributes();
     loop {
         match attributes.next() {
-            Some(Ok(_)) => continue,
+            Some(Ok(a)) => {
+                scan_undeclared_refs(a.value.as_ref(), |name| {
+                    if named_so_far + undeclared.len() < MAX_UNDECLARED_REFS_NAMED {
+                        undeclared.push((
+                            abbreviate(a.key.as_ref()).to_string(),
+                            abbreviate(name).to_string(),
+                        ));
+                    }
+                    *seen += 1;
+                });
+                continue;
+            }
             Some(Err(e)) => return Err(e),
             None => return Ok(()),
         }
     }
 }
 
+/// How many undeclared references one part's warning list names (#493):
+/// the list is diagnostic, not an inventory — a crafted part of repeated
+/// references must not grow the report (and its allocations) without
+/// bound the way the part-read limits bound the parts themselves. Past
+/// the cap the scan keeps counting and reports the remainder once.
+const MAX_UNDECLARED_REFS_NAMED: usize = 100;
+
+/// Diagnostic context abbreviates the part's own names: element and
+/// attribute names are attacker-sized bytes, and 100 capped warnings
+/// that each copy a megabyte-scale name amplify into memory
+/// exhaustion during validation (PR #631's CodeRabbit round 2). The
+/// preview keeps the warning readable; the part itself carries the
+/// full name.
+fn abbreviate(name: &str) -> &str {
+    match name.char_indices().nth(64) {
+        Some((i, _)) => &name[..i],
+        None => name,
+    }
+}
+
+/// The undeclared entity references in a raw value run, reported
+/// left-to-right. Pairing mirrors the reader's own tokenizer: `&`
+/// forms a reference only when a `;` precedes any other `&` or a `<`,
+/// so `a & b &foo;` reports `foo` alone and `&amp;foo;` reports
+/// nothing (its one reference is `amp`; `foo;` is plain text).
+fn scan_undeclared_refs(value: &str, mut found: impl FnMut(&str)) {
+    let mut rest = value;
+    while let Some(i) = rest.bytes().position(|b| b == b'&') {
+        let after = &rest[i + 1..];
+        match after.bytes().position(|b| matches!(b, b';' | b'&' | b'<')) {
+            Some(j) if after.as_bytes()[j] == b';' => {
+                let name = &after[..j];
+                if is_undeclared(name) {
+                    found(name);
+                }
+                rest = &after[j + 1..];
+            }
+            // Not a reference — a lone `&` or markup before any `;`.
+            // Resume from the found byte: the loop's `position` pairs
+            // the next `&` exactly as the tokenizer would.
+            Some(j) => rest = &after[j..],
+            None => return,
+        }
+    }
+}
+
+/// Whether `name` — what stands between `&` and `;` — is a reference
+/// XML itself declares: the five predefined entities (case-sensitive;
+/// `&AMP;` is as undeclared as `&foo;`) or a WELL-FORMED character
+/// reference (`#65`, `#x41`) — `#xZZ;`, `#abc;`, `#;` and `#0;` are
+/// not ones (CodeRabbit on #631): quick-xml emits them unchecked and
+/// the opener reconstructs them verbatim, Visio refuses the file. The
+/// opener resolves exactly the declared forms and keeps anything else
+/// verbatim ([`crate::opc::unescape`]).
+fn is_undeclared(name: &str) -> bool {
+    !matches!(name, "amp" | "lt" | "gt" | "quot" | "apos") && !is_char_ref_name(name)
+}
+
+/// Whether `name` is a well-formed numeric character reference body:
+/// `#` plus decimal digits, or `#x` plus hex digits, naming a code
+/// point the XML `Char` production allows — not U+0000, not the
+/// surrogates, not U+FFFE/U+FFFF, and none of the C0 controls beyond
+/// tab/LF/CR. quick-xml emits `&#1;` unchecked, and a form-only check
+/// let it — with `&#xFFFE;` — pass silently while Visio refuses the
+/// file: the reference must be VALID, not merely shaped (CodeRabbit
+/// on #631).
+fn is_char_ref_name(name: &str) -> bool {
+    let (digits, radix) = match name.strip_prefix("#x") {
+        Some(hex) => (hex, 16),
+        None => match name.strip_prefix('#') {
+            Some(dec) => (dec, 10),
+            None => return false,
+        },
+    };
+    !digits.is_empty()
+        && digits.chars().all(|c| c.is_digit(radix))
+        && u32::from_str_radix(digits, radix)
+            .ok()
+            .and_then(char::from_u32)
+            .is_some_and(|c| {
+                matches!(
+                    c,
+                    '\t' | '\n' | '\r'
+                        | '\u{20}'..='\u{D7FF}'
+                        | '\u{E000}'..='\u{FFFD}'
+                        | '\u{10000}'..='\u{10FFFF}'
+                )
+            })
+}
+
 /// A full pull-parse of the document — well-formedness plus the ONE
 /// document element XML requires (quick-xml is not a validating
 /// parser: `<a/><b/>` pulls clean, and a checker that only balances
-/// tags would pass it).
-fn check_well_formed(xml: &str) -> Result<(), String> {
+/// tags would pass it). The Ok payload carries the undeclared-entity
+/// references the scan met inside the document element (#493) — a
+/// WARNING the caller reports, never a well-formedness error, because
+/// the opener reads these parts and an `xml-malformed` verdict would
+/// make repair DROP readable content.
+fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
     use quick_xml::events::Event;
     // A UTF-8 BOM is legal before the document; strip it so the
     // outside-root text rule does not flag it.
@@ -1116,6 +1244,10 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
     let mut roots = 0usize;
     let mut root_closed = false;
     let mut saw_element = false;
+    let mut undeclared: Vec<String> = Vec::new();
+    let mut undeclared_seen = 0usize;
+    let mut attr_refs: Vec<(String, String)> = Vec::new();
+    let mut saw_doctype = false;
     loop {
         match r.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
@@ -1131,10 +1263,21 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
                 // so a checker that never looked let a
                 // `Target="a" Target="b"` relationship pass (CodeRabbit
                 // round 6).
-                if let Err(ae) = check_attributes(&e) {
+                if let Err(ae) =
+                    check_attributes(&e, &mut attr_refs, undeclared.len(), &mut undeclared_seen)
+                {
                     return Err(format!(
                         "{ae} in <{}> at offset {}",
                         e.name().as_ref(),
+                        r.buffer_position()
+                    ));
+                }
+                // The pairs arrive already capped (see check_attributes),
+                // so each drain fits the report's remaining budget.
+                for (key, name) in attr_refs.drain(..) {
+                    undeclared.push(format!(
+                        "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
+                        abbreviate(e.name().as_ref()),
                         r.buffer_position()
                     ));
                 }
@@ -1148,10 +1291,19 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
                     }
                     roots += 1;
                 }
-                if let Err(ae) = check_attributes(&e) {
+                if let Err(ae) =
+                    check_attributes(&e, &mut attr_refs, undeclared.len(), &mut undeclared_seen)
+                {
                     return Err(format!(
                         "{ae} in <{}> at offset {}",
                         e.name().as_ref(),
+                        r.buffer_position()
+                    ));
+                }
+                for (key, name) in attr_refs.drain(..) {
+                    undeclared.push(format!(
+                        "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
+                        abbreviate(e.name().as_ref()),
                         r.buffer_position()
                     ));
                 }
@@ -1185,6 +1337,12 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
             Ok(Event::DocType(_)) if saw_element => {
                 return Err("document type declaration after the document element".into());
             }
+            // A DOCTYPE before the root may DECLARE entities this scan
+            // cannot read (quick-xml never expands them either), so the
+            // undeclared-reference rule stays silent for the part
+            // rather than guess at declarations it does not parse
+            // (#493).
+            Ok(Event::DocType(_)) => saw_doctype = true,
             // Text outside the root must be whitespace: trailing
             // `garbage` after a balanced root used to pass, letting
             // repair rebuild the part and discard the tail
@@ -1208,6 +1366,25 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
             Ok(Event::GeneralRef(_)) if stack.is_empty() => {
                 return Err("character reference outside the document element".into());
             }
+            // Inside the document element, a reference XML does not
+            // declare itself is one the OPENER keeps verbatim (it reads
+            // these parts) and Visio refuses — collected here as a
+            // warning naming the reference (#493), never an error. A
+            // reference inside CDATA or a comment never surfaces as
+            // this event: there it is literal text, correctly unjudged.
+            Ok(Event::GeneralRef(reference)) => {
+                let name: &str = reference.as_ref();
+                if is_undeclared(name) {
+                    if undeclared.len() < MAX_UNDECLARED_REFS_NAMED {
+                        undeclared.push(format!(
+                            "undeclared entity reference &{}; in text content at offset {}",
+                            abbreviate(name),
+                            r.buffer_position()
+                        ));
+                    }
+                    undeclared_seen += 1;
+                }
+            }
             Err(e) => return Err(format!("{e} at offset {}", r.buffer_position())),
             _ => {}
         }
@@ -1217,10 +1394,21 @@ fn check_well_formed(xml: &str) -> Result<(), String> {
         return Err(format!("unclosed element <{open}>"));
     }
     match roots {
-        1 => Ok(()),
-        0 => Err("no document element".into()),
-        n => Err(format!("{n} document elements (XML allows exactly one)")),
+        1 => {}
+        0 => return Err("no document element".into()),
+        n => return Err(format!("{n} document elements (XML allows exactly one)")),
     }
+    // A DOCTYPE part may declare what quick-xml never expands — its
+    // references go unjudged (see the DocType arm).
+    if saw_doctype {
+        undeclared.clear();
+    } else if undeclared_seen > undeclared.len() {
+        undeclared.push(format!(
+            "...and {} more undeclared entity references in this part (list truncated at {MAX_UNDECLARED_REFS_NAMED})",
+            undeclared_seen - undeclared.len()
+        ));
+    }
+    Ok(undeclared)
 }
 
 /// The content-types read — the ONE shared grouped shape (#481 step
