@@ -335,6 +335,35 @@ fn parse_locale(value: &str) -> Option<L10n> {
             _ => None, // hant / tw / hk / mo / unknown variants
         };
     }
+    // Bare `pt` reads as Brazilian (#282: the dominant variety and
+    // CLDR's default content for the language).
+    if code == "pt" {
+        return L10n::from_str("pt-BR").ok();
+    }
+    if let Some(rest) = code
+        .strip_prefix("pt_")
+        .or_else(|| code.strip_prefix("pt-"))
+    {
+        // The territory carries the variant split: pt_PT plus the
+        // African lusophone territories that follow European
+        // orthography read European; everything else (BR included,
+        // and unknown territories) reads Brazilian rather than
+        // guessing wrong. An optional script subtag precedes the
+        // region in BCP-47 order (`pt-Latn-PT`); Portuguese is
+        // Latin-script in practice, so `latn` is the only one to
+        // skip over before reading the region.
+        let mut subs = rest.split(['_', '-']);
+        let first = subs.next().unwrap_or("");
+        let territory = if first == "latn" {
+            subs.next().unwrap_or("")
+        } else {
+            first
+        };
+        return match territory {
+            "pt" | "ao" | "cv" | "gw" | "mz" | "st" | "tl" => L10n::from_str("pt-PT").ok(),
+            _ => L10n::from_str("pt-BR").ok(),
+        };
+    }
     let bare = code.split(['_', '-']).next().unwrap_or("");
     L10n::from_str(bare).ok()
 }
@@ -480,7 +509,8 @@ mod tests {
         assert_eq!(to_native_surface(&drawing1), "Drawing1");
         // A full title composes clean in EVERY shipped catalog (fa's
         // whole-chrome isolation is the sharpest case; es, zh-Hans,
-        // the ja/ko wave, and ru join the set with #282).
+        // the ja/ko wave, ru, and the pt-BR/pt-PT pair join the set
+        // with #282).
         for lang in [
             L10n::En,
             L10n::De,
@@ -490,6 +520,8 @@ mod tests {
             L10n::Ja,
             L10n::Ko,
             L10n::Ru,
+            L10n::PtBR,
+            L10n::PtPT,
         ] {
             let name = strs_for(lang).msg_drawing_n(1);
             let title = to_native_surface(&format!("{name} - Tarahi"));
@@ -538,6 +570,24 @@ mod tests {
         assert_eq!(parse_locale("ru"), Some(L10n::Ru));
         assert_eq!(parse_locale("ru_RU.UTF-8"), Some(L10n::Ru));
         assert_eq!(parse_locale("ru_RU.KOI8-R"), Some(L10n::Ru));
+        // #282 pt: the territory decides the variant — bare pt and
+        // pt_BR read Brazilian (the dominant variety, CLDR's default
+        // content), pt_PT and the African territories that follow
+        // European orthography read European, and unknown territories
+        // fall back to Brazilian rather than guessing wrong.
+        assert_eq!(parse_locale("pt"), Some(L10n::PtBR));
+        assert_eq!(parse_locale("pt_BR.UTF-8"), Some(L10n::PtBR));
+        assert_eq!(parse_locale("pt-BR"), Some(L10n::PtBR));
+        assert_eq!(parse_locale("pt_PT.UTF-8"), Some(L10n::PtPT));
+        assert_eq!(parse_locale("pt-PT"), Some(L10n::PtPT));
+        assert_eq!(parse_locale("pt_MZ.UTF-8"), Some(L10n::PtPT));
+        assert_eq!(parse_locale("pt_AO"), Some(L10n::PtPT));
+        // The script subtag precedes the region in BCP-47 order —
+        // `pt-Latn-PT` must still read European, not Latin-as-territory
+        // falling back to Brazilian.
+        assert_eq!(parse_locale("pt-Latn-PT"), Some(L10n::PtPT));
+        assert_eq!(parse_locale("pt_Latn_BR.UTF-8"), Some(L10n::PtBR));
+        assert_eq!(parse_locale("pt-Latn"), Some(L10n::PtBR));
     }
 
     // Test seam: persistence against an explicit path (the real

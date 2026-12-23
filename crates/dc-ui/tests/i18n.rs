@@ -21,7 +21,9 @@ static LANG_LOCK: Mutex<()> = Mutex::new(());
 
 /// The shipped catalogs — every one must satisfy every structural
 /// check. A new language is a folder here plus its `language-name`.
-const LOCALES: &[&str] = &["en", "de", "fa", "es", "zh-Hans", "ja", "ko", "ru"];
+const LOCALES: &[&str] = &[
+    "en", "de", "fa", "es", "zh-Hans", "ja", "ko", "ru", "pt-BR", "pt-PT",
+];
 
 /// Panic-safe: restores English even when an assertion fails mid-test,
 /// so a leaked German setting can't flip parallel tests in this binary.
@@ -1140,6 +1142,60 @@ fn language_switch_renders_russian_shell() {
             egui_kittest::OsThreshold::new(0).macos(1).windows(1),
         ),
     );
+}
+
+/// Same harness, Brazilian Portuguese catalog (#282's pt-BR wave):
+/// Latin script rides the shell's default faces, so the golden pins
+/// the translated chrome alone — tofu boxes or clipped labels fail
+/// it.
+#[test]
+fn language_switch_renders_pt_br_shell() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let mut app = App::with_blank();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::PtBR);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    for _ in 0..6 {
+        harness.run(); // let the canvas layer textures settle
+    }
+    // The Brazilian catalog's File tab — the chrome must come from
+    // the catalog, not hardcoded English.
+    harness.get_by_label_contains("Arquivo");
+    harness.snapshot("i18n_pt_br_shell");
+}
+
+/// Same harness, European Portuguese catalog (#282's pt-PT wave): a
+/// full second variant catalog, not a shared one — its File tab reads
+/// "Ficheiro", pinning that the variant's own chrome (not pt-BR's,
+/// not English's) renders.
+#[test]
+fn language_switch_renders_pt_pt_shell() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let mut app = App::with_blank();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::PtPT);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    for _ in 0..6 {
+        harness.run(); // let the canvas layer textures settle
+    }
+    // The European catalog's File tab — "Ficheiro", distinct from
+    // pt-BR's "Arquivo" and from English's "File".
+    harness.get_by_label_contains("Ficheiro");
+    harness.snapshot("i18n_pt_pt_shell");
 }
 
 /// #32 W2.8: the External Data window under Persian mirrors — the
