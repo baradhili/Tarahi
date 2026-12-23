@@ -3872,6 +3872,13 @@ fn remap_sheet_refs(sheet: &mut vsdx::model::Sheet, map: &std::collections::Hash
     }
 }
 
+/// Whether `b` is an identifier character: a ShapeSheet name may
+/// carry letters, digits, underscores and dots, so a reference token
+/// must not start right after one.
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'.'
+}
+
 /// Whether `b` ends with a `]!` qualifier (ignoring spaces) — the
 /// `Pages[name]!` / `Masters[name]!` cross-scope prefix of a sheet
 /// reference. Such references resolve their ID on the named page's
@@ -3901,11 +3908,14 @@ fn remap_tree_sheet_refs(shapes: &mut [Shape], map: &std::collections::HashMap<i
 
 /// One formula's `Sheet.<old>!` rewrite: `None` when nothing maps.
 /// A hand-rolled scan (no `regex` dependency): find the word
-/// case-insensitively, parse the decimal ID, require the `!` — so
-/// `Sheet.12!` never matches `Sheet.2!`, and IDs outside the map
-/// (targets outside the cloned subtree) pass through untouched. A
-/// `]!`-qualified word (`Pages[X]!Sheet.N!`) is skipped — see
-/// [`remap_sheet_refs`] for the scope rules.
+/// case-insensitively as a STANDALONE token — an identifier character
+/// immediately before it (`MySheet.2!Width`, a NameU reference)
+/// means it is a suffix of a longer name, not a `Sheet.` token —
+/// parse the decimal ID, require the `!` — so `Sheet.12!` never
+/// matches `Sheet.2!`, and IDs outside the map (targets outside the
+/// cloned subtree) pass through untouched. A `]!`-qualified word
+/// (`Pages[X]!Sheet.N!`) is skipped — see [`remap_sheet_refs`] for
+/// the scope rules.
 fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<String> {
     if map.is_empty() {
         return None;
@@ -3916,6 +3926,10 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
     let mut i = 0usize;
     while i + 6 <= b.len() {
         if b[i..i + 6].eq_ignore_ascii_case(b"sheet.") {
+            if i > 0 && is_ident_byte(b[i - 1]) {
+                i += 1;
+                continue;
+            }
             if ends_with_qualifier(&b[..i]) {
                 i += 6;
                 continue;

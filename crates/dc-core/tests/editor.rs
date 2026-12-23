@@ -1916,10 +1916,16 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
         ..Default::default()
     };
     // The qualifier's bracket names a page that does not exist here —
-    // the reference is not this page's namespace either way.
+    // the reference is not this page's namespace either way. The
+    // NameU reference below carries `Sheet.{m2}!` only as a SUFFIX of
+    // the longer name `MySheet.{m2}` — matching inside the name would
+    // corrupt a by-name reference to an outside shape.
     m1_shape
         .sheet
         .set_cell("PinX", cell(format!("Pages[Other]!Sheet.{m2}!Width")));
+    m1_shape
+        .sheet
+        .set_cell("Height", cell(format!("MySheet.{m2}!Height")));
     m1_shape
         .sheet
         .set_cell("Width", cell(format!("SETF(\"Sheet.{m2}!User.flag\",1)")));
@@ -1960,11 +1966,18 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
             .unwrap_or_else(|| panic!("shape {id} has no {name} formula"))
     };
     // The qualified reference keeps pointing across pages (m2's id was
-    // in the map — a blind rewrite would have corrupted it).
+    // in the map — a blind rewrite would have corrupted it), and so
+    // does the by-NameU reference whose `Sheet.{m2}!` is only a name
+    // suffix.
     assert_eq!(
         formula(&page_shapes, new_root + 1, "PinX"),
         format!("Pages[Other]!Sheet.{m2}!Width"),
         "the cross-page-qualified reference is not remapped"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "Height"),
+        format!("MySheet.{m2}!Height"),
+        "the `Sheet.` suffix inside a longer name is not remapped"
     );
     // The quoted SETF target follows the clone's fresh ID — the
     // duplicate's wiring stays internal.
@@ -1975,6 +1988,7 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
     );
     // The originals keep their exact formulas.
     assert_eq!(formula(&page_shapes, m1, "PinX"), format!("Pages[Other]!Sheet.{m2}!Width"));
+    assert_eq!(formula(&page_shapes, m1, "Height"), format!("MySheet.{m2}!Height"));
     assert_eq!(
         formula(&page_shapes, m1, "Width"),
         format!("SETF(\"Sheet.{m2}!User.flag\",1)")
