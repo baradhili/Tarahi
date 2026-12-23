@@ -87,6 +87,7 @@ auto-link-done =
 auto-link-failed-recordset-e = { $name }: { $e }
 auto-link-none = Nenhuma forma correspondeu por { $fields } — nada foi vinculado
 auto-link-recordset = { $name }: { $linked } de { $total } { $total ->
+        [0] formas vinculadas
         [one] forma vinculada
        *[other] formas vinculadas
     } por { $field }
@@ -689,6 +690,7 @@ lasso-select-drag-a-freehand-tra = Seleção por Laço: arraste um trajeto à m�
 lasso-select-off = seleção por laço desativada
 lasso-selected-n-shape-s =
     { $n ->
+        [0] nenhuma forma selecionada por laço
         [one] uma forma selecionada por laço
        *[other] { $n } formas selecionadas por laço
     }
