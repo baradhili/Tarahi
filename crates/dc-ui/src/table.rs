@@ -3,9 +3,24 @@
 //! shape whose grid is recorded as named rows in the group's `User`
 //! section; each cell is one plain `Type='Shape'` member. The group
 //! XForm is the members' union bbox with `LocPin` at its bottom-left
-//! (the `GroupShapes` convention), so move / resize / duplicate /
-//! z-order inherit from existing group semantics. Synthetic cells
-//! only — no Microsoft content (cleanroom policy).
+//! (the `GroupShapes` convention), so move / resize / z-order inherit
+//! from existing group semantics. Synthetic cells only — no Microsoft
+//! content (cleanroom policy).
+//!
+//! Two of those inherited group semantics need naming so the lane
+//! metadata's owner stays unambiguous:
+//!
+//! - **Resize**: a group resize scales the members' literal XForm
+//!   cells only (`scale_group_members`); it does not rewrite these
+//!   `User` rows. The re-sync owner is THIS wave's steps S9/S10 —
+//!   detect the scaled table and append `SetRowCell` writes
+//!   recomputing `RowH.*` / `ColW.*` — not derivation from the
+//!   members. Until those steps land, lane metadata is
+//!   builder-written and update-free.
+//! - **Duplicate**: `DuplicateShape` renumbers only the cloned root;
+//!   descendants keep their original IDs — a pre-existing dc-core gap
+//!   for every group with sub-shapes (#637). A duplicated table
+//!   inherits that gap; it is not a table-specific guarantee.
 //!
 //! Grid metadata (row name → meaning):
 //!
