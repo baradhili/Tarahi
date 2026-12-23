@@ -178,6 +178,11 @@ impl SpellState {
             // Cyrillic has a hunspell dictionary (hunspell-ru); the
             // stem scan falls back to en_US when none is installed.
             crate::l10n::L10n::Ru => "ru",
+            // Portuguese ships one dictionary per variant
+            // (hunspell-pt-br / hunspell-pt-pt); the stem scan falls
+            // back to en_US when neither is installed.
+            crate::l10n::L10n::PtBR => "pt_BR",
+            crate::l10n::L10n::PtPT => "pt_PT",
         }
     }
 
