@@ -27,12 +27,7 @@ impl App {
     #[doc(hidden)]
     #[cfg_attr(not(test), allow(dead_code))] // consumed by the guards (S4–S8) and every later wave
     pub(super) fn table_member_group(&self, page_id: i64, sid: i64) -> Option<i64> {
-        let page = self
-            .ed()?
-            .doc
-            .pages
-            .iter()
-            .find(|p| p.id == page_id)?;
+        let page = self.ed()?.doc.pages.iter().find(|p| p.id == page_id)?;
         fn walk(shapes: &[Shape], sid: i64, owner: Option<i64>) -> Option<i64> {
             for s in shapes {
                 if s.id == sid {
@@ -137,7 +132,10 @@ mod tests {
         assert_eq!(table.sub_shapes.len(), 6);
 
         // A direct member resolves to the table…
-        assert_eq!(app.table_member_group(page_id, table.sub_shapes[0].id), Some(tid));
+        assert_eq!(
+            app.table_member_group(page_id, table.sub_shapes[0].id),
+            Some(tid)
+        );
         // …the table itself does NOT (whole-table moves stay group
         // semantics)…
         assert_eq!(app.table_member_group(page_id, tid), None);
@@ -146,10 +144,7 @@ mod tests {
 
         // A table nested inside an ordinary group keeps its guards:
         // group the inserted table, then re-resolve a member.
-        let group_id = dc_core::commands::next_shape_id(
-            &app.ed.as_ref().unwrap().doc,
-            page_id,
-        );
+        let group_id = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
         app.apply(dc_core::commands::GroupShapes::new(page_id, vec![tid]));
         assert_eq!(
             app.table_member_group(page_id, table.sub_shapes[3].id),
@@ -207,10 +202,8 @@ mod tests {
         assert_eq!(g("PinY"), (geom.h_in - h) / 2.0);
         // Lane metadata reads back exactly what was drawn (the
         // documented defaults).
-        let grid = crate::table::grid(
-            page.shapes.iter().find(|s| s.id == tid).unwrap(),
-        )
-        .expect("the inserted table's grid reads");
+        let grid = crate::table::grid(page.shapes.iter().find(|s| s.id == tid).unwrap())
+            .expect("the inserted table's grid reads");
         assert_eq!(grid.row_h, vec![crate::table::DEFAULT_ROW_H_IN; 2]);
         assert_eq!(grid.col_w, vec![crate::table::DEFAULT_COL_W_IN; 3]);
 

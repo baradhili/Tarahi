@@ -1773,7 +1773,10 @@ fn duplicate_group_renumbers_descendants_and_rewires_in_tree_refs() {
         "b's reference to the outside shape keeps pointing at the original"
     );
     // The originals are untouched, original case included.
-    assert_eq!(formula(&page_shapes, a, "PinX"), format!("Sheet.{b}!PinX*2"));
+    assert_eq!(
+        formula(&page_shapes, a, "PinX"),
+        format!("Sheet.{b}!PinX*2")
+    );
     assert_eq!(
         formula(&page_shapes, c, "Width"),
         format!("sheet.{a}!Width+0.5")
@@ -1844,7 +1847,10 @@ fn duplicate_corpus_group_leaves_no_id_collisions_and_keeps_outside_glue() {
         .shapes
         .clone();
     let before = glue_formulas(&page_shapes);
-    assert!(before.len() >= 20, "the corpus drawing carries glued connectors");
+    assert!(
+        before.len() >= 20,
+        "the corpus drawing carries glued connectors"
+    );
 
     ed.apply(dc_core::DuplicateShape::new(page, 5, (0.25, -0.25)))
         .unwrap();
@@ -1868,7 +1874,11 @@ fn duplicate_corpus_group_leaves_no_id_collisions_and_keeps_outside_glue() {
     let mut unique = ids.clone();
     unique.sort_unstable();
     unique.dedup();
-    assert_eq!(ids.len(), unique.len(), "no colliding IDs after the duplicate");
+    assert_eq!(
+        ids.len(),
+        unique.len(),
+        "no colliding IDs after the duplicate"
+    );
 
     // The original group 5 keeps its members; the clone carries the
     // fresh document-order block above every existing ID.
@@ -1987,8 +1997,14 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
         "the quoted SETF target follows the clone"
     );
     // The originals keep their exact formulas.
-    assert_eq!(formula(&page_shapes, m1, "PinX"), format!("Pages[Other]!Sheet.{m2}!Width"));
-    assert_eq!(formula(&page_shapes, m1, "Height"), format!("MySheet.{m2}!Height"));
+    assert_eq!(
+        formula(&page_shapes, m1, "PinX"),
+        format!("Pages[Other]!Sheet.{m2}!Width")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "Height"),
+        format!("MySheet.{m2}!Height")
+    );
     assert_eq!(
         formula(&page_shapes, m1, "Width"),
         format!("SETF(\"Sheet.{m2}!User.flag\",1)")
