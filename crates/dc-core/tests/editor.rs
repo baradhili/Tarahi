@@ -1893,6 +1893,94 @@ fn duplicate_corpus_group_leaves_no_id_collisions_and_keeps_outside_glue() {
     );
 }
 
+/// #637 scope edges, corpus-verified: a cross-page-QUALIFIED
+/// reference (`Pages[Other]!Sheet.N!Width`) resolves its ID on the
+/// NAMED page's namespace and is NOT remapped (zero occurrences in
+/// the 685-package corpus, but the documented syntax allows them),
+/// while a quoted string argument that carries a live reference —
+/// `SETF("Sheet.N!User.flag", 1)`; the corpus's 122 quoted
+/// occurrences are all `SETF`/`GETREF` targets — MUST follow the
+/// clone, or the duplicate's wiring would retarget the original.
+#[test]
+fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let base = dc_core::commands::next_shape_id(&ed.doc, page);
+    let (gid, m1, m2) = (base, base + 1, base + 2);
+    let cell = |f: String| vsdx::model::Cell {
+        f: Some(f),
+        ..Default::default()
+    };
+    let mut m1_shape = Shape {
+        id: m1,
+        ..Default::default()
+    };
+    // The qualifier's bracket names a page that does not exist here —
+    // the reference is not this page's namespace either way.
+    m1_shape
+        .sheet
+        .set_cell("PinX", cell(format!("Pages[Other]!Sheet.{m2}!Width")));
+    m1_shape
+        .sheet
+        .set_cell("Width", cell(format!("SETF(\"Sheet.{m2}!User.flag\",1)")));
+    let m2_shape = Shape {
+        id: m2,
+        ..Default::default()
+    };
+    let mut group = Shape {
+        id: gid,
+        type_: Some("Group".into()),
+        ..Default::default()
+    };
+    group.sub_shapes = vec![m1_shape, m2_shape];
+    ed.apply(AddShape {
+        page,
+        parent: None,
+        shape: group,
+    })
+    .unwrap();
+
+    let new_root = dc_core::commands::next_shape_id(&ed.doc, page);
+    ed.apply(dc_core::DuplicateShape::new(page, gid, (0.25, -0.25)))
+        .unwrap();
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    let formula = |shapes: &[Shape], id: i64, name: &str| -> String {
+        vsdx::model::find_shape_by_id(shapes, id)
+            .unwrap_or_else(|| panic!("shape {id} missing"))
+            .sheet
+            .cell(name)
+            .and_then(|cel| cel.f.clone())
+            .unwrap_or_else(|| panic!("shape {id} has no {name} formula"))
+    };
+    // The qualified reference keeps pointing across pages (m2's id was
+    // in the map — a blind rewrite would have corrupted it).
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "PinX"),
+        format!("Pages[Other]!Sheet.{m2}!Width"),
+        "the cross-page-qualified reference is not remapped"
+    );
+    // The quoted SETF target follows the clone's fresh ID — the
+    // duplicate's wiring stays internal.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "Width"),
+        format!("SETF(\"Sheet.{}!User.flag\",1)", new_root + 2),
+        "the quoted SETF target follows the clone"
+    );
+    // The originals keep their exact formulas.
+    assert_eq!(formula(&page_shapes, m1, "PinX"), format!("Pages[Other]!Sheet.{m2}!Width"));
+    assert_eq!(
+        formula(&page_shapes, m1, "Width"),
+        format!("SETF(\"Sheet.{m2}!User.flag\",1)")
+    );
+}
+
 /// #236: a duplicate of a NESTED member lands top-level (apply pushes
 /// the clone to page.shapes), so its touched() is the clone's new
 /// membership — not Ink on the containing group, which never changed.

@@ -3833,6 +3833,15 @@ fn assign_fresh_ids(
 /// quoted arguments) and re-emits the canonical `Sheet.<new>!` form.
 /// The lossless attribute list is kept in lockstep with `f`: the
 /// writer emits the attribute list verbatim whenever it is non-empty.
+///
+/// Two scope rules keep the rewrite faithful (both corpus-verified):
+/// cross-page/master-QUALIFIED references (`Pages[X]!Sheet.N!`) are
+/// left alone — their ID resolves on the NAMED page's namespace,
+/// never on this subtree's (zero occurrences in the corpus, but the
+/// documented syntax allows them); quoted string arguments ARE
+/// rewritten — the 122 quoted occurrences in the corpus are all live
+/// `SETF`/`GETREF` targets that must follow the clone, none is
+/// display text.
 fn remap_sheet_refs(sheet: &mut vsdx::model::Sheet, map: &std::collections::HashMap<i64, i64>) {
     let fix = |c: &mut Cell| {
         if let Some(f) = &mut c.f {
@@ -3863,6 +3872,25 @@ fn remap_sheet_refs(sheet: &mut vsdx::model::Sheet, map: &std::collections::Hash
     }
 }
 
+/// Whether `b` ends with a `]!` qualifier (ignoring spaces) — the
+/// `Pages[name]!` / `Masters[name]!` cross-scope prefix of a sheet
+/// reference. Such references resolve their ID on the named page's
+/// namespace, which a same-page subtree renumber must not touch.
+fn ends_with_qualifier(b: &[u8]) -> bool {
+    let mut i = b.len();
+    while i > 0 && b[i - 1].is_ascii_whitespace() {
+        i -= 1;
+    }
+    if i == 0 || b[i - 1] != b'!' {
+        return false;
+    }
+    i -= 1;
+    while i > 0 && b[i - 1].is_ascii_whitespace() {
+        i -= 1;
+    }
+    i > 0 && b[i - 1] == b']'
+}
+
 /// [`remap_sheet_refs`] over a whole cloned subtree (depth-first).
 fn remap_tree_sheet_refs(shapes: &mut [Shape], map: &std::collections::HashMap<i64, i64>) {
     for s in shapes {
@@ -3875,7 +3903,9 @@ fn remap_tree_sheet_refs(shapes: &mut [Shape], map: &std::collections::HashMap<i
 /// A hand-rolled scan (no `regex` dependency): find the word
 /// case-insensitively, parse the decimal ID, require the `!` — so
 /// `Sheet.12!` never matches `Sheet.2!`, and IDs outside the map
-/// (targets outside the cloned subtree) pass through untouched.
+/// (targets outside the cloned subtree) pass through untouched. A
+/// `]!`-qualified word (`Pages[X]!Sheet.N!`) is skipped — see
+/// [`remap_sheet_refs`] for the scope rules.
 fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<String> {
     if map.is_empty() {
         return None;
@@ -3886,6 +3916,10 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
     let mut i = 0usize;
     while i + 6 <= b.len() {
         if b[i..i + 6].eq_ignore_ascii_case(b"sheet.") {
+            if ends_with_qualifier(&b[..i]) {
+                i += 6;
+                continue;
+            }
             let mut j = i + 6;
             let mut id: i64 = 0;
             let mut digits = 0;
