@@ -553,6 +553,26 @@ fn set_row_cell_and_undo() {
 }
 
 #[test]
+fn set_text_refuses_xml_illegal_char() {
+    let (ed, _tmp) = open_fixture();
+    let mut ed = ed;
+    let before = ed.doc.pages[0].shapes[0].sheet.text_raw.clone();
+    match ed.apply(SetText::new(
+        Scope::Shape { page: 0, shape: 1 },
+        "bad\u{1}char",
+    )) {
+        Ok(_) => panic!("expected refusal of U+0001, but SetText was applied"),
+        Err(e) => assert!(
+            e.to_string().contains("U+0001"),
+            "refusal should name the character, got: {e}"
+        ),
+    }
+    // A refusal leaves the model and the history untouched.
+    assert_eq!(ed.doc.pages[0].shapes[0].sheet.text_raw, before);
+    assert!(ed.undo().unwrap().is_none(), "refused command must not record an undo step");
+}
+
+#[test]
 fn set_text_escapes_and_round_trips() {
     let (ed, tmp) = open_fixture();
     let mut ed = ed;

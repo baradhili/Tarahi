@@ -1369,6 +1369,23 @@ impl crate::Command for SetRowCell {
     }
 }
 
+/// Refuse text carrying a character XML 1.0 forbids. No escape spelling
+/// is legal for these, so the package would not be well-formed XML. The
+/// predicate is the datalink path's own (`datalink::xml_illegal_text`),
+/// so the two refusal doors cannot drift apart.
+fn refuse_xml_illegal_text(text: &str) -> Result<()> {
+    let bad = text
+        .chars()
+        .find(|&c| crate::datalink::xml_illegal_text(c));
+    match bad {
+        Some(c) => anyhow::bail!(
+            "text contains U+{:04X}, which XML 1.0 forbids; refusing to write it",
+            c as u32
+        ),
+        None => Ok(()),
+    }
+}
+
 /// Set a sheet's text (plain text; markup is escaped on store). Text
 /// belongs to shape sheets — page and master sub-shape scopes.
 #[derive(Debug, Clone)]
@@ -1414,6 +1431,7 @@ impl crate::Command for SetText {
         format!("set text of {} = {:?}", self.scope, self.text)
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        refuse_xml_illegal_text(&self.text)?;
         let s = sheet_mut(doc, &self.scope)?;
         self.old = Some((s.text.clone(), s.text_raw.clone()));
         let escaped = self
@@ -1516,6 +1534,7 @@ impl crate::Command for ReplaceTextRange {
     }
 
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        refuse_xml_illegal_text(&self.replacement)?;
         let scope = self.scope.clone();
         let escape = |t: &str| {
             t.replace('&', "&amp;")

@@ -1844,7 +1844,7 @@ fn first_free_row_id(rs: &vsdx::model::DataRecordSet, cache: &AdoCache) -> i64 {
 /// hand-buildable — no import path has vetted its values — and
 /// dc-data itself stays out of dc-core's dependency graph (the
 /// wasm build).
-fn xml_illegal_text(c: char) -> bool {
+pub(crate) fn xml_illegal_text(c: char) -> bool {
     let u = c as u32;
     (u < 0x20 && !matches!(u, 0x9 | 0xA | 0xD)) || matches!(u, 0xFFFE | 0xFFFF)
 }
