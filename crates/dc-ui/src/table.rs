@@ -37,6 +37,22 @@
 //! group sheet carries `User.Rows` — is the single detection
 //! predicate every guard and later wave keys on. No authoring UI in
 //! this wave: the Insert ▸ Table dialog is wave 2.
+//!
+//! The reader (`grid`, S2) walks the `User` rows in ONE pass,
+//! dispatching counts, lanes and `Merge.*` by row name — a
+//! per-coordinate probe would be O(rows × cols × meta) on the UI
+//! thread. An ABSENT lane row takes its documented default
+//! (`DEFAULT_ROW_H_IN` / `DEFAULT_COL_W_IN`); a PRESENT lane row
+//! with a missing, non-numeric, non-finite or non-positive Value
+//! REFUSES the grid — the lane defines real geometry, and guessing
+//! would diverge from the drawn cells — and so does a count that is
+//! absent, non-integer, zero or above `MAX_LANES`. `member_pos`
+//! parses a member's `User.Pos` Prompt raw; `member_pos_in`
+//! validates it against a grid (zero spans rejected, anchor and
+//! spans clamped to real lanes) and is the only accessor indexing
+//! sites may use.
+
+use std::collections::{BTreeMap, HashSet};
 
 use vsdx::model::{Cell, Row, Section, Shape, ShapeFlow, SheetChild};
 
@@ -85,6 +101,227 @@ fn user_row<'a>(shape: &'a Shape, name: &str) -> Option<&'a Row> {
             .find(|r| r.n.as_deref() == Some(name) && !r.is_deleted()),
         _ => None,
     })
+}
+
+/// One `User.*` row's Prompt cell text (the `Pos` / `Merge`
+/// row-span carrier).
+fn user_prompt(shape: &Shape, name: &str) -> Option<String> {
+    user_row(shape, name)
+        .and_then(|r| r.cell("Prompt"))
+        .and_then(|c| c.v.clone())
+}
+
+/// The parsed grid: counts materialized as lane-size vectors (top
+/// row / leftmost column first), inches throughout, plus the merged
+/// regions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grid {
+    /// Row heights, inches.
+    pub row_h: Vec<f64>,
+    /// Column widths, inches.
+    pub col_w: Vec<f64>,
+    /// Merged regions: (anchor row, anchor col, row span, col span).
+    pub merges: Vec<(usize, usize, usize, usize)>,
+}
+
+/// The row height `grid()` substitutes for an ABSENT `RowH.<i>` row,
+/// inches.
+pub const DEFAULT_ROW_H_IN: f64 = 0.35;
+/// The column width `grid()` substitutes for an ABSENT `ColW.<j>`
+/// row, inches.
+pub const DEFAULT_COL_W_IN: f64 = 0.9;
+/// The lane-count ceiling: a `Rows` / `Cols` count of 0 or above
+/// this refuses the grid.
+pub const MAX_LANES: usize = 500;
+
+/// One lane-count cell: a readable integer in `1..=MAX_LANES`.
+/// Absent, non-numeric, non-finite, fractional, zero and oversized
+/// counts all refuse (`None`) — a fractional count cannot index
+/// lanes, and an oversized one would make every grid walk O(500²).
+fn lane_count(v: Option<f64>) -> Option<usize> {
+    let v = v?;
+    if !v.is_finite() || v < 1.0 || v > MAX_LANES as f64 || v.fract() != 0.0 {
+        return None;
+    }
+    Some(v as usize)
+}
+
+/// `Merge.<r>.<c>` → (anchor row, anchor col); anything else `None`.
+fn parse_merge_name(name: &str) -> Option<(usize, usize)> {
+    let s = name.strip_prefix("Merge.")?;
+    let (r, c) = s.split_once('.')?;
+    Some((r.trim().parse().ok()?, c.trim().parse().ok()?))
+}
+
+/// Read a table group's grid metadata: `None` for a non-table or an
+/// unreadable grid. ONE pass over the `User` rows dispatches
+/// counts, lanes and `Merge.*` by row name.
+///
+/// An ABSENT lane row takes its documented default
+/// (`DEFAULT_ROW_H_IN` / `DEFAULT_COL_W_IN`); a PRESENT lane row
+/// whose Value is missing, non-numeric, non-finite or non-positive
+/// refuses the whole grid — the lane defines real geometry, and
+/// guessing would diverge from the drawn cells. A count that is
+/// absent, non-integer, non-finite, zero or above `MAX_LANES`
+/// refuses likewise (see `lane_count`). Duplicate rows take the
+/// first occurrence (the same rule `user_row` applies). Lane rows
+/// with an unparseable or out-of-count index are not our lanes and
+/// are ignored — the counts define the grid's extent.
+///
+/// `Merge.*` records are read leniently (wave 3's consumers
+/// re-validate against live members): a record without a readable
+/// Value span or anchored outside the grid is skipped, row spans
+/// come from the Prompt (default 1) and spans are clamped to the
+/// grid edge, and only regions wider or taller than one cell are
+/// kept — a 1×1 record is not a merge.
+pub fn grid(s: &Shape) -> Option<Grid> {
+    // A non-table has no grid, whatever rows it carries — the doc
+    // promise and the single-predicate rule (`is_table`) agree.
+    if !is_table(s) {
+        return None;
+    }
+    let mut n_rows: Option<f64> = None;
+    let mut n_cols: Option<f64> = None;
+    let mut rows_seen = false;
+    let mut cols_seen = false;
+    // Present lane rows by parsed index → their Value (None = the
+    // row is there but carries no readable number).
+    let mut row_lanes: BTreeMap<usize, Option<f64>> = BTreeMap::new();
+    let mut col_lanes: BTreeMap<usize, Option<f64>> = BTreeMap::new();
+    let mut merge_rows: Vec<(usize, usize, Option<f64>, Option<usize>)> = Vec::new();
+    // Anchors already recorded — duplicate `Merge.<r>.<c>` rows take
+    // the first occurrence, the same rule as the counts and lanes.
+    let mut merge_anchors = HashSet::new();
+
+    // The User rows in DOCUMENT order — the order `user_row` reads,
+    // `user_prompt` reads and `user_row_value` writes (it targets the
+    // document-first section) — so every reader's first-occurrence
+    // rule picks the same row. (`sections_named` sorts by IX, which
+    // can disagree with document order on a multi-section sheet.)
+    let user_rows = s.sheet.children.iter().filter_map(|c| match c {
+        SheetChild::Section(sec) if sec.name == "User" => Some(sec),
+        _ => None,
+    });
+    let user_rows = user_rows.flat_map(|sec| sec.rows.iter());
+    for r in user_rows {
+        if r.is_deleted() {
+            continue;
+        }
+        let Some(name) = r.n.as_deref() else {
+            continue;
+        };
+        let value = r.cell("Value").and_then(|c| c.numeric());
+        match name {
+            "Rows" if !rows_seen => {
+                rows_seen = true;
+                n_rows = value;
+            }
+            "Cols" if !cols_seen => {
+                cols_seen = true;
+                n_cols = value;
+            }
+            _ => {
+                if let Some(i) = name
+                    .strip_prefix("RowH.")
+                    .and_then(|s| s.trim().parse().ok())
+                {
+                    row_lanes.entry(i).or_insert(value);
+                } else if let Some(j) = name
+                    .strip_prefix("ColW.")
+                    .and_then(|s| s.trim().parse().ok())
+                {
+                    col_lanes.entry(j).or_insert(value);
+                } else if let Some((mr, mc)) = parse_merge_name(name) {
+                    if merge_anchors.insert((mr, mc)) {
+                        let rs = r
+                            .cell("Prompt")
+                            .and_then(|p| p.v.as_deref())
+                            .and_then(|p| p.trim().parse::<usize>().ok());
+                        merge_rows.push((mr, mc, value, rs));
+                    }
+                }
+            }
+        }
+    }
+
+    let rows = lane_count(n_rows)?;
+    let cols = lane_count(n_cols)?;
+    let mut row_h = Vec::with_capacity(rows);
+    for i in 0..rows {
+        match row_lanes.get(&i) {
+            None => row_h.push(DEFAULT_ROW_H_IN),
+            Some(Some(v)) if v.is_finite() && *v > 0.0 => row_h.push(*v),
+            // Present but unreadable, non-finite or non-positive.
+            Some(_) => return None,
+        }
+    }
+    let mut col_w = Vec::with_capacity(cols);
+    for j in 0..cols {
+        match col_lanes.get(&j) {
+            None => col_w.push(DEFAULT_COL_W_IN),
+            Some(Some(v)) if v.is_finite() && *v > 0.0 => col_w.push(*v),
+            Some(_) => return None,
+        }
+    }
+    let mut merges = Vec::new();
+    for (r, c, cs_v, rs_p) in merge_rows {
+        let Some(cs_v) = cs_v else {
+            continue;
+        };
+        if r >= rows || c >= cols {
+            continue;
+        }
+        let cs = (cs_v.max(1.0) as usize).min(cols - c);
+        let rs = rs_p.unwrap_or(1).max(1).min(rows - r);
+        if rs > 1 || cs > 1 {
+            merges.push((r, c, rs, cs));
+        }
+    }
+    Some(Grid {
+        row_h,
+        col_w,
+        merges,
+    })
+}
+
+/// A member's grid position: (row, col, row span, col span) from its
+/// own `User.Pos` Prompt (`r,c,rs,cs` — members carry their grid
+/// coordinates with them because their positions are grid-owned).
+/// Raw parse: out-of-grid and zero-span values pass through; every
+/// indexing site goes through `member_pos_in` instead.
+pub fn member_pos(s: &Shape) -> Option<(usize, usize, usize, usize)> {
+    let p = user_prompt(s, "Pos")?;
+    let f: Vec<&str> = p.split(',').collect();
+    if f.len() != 4 {
+        return None;
+    }
+    let n: Option<Vec<usize>> = f.iter().map(|x| x.trim().parse::<usize>().ok()).collect();
+    let n = n?;
+    Some((n[0], n[1], n[2], n[3]))
+}
+
+/// `member_pos` validated and clamped against a grid: zero spans are
+/// rejected and both the anchor and the spans are clamped to real
+/// lanes, so the returned position always indexes `Grid` LANES
+/// without further checks. It does NOT promise a member: the lane
+/// bounds say nothing about the live member set (a merge removes
+/// covered members — wave 3 — so the members are never a dense
+/// `rows × cols` array), and member resolution must be a checked
+/// lookup against the owning group, never `sub_shapes[r * cols + c]`.
+/// `None` for a member without a readable position, a zero span, or
+/// an empty grid.
+pub fn member_pos_in(s: &Shape, g: &Grid) -> Option<(usize, usize, usize, usize)> {
+    let (r, c, rs, cs) = member_pos(s)?;
+    if rs == 0 || cs == 0 {
+        return None;
+    }
+    let (rows, cols) = (g.row_h.len(), g.col_w.len());
+    if rows == 0 || cols == 0 {
+        return None;
+    }
+    let r = r.min(rows - 1);
+    let c = c.min(cols - 1);
+    Some((r, c, rs.min(rows - r), cs.min(cols - c)))
 }
 
 /// A named User row with a Value cell and an optional Prompt cell.
@@ -268,6 +505,68 @@ mod tests {
             .unwrap_or_else(|| panic!("User.{name} missing"))
     }
 
+    /// Overwrite (or erase, `None`) a named User row's Value cell —
+    /// the S2 refusal tests' lever for present-but-invalid lanes.
+    fn set_user_value(s: &mut Shape, name: &str, v: Option<&str>) {
+        for c in s.sheet.children.iter_mut() {
+            if let SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) && !r.is_deleted() {
+                            for (n, cell) in r.cells.iter_mut() {
+                                if n == "Value" {
+                                    cell.v = v.map(|v| v.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row to edit");
+    }
+
+    /// Mark a named User row locally deleted (#293) — the absent-lane
+    /// tests' lever.
+    fn del_user_row(s: &mut Shape, name: &str) {
+        for c in s.sheet.children.iter_mut() {
+            if let SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) {
+                            r.attrs.push(("Del".into(), "1".into()));
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row to delete");
+    }
+
+    /// Rewrite a member's `User.Pos` Prompt — the position codec
+    /// tests' lever.
+    fn set_pos_prompt(m: &mut Shape, p: &str) {
+        for c in m.sheet.children.iter_mut() {
+            if let SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some("Pos") && !r.is_deleted() {
+                            for (n, cell) in r.cells.iter_mut() {
+                                if n == "Prompt" {
+                                    cell.v = Some(p.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("member has no User.Pos row");
+    }
+
     #[test]
     fn built_table_is_detectable_and_a_plain_group_is_not() {
         let t = table_shape(10, 2, 3, (1.0, 1.0), (0.5, 0.25), CellDefaults::default());
@@ -362,5 +661,219 @@ mod tests {
             .expect("member carries a Geometry section");
         assert_eq!(geo.rows[0].t.as_deref(), Some("RelMoveTo"));
         assert_eq!(geo.rows[1].t.as_deref(), Some("RelLineTo"));
+    }
+
+    // ---- S2: grid reader + position codec ----
+
+    #[test]
+    fn grid_reads_back_counts_lanes_and_no_merges() {
+        let t = table_shape(10, 3, 4, (2.0, 3.0), (0.5, 0.25), CellDefaults::default());
+        let g = grid(&t).expect("a built table's grid reads back");
+        assert_eq!(g.row_h, vec![0.25, 0.25, 0.25]);
+        assert_eq!(g.col_w, vec![0.5, 0.5, 0.5, 0.5]);
+        assert!(g.merges.is_empty(), "a built table has no merges");
+        // A group without the metadata rows has no grid.
+        let plain = Shape {
+            id: 1,
+            type_: Some("Group".into()),
+            ..Shape::default()
+        };
+        assert!(grid(&plain).is_none());
+        // Neither has a NON-group that carries the metadata — the doc
+        // promises None for a non-table, and `is_table` rejects the
+        // same shape (its `!is_table` half is S1's first test).
+        let mut not_group = table_shape(30, 2, 2, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        not_group.type_ = Some("Shape".into());
+        assert!(grid(&not_group).is_none());
+    }
+
+    #[test]
+    fn grid_reads_user_sections_in_document_order() {
+        // Two User sections whose IX order disagrees with document
+        // order: `sections_named` sorts by IX, but the module reads
+        // and writes in document order (`user_row`, `user_prompt`,
+        // `user_row_value` targets the document-first section), so
+        // `grid` must agree with them — the document-first section
+        // wins whatever its IX.
+        let mut t = table_shape(10, 2, 2, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        let before = grid(&t);
+        let fake = Section {
+            name: "User".into(),
+            ix: 0,
+            rows: vec![Row {
+                n: Some("Rows".into()),
+                cells: vec![("Value".to_string(), Cell::value("3"))],
+                ..Row::default()
+            }],
+            ..Section::default()
+        };
+        // The real section keeps the document-FIRST slot but takes the
+        // HIGHER IX; the fake lands after it in children carrying the
+        // LOWER IX — IX-sorted iteration (`sections_named`) would read
+        // Rows=3 and widen the grid; document order reads Rows=2.
+        let real_ix = t
+            .sheet
+            .children
+            .iter()
+            .position(|c| matches!(c, SheetChild::Section(s) if s.name == "User"))
+            .expect("the built table has a User section");
+        if let Some(SheetChild::Section(sec)) = t.sheet.children.get_mut(real_ix) {
+            sec.ix = 1;
+        }
+        t.sheet.children.push(SheetChild::Section(fake));
+        assert_eq!(
+            grid(&t),
+            before,
+            "the document-first section wins, IX or not"
+        );
+    }
+
+    #[test]
+    fn grid_substitutes_the_default_only_for_absent_lanes() {
+        let mut t = table_shape(10, 2, 3, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        del_user_row(&mut t, "RowH.1");
+        del_user_row(&mut t, "ColW.0");
+        let g = grid(&t).expect("defaults substitute for absent lanes");
+        assert_eq!(g.row_h, vec![0.25, DEFAULT_ROW_H_IN]);
+        assert_eq!(g.col_w, vec![DEFAULT_COL_W_IN, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn grid_refuses_a_present_but_invalid_lane() {
+        for bad in ["-0.1", "0", "NaN", "inf"] {
+            let mut t = table_shape(10, 2, 2, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+            set_user_value(&mut t, "RowH.0", Some(bad));
+            assert!(grid(&t).is_none(), "RowH.0 = {bad} refuses the grid");
+        }
+        // A lane row stripped of its Value cell is present-but-invalid
+        // too: the row is there, but it defines no readable geometry.
+        let mut t = table_shape(10, 2, 2, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        set_user_value(&mut t, "ColW.1", None);
+        assert!(grid(&t).is_none());
+    }
+
+    #[test]
+    fn grid_refuses_zero_and_oversized_counts() {
+        let mut t = table_shape(10, 2, 2, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        for bad in ["0", "-1", "2.5", "NaN", "501"] {
+            set_user_value(&mut t, "Rows", Some(bad));
+            assert!(grid(&t).is_none(), "Rows = {bad} refuses the grid");
+            set_user_value(&mut t, "Rows", Some("2"));
+            set_user_value(&mut t, "Cols", Some(bad));
+            assert!(grid(&t).is_none(), "Cols = {bad} refuses the grid");
+            set_user_value(&mut t, "Cols", Some("2"));
+        }
+        // The ceiling itself is accepted — absent lanes beyond the two
+        // written rows take their defaults.
+        set_user_value(&mut t, "Rows", Some("500"));
+        let g = grid(&t).expect("500 lanes is the ceiling, not above it");
+        assert_eq!(g.row_h.len(), 500);
+        // With the count row gone the sheet is no longer a readable
+        // table.
+        del_user_row(&mut t, "Rows");
+        assert!(grid(&t).is_none());
+    }
+
+    #[test]
+    fn member_positions_parse_validate_and_clamp() {
+        let t = table_shape(10, 3, 2, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        let g = grid(&t).unwrap();
+        let first = &t.sub_shapes[0];
+        assert_eq!(member_pos(first), Some((0, 0, 1, 1)));
+        assert_eq!(member_pos_in(first, &g), Some((0, 0, 1, 1)));
+
+        let mut m = table_shape(10, 1, 1, (0.0, 0.0), (0.5, 0.25), CellDefaults::default())
+            .sub_shapes
+            .pop()
+            .unwrap();
+        // Zero spans reject in the validated view; the raw parse
+        // passes them through.
+        set_pos_prompt(&mut m, "1,0,0,2");
+        assert_eq!(member_pos(&m), Some((1, 0, 0, 2)));
+        assert_eq!(member_pos_in(&m, &g), None);
+        // Out-of-grid anchors and oversized spans clamp to real lanes.
+        set_pos_prompt(&mut m, "9,9,3,3");
+        assert_eq!(member_pos(&m), Some((9, 9, 3, 3)));
+        assert_eq!(member_pos_in(&m, &g), Some((2, 1, 1, 1)));
+        // Unreadable positions refuse both views, and so does an empty
+        // grid.
+        set_pos_prompt(&mut m, "1,2");
+        assert_eq!(member_pos(&m), None);
+        assert_eq!(member_pos_in(&m, &g), None);
+        let empty = Grid {
+            row_h: vec![],
+            col_w: vec![],
+            merges: vec![],
+        };
+        set_pos_prompt(&mut m, "0,0,1,1");
+        assert_eq!(member_pos_in(&m, &empty), None);
+    }
+
+    #[test]
+    fn grid_reads_merge_records_in_one_pass() {
+        // Merge rows are hand-written here: the builder writes none —
+        // merges are wave 3's writes.
+        let mut t = table_shape(10, 3, 4, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        user_row_value(
+            &mut t.sheet,
+            "Merge.0.0",
+            "2".to_string(),
+            Some("2".to_string()),
+        );
+        user_row_value(
+            &mut t.sheet,
+            "Merge.2.2",
+            "1".to_string(),
+            Some("1".to_string()),
+        );
+        user_row_value(&mut t.sheet, "Merge.0.5", "2".to_string(), None);
+        user_row_value(
+            &mut t.sheet,
+            "Merge.1.3",
+            "1".to_string(),
+            Some("2".to_string()),
+        );
+        user_row_value(
+            &mut t.sheet,
+            "Merge.2.1",
+            "2".to_string(),
+            Some("1".to_string()),
+        );
+        user_row_value(
+            &mut t.sheet,
+            "Merge.1.0",
+            "2".to_string(),
+            Some("words".to_string()),
+        );
+        // A record with no readable Value span is skipped outright.
+        user_row_value(&mut t.sheet, "Merge.2.0", "2".to_string(), None);
+        set_user_value(&mut t, "Merge.2.0", None);
+        // Duplicate anchors take the FIRST occurrence: a second,
+        // bigger Merge.0.0 changes nothing, and a second Merge.2.2
+        // cannot resurrect the 1×1 first record as a merge.
+        user_row_value(
+            &mut t.sheet,
+            "Merge.0.0",
+            "3".to_string(),
+            Some("3".to_string()),
+        );
+        user_row_value(
+            &mut t.sheet,
+            "Merge.2.2",
+            "2".to_string(),
+            Some("2".to_string()),
+        );
+
+        let g = grid(&t).expect("the grid reads with merge records present");
+        // Kept: the 2×2 anchor; the partially out-of-bounds region
+        // clamps to the grid edge; the 2-wide single-row region at
+        // (2,1); the Prompt-less record reads its row span as 1.
+        // Dropped: the 1×1 record (and its duplicate), the
+        // out-of-bounds anchor (col 5 of 4), and the spanless record.
+        assert_eq!(
+            g.merges,
+            vec![(0, 0, 2, 2), (1, 3, 2, 1), (2, 1, 1, 2), (1, 0, 1, 2)],
+            "merged regions read in row order, first anchor wins, clamped to the grid"
+        );
     }
 }
