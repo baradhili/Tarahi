@@ -1374,9 +1374,7 @@ impl crate::Command for SetRowCell {
 /// predicate is the datalink path's own (`datalink::xml_illegal_text`),
 /// so the two refusal doors cannot drift apart.
 fn refuse_xml_illegal_text(text: &str) -> Result<()> {
-    let bad = text
-        .chars()
-        .find(|&c| crate::datalink::xml_illegal_text(c));
+    let bad = text.chars().find(|&c| crate::datalink::xml_illegal_text(c));
     match bad {
         Some(c) => anyhow::bail!(
             "text contains U+{:04X}, which XML 1.0 forbids; refusing to write it",

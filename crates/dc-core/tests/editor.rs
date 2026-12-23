@@ -569,7 +569,10 @@ fn set_text_refuses_xml_illegal_char() {
     }
     // A refusal leaves the model and the history untouched.
     assert_eq!(ed.doc.pages[0].shapes[0].sheet.text_raw, before);
-    assert!(ed.undo().unwrap().is_none(), "refused command must not record an undo step");
+    assert!(
+        ed.undo().unwrap().is_none(),
+        "refused command must not record an undo step"
+    );
 }
 
 #[test]
