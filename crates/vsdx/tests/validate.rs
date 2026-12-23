@@ -1652,6 +1652,100 @@ fn the_undeclared_reference_list_is_bounded() {
 }
 
 #[test]
+fn character_references_to_forbidden_code_points_warn() {
+    // CodeRabbit on #631 (round 2): XML's Char production excludes
+    // U+0000-U+0008, U+000B/U+000C, U+000E-U+001F, the surrogates and
+    // U+FFFE/U+FFFF — a reference to one is not a VALID character
+    // reference, so it warns like an undeclared reference while the
+    // legal forms (tab, LF, space, `A`) stay silent. The form-only
+    // check let `&#1;` and `&#xFFFE;` pass.
+    let page1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Cell N='Comment' V='&#1;&#xFFFE;'/>
+  <Text>&#xFFFF;&#9;&#10;&#65; ok</Text>
+</Shape>
+</Shapes>
+</PageContents>"#;
+    let pkg = Pkg {
+        page1,
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    let entity: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-entity-undeclared")
+        .collect();
+    assert_eq!(entity.len(), 3, "got: {diags:?}");
+    for reference in ["&#1;", "&#xFFFE;", "&#xFFFF;"] {
+        assert!(
+            entity
+                .iter()
+                .any(|d| d.message.contains(&format!("entity reference {reference}"))),
+            "{reference} not named: {:?}",
+            entity.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        !rules(&diags).contains(&"xml-malformed"),
+        "still a warning, never a drop criterion: {diags:?}"
+    );
+}
+
+#[test]
+fn diagnostic_context_stays_bounded() {
+    // CodeRabbit on #631 (round 2): a supplied part sizes its own
+    // element names at will, and 100 capped warnings that each copy a
+    // megabyte-scale element name amplify into memory exhaustion
+    // during validation. The copied context abbreviates — every
+    // warning stays a readable preview no matter how long the name.
+    let name = "H".repeat(1_048_576);
+    let page1 = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<{name} Note='&foo;'/>
+</Shapes>
+</PageContents>"#
+    );
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), page1.into_bytes()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    let entity: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-entity-undeclared")
+        .collect();
+    assert_eq!(entity.len(), 1, "got: {diags:?}");
+    assert!(
+        entity[0].message.len() < 200,
+        "the diagnostic context abbreviates: {} bytes",
+        entity[0].message.len()
+    );
+    assert!(
+        entity[0]
+            .message
+            .contains("&foo; in attribute Note of <HHHH"),
+        "the preview still names the command, the attribute and the element: {:?}",
+        entity[0].message
+    );
+}
+
+#[test]
 fn malformed_character_references_warn() {
     // CodeRabbit on #631: only a WELL-FORMED character reference is
     // one XML declares — `&#xZZ;`, `&#;`, `&#abc;` and `&#0;` (XML has

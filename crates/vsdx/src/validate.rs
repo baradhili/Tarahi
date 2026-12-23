@@ -1120,7 +1120,10 @@ fn check_attributes(
             Some(Ok(a)) => {
                 scan_undeclared_refs(a.value.as_ref(), |name| {
                     if named_so_far + undeclared.len() < MAX_UNDECLARED_REFS_NAMED {
-                        undeclared.push((a.key.as_ref().to_string(), name.to_string()));
+                        undeclared.push((
+                            abbreviate(a.key.as_ref()).to_string(),
+                            abbreviate(name).to_string(),
+                        ));
                     }
                     *seen += 1;
                 });
@@ -1138,6 +1141,19 @@ fn check_attributes(
 /// bound the way the part-read limits bound the parts themselves. Past
 /// the cap the scan keeps counting and reports the remainder once.
 const MAX_UNDECLARED_REFS_NAMED: usize = 100;
+
+/// Diagnostic context abbreviates the part's own names: element and
+/// attribute names are attacker-sized bytes, and 100 capped warnings
+/// that each copy a megabyte-scale name amplify into memory
+/// exhaustion during validation (PR #631's CodeRabbit round 2). The
+/// preview keeps the warning readable; the part itself carries the
+/// full name.
+fn abbreviate(name: &str) -> &str {
+    match name.char_indices().nth(64) {
+        Some((i, _)) => &name[..i],
+        None => name,
+    }
+}
 
 /// The undeclared entity references in a raw value run, reported
 /// left-to-right. Pairing mirrors the reader's own tokenizer: `&`
@@ -1179,10 +1195,12 @@ fn is_undeclared(name: &str) -> bool {
 
 /// Whether `name` is a well-formed numeric character reference body:
 /// `#` plus decimal digits, or `#x` plus hex digits, naming a code
-/// point other than U+0000 (XML has no character 0). Code points XML
-/// 1.0 forbids beyond that (for example `#1`) are not rejected here —
-/// this checks the reference's FORM, not the document's character
-/// legality.
+/// point the XML `Char` production allows — not U+0000, not the
+/// surrogates, not U+FFFE/U+FFFF, and none of the C0 controls beyond
+/// tab/LF/CR. quick-xml emits `&#1;` unchecked, and a form-only check
+/// let it — with `&#xFFFE;` — pass silently while Visio refuses the
+/// file: the reference must be VALID, not merely shaped (CodeRabbit
+/// on #631).
 fn is_char_ref_name(name: &str) -> bool {
     let (digits, radix) = match name.strip_prefix("#x") {
         Some(hex) => (hex, 16),
@@ -1196,7 +1214,15 @@ fn is_char_ref_name(name: &str) -> bool {
         && u32::from_str_radix(digits, radix)
             .ok()
             .and_then(char::from_u32)
-            .is_some_and(|c| c != '\0')
+            .is_some_and(|c| {
+                matches!(
+                    c,
+                    '\t' | '\n' | '\r'
+                        | '\u{20}'..='\u{D7FF}'
+                        | '\u{E000}'..='\u{FFFD}'
+                        | '\u{10000}'..='\u{10FFFF}'
+                )
+            })
 }
 
 /// A full pull-parse of the document — well-formedness plus the ONE
@@ -1251,7 +1277,7 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                 for (key, name) in attr_refs.drain(..) {
                     undeclared.push(format!(
                         "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
-                        e.name().as_ref(),
+                        abbreviate(e.name().as_ref()),
                         r.buffer_position()
                     ));
                 }
@@ -1277,7 +1303,7 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                 for (key, name) in attr_refs.drain(..) {
                     undeclared.push(format!(
                         "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
-                        e.name().as_ref(),
+                        abbreviate(e.name().as_ref()),
                         r.buffer_position()
                     ));
                 }
@@ -1351,7 +1377,8 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                 if is_undeclared(name) {
                     if undeclared.len() < MAX_UNDECLARED_REFS_NAMED {
                         undeclared.push(format!(
-                            "undeclared entity reference &{name}; in text content at offset {}",
+                            "undeclared entity reference &{}; in text content at offset {}",
+                            abbreviate(name),
                             r.buffer_position()
                         ));
                     }
