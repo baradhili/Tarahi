@@ -2017,6 +2017,70 @@ impl App {
     pub fn debug_insert_table_for_test(&mut self, rows: usize, cols: usize) {
         self.insert_table(rows, cols);
     }
+    /// #475 S7 tests: a plain top-level rectangle at `pin` sized
+    /// `size` (inches) — the shape a mixed-selection drag needs next
+    /// to a table's cell. Returns the new id.
+    #[doc(hidden)]
+    pub fn debug_add_rect_for_test(&mut self, pin: (f64, f64), size: (f64, f64)) -> i64 {
+        let Some(page_id) = self.page_id() else {
+            return -1;
+        };
+        let Some(ed) = self.ed.as_ref() else {
+            return -1;
+        };
+        let id = dc_core::commands::next_shape_id(&ed.doc, page_id);
+        let mut shape = vsdx::model::Shape {
+            id,
+            ..Default::default()
+        };
+        shape
+            .sheet
+            .set_cell("PinX", vsdx::Cell::value(format!("{:.6}", pin.0)));
+        shape
+            .sheet
+            .set_cell("PinY", vsdx::Cell::value(format!("{:.6}", pin.1)));
+        shape
+            .sheet
+            .set_cell("Width", vsdx::Cell::value(format!("{:.6}", size.0)));
+        shape
+            .sheet
+            .set_cell("Height", vsdx::Cell::value(format!("{:.6}", size.1)));
+        shape
+            .sheet
+            .set_cell("LocPinX", vsdx::Cell::value(format!("{:.6}", size.0 / 2.0)));
+        shape
+            .sheet
+            .set_cell("LocPinY", vsdx::Cell::value(format!("{:.6}", size.1 / 2.0)));
+        self.apply(dc_core::AddShape {
+            page: page_id,
+            parent: None,
+            shape,
+        });
+        id
+    }
+    /// #475 S7 tests: the container-membership row
+    /// (`User.msvSDContainerShape`, Value = container id) written
+    /// through the command layer — the state the wrap/add flows
+    /// materialize on members.
+    #[doc(hidden)]
+    pub fn debug_set_container_membership_for_test(
+        &mut self,
+        page: i64,
+        member: i64,
+        container: i64,
+    ) {
+        self.apply(dc_core::SetRowCell::new(
+            dc_core::Scope::Shape {
+                page,
+                shape: member,
+            },
+            "User",
+            0,
+            dc_core::commands::RowSel::Named("msvSDContainerShape".into()),
+            "Value",
+            vsdx::Cell::value(container.to_string()),
+        ));
+    }
     /// #149 item 2 tests: the Format pane section a mini-toolbar
     /// Format icon targeted. This is the LAST target (the one-shot
     /// scroll focus is consumed by the pane's first render).

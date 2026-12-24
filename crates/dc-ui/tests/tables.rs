@@ -10,7 +10,11 @@
 //! S6 adds the member-resize guard (`resize_core`): a cell resize —
 //! corner handle or Size & Position panel, one commit for both —
 //! refuses with its note, while the whole table still resizes as a
-//! group with its members scaling along.
+//! group with its members scaling along. S7 adds the mixed-selection
+//! note (a drag set holding a cell AND an outside shape gets the
+//! deselect-first note) and the container-carry partition: a table in
+//! a carry set moves whole with its members riding the frame, while
+//! grid-owned cells never ride a container move.
 
 mod common;
 
@@ -491,5 +495,154 @@ fn the_whole_table_still_resizes_as_a_group() {
     assert!(
         !status.contains("cell resize refused"),
         "the whole-table resize is not refused: {status}"
+    );
+}
+
+#[test]
+fn mixed_selection_names_the_deselect_first_note() {
+    // S7: a drag set holding a cell AND shapes outside every table
+    // gets its own deselect-first note — the plain grid-owned note is
+    // for cell-only drags. The mixed state arises for real: a cell
+    // selected in group edit survives the exit (the exit never
+    // touches the selection), and a shift-click adds a page shape.
+    let (mut h, page_id, tid) = harness_with_table();
+    open_group_edit(&mut h, tid);
+    let cell = tid + 1;
+    let cell_center = shape_center(&h, cell);
+    click_at(&mut h, cell_center, egui::PointerButton::Primary);
+    assert_eq!(
+        h.state().debug_sel(),
+        Some((page_id, cell)),
+        "the click selects the cell"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.state().debug_group_edit().is_empty(),
+        "group edit closed; the cell selection survives"
+    );
+
+    let rect = h
+        .state_mut()
+        .debug_add_rect_for_test((1.0, 1.0), (0.5, 0.5));
+    h.run();
+    let rect_center = shape_center(&h, rect);
+    shift_click_at(&mut h, rect_center);
+    assert_eq!(
+        h.state().debug_sel_set_len(),
+        2,
+        "the cell and the rect are both selected"
+    );
+
+    let (rx0, ry0) = (
+        cell_of(&h, page_id, rect, "PinX"),
+        cell_of(&h, page_id, rect, "PinY"),
+    );
+    let (px0, py0) = (
+        cell_of(&h, page_id, cell, "PinX"),
+        cell_of(&h, page_id, cell, "PinY"),
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    // Drag the RECT (a selected non-member): the retained cell leaks
+    // into the drag set, so the press refuses with the deselect-first
+    // note.
+    let from = shape_center(&h, rect);
+    drag_naturally(&mut h, from, egui::vec2(60.0, 40.0));
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("deselect"),
+        "the mixed selection raises the deselect-first note: {status}"
+    );
+    assert!(
+        !status.contains("cell move refused"),
+        "the plain cell note is for cell-only drags: {status}"
+    );
+    assert_eq!(
+        (
+            cell_of(&h, page_id, rect, "PinX"),
+            cell_of(&h, page_id, rect, "PinY")
+        ),
+        (rx0, ry0),
+        "the rect did not move"
+    );
+    assert_eq!(
+        (
+            cell_of(&h, page_id, cell, "PinX"),
+            cell_of(&h, page_id, cell, "PinY")
+        ),
+        (px0, py0),
+        "the cell's grid-owned position is untouched"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the refused drag commits nothing"
+    );
+}
+
+#[test]
+fn container_move_carries_a_whole_table_without_touching_the_grid() {
+    // S7 negative control for the carry partition: a container whose
+    // carry set holds the TABLE (not a cell) moves it whole — the
+    // members ride their group frame, their grid-local pins never
+    // change, and no skip note fires. The membership row is the state
+    // a wrap or an opened file materializes.
+    let (mut h, page_id, tid) = harness_with_table();
+    let cont = h
+        .state_mut()
+        .debug_add_rect_for_test((1.0, 1.0), (0.5, 0.5));
+    h.run();
+    h.state_mut()
+        .debug_set_container_membership_for_test(page_id, tid, cont);
+    h.run();
+    assert_eq!(
+        h.state().debug_container_members_for_test(cont),
+        vec![tid],
+        "the table is the container's member"
+    );
+
+    let member = tid + 1;
+    let rect0 =
+        |h: &Harness<'_, App>, s: i64| h.state().debug_shape_page_rect(s).expect("page rect");
+    let (t0, m0) = (rect0(&h, tid), rect0(&h, member));
+    let (px0, py0) = (
+        cell_of(&h, page_id, member, "PinX"),
+        cell_of(&h, page_id, member, "PinY"),
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    let from = shape_center(&h, cont);
+    drag_naturally(&mut h, from, egui::vec2(70.0, 45.0));
+
+    let (tdx, tdy) = (rect0(&h, tid).0 - t0.0, rect0(&h, tid).1 - t0.1);
+    let (mdx, mdy) = (rect0(&h, member).0 - m0.0, rect0(&h, member).1 - m0.1);
+    assert!(tdx.abs() > 1e-4 && tdy.abs() > 1e-4, "the table carried");
+    assert!(
+        (tdx - mdx).abs() < 1e-6 && (tdy - mdy).abs() < 1e-6,
+        "the members rode the frame: table ({tdx:.4},{tdy:.4}) vs member ({mdx:.4},{mdy:.4})"
+    );
+    assert_eq!(
+        (
+            cell_of(&h, page_id, member, "PinX"),
+            cell_of(&h, page_id, member, "PinY")
+        ),
+        (px0, py0),
+        "grid-local member pins are untouched"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the carry commits as one undo step"
+    );
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("move container and members"),
+        "the carry commits under its own label: {status}"
+    );
+    assert!(
+        !status.contains("skipped"),
+        "no cells in the carry set, no skip note: {status}"
     );
 }

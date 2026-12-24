@@ -1394,6 +1394,12 @@ symbol-planned = Symbol — planned
 table-cell-delete-refused = cell delete refused: table cells are part of their grid
 table-cell-resize-refused = cell resize refused: table cell sizes are grid-owned — resizing rows or columns is not supported yet
 table-cell-move-refused = cell move refused: table cell positions are grid-owned — resize rows or columns instead
+# $n (Number) - table cells the container move left in place
+table-cells-skipped-in-container-move = { $n ->
+    [one] container move skipped the table cell — its position is grid-owned
+   *[other] container move skipped { $n } table cells — their positions are grid-owned
+}
+table-mixed-selection-refused = move refused: the selection holds a table cell — deselect the cell to move the rest
 # $version (String) - argument
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — cleanroom Visio-compatible diagramming
 task-panes = Task Panes

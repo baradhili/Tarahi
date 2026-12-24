@@ -1272,6 +1272,12 @@ symbol-planned = Symbol — geplant
 table-cell-delete-refused = Zelllöschung abgelehnt: eine Tabellenzelle gehört zu ihrem Raster
 table-cell-resize-refused = Zellgrößenänderung abgelehnt: Zellgrößen sind an das Raster gebunden — das Ändern der Größe von Zeilen oder Spalten wird noch nicht unterstützt
 table-cell-move-refused = Zellverschiebung abgelehnt: Zellpositionen sind an das Raster gebunden — stattdessen Zeilen oder Spalten in der Größe ändern
+# $n - Tabellenzellen, die die Containerverschiebung an ihrem Platz lässt
+table-cells-skipped-in-container-move = { $n ->
+    [one] Containerverschiebung überspringt die Tabellenzelle — ihre Position ist an das Raster gebunden
+   *[other] Containerverschiebung überspringt { $n } Tabellenzellen — ihre Positionen sind an das Raster gebunden
+}
+table-mixed-selection-refused = Verschiebung abgelehnt: die Auswahl enthält eine Tabellenzelle — heben Sie die Auswahl der Zelle auf, um den Rest zu verschieben
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — Visio-kompatibles Diagramming im Cleanroom-Verfahren
 task-panes = Aufgabenbereiche
 task-panes-tip = Aufgabenbereiche ein- oder ausblenden (Verschieben & Zoomen, Grösse und Position)

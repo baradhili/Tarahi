@@ -7737,6 +7737,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "table-cells-skipped-in-container-move",
+        attribute: None,
+        vars: &["n"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "table-mixed-selection-refused",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "tarahi-v-cargo-pkg-version-clean",
         attribute: None,
         vars: &["version"],
@@ -8816,16 +8830,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65212,
-            Self::En => 65212..129038,
-            Self::Es => 129038..197356,
-            Self::Fa => 197356..279458,
-            Self::Ja => 279458..349757,
-            Self::Ko => 349757..414371,
-            Self::PtBR => 414371..478303,
-            Self::PtPT => 478303..542283,
-            Self::Ru => 542283..635734,
-            Self::ZhHans => 635734..691373,
+            Self::De => 0..65726,
+            Self::En => 65726..129949,
+            Self::Es => 129949..198760,
+            Self::Fa => 198760..281518,
+            Self::Ja => 281518..352259,
+            Self::Ko => 352259..417423,
+            Self::PtBR => 417423..481854,
+            Self::PtPT => 481854..546332,
+            Self::Ru => 546332..640889,
+            Self::ZhHans => 640889..696871,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -13118,6 +13132,20 @@ impl L10nLanguage {
     }
     pub fn msg_table_cell_move_refused(&self) -> String {
         self.0.msg("table-cell-move-refused", None).unwrap()
+    }
+    /// $n (Number) - table cells the container move left in place
+    pub fn msg_table_cells_skipped_in_container_move<F0: Into<FluentNumber>>(
+        &self,
+        n: F0,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("n", n.into());
+        self.0
+            .msg("table-cells-skipped-in-container-move", Some(_args))
+            .unwrap()
+    }
+    pub fn msg_table_mixed_selection_refused(&self) -> String {
+        self.0.msg("table-mixed-selection-refused", None).unwrap()
     }
     /// $version (String) - argument
     pub fn msg_tarahi_v_cargo_pkg_version_clean<F0: AsRef<str>>(&self, version: F0) -> String {
