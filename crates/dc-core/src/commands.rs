@@ -3737,16 +3737,27 @@ impl crate::Command for DuplicateShape {
             .iter()
             .position(|p| p.id == self.page)
             .ok_or_else(|| anyhow::anyhow!("page {} not found", self.page))?;
-        let page = &mut doc.pages[pi];
         let mut path = Vec::new();
-        if !shape_path(&page.shapes, self.shape, &mut path) {
+        if !shape_path(&doc.pages[pi].shapes, self.shape, &mut path) {
             bail!("shape {} not found on page {}", self.shape, self.page);
         }
-        let src = take_shape(&mut page.shapes, self.shape)
+        let src = take_shape(&mut doc.pages[pi].shapes, self.shape)
             .ok_or_else(|| anyhow::anyhow!("shape {} vanished", self.shape))?;
         let mut copy = src.clone();
         let old_root = copy.id;
         copy.id = new_id;
+        // The serialized attribute list is what the writer emits when
+        // non-empty — keep the root's `ID` in step with the parsed
+        // field, or a saved clone would carry the OLD root ID while
+        // everything inside names the fresh one.
+        sync_shape_attr(&mut copy.attrs, "ID", &new_id.to_string());
+        // #637 review: pin each bare member's resolved master child
+        // BEFORE renumbering — a sub-shape without `MasterShape` finds
+        // its master source by its own ID, which the fresh IDs would
+        // break (losing inherited cells, or silently inheriting an
+        // unrelated master child). Runs while the clone's IDs still
+        // equal the source's.
+        pin_bare_master_sources(doc, &mut copy);
         // #637: the deep clone kept the source's descendant IDs — two
         // live trees would share them, and every ID-based lookup
         // (`find_shape_by_id` returns the FIRST match) would resolve
@@ -3778,6 +3789,7 @@ impl crate::Command for DuplicateShape {
         let (last, container) = path
             .split_last()
             .ok_or_else(|| anyhow::anyhow!("corrupt path"))?;
+        let page = &mut doc.pages[pi];
         let mut cur: &mut Vec<Shape> = &mut page.shapes;
         for i in container {
             cur = &mut cur[*i].sub_shapes;
@@ -3808,7 +3820,11 @@ impl crate::Command for DuplicateShape {
 /// #637: stamp fresh IDs (depth-first, document order) on every
 /// descendant of a cloned subtree, recording `old → new` in `map`.
 /// Callers hand out IDs from a counter that starts above every ID on
-/// the page, so the fresh set cannot collide with anything live.
+/// the page, so the fresh set cannot collide with anything live. The
+/// serialized `ID` attribute rides along — the writer emits the
+/// original attribute list verbatim whenever it is non-empty, so a
+/// parsed clone that skipped this would SAVE the old descendant IDs
+/// and collide with the original on reopen.
 fn assign_fresh_ids(
     shapes: &mut [Shape],
     map: &mut std::collections::HashMap<i64, i64>,
@@ -3817,8 +3833,77 @@ fn assign_fresh_ids(
     for s in shapes {
         map.insert(s.id, *next);
         s.id = *next;
+        sync_shape_attr(&mut s.attrs, "ID", &s.id.to_string());
         *next += 1;
         assign_fresh_ids(&mut s.sub_shapes, map, next);
+    }
+}
+
+/// Keep one shape attribute in `attrs` in step with its parsed field.
+/// The writer emits the original attribute list verbatim when
+/// non-empty, so an updated `ID` / `MasterShape` that skipped the list
+/// would be lost on save (shapes with an empty list synthesize the
+/// attribute from the parsed field and need nothing).
+fn sync_shape_attr(attrs: &mut Attrs, name: &str, value: &str) {
+    match attrs.iter_mut().find(|(k, _)| k == name) {
+        Some(slot) => slot.1 = value.to_string(),
+        None => attrs.push((name.to_string(), value.to_string())),
+    }
+}
+
+/// #637 review: pin each bare member's resolved master child before
+/// the renumbering changes the ID-keyed lookup. A sub-shape without
+/// `MasterShape` finds its master source by its own ID (NameU-base
+/// fallback); the fresh IDs would break that match — losing inherited
+/// cells, or silently inheriting an UNRELATED master child when a
+/// fresh ID happens to collide. Recording the currently-resolved
+/// source as `MasterShape` fixes the lookup while everything else
+/// renumbers. Members that already carry `MasterShape` (their lookup
+/// never used their own ID) and groups outside any master stay as
+/// they are. `copy`'s IDs still equal the source's at call time.
+fn pin_bare_master_sources(doc: &Document, copy: &mut Shape) {
+    let mut pins: Vec<(Vec<usize>, i64)> = Vec::new();
+    let root: &Shape = copy;
+    collect_bare_pins(doc, &copy.sub_shapes, &[root], &[], &mut pins);
+    for (path, msid) in pins {
+        apply_master_pin(&mut copy.sub_shapes, &path, msid);
+    }
+}
+
+/// Walk a cloned subtree immutably, recording `(index path, master
+/// child ID)` for every bare member whose master source resolves.
+fn collect_bare_pins(
+    doc: &Document,
+    shapes: &[Shape],
+    ancestors: &[&Shape],
+    prefix: &[usize],
+    out: &mut Vec<(Vec<usize>, i64)>,
+) {
+    for (i, s) in shapes.iter().enumerate() {
+        if s.master_shape.is_none() && s.master.is_none() {
+            if let Some(src) = doc.instance_source(s, ancestors) {
+                let mut path = prefix.to_vec();
+                path.push(i);
+                out.push((path, src.id));
+            }
+        }
+        let mut chain: Vec<&Shape> = ancestors.to_vec();
+        chain.push(s);
+        let mut path = prefix.to_vec();
+        path.push(i);
+        collect_bare_pins(doc, &s.sub_shapes, &chain, &path, out);
+    }
+}
+
+/// Set `MasterShape` (field and serialized attribute) on the shape at
+/// `path` in a cloned subtree.
+fn apply_master_pin(shapes: &mut [Shape], path: &[usize], msid: i64) {
+    let s = &mut shapes[path[0]];
+    if path.len() == 1 {
+        s.master_shape = Some(msid);
+        sync_shape_attr(&mut s.attrs, "MasterShape", &msid.to_string());
+    } else {
+        apply_master_pin(&mut s.sub_shapes, &path[1..], msid);
     }
 }
 
@@ -3838,10 +3923,16 @@ fn assign_fresh_ids(
 /// cross-page/master-QUALIFIED references (`Pages[X]!Sheet.N!`) are
 /// left alone — their ID resolves on the NAMED page's namespace,
 /// never on this subtree's (zero occurrences in the corpus, but the
-/// documented syntax allows them); quoted string arguments ARE
-/// rewritten — the 122 quoted occurrences in the corpus are all live
-/// `SETF`/`GETREF` targets that must follow the clone, none is
-/// display text.
+/// documented syntax allows them); quoted strings are rewritten only
+/// under a live-target context — the innermost enclosing function is
+/// `SETF` or `GETREF`. The corpus's 122 quoted occurrences are all
+/// exactly that (SETF targets and formulas-to-install, GETREF
+/// references); anything else is display text — the Fields dialog's
+/// custom-formula literal writes plain strings a user sees, and a
+/// label must not move with the renumber. The one corpus form this
+/// leaves is the deferred-trigger idiom `IF("sheet.7!user.error",2,0)`
+/// (its target is glue outside any cloned subtree; under-rewriting
+/// degrades to the resolvable original, never to a dangling ID).
 fn remap_sheet_refs(sheet: &mut vsdx::model::Sheet, map: &std::collections::HashMap<i64, i64>) {
     let fix = |c: &mut Cell| {
         if let Some(f) = &mut c.f {
@@ -3861,6 +3952,11 @@ fn remap_sheet_refs(sheet: &mut vsdx::model::Sheet, map: &std::collections::Hash
         match child {
             vsdx::model::SheetChild::Cell(_, c) => fix(c),
             vsdx::model::SheetChild::Section(sec) => {
+                // Section-level cells (e.g. Geometry `NoShow` flags)
+                // carry formulas of their own, beside the rows'.
+                for (_, c) in &mut sec.cells {
+                    fix(c);
+                }
                 for row in &mut sec.rows {
                     for (_, c) in &mut row.cells {
                         fix(c);
@@ -3907,15 +4003,21 @@ fn remap_tree_sheet_refs(shapes: &mut [Shape], map: &std::collections::HashMap<i
 }
 
 /// One formula's `Sheet.<old>!` rewrite: `None` when nothing maps.
-/// A hand-rolled scan (no `regex` dependency): find the word
-/// case-insensitively as a STANDALONE token — an identifier character
-/// immediately before it (`MySheet.2!Width`, a NameU reference)
-/// means it is a suffix of a longer name, not a `Sheet.` token —
-/// parse the decimal ID, require the `!` — so `Sheet.12!` never
-/// matches `Sheet.2!`, and IDs outside the map (targets outside the
-/// cloned subtree) pass through untouched. A `]!`-qualified word
-/// (`Pages[X]!Sheet.N!`) is skipped — see [`remap_sheet_refs`] for
-/// the scope rules.
+/// A hand-rolled scan (no `regex` dependency), quote-aware:
+///
+/// - UNQUOTED text: find the word case-insensitively as a STANDALONE
+///   token — an identifier character immediately before it
+///   (`MySheet.2!Width`, a NameU reference) means it is a suffix of a
+///   longer name, not a `Sheet.` token — parse the decimal ID,
+///   require the `!` (so `Sheet.12!` never matches `Sheet.2!`), and
+///   rewrite only IDs in the map (targets outside the cloned subtree
+///   pass through untouched). A `]!`-qualified word (`Pages[X]!Sheet.N!`)
+///   is skipped — see [`remap_sheet_refs`] for the scope rules.
+/// - QUOTED strings: rewritten only under a live-target context — the
+///   innermost enclosing function is `SETF` or `GETREF` (the string
+///   carries the target cell or the formula to install). Any other
+///   string is display text (the Fields dialog's custom-formula
+///   literal) and must not move with the renumber.
 fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<String> {
     if map.is_empty() {
         return None;
@@ -3923,42 +4025,136 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
     let b = f.as_bytes();
     let mut out = String::with_capacity(f.len());
     let mut copied = 0usize;
+    let mut changed = false;
+    // Function-call stack: (name start, name end, paren depth AFTER
+    // the call's `(`). Nested non-call parens increment `depth`
+    // without pushing, so each call pops exactly at its own `)`.
+    let mut fns: Vec<(usize, usize, usize)> = Vec::new();
+    let mut depth = 0usize;
     let mut i = 0usize;
-    while i + 6 <= b.len() {
-        if b[i..i + 6].eq_ignore_ascii_case(b"sheet.") {
-            if i > 0 && is_ident_byte(b[i - 1]) {
-                i += 1;
-                continue;
-            }
-            if ends_with_qualifier(&b[..i]) {
-                i += 6;
-                continue;
-            }
-            let mut j = i + 6;
-            let mut id: i64 = 0;
-            let mut digits = 0;
-            while j < b.len() && b[j].is_ascii_digit() && digits < 10 {
-                id = id.saturating_mul(10).saturating_add((b[j] - b'0') as i64);
-                digits += 1;
-                j += 1;
-            }
-            if digits > 0 && j < b.len() && b[j] == b'!' {
-                if let Some(new) = map.get(&id).copied() {
-                    out.push_str(&f[copied..i]);
-                    out.push_str("Sheet.");
-                    out.push_str(&new.to_string());
-                    out.push('!');
-                    copied = j + 1;
-                    i = j + 1;
-                    continue;
+
+    // One `Sheet.<old>!` token attempt at `k` (relative to the whole
+    // formula, `from` the scan-region start for boundary checks).
+    // Advances `k` past the word on any non-match; on a match pushes
+    // the rewrite and returns the next position.
+    macro_rules! try_token {
+        ($k:expr, $from:expr) => {{
+            let k: &mut usize = &mut $k;
+            let from: usize = $from;
+            let mut matched_next: Option<usize> = None;
+            if *k + 6 <= b.len() && b[*k..*k + 6].eq_ignore_ascii_case(b"sheet.") {
+                let boundary_ok = *k == from || !is_ident_byte(b[*k - 1]);
+                if boundary_ok && !ends_with_qualifier(&b[from..*k]) {
+                    let mut j = *k + 6;
+                    let mut id: i64 = 0;
+                    let mut digits = 0;
+                    while j < b.len() && b[j].is_ascii_digit() && digits < 10 {
+                        id = id.saturating_mul(10).saturating_add((b[j] - b'0') as i64);
+                        digits += 1;
+                        j += 1;
+                    }
+                    if digits > 0 && j < b.len() && b[j] == b'!' {
+                        if let Some(new) = map.get(&id).copied() {
+                            out.push_str(&f[copied..*k]);
+                            out.push_str("Sheet.");
+                            out.push_str(&new.to_string());
+                            out.push('!');
+                            copied = j + 1;
+                            changed = true;
+                            matched_next = Some(j + 1);
+                        }
+                    }
+                }
+                if matched_next.is_none() {
+                    *k += 6;
                 }
             }
-            i += 6;
-        } else {
-            i += 1;
+            matched_next
+        }};
+    }
+
+    while i < b.len() {
+        if b[i] == b'"' {
+            // The quoted span: content up to the closing quote
+            // (doubled `""` escapes stay inside the content).
+            let start = i + 1;
+            let mut j = start;
+            while j < b.len() {
+                if b[j] == b'"' {
+                    if j + 1 < b.len() && b[j + 1] == b'"' {
+                        j += 2;
+                        continue;
+                    }
+                    break;
+                }
+                j += 1;
+            }
+            let close = j.min(b.len());
+            out.push_str(&f[copied..start]);
+            copied = start;
+            // Live-target context: the innermost enclosing function
+            // consumes the string as a reference (SETF's target or
+            // formula-to-install, GETREF's reference).
+            let live = fns.last().is_some_and(|(s, e, _)| {
+                f[*s..*e].eq_ignore_ascii_case("SETF") || f[*s..*e].eq_ignore_ascii_case("GETREF")
+            });
+            if live {
+                let mut k = start;
+                while k < close {
+                    if let Some(next) = try_token!(k, start) {
+                        k = next;
+                    } else {
+                        k += 1;
+                    }
+                }
+            }
+            out.push_str(&f[copied..close]);
+            copied = close;
+            if close < b.len() {
+                out.push('"');
+                copied = close + 1;
+                i = close + 1;
+            } else {
+                i = close;
+            }
+            continue;
+        }
+        // An unquoted `Sheet.<old>!` token attempt.
+        if i + 6 <= b.len() && b[i..i + 6].eq_ignore_ascii_case(b"sheet.") {
+            if let Some(next) = try_token!(i, 0) {
+                i = next;
+                continue;
+            }
+        }
+        match b[i] {
+            _ if b[i].is_ascii_alphabetic() || b[i] == b'_' => {
+                let s0 = i;
+                while i < b.len() && is_ident_byte(b[i]) {
+                    i += 1;
+                }
+                if i < b.len() && b[i] == b'(' {
+                    fns.push((s0, i, depth + 1));
+                }
+            }
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                while let Some((_, _, d)) = fns.last() {
+                    if *d == depth {
+                        fns.pop();
+                    } else {
+                        break;
+                    }
+                }
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            _ => i += 1,
         }
     }
-    if copied == 0 {
+    if !changed {
         return None;
     }
     out.push_str(&f[copied..]);

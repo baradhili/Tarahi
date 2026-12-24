@@ -143,9 +143,53 @@ mod tests {
         assert_eq!(app.table_member_group(page_id, 99_999), None);
 
         // A table nested inside an ordinary group keeps its guards:
-        // group the inserted table, then re-resolve a member.
-        let group_id = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
-        app.apply(dc_core::commands::GroupShapes::new(page_id, vec![tid]));
+        // group the table with a plain shape — top-level grouping
+        // needs TWO members (a lone group is a no-op that fails the
+        // apply), so a single-member wrap would silently leave the
+        // table top-level and the assertions below would pass through
+        // the table itself, never exercising the walk.
+        let other = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        app.apply(dc_core::AddShape {
+            page: page_id,
+            parent: None,
+            shape: vsdx::model::Shape {
+                id: other,
+                ..Default::default()
+            },
+        });
+        let wrapper = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        assert!(
+            app.apply(dc_core::commands::GroupShapes::new(
+                page_id,
+                vec![tid, other]
+            )),
+            "the wrapper groups the table and the plain shape"
+        );
+        let page = app
+            .ed
+            .as_ref()
+            .unwrap()
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == page_id)
+            .unwrap()
+            .clone();
+        let mut wrapped: Vec<i64> = page
+            .shapes
+            .iter()
+            .find(|s| s.id == wrapper)
+            .unwrap()
+            .sub_shapes
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        wrapped.sort_unstable();
+        assert_eq!(
+            wrapped,
+            vec![other.min(tid), other.max(tid)],
+            "the wrapper really contains the table"
+        );
         assert_eq!(
             app.table_member_group(page_id, table.sub_shapes[3].id),
             Some(tid),
@@ -155,7 +199,7 @@ mod tests {
         assert_eq!(app.table_member_group(page_id, tid), None);
         // The wrapping group is not a table and its own id is nobody's
         // member either.
-        assert_eq!(app.table_member_group(page_id, group_id), None);
+        assert_eq!(app.table_member_group(page_id, wrapper), None);
     }
 
     #[test]
