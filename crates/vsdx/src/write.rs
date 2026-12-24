@@ -56,6 +56,24 @@ fn esc_text(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Whether `c` is a character XML 1.0 forbids in EVERY position — the
+/// C0 controls other than tab, LF and CR, and the noncharacters
+/// U+FFFE/U+FFFF. No character reference can spell them either
+/// (`&#1;` is ill-formed), so text carrying one cannot be escaped or
+/// encoded into a well-formed part: it must be refused before it
+/// reaches the model (#616 — the same predicate the datalink boundary
+/// applies at import/refresh).
+pub fn xml_illegal_char(c: char) -> bool {
+    let u = c as u32;
+    (u < 0x20 && !matches!(u, 0x9 | 0xA | 0xD)) || matches!(u, 0xFFFE | 0xFFFF)
+}
+
+/// The first XML-1.0-illegal character of `s`, if any — the check
+/// every user-text command door and the save path run.
+pub fn first_xml_illegal_char(s: &str) -> Option<char> {
+    s.chars().find(|&c| xml_illegal_char(c))
+}
+
 fn push_open(out: &mut String, name: &str, attrs: &[(String, String)], self_close: bool) {
     out.push('<');
     out.push_str(name);
@@ -1643,6 +1661,9 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
             doc.main_content_type.as_deref(),
             pkg.part("[Content_Types].xml"),
         )?;
+        for (name, data) in &parts {
+            check_part_writable(name, data)?;
+        }
         return Ok(parts);
     }
 
@@ -1717,6 +1738,9 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
     );
     embed_authored_data(&mut parts, &doc_part, doc.authored_data.as_ref())?;
     ensure_visio_parts(&mut parts, &doc_part, &pages_part, !doc.pages.is_empty());
+    for (name, data) in &parts {
+        check_part_writable(name, data)?;
+    }
     Ok(parts)
 }
 
@@ -1907,6 +1931,64 @@ pub fn save(doc: &Document, path: &Path) -> Result<()> {
 pub fn save_with<W: std::io::Write + std::io::Seek>(doc: &Document, w: W) -> Result<()> {
     let parts = build_parts(doc)?;
     write_parts(&parts, w)
+}
+
+/// The save-path backstop (#616): refuse an XML part that still
+/// carries a character XML 1.0 cannot encode — the C0 controls other
+/// than tab/LF/CR and the noncharacters U+FFFE/U+FFFF. Every
+/// conforming processor rejects such a part outright (the writer
+/// cannot escape them and no character reference can spell them), so
+/// the save refuses instead of writing a file the ecosystem cannot
+/// open. The command-layer doors refuse user text before it reaches
+/// the model; this catches anything that slips past one.
+///
+/// The scan judges CHARACTERS, not bytes, and runs on the decoded
+/// text: a BOM-prefixed UTF-16 part (XML 1.0's other legal encoding;
+/// unmodeled parts like `customXml/item1.xml` round-trip verbatim)
+/// carries an ordinary 0x00 byte in every second position, which is
+/// markup, not a forbidden control. Extension matching is
+/// case-insensitive — the writer preserves a source part's own
+/// spelling (`page1.XML` rounds through unchanged). Media and font
+/// entries are binary and may legitimately carry any byte.
+fn check_part_writable(name: &str, data: &[u8]) -> Result<()> {
+    let lower = name.to_ascii_lowercase();
+    if !lower.ends_with(".xml") && !lower.ends_with(".rels") {
+        return Ok(());
+    }
+    // XML requires the BOM for UTF-16, so FF FE / FE FF opens the part;
+    // anything else is UTF-8 (lossy — an invalid sequence is not ours
+    // to judge beyond what decodes).
+    let utf16 = data.len() >= 2
+        && ((data[0], data[1]) == (0xFF, 0xFE) || (data[0], data[1]) == (0xFE, 0xFF));
+    let decoded: String;
+    let text: &str = if utf16 {
+        let big_endian = data[0] == 0xFE;
+        let units: Vec<u16> = data[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if big_endian {
+                    u16::from_be_bytes(*c)
+                } else {
+                    u16::from_le_bytes(*c)
+                }
+            })
+            .collect();
+        decoded = String::from_utf16_lossy(&units);
+        &decoded
+    } else {
+        decoded = String::from_utf8_lossy(data).into_owned();
+        &decoded
+    };
+    if let Some(bad) = first_xml_illegal_char(text) {
+        anyhow::bail!(
+            "part {name} carries the character U+{:04X} — XML 1.0 \
+             cannot carry it in any position; the save was refused",
+            bad as u32
+        );
+    }
+    Ok(())
 }
 
 fn write_parts<W: std::io::Write + std::io::Seek>(

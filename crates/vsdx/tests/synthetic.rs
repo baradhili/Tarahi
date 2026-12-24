@@ -1350,3 +1350,127 @@ fn conflicting_folded_main_overrides_are_unified_on_conversion() {
         "reopened package unambiguously declares template.main+xml"
     );
 }
+
+/// The #616 writer backstop: a hand-built model carrying a character
+/// XML 1.0 cannot encode must not save silently — `build_parts`
+/// refuses BEFORE any file is written, naming the character, instead
+/// of producing a package every conforming processor rejects. The
+/// command-layer doors (dc-core's `xml_text_doors` suite) refuse the
+/// same class at the edit; this is the defense in depth behind them.
+#[test]
+fn save_refuses_a_model_carrying_an_xml_illegal_character() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = write_package(tmp.path());
+    let mut doc = vsdx::parse::parse(&src).unwrap();
+
+    // The C0 control class: U+0001 in a shape's raw text — the field
+    // the writer emits verbatim inside `<Text>` (what SetText leaves
+    // in `text_raw`).
+    let sh = doc.pages.first_mut().unwrap().shapes.first_mut().unwrap();
+    sh.sheet.text_raw = Some("bad \u{1} char".into());
+    let out = tmp.path().join("ctrl.vsdx");
+    let err = vsdx::write::save(&doc, &out).unwrap_err();
+    assert!(
+        err.to_string().contains("U+0001"),
+        "the refusal names the character: {err}"
+    );
+    assert!(!out.exists(), "nothing was written");
+
+    // The noncharacter class: U+FFFE in a cell VALUE attribute.
+    let mut doc = vsdx::parse::parse(&src).unwrap();
+    let sh = doc.pages.first_mut().unwrap().shapes.first_mut().unwrap();
+    sh.sheet
+        .set_cell("Comment", vsdx::Cell::value("x\u{FFFE}y"));
+    let out = tmp.path().join("nonchar.vsdx");
+    let err = vsdx::write::save(&doc, &out).unwrap_err();
+    assert!(
+        err.to_string().contains("U+FFFE"),
+        "the refusal names the character: {err}"
+    );
+    assert!(!out.exists(), "nothing was written");
+
+    // The refusal is the save path's, not the package's: the same
+    // document without the illegal character saves cleanly.
+    let mut doc = vsdx::parse::parse(&src).unwrap();
+    let sh = doc.pages.first_mut().unwrap().shapes.first_mut().unwrap();
+    sh.sheet.text_raw = Some("fine \t\n\r text".into());
+    let out = tmp.path().join("clean.vsdx");
+    vsdx::write::save(&doc, &out).expect("legal control characters save");
+}
+
+/// CodeRabbit on #616: a UTF-16 part is LEGAL XML 1.0 (the BOM is
+/// required and present), and an unmodeled part like
+/// `customXml/item1.xml` round-trips byte-for-byte — its ordinary
+/// 0x00 markup bytes are not forbidden controls, and the backstop
+/// must judge decoded characters, not raw bytes.
+#[test]
+fn a_utf16_part_roundtrips_and_the_backstop_judges_characters(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = write_package(tmp.path());
+    let with16 = tmp.path().join("utf16.vsdx");
+    {
+        let mut src_zip = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
+        let file = std::fs::File::create(&with16).unwrap();
+        let mut w = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..src_zip.len() {
+            let mut f = src_zip.by_index(i)?;
+            let name = f.name()?.into_owned();
+            w.start_file(name.as_str(), opts)?;
+            std::io::copy(&mut f, &mut w).unwrap();
+        }
+        let mut xml = Vec::new();
+        xml.extend_from_slice(&[0xFF, 0xFE]); // UTF-16LE BOM
+        for u in "<root xmlns=\"urn:t\">hello</root>".encode_utf16() {
+            xml.extend_from_slice(&u.to_le_bytes());
+        }
+        w.start_file("customXml/item1.xml", opts).unwrap();
+        w.write_all(&xml).unwrap();
+        w.finish().unwrap();
+    }
+    let doc = vsdx::parse::parse(&with16).unwrap();
+    let out = tmp.path().join("utf16-out.vsdx");
+    vsdx::write::save(&doc, &out).expect("a UTF-16 part is legal XML and round-trips");
+    let pkg = vsdx::Package::open(&out).unwrap();
+    let part = pkg
+        .part("customXml/item1.xml")
+        .expect("the part is retained");
+    assert_eq!(&part[..2], &[0xFF, 0xFE], "the BOM survives verbatim");
+    Ok(())
+}
+
+/// CodeRabbit on #616: the extension check is case-insensitive — a
+/// part spelling `.XML` in caps (the writer preserves a source part's
+/// own spelling) must not slip the scan past a case-sensitive match.
+#[test]
+fn the_backstop_matches_xml_extensions_case_insensitively() {
+    use vsdx::model::*;
+    let sheet = Sheet {
+        text_raw: Some("bad \u{1} text".into()),
+        ..Sheet::default()
+    };
+    let doc = vsdx::Document {
+        doc_part: "visio/document.xml".into(),
+        pages_part: "visio/pages/pages.xml".into(),
+        pages: vec![Page {
+            id: 0,
+            name: "Page-1".into(),
+            part: "visio/pages/Page1.XML".into(),
+            shapes: vec![Shape {
+                id: 1,
+                type_: Some("Shape".into()),
+                sheet,
+                ..Shape::default()
+            }],
+            ..Page::default()
+        }],
+        ..vsdx::Document::default()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let err = vsdx::write::save(&doc, &tmp.path().join("caps.vsdx")).unwrap_err();
+    assert!(
+        err.to_string().contains("U+0001"),
+        "the uppercase part is scanned too: {err}"
+    );
+}

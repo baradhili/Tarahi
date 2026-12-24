@@ -5,7 +5,7 @@
 //! cells `Name`, `Color`, `Status`, `Visible`, `Print`, `Active`, `Lock`,
 //! `Snap`, `Glue`, `NameUniv`, `ColorTrans`.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use vsdx::model::{Cell, Document, Row, Section};
 
 use crate::scope::{sheet_mut, Scope};
@@ -115,6 +115,9 @@ impl crate::Command for AddLayer {
         format!("add layer {:?} to page:{}", self.name, self.page)
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        if let Some(reason) = crate::commands::xml_text_refusal("the layer name", &self.name) {
+            bail!("{reason}");
+        }
         let (sec, created) = layer_section_mut(doc, self.page)?;
         self.created_section = created;
         let ix = sec
@@ -215,6 +218,9 @@ impl crate::Command for RenameLayer {
         )
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        if let Some(reason) = crate::commands::xml_text_refusal("the layer name", &self.new_name) {
+            bail!("{reason}");
+        }
         let (sec, _) = layer_section_mut(doc, self.page)?;
         let row = sec
             .rows

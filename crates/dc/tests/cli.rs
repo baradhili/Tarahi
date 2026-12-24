@@ -800,3 +800,71 @@ fn perf_json_is_one_parseable_document() {
         );
     }
 }
+
+// #616: user text an XML 1.0 document cannot encode is refused at the
+// command door — the CLI exits non-zero, writes nothing, and the
+// stderr names the offending U+XXXX.
+
+#[test]
+fn edit_refuses_text_carrying_an_xml_illegal_character() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = shape_doc(tmp.path(), "in.vsdx");
+
+    let out = run(
+        tmp.path(),
+        &[
+            "edit",
+            arg(&doc),
+            "-o",
+            "bad.vsdx",
+            "--text",
+            "page:1/shape:1",
+            "bad \u{1}char",
+        ],
+    );
+    let stderr = fails(&out);
+    assert!(
+        stderr.contains("U+0001"),
+        "the refusal names the character: {stderr}"
+    );
+    assert!(
+        !tmp.path().join("bad.vsdx").exists(),
+        "the refused edit wrote nothing"
+    );
+
+    // The noncharacter class refuses the same way.
+    let out = run(
+        tmp.path(),
+        &[
+            "edit",
+            arg(&doc),
+            "-o",
+            "bad2.vsdx",
+            "--cell",
+            "page:1/shape:1",
+            "Comment",
+            "ce\u{FFFE}ll",
+        ],
+    );
+    let stderr = fails(&out);
+    assert!(
+        stderr.contains("U+FFFE"),
+        "the refusal names the character: {stderr}"
+    );
+    assert!(!tmp.path().join("bad2.vsdx").exists());
+
+    // Legal control characters keep applying.
+    ok(&run(
+        tmp.path(),
+        &[
+            "edit",
+            arg(&doc),
+            "-o",
+            "good.vsdx",
+            "--text",
+            "page:1/shape:1",
+            "tab\tand\nnewline",
+        ],
+    ));
+    assert!(tmp.path().join("good.vsdx").exists());
+}
