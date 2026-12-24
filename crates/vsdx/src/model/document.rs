@@ -380,7 +380,10 @@ impl Document {
     ///   (the page-theme path returns the local cell before the master
     ///   step) stay untouched;
     /// - the style-id fields — `shape_style_for` falls back through
-    ///   `instance_source` for them — when the target carries none;
+    ///   `instance_source` for them — when the target carries none,
+    ///   except that a missing LineStyle is filled only without a
+    ///   target FillStyle (the generic fallback branch must keep its
+    ///   anchor, #642 review);
     /// - named `User` rows, the [`Self::effective_user_row`] layering.
     ///
     /// Sections beyond `User` are deliberately NOT copied: geometry
@@ -415,18 +418,30 @@ impl Document {
             }
         }
         // Style ids: the shape-sheet fields the style cascade reads.
+        // A missing LineStyle is filled only when the target carries
+        // no FillStyle either: `shape_style_for`'s generic branch
+        // prefers the target's own LineStyle over its FillStyle, so
+        // filling it would re-anchor that fallback from the target's
+        // fill onto the master child's line style and change what
+        // every generic-branch name resolves to (#642 review). A
+        // target-anchored fill keeps answering the generic branch
+        // exactly as before; the master child's LINE cells still ride
+        // the cell materialization above. fill_style and text_style
+        // fill unconditionally — their branches read only their own
+        // field.
         for (src, attr, slot) in [
             (source.line_style, "LineStyle", 0usize),
             (source.fill_style, "FillStyle", 1usize),
             (source.text_style, "TextStyle", 2usize),
         ] {
             let Some(v) = src else { continue };
+            let fills = slot != 0 || target.fill_style.is_none();
             let field = match slot {
                 0 => &mut target.line_style,
                 1 => &mut target.fill_style,
                 _ => &mut target.text_style,
             };
-            if field.is_none() {
+            if field.is_none() && fills {
                 *field = Some(v);
                 sync_shape_attr(&mut target.attrs, attr, &v.to_string());
             }

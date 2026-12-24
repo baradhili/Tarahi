@@ -2769,6 +2769,196 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "Width"), Some(3.0));
 }
 
+/// #642 review: a bare child under a MASTER-BACKED cloned root keeps
+/// live inheritance through that root after the push — the root rides
+/// along as lookup context — so the planner must not materialize it
+/// from the OUTSIDE master (which would overwrite the values the
+/// child's own master answers).
+#[test]
+fn duplicate_keeps_a_master_backed_roots_children_live() {
+    // Master 7's child 1 says Width=3; master 8's child 1 says
+    // Width=5. Page: master instance 2 (master 7) → inner group 3
+    // (master 8) → bare member 1. The member's nearest master-bearing
+    // ancestor is the INNER group (master 8), not the outer instance.
+    let mut doc = vsdx::Document::default();
+    let mut m7 = Shape {
+        id: 1,
+        ..Default::default()
+    };
+    m7.sheet.set_cell("Width", Cell::value("3"));
+    let mut m8 = Shape {
+        id: 1,
+        ..Default::default()
+    };
+    m8.sheet.set_cell("Width", Cell::value("5"));
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![m7],
+        ..Default::default()
+    });
+    doc.masters.push(vsdx::model::Master {
+        id: 8,
+        shapes: vec![m8],
+        ..Default::default()
+    });
+    let member = Shape {
+        id: 1,
+        attrs: vec![
+            ("ID".to_string(), "1".to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+        ],
+        ..Default::default()
+    };
+    let mut inner = Shape {
+        id: 3,
+        type_: Some("Group".into()),
+        master: Some(8),
+        sub_shapes: vec![member],
+        ..Default::default()
+    };
+    inner.attrs = vec![
+        ("ID".to_string(), "3".to_string()),
+        ("Type".to_string(), "Group".to_string()),
+        ("Master".to_string(), "8".to_string()),
+    ];
+    let outer = Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![inner],
+        ..Default::default()
+    };
+    let page_id = 1;
+    doc.pages.push(vsdx::model::Page {
+        id: page_id,
+        name: "Page-1".into(),
+        shapes: vec![outer],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    // Pre: the member resolves through master 8 (the nearest
+    // master-bearing ancestor), not master 7.
+    let shapes = ed.doc.pages[0].shapes.clone();
+    let sh1 = vsdx::model::find_shape_by_id(&shapes, 1).unwrap();
+    let chain = dc_core::scope::shape_chain(&ed.doc, page_id, 1).unwrap();
+    assert_eq!(
+        ed.doc
+            .resolve_cell(sh1, &chain, "Width")
+            .and_then(|c| c.numeric()),
+        Some(5.0)
+    );
+
+    // Duplicate the inner group: the clone lands top-level carrying
+    // Master=8, so its member keeps resolving LIVE through it.
+    ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+        .unwrap();
+
+    let shapes = ed.doc.pages[0].shapes.clone();
+    let clone_root = vsdx::model::find_shape_by_id(&shapes, 4).unwrap();
+    assert_eq!(clone_root.master, Some(8), "the clone root rides along");
+    let clone_member = vsdx::model::find_shape_by_id(&shapes, 5).unwrap();
+    let chain = dc_core::scope::shape_chain(&ed.doc, page_id, 5).unwrap();
+    assert_eq!(
+        ed.doc
+            .resolve_cell(clone_member, &chain, "Width")
+            .and_then(|c| c.numeric()),
+        Some(5.0),
+        "the member keeps its master-8 value"
+    );
+    assert_eq!(
+        clone_member.sheet.cell("Width"),
+        None,
+        "nothing was materialized from the outside master 7"
+    );
+}
+
+/// #642 review, the mixed-style case: the target carries an explicit
+/// FillStyle and inherits its LineStyle through the lost ancestor.
+/// `shape_style_for`'s generic branch prefers the target's own
+/// LineStyle over its FillStyle, so filling the missing LineStyle
+/// field would re-anchor every generic-branch name from the target's
+/// fill onto the master child's line style — the field stays empty
+/// and the target's fill keeps answering.
+#[test]
+fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
+    let mut doc = vsdx::Document::default();
+    let mut mchild1 = Shape {
+        id: 1,
+        line_style: Some(3),
+        ..Default::default()
+    };
+    mchild1.sheet.set_cell("Width", Cell::value("3"));
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![mchild1],
+        ..Default::default()
+    });
+    let mut m1 = Shape {
+        id: 1,
+        fill_style: Some(2),
+        attrs: vec![
+            ("ID".to_string(), "1".to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+            ("FillStyle".to_string(), "2".to_string()),
+        ],
+        ..Default::default()
+    };
+    let mut group = Shape {
+        id: 3,
+        type_: Some("Group".into()),
+        sub_shapes: vec![m1],
+        ..Default::default()
+    };
+    group.attrs = vec![
+        ("ID".to_string(), "3".to_string()),
+        ("Type".to_string(), "Group".to_string()),
+    ];
+    let instance = Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![group],
+        ..Default::default()
+    };
+    let page_id = 1;
+    doc.pages.push(vsdx::model::Page {
+        id: page_id,
+        name: "Page-1".into(),
+        shapes: vec![instance],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+        .unwrap();
+
+    let shapes = ed.doc.pages[0].shapes.clone();
+    let clone_m1 = vsdx::model::find_shape_by_id(&shapes, 5).unwrap();
+    assert_eq!(
+        clone_m1.fill_style,
+        Some(2),
+        "the target's explicit fill anchor is untouched"
+    );
+    assert_eq!(
+        clone_m1.line_style, None,
+        "the LineStyle field is not filled over an anchor fill"
+    );
+    assert!(
+        !clone_m1.attrs.iter().any(|(k, _)| k == "LineStyle"),
+        "and nothing leaked into the serialized attributes"
+    );
+    // The inherited cell values still arrive — the cell materialization
+    // is unaffected by the style-field rule.
+    let chain = dc_core::scope::shape_chain(&ed.doc, page_id, 5).unwrap();
+    assert_eq!(
+        ed.doc
+            .resolve_cell(clone_m1, &chain, "Width")
+            .and_then(|c| c.numeric()),
+        Some(3.0)
+    );
+}
+
 /// #236: a duplicate of a NESTED member lands top-level (apply pushes
 /// the clone to page.shapes), so its touched() is the clone's new
 /// membership — not Ink on the containing group, which never changed.

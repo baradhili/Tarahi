@@ -4031,7 +4031,14 @@ fn materialize_lost_master_context(doc: &Document, pi: usize, path: &[usize], co
         return;
     }
     let mut plans: Vec<Vec<usize>> = Vec::new();
-    plan_lost_context(&copy.sub_shapes, &[], &outside, &[], &mut plans);
+    {
+        // The clone root opens the INSIDE chain: a bare child under a
+        // master-backed root keeps live inheritance through it after
+        // the push, and must not be materialized from an outside
+        // master (#642 review).
+        let root: &Shape = &*copy;
+        plan_lost_context(&copy.sub_shapes, &[], &outside, &[root], &mut plans);
+    }
     if copy.master.is_none() && outside.iter().any(|a| a.master.is_some()) {
         // The subtree root itself is bare: its own inheritance ran
         // through the lost ancestors too.
