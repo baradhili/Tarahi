@@ -165,9 +165,16 @@ fn cell_theme_prop(cell: &str) -> Option<&'static str> {
 /// arrive lower-cased and trimmed; numeric selectors select by VALUE
 /// (`03` matches `3` — integer literals carry leading zeros legally).
 fn theme_slot_color(doc: &Document, prop: &str) -> Option<String> {
+    // `#` + exactly six ASCII hex digits. The theme parsers validate
+    // slot/variant values by BYTE length only (6 bytes), so a
+    // multibyte `srgbClr val` in malformed theme XML can masquerade as
+    // one — and every consumer of this result slices `hex[1..3]` bytes,
+    // which a non-boundary cut panics on. Unvalidated → the fallback.
     let hex = |s: &Option<String>| {
         s.clone()
-            .filter(|c| c.starts_with('#') && c.len() == 7)
+            .filter(|c| {
+                c.starts_with('#') && c.len() == 7 && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            })
             .map(|c| c.to_ascii_uppercase())
     };
     let canonical;
@@ -193,7 +200,8 @@ fn theme_slot_color(doc: &Document, prop: &str) -> Option<String> {
             .strip_prefix("variantcolor")
             .and_then(|n| n.parse::<usize>().ok())
             .filter(|n| (1..=8).contains(n))
-            .and_then(|n| doc.theme_variant_colors().get(n - 1).cloned()),
+            .and_then(|n| doc.theme_variant_colors().get(n - 1).cloned())
+            .and_then(|c| hex(&Some(c))),
         _ => None,
     }
 }
@@ -272,11 +280,14 @@ fn substitute_theme_formula(
                         lowered = n.to_lowercase();
                         theme_slot_color(doc, &lowered)
                     }
-                    // A value expression (THEMEVAL(2+3)): the engine
-                    // evaluates it; the integral result selects the
-                    // slot, anything else falls to the fallback.
-                    Selector::Expr(e) => vsdx::formula::eval(e, env)
-                        .ok()
+                    // A value expression (THEMEVAL(2+3)): rewritten like
+                    // any formula first (a nested THEMEVAL inside the
+                    // selector resolves; plain arithmetic passes
+                    // through unchanged), then the engine evaluates it;
+                    // the integral result selects the slot, anything
+                    // else falls to the fallback.
+                    Selector::Expr(e) => substitute_theme_formula(doc, e, cell, env)
+                        .and_then(|e| vsdx::formula::eval(&e, env).ok())
                         .and_then(|v| v.as_f64())
                         .filter(|n| n.is_finite() && (0.0..=8.0).contains(&n.round()))
                         .and_then(|n| theme_slot_color(doc, &format!("{:.0}", n.round()))),

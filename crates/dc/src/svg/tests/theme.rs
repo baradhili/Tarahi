@@ -174,18 +174,31 @@ fn themed_page_renders_the_scheme_fill_and_the_control_stays_white() {
 
 #[test]
 fn themed_text_draws_lt1_and_the_control_stays_black() {
+    // The RENDERED label is the oracle (the flowchart witness: four
+    // `<text fill="#feffff">` elements): the render walk, not just the
+    // resolver, must carry lt1. The resolver assertions stay as the
+    // unit-level pins.
     let (mut doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
-    doc.pages[0].shapes[0]
-        .sheet
-        .set_cell("TheText", Cell::value("themed"));
+    doc.pages[0].shapes[0].sheet.text = Some("themed".into());
     let chain = [&doc.pages[0].shapes[0]];
     let tb = resolve_text_block_for_page(&doc, Some(&doc.pages[0]), chain[0], &chain, 2.0, 1.0);
     assert_eq!(tb.color, "#FEFFFF", "the label draws lt1 as stored");
-    // Theme-less control: No Style black.
-    let (bare, _pid, _sid) = witnessed_doc(None);
+    let svg = render_page(&doc, &doc.pages[0]).unwrap();
+    assert!(
+        svg.contains(r##"fill="#FEFFFF""##),
+        "the rendered label draws lt1: {svg}"
+    );
+    // Theme-less control: No Style black — resolver and render.
+    let (mut bare, _pid, _sid) = witnessed_doc(None);
+    bare.pages[0].shapes[0].sheet.text = Some("themed".into());
     let bare_chain = [&bare.pages[0].shapes[0]];
-    let plain = resolve_text_block_for_page(&bare, None, bare_chain[0], &bare_chain, 2.0, 1.0);
-    assert_eq!(plain.color, "#000000");
+    let plain_tb = resolve_text_block_for_page(&bare, None, bare_chain[0], &bare_chain, 2.0, 1.0);
+    assert_eq!(plain_tb.color, "#000000");
+    let plain = render_page(&bare, &bare.pages[0]).unwrap();
+    assert!(
+        plain.contains(r##"fill="#000000""##),
+        "the theme-less label stays black"
+    );
 }
 
 #[test]
@@ -554,6 +567,10 @@ fn integer_selector_themeval_matches_the_quoted_form() {
         // to be swallowed into the selector and the call gave up).
         ("THEMEVAL(20,RGB(255,0,0))", "#FF0000"),
         ("THEMEVAL(2+30,RGB(255,0,0))", "#FF0000"),
+        // A selector expression carrying its own THEMEVAL rewrites
+        // like any formula before the engine sees it: the nested call
+        // resolves to RGB(91,155,213) and `1+0*…` selects 1 (dk1).
+        (r#"THEMEVAL(1+0*THEMEVAL("AccentColor"))"#, "#000000"),
     ] {
         s.sheet.set_cell(
             "LineColor",
@@ -570,6 +587,39 @@ fn integer_selector_themeval_matches_the_quoted_form() {
             "{f}"
         );
     }
+}
+
+#[test]
+fn malformed_variant_color_falls_back_without_panicking() {
+    // A multibyte `srgbClr val` inside a varColor row passes the
+    // parser's byte-length check ("1é345" is 6 BYTES) and used to
+    // masquerade as a `#RRGGBB` slot — the substitution's byte slicing
+    // then cut mid-character and PANICKED the render. The slot lookup
+    // now demands six ASCII hex digits, so the malformed slot falls to
+    // the cell's fallback like any other unresolvable property.
+    const BAD_VARIANT: &str = r#"<a:theme><a:themeElements><a:clrScheme name="Office">
+<a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FEFFFF"/></a:lt1>
+<a:extLst><a:ext uri="{E5AB0F22-1F6E-4C1F-AFAB-0C16D3C8B3D8}">
+<vt:variationClrSchemeLst><vt:variationClrScheme><vt:varColor1><a:srgbClr val="1é345"/></vt:varColor1></vt:variationClrScheme></vt:variationClrSchemeLst>
+<vt:bkgnd><a:srgbClr val="FFFFFF"/></vt:bkgnd></a:ext></a:extLst>
+</a:clrScheme></a:themeElements></a:theme>"#;
+    let mut doc = doc_with_theme_xml(BAD_VARIANT);
+    doc.stylesheets = witnessed_doc(Some("33")).0.stylesheets;
+    doc.pages = witnessed_doc(Some("33")).0.pages;
+    doc.pages[0].shapes[0].sheet.set_cell(
+        "LineColor",
+        Cell {
+            v: Some("Themed".into()),
+            f: Some(r#"THEMEVAL("VariantColor1",RGB(9,8,7))"#.into()),
+            ..Cell::default()
+        },
+    );
+    let chain = [&doc.pages[0].shapes[0]];
+    assert_eq!(
+        themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "LineColor"),
+        "#090807",
+        "the malformed variant slot falls to its fallback"
+    );
 }
 
 #[test]
