@@ -1192,6 +1192,7 @@ switched-to-name = 已切换到 { $name }
 symbol = 符号
 symbol-planned = 符号 — 计划中
 table-cell-delete-refused = 单元格删除被拒绝：表格单元格属于其网格
+table-cell-resize-refused = 单元格大小调整被拒绝：表格单元格大小由网格决定——调整行或列的大小尚不支持
 table-cell-move-refused = 单元格移动被拒绝：表格单元格位置由网格决定——请改为调整行或列的大小
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version }——净室开发的 Visio 兼容绘图工具
 task-panes = 任务窗格

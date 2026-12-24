@@ -15,7 +15,7 @@
 //!   package carried is written.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -326,26 +326,67 @@ fn set_own_rid(attrs: &mut Attrs, children: &mut [IndexChild], rid: &str) {
 }
 
 /// rIds for `own.len()` index entries: the declared one when present,
-/// else a fresh sequential rId past `floor` and past every rId the
-/// entries themselves declare, so a synthesized id never collides with
-/// an entry that brings its own. Deterministic — every consumer of a
-/// document's index rIds (the index serializer, the rels
+/// else a fresh one allocated free among `used` — every id the index
+/// sidecar's entries already bind plus every id the entries themselves
+/// declare — under the [`next_free_rid`] discipline: a checked
+/// increment past the numeric max, falling back to the first hole when
+/// the space is exhausted (#536: the old `1 + max` over a numeric
+/// floor met a sidecar naming `rId4294967295` and overflowed — a
+/// debug panic mid-save, a wrapped `rId0` re-walking the stored
+/// numbering in release ones). Each synthesis joins the used set, so
+/// consecutive own-less entries stay consecutive past the max — the
+/// normal regime's output is unchanged. Deterministic — every consumer
+/// of a document's index rIds (the index serializer, the rels
 /// reconciliation, the fresh-path rels generation) derives them from
 /// this one function and therefore agrees.
-fn index_rids(own: Vec<Option<String>>, floor: u32) -> Vec<String> {
-    let max = own
+fn index_rids(own: Vec<Option<String>>, used: &[String]) -> Vec<String> {
+    // The numeric max and the membership set are built ONCE per call
+    // (calling [`next_free_rid`] per own-less entry re-scanned the id
+    // list for every pick — quadratic over a long run, local
+    // CodeRabbit round); the discipline is the same. A cursor walks
+    // the successor numbers while the space holds; once a sidecar
+    // naming `rId4294967295` exhausts it, each allocation takes the
+    // first hole (deterministically the smallest free number). Holes
+    // are allocated in increasing order and the set only grows, so a
+    // hole cursor resumes where the last search left off instead of
+    // re-walking the taken prefix from 1 — no two entries ever share
+    // an id.
+    let mut set: HashSet<String> = own.iter().flatten().chain(used.iter()).cloned().collect();
+    let mut n = set
         .iter()
-        .flatten()
-        .filter_map(|r| r.strip_prefix("rId").and_then(|s| s.parse::<u32>().ok()))
-        .chain(std::iter::once(floor))
+        .filter_map(|id| id.strip_prefix("rId").and_then(|s| s.parse::<u32>().ok()))
         .max()
         .unwrap_or(0);
-    let mut n = max;
+    // `None` until the first exhausted pick; reset to `None` when the
+    // cursor sat at the last number, which can only mean every id is
+    // now taken and the next pick finds no free one (its walk panics
+    // at the same bound).
+    let mut hole: Option<u32> = None;
     own.into_iter()
         .map(|o| {
             o.unwrap_or_else(|| {
-                n += 1;
-                format!("rId{n}")
+                let id = match n.checked_add(1) {
+                    Some(k) => {
+                        n = k;
+                        format!("rId{k}")
+                    }
+                    None => {
+                        let mut k = hole.unwrap_or(1);
+                        let id = loop {
+                            let id = format!("rId{k}");
+                            if !set.contains(&id) {
+                                break id;
+                            }
+                            k = k
+                                .checked_add(1)
+                                .expect("a finite id list leaves a free rId");
+                        };
+                        hole = k.checked_add(1);
+                        id
+                    }
+                };
+                set.insert(id.clone());
+                id
             })
         })
         .collect()
@@ -362,28 +403,28 @@ pub(crate) fn effective_masters_part(doc: &Document) -> Option<String> {
     (!doc.masters.is_empty()).then(|| "visio/masters/masters.xml".to_string())
 }
 
-/// Per-master rIds of the masters index (`floor` = highest numeric rId
-/// in the source masters rels, so synthesis skips rIds a retained
-/// package already binds; 0 for fresh documents).
-pub(crate) fn master_index_rids(doc: &Document, floor: u32) -> Vec<String> {
+/// Per-master rIds of the masters index (`used` = the ids the source
+/// masters rels already bind, so synthesis skips them; empty for fresh
+/// documents).
+pub(crate) fn master_index_rids(doc: &Document, used: &[String]) -> Vec<String> {
     index_rids(
         doc.masters
             .iter()
             .map(|m| own_rid(&m.attrs, &m.children))
             .collect(),
-        floor,
+        used,
     )
 }
 
 /// Per-page rIds of the pages index — the page analog of
 /// [`master_index_rids`].
-pub(crate) fn page_index_rids(doc: &Document, floor: u32) -> Vec<String> {
+pub(crate) fn page_index_rids(doc: &Document, used: &[String]) -> Vec<String> {
     index_rids(
         doc.pages
             .iter()
             .map(|p| own_rid(&p.attrs, &p.children))
             .collect(),
-        floor,
+        used,
     )
 }
 
@@ -413,21 +454,23 @@ fn next_free_rid(used: &[String]) -> String {
     }
 }
 
-/// The floor every rId of one index is synthesized past: the highest
-/// numeric rId among the relationships the OPENER reads on the index
-/// part. The index serializer and the rels reconciliation both allocate
-/// from this one function, so an entry the model adds is bound under
-/// ONE id in both. It is the opener's list and nothing else — an entry
-/// the opener does not read reserves nothing, since a rebuild never
-/// re-emits it; an entry it does read reserves its id even when a value
-/// is empty (`Type=""`), since the rebuild re-emits that entry as
-/// stored.
-fn index_rid_floor(pkg: &crate::opc::Package, index_part: &str) -> u32 {
-    rels_rid_floor(
-        pkg.relationships(index_part)
-            .iter()
-            .map(|(id, _, _, _)| id.as_str()),
-    )
+/// The ids every rId of one index is synthesized free of: all of the
+/// relationships the OPENER reads on the index part, complete-attr
+/// entries included — externals too (#536: their `TargetMode` reserves
+/// nothing in the opener's walk, but the written sidecar re-emits the
+/// entry under its own `Id`, so synthesizing onto it would emit a
+/// duplicate). The index serializer and the rels reconciliation both
+/// allocate from this one function, so an entry the model adds is
+/// bound under ONE id in both. It is the opener's list and nothing
+/// else — an entry the opener does not read reserves nothing, since a
+/// rebuild never re-emits it; an entry it does read reserves its id
+/// even when a value is empty (`Type=""`), since the rebuild re-emits
+/// that entry as stored.
+fn index_used_rids(pkg: &crate::opc::Package, index_part: &str) -> Vec<String> {
+    pkg.relationships(index_part)
+        .iter()
+        .map(|(id, _, _, _)| id.clone())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -500,21 +543,21 @@ pub fn document_xml(doc: &Document) -> String {
 /// every page lacking its own `<Rel>`/r:id gets a synthesized binding
 /// (the fresh path assigns all pages parts).
 pub fn pages_index_xml(doc: &Document) -> String {
-    pages_index_xml_with(doc, &page_index_rids(doc, 0), true, &[])
+    pages_index_xml_with(doc, &page_index_rids(doc, &[]), true, &[])
 }
 
-/// [`pages_index_xml`] for a retained package: `floor` comes from the
-/// source pages rels, and pages with no part of their own (stencil
-/// pages — index-only entries with no contents part) get no synthesized
-/// binding, keeping a pure round-trip byte-stable. `flips` carries the
-/// selection moves the pages reconcile chose (#489) — (true ordinal,
-/// the id of the entry naming that page's part).
+/// [`pages_index_xml`] for a retained package: `used` holds the ids the
+/// source pages rels already bind, and pages with no part of their own
+/// (stencil pages — index-only entries with no contents part) get no
+/// synthesized binding, keeping a pure round-trip byte-stable. `flips`
+/// carries the selection moves the pages reconcile chose (#489) —
+/// (true ordinal, the id of the entry naming that page's part).
 pub(crate) fn pages_index_xml_floored(
     doc: &Document,
-    floor: u32,
+    used: &[String],
     flips: &[(usize, String)],
 ) -> String {
-    pages_index_xml_with(doc, &page_index_rids(doc, floor), false, flips)
+    pages_index_xml_with(doc, &page_index_rids(doc, used), false, flips)
 }
 
 fn pages_index_xml_with(
@@ -592,20 +635,20 @@ pub fn page_xml(page: &Page) -> String {
 /// behavior: every master lacking its own `<Rel>`/r:id gets a
 /// synthesized binding.
 pub fn masters_index_xml(doc: &Document) -> String {
-    masters_index_xml_with(doc, &master_index_rids(doc, 0), true, &[])
+    masters_index_xml_with(doc, &master_index_rids(doc, &[]), true, &[])
 }
 
-/// [`masters_index_xml`] for a retained package (`floor` from the
-/// source masters rels; part-less masters get no synthesized binding,
-/// keeping a pure round-trip byte-stable). `flips` carries the
-/// selection moves the masters reconcile chose (#489) — the masters
-/// analog of [`pages_index_xml_floored`].
+/// [`masters_index_xml`] for a retained package (`used` = the ids the
+/// source masters rels already bind; part-less masters get no
+/// synthesized binding, keeping a pure round-trip byte-stable).
+/// `flips` carries the selection moves the masters reconcile chose
+/// (#489) — the masters analog of [`pages_index_xml_floored`].
 pub(crate) fn masters_index_xml_floored(
     doc: &Document,
-    floor: u32,
+    used: &[String],
     flips: &[(usize, String)],
 ) -> String {
-    masters_index_xml_with(doc, &master_index_rids(doc, floor), false, flips)
+    masters_index_xml_with(doc, &master_index_rids(doc, used), false, flips)
 }
 
 fn masters_index_xml_with(
@@ -1458,7 +1501,7 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
         parts.insert(doc.doc_part.clone(), document_xml(doc).into_bytes());
         parts.insert(
             doc.pages_part.clone(),
-            pages_index_xml_floored(doc, index_rid_floor(pkg, &doc.pages_part), &page_flips)
+            pages_index_xml_floored(doc, &index_used_rids(pkg, &doc.pages_part), &page_flips)
                 .into_bytes(),
         );
         for p in &doc.pages {
@@ -1469,7 +1512,7 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
         if let Some(mp) = effective_masters_part(doc) {
             parts.insert(
                 mp.clone(),
-                masters_index_xml_floored(doc, index_rid_floor(pkg, &mp), &master_flips)
+                masters_index_xml_floored(doc, &index_used_rids(pkg, &mp), &master_flips)
                     .into_bytes(),
             );
             // A synthesized index (the package shipped without a masters
@@ -1618,7 +1661,7 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
     parts.insert(pages_part.clone(), pages_index_xml(doc).into_bytes());
     // The rIds the pages index was just serialized with — the rels part
     // must record exactly these (both derive from [`page_index_rids`]).
-    let page_rids = page_index_rids(doc, 0);
+    let page_rids = page_index_rids(doc, &[]);
 
     // Assign part names to pages/masters that lack one (1-based, in order).
     let mut page_parts: Vec<(String, String)> = Vec::new(); // (part, rId)
@@ -1642,7 +1685,7 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
             .unwrap_or_else(|| masters_part_default.clone());
         parts.insert(masters_part.clone(), masters_index_xml(doc).into_bytes());
         // Same agreement requirement as the pages rels above.
-        let master_rids = master_index_rids(doc, 0);
+        let master_rids = master_index_rids(doc, &[]);
         for (i, m) in doc.masters.iter().enumerate() {
             let part = if m.part.is_empty() {
                 format!("visio/masters/master{}.xml", m.id)
@@ -3712,10 +3755,10 @@ fn reconcile_page_parts(
     // Pages-index rels: drop removed targets, append new pages' rIds —
     // each page's own `<Rel r:id>` child when it has one, else the same
     // synthesized rId the index was serialized with. Both writers derive
-    // the rIds from [`page_index_rids`] over ONE floor: the sidecar once
-    // floored over a narrower list of its own and bound a page the index
-    // had named rId10 as rId2.
-    let mut rids = page_index_rids(doc, index_rid_floor(pkg, &doc.pages_part));
+    // the rIds from [`page_index_rids`] over ONE used set: the sidecar's
+    // entries, once taken over a narrower list of its own, bound a page
+    // the index had named rId10 as rId2.
+    let mut rids = page_index_rids(doc, &index_used_rids(pkg, &doc.pages_part));
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
         // External relationships stay whatever their target says: one
@@ -3969,8 +4012,8 @@ fn reconcile_master_parts(
 
     // Same agreement as the pages rels: rIds without their own `<Rel>`
     // child are the ones the index was serialized with, both writers
-    // drawing the floor from one function.
-    let mut rids = master_index_rids(doc, index_rid_floor(pkg, mp));
+    // drawing the used set from one function.
+    let mut rids = master_index_rids(doc, &index_used_rids(pkg, mp));
     let mut entries: Vec<RelEntry> = src_entries
         .iter()
         // External relationships stay, as in the pages loop.

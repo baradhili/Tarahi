@@ -319,6 +319,18 @@ impl App {
         let Some((page_id, shape_id)) = self.sel else {
             return;
         };
+        // Tables (#475 S6): a cell's size is grid-owned like its
+        // position — lane sizes come from the grid metadata, so a
+        // per-cell resize would break coherence (the row/column lane
+        // edit is #438, wave 5). The Size & Position panel routes
+        // through this same commit, so one guard covers both arms;
+        // the table group is not its own member, so the whole-table
+        // resize keeps its ordinary group semantics (S9/S10 re-sync
+        // the metadata after it).
+        if self.table_member_group(page_id, shape_id).is_some() {
+            self.status = crate::i18n::strs().msg_table_cell_resize_refused();
+            return;
+        }
         let (w_guard, h_guard) = (
             self.resize_guard("Width", "LockWidth"),
             self.resize_guard("Height", "LockHeight"),

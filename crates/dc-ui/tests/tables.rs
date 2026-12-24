@@ -7,6 +7,10 @@
 //! S5 adds the member-delete guard (`editops.rs`): a cell delete —
 //! single or inside a multi-delete — refuses with its note and
 //! changes nothing, while the whole table still deletes as a group.
+//! S6 adds the member-resize guard (`resize_core`): a cell resize —
+//! corner handle or Size & Position panel, one commit for both —
+//! refuses with its note, while the whole table still resizes as a
+//! group with its members scaling along.
 
 mod common;
 
@@ -386,5 +390,106 @@ fn the_whole_table_still_deletes_as_a_group() {
     assert!(
         !status.contains("cell delete refused"),
         "the whole-table delete is not refused: {status}"
+    );
+}
+
+#[test]
+fn resizing_a_table_cell_refuses_with_its_note() {
+    let (mut h, page_id, tid) = harness_with_table();
+    open_group_edit(&mut h, tid);
+
+    // Member (0,0) selected in the mode, then its bottom-right
+    // handle drags — the gesture lands in `resize_core`, which the
+    // Size & Position panel shares, so one refusal covers both arms.
+    let cell = tid + 1;
+    let cell_center = shape_center(&h, cell);
+    click_at(&mut h, cell_center, egui::PointerButton::Primary);
+    assert_eq!(
+        h.state().debug_sel(),
+        Some((page_id, cell)),
+        "the click selects the cell"
+    );
+    let (w0, h0) = (
+        cell_of(&h, page_id, cell, "Width"),
+        cell_of(&h, page_id, cell, "Height"),
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    let br = h
+        .state()
+        .debug_sel_br_corner()
+        .expect("the cell has resize handles in the mode");
+    drag_naturally(&mut h, br, egui::vec2(40.0, 30.0));
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("cell resize refused"),
+        "the member resize raises its refusal note: {status}"
+    );
+    assert_eq!(
+        (
+            cell_of(&h, page_id, cell, "Width"),
+            cell_of(&h, page_id, cell, "Height")
+        ),
+        (w0, h0),
+        "the cell's grid-owned size is untouched"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the refused resize commits nothing"
+    );
+    assert_eq!(
+        h.state().debug_sel(),
+        Some((page_id, cell)),
+        "a refused resize keeps the selection"
+    );
+}
+
+#[test]
+fn the_whole_table_still_resizes_as_a_group() {
+    // Negative control for the guard's predicate: the table group is
+    // not its own member, so a page-level corner drag on it stays an
+    // ordinary group resize — the frame grows and the members scale
+    // with it (S9/S10 own the metadata re-sync afterwards).
+    let (mut h, page_id, tid) = harness_with_table();
+    let member = tid + 1;
+    let table_center = shape_center(&h, tid);
+    click_at(&mut h, table_center, egui::PointerButton::Primary);
+    let (w0, h0, mw0) = (
+        cell_of(&h, page_id, tid, "Width"),
+        cell_of(&h, page_id, tid, "Height"),
+        cell_of(&h, page_id, member, "Width"),
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    let br = h
+        .state()
+        .debug_sel_br_corner()
+        .expect("the table has resize handles");
+    drag_naturally(&mut h, br, egui::vec2(60.0, 45.0));
+
+    let (w1, h1, mw1) = (
+        cell_of(&h, page_id, tid, "Width"),
+        cell_of(&h, page_id, tid, "Height"),
+        cell_of(&h, page_id, member, "Width"),
+    );
+    assert!(
+        w1 > w0 * 1.1 && h1 > h0 * 1.1,
+        "the table grew: {w0:.3}x{h0:.3} -> {w1:.3}x{h1:.3}"
+    );
+    assert!(
+        mw1 > mw0 * 1.1,
+        "the members scale with the frame: {mw0:.3} -> {mw1:.3}"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the whole-table resize is one undo step"
+    );
+    let status = h.state().debug_status().to_string();
+    assert!(
+        !status.contains("cell resize refused"),
+        "the whole-table resize is not refused: {status}"
     );
 }
