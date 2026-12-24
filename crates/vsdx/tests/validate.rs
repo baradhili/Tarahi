@@ -8085,6 +8085,198 @@ fn a_sidecar_naming_the_last_rid_still_links_the_windows_part() {
     );
 }
 
+// -- the same overflow on the index serializer path ----------------------------
+//
+// The two tests above cover the rels APPEND paths (#488). The index
+// rId helpers had the same shape one level up (#536): `index_rids`
+// walked `1 + max` past a numeric floor while synthesizing for an
+// own-less index entry, so a sidecar naming `rId4294967295` overflowed
+// — a debug panic mid-save, a wrapped `rId0` re-walking the stored
+// numbering (a misbinding waiting) in release ones. The allocator is
+// now `next_free_rid` over the sidecar's entry ids: checked, first
+// hole on exhaustion, and normal-regime output unchanged.
+
+/// The standard pages sidecar plus one entry at `rId4294967295` —
+/// u32::MAX, the id that exhausts the space — on an EXTERNAL entry
+/// (TargetMode reserves nothing in the opener's walk, but the floor
+/// counted it and the rebuild keeps the entry).
+fn pages_rels_with_last_rid() -> String {
+    pages_rels(false).replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId4294967295" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/p2" TargetMode="External"/></Relationships>"#,
+    )
+}
+
+/// The standard pages index plus a second, own-less entry — no `<Rel>`
+/// child, so parse keeps `part == ""` and a plain save still runs the
+/// synthesis for it.
+const PAGES_OWNESS_LESS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Pages xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Page ID='0' NameU='Page-1' Name='Page-1'>
+<PageSheet LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PageWidth' V='8.5'/>
+  <Cell N='PageHeight' V='11.0'/>
+</PageSheet>
+<Rel r:id='rId1'/>
+</Page>
+<Page ID='1' NameU='Loose'/>
+</Pages>"#;
+
+#[test]
+fn a_pages_sidecar_naming_the_last_rid_leaves_an_ownless_entry_honest() {
+    // The pages sidecar binds rId1 and carries rId4294967295 —
+    // u32::MAX — on an external entry, and the index holds an own-less
+    // second entry: `page_index_rids` must synthesize for it without
+    // overflow. The part-less entry still gets no synthesized binding
+    // on the retained path (it stays exactly as parsed — the honest
+    // unresolved arm of the round-trip).
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES_OWNESS_LESS.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels_with_last_rid().into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+    ]);
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 2);
+    assert!(
+        doc.pages[1].part.is_empty(),
+        "the own-less entry binds nothing at parse"
+    );
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/pages/pages.xml");
+    let mut ids: Vec<&str> = entries.iter().map(|(id, ..)| id.as_str()).collect();
+    let total = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "no id is emitted twice: {entries:?}");
+    assert!(
+        entries.iter().any(|(id, ..)| id == "rId4294967295"),
+        "the exhausting entry stays: {entries:?}"
+    );
+    let idx = extract_part(&saved, "visio/pages/pages.xml");
+    assert_eq!(
+        idx.matches("<Rel").count(),
+        1,
+        "the part-less entry gets no synthesized binding: {idx}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.pages.len(), 2);
+    assert!(
+        reopened.pages[1].part.is_empty(),
+        "the own-less entry stays honestly unresolved"
+    );
+}
+
+#[test]
+fn a_masters_sidecar_naming_the_last_rid_binds_an_added_ownless_master() {
+    // The masters analog with the bound arm: the sidecar binds rId1
+    // and carries rId4294967295 on an external entry, and an own-less
+    // master import forces synthesis in BOTH the index serializer and
+    // the reconcile — under ONE id, the first hole past rId1, so the
+    // import opens bound and nothing wraps to rId0.
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Master ID='7' NameU='Master box' r:id='rId1'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
+<Relationship Id="rId4294967295" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/m" TargetMode="External"/>
+</Relationships>"#;
+    let ct = content_types(false).replace(
+        "</Types>",
+        r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/><Override PartName="/visio/masters/master1.xml" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+    );
+    let bytes = build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), PAGE1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+        ("visio/masters/master1.xml".into(), MASTER1_CONTENTS.into()),
+    ]);
+    let mut doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    // An import the way ImportMaster leaves the model: an index entry
+    // with no `*:id` attribute and no `<Rel>` child, but a part of its
+    // own — the shape that forces a synthesized binding.
+    doc.masters.push(vsdx::model::Master {
+        id: 2,
+        name_u: Some("Imported".into()),
+        attrs: vec![
+            ("ID".into(), "2".into()),
+            ("NameU".into(), "Imported".into()),
+            ("BaseID".into(), "{LAST-RID-2}".into()),
+        ],
+        shapes: vec![vsdx::model::Shape {
+            id: 1,
+            type_: Some("Shape".into()),
+            sheet: {
+                let mut s = vsdx::model::Sheet::default();
+                s.set_cell("Width", vsdx::model::Cell::value("1"));
+                s.set_cell("Height", vsdx::model::Cell::value("1"));
+                s
+            },
+            ..vsdx::model::Shape::default()
+        }],
+        part: "visio/masters/master2.xml".into(),
+        ..vsdx::model::Master::default()
+    });
+    let saved = save_doc(&doc);
+    let pkg = vsdx::opc::Package::from_reader(std::io::Cursor::new(&saved)).unwrap();
+    let entries = pkg.relationships("visio/masters/masters.xml");
+    let mut ids: Vec<&str> = entries.iter().map(|(id, ..)| id.as_str()).collect();
+    let total = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "no id is emitted twice: {entries:?}");
+    assert!(
+        entries.iter().any(|(id, ..)| id == "rId4294967295"),
+        "the exhausting entry stays: {entries:?}"
+    );
+    assert!(
+        entries.iter().any(|(id, _, target, external)| id == "rId2"
+            && !*external
+            && target == "visio/masters/master2.xml"),
+        "the import takes the first hole past rId1: {entries:?}"
+    );
+    let idx = extract_part(&saved, "visio/masters/masters.xml");
+    assert!(
+        idx.contains("rId2"),
+        "the index names the same id the sidecar does: {idx}"
+    );
+    let reopened = vsdx::parse::parse_bytes(&saved).unwrap();
+    assert_eq!(reopened.masters.len(), 2);
+    assert_eq!(reopened.masters[1].part, "visio/masters/master2.xml");
+    assert_eq!(reopened.masters[1].shapes.len(), 1, "contents bound");
+    let diags = validate_bytes(&saved);
+    assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
+}
+
 // -- an incomplete relationship is never rebuilt -------------------------------
 //
 // The opener reads an entry whose Id, Type and Target are all PRESENT
