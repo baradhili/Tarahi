@@ -375,6 +375,7 @@ fn nurbs_fractional_controls_scale_once_in_master_frame() {
     let mut out = String::new();
     render_shape(
         &doc,
+        None,
         &inst,
         8.5,
         &chain,
@@ -440,6 +441,7 @@ fn arrow_heads_render_per_value_and_scale() {
         let mut out = String::new();
         render_shape(
             &doc,
+            None,
             &s,
             11.0,
             &chain,
@@ -597,6 +599,7 @@ fn closed_geometry_draws_no_arrowheads() {
         let mut out = String::new();
         render_shape(
             &doc,
+            None,
             &s,
             11.0,
             &chain,
@@ -697,6 +700,7 @@ fn zero_width_elliptical_arc_to_draws_the_chord() {
         let mut out = String::new();
         render_shape(
             &doc,
+            None,
             &s,
             11.0,
             &chain,
@@ -748,6 +752,7 @@ fn explicit_zero_line_weight_paints_nothing() {
     let mut out = String::new();
     render_shape(
         &doc,
+        None,
         &s,
         11.0,
         &chain,
@@ -833,6 +838,7 @@ fn sections_fill_one_even_odd_path() {
     let mut out = String::new();
     render_shape(
         &doc,
+        None,
         &s,
         11.0,
         &chain,
@@ -1109,7 +1115,7 @@ fn geometry_noshow_inherits_and_formula_reevaluates() {
         ..Document::default()
     };
     let mut out = String::new();
-    render_all_geometry(&doc, &inst, &[], 4.0, 0.5, (0.0, 0.0), &mut out);
+    render_all_geometry(&doc, None, &inst, &[], 4.0, 0.5, (0.0, 0.0), &mut out);
     assert!(
         !out.contains("<path"),
         "NoShow'd section must not draw: {out}"
@@ -1122,7 +1128,7 @@ fn geometry_noshow_inherits_and_formula_reevaluates() {
         ..Document::default()
     };
     let mut out = String::new();
-    render_all_geometry(&doc, &inst, &[], 4.0, 0.5, (0.0, 0.0), &mut out);
+    render_all_geometry(&doc, None, &inst, &[], 4.0, 0.5, (0.0, 0.0), &mut out);
     assert!(
         out.contains("<path"),
         "formula must beat the stale cache: {out}"
@@ -1138,7 +1144,7 @@ fn geometry_noshow_inherits_and_formula_reevaluates() {
         ..Document::default()
     };
     let mut out = String::new();
-    render_all_geometry(&doc, &inst, &[], 4.0, 0.5, (0.0, 0.0), &mut out);
+    render_all_geometry(&doc, None, &inst, &[], 4.0, 0.5, (0.0, 0.0), &mut out);
     assert!(!out.contains("<path"), "cached NoShow must hide: {out}");
 }
 
@@ -2183,7 +2189,7 @@ fn gradient_stop_formulas_evaluate() {
     }));
     let (doc, _) = page_fixture(vec![s.clone()]);
     assert_eq!(
-        gradient_stops(&doc, &s, &[&s], "Fill"),
+        gradient_stops(&doc, None, &s, &[&s], "Fill"),
         vec![
             ("#ff0000".to_string(), 0.5, 0.0),
             ("#0000ff".to_string(), 1.0, 1.0),

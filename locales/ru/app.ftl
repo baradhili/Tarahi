@@ -1240,6 +1240,7 @@ switch-windows = Переход между окнами
 switched-to-name = выполнен переход к { $name }
 symbol = Символ
 symbol-planned = Символ — запланировано
+table-cell-delete-refused = удаление ячейки отклонено: ячейки таблицы принадлежат своей сетке
 table-cell-move-refused = перемещение ячейки отклонено: позиции ячеек таблицы принадлежат сетке — вместо этого измените размер строк или столбцов
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — средство построения диаграмм, совместимое с Visio (чистая реализация)
 task-panes = Области задач

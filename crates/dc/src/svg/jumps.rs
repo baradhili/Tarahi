@@ -177,6 +177,7 @@ struct TopNode<'a> {
 /// with a few hundred hops spent tens of seconds per frame).
 pub struct BackdropIndex<'a> {
     doc: &'a Document,
+    page: &'a vsdx::Page,
     page_h: f64,
     tops: Vec<TopNode<'a>>,
 }
@@ -202,7 +203,12 @@ impl<'a> BackdropIndex<'a> {
                 nodes: std::cell::OnceCell::new(),
             })
             .collect();
-        BackdropIndex { doc, page_h, tops }
+        BackdropIndex {
+            doc,
+            page,
+            page_h,
+            tops,
+        }
     }
 
     /// The color visible behind connector `below` at page point `at`
@@ -232,6 +238,7 @@ impl<'a> BackdropIndex<'a> {
                 let mut out = Vec::new();
                 collect(
                     self.doc,
+                    Some(self.page),
                     t.shape,
                     &[],
                     self.page_h,
@@ -295,7 +302,12 @@ impl<'a> BackdropIndex<'a> {
 /// one composites over whatever is lower (CodeRabbit round on
 /// #324 phase 3 — the old 0.5 threshold threw away a 0.75 panel
 /// and painted uncomposited color at 0.25).
-fn filled(doc: &Document, s: &Shape, chain: &[&Shape]) -> Option<(String, f64)> {
+fn filled(
+    doc: &Document,
+    page: Option<&vsdx::Page>,
+    s: &Shape,
+    chain: &[&Shape],
+) -> Option<(String, f64)> {
     let sheet = doc.effective_sheet(s, chain);
     let geos = sheet.sections_named("Geometry");
     // A section the renderer skips (NoShow, the same rule
@@ -348,8 +360,8 @@ fn filled(doc: &Document, s: &Shape, chain: &[&Shape]) -> Option<(String, f64)> 
     if (8..=23).contains(&pat) {
         let k = if pat == 8 { 0.75 } else { 0.5 };
         let (fa, fb) = (
-            hex_rgb(&themed_color_string(doc, s, chain, "FillForegnd")),
-            hex_rgb(&themed_color_string(doc, s, chain, "FillBkgnd")),
+            hex_rgb(&themed_color_string(doc, page, s, chain, "FillForegnd")),
+            hex_rgb(&themed_color_string(doc, page, s, chain, "FillBkgnd")),
         );
         let mix = |x: u8, y: u8| (f64::from(x) * k + f64::from(y) * (1.0 - k)).round() as u8;
         return Some((
@@ -367,7 +379,7 @@ fn filled(doc: &Document, s: &Shape, chain: &[&Shape]) -> Option<(String, f64)> 
     } else {
         "FillForegnd"
     };
-    Some((themed_color_string(doc, s, chain, cell), alpha))
+    Some((themed_color_string(doc, page, s, chain, cell), alpha))
 }
 /// The walk, run ONCE per top-level shape: every node in the order the old
 /// per-hop walk visited it (later children first, then the parent),
@@ -376,6 +388,7 @@ fn filled(doc: &Document, s: &Shape, chain: &[&Shape]) -> Option<(String, f64)> 
 #[allow(clippy::too_many_arguments)] // the walk carries its whole environment
 fn collect(
     doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     page_h: f64,
@@ -388,7 +401,7 @@ fn collect(
     let (bx, a) = node_ink_box(doc, s, &chain, page_h, top, to_page);
     // Later children paint over earlier ones and over the parent.
     for sub in s.sub_shapes.iter().rev() {
-        collect(doc, sub, &chain, page_h, false, a, out);
+        collect(doc, page, sub, &chain, page_h, false, a, out);
     }
     // The ink box only REJECTS — a triangle's empty corner is
     // inside its box but outside its fill, and the gap would paint
@@ -420,7 +433,7 @@ fn collect(
     out.push(IndexNode {
         bx,
         closed,
-        fill: filled(doc, s, &chain),
+        fill: filled(doc, page, s, &chain),
     });
 }
 /// CLOSE each contour before the cast: the renderer fills the

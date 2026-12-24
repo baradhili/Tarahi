@@ -50,6 +50,10 @@ Rules:
 | visio_basic_flowchart_test.vsdx | issue #32 (W0) | owner-authored in Visio 2016, data-linked to the .xlsx beside it; tracked — the W0 corpus-hunt fixture (Visio-authored parts under `visio/data/`) | none yet — round-trip test + part-schema note land with #32 W0 |
 | visio_basic_flowchart_test.xlsx | issue #32 (W0) | owner-authored source workbook (sheet `visio_basic_flowchart_test`, header + 8 rows); tracked companion of the linked drawing | none yet — Excel-source fixture lands with #32 W3 |
 | visio_basic_flowchart_test.csv  | issue #32 (W0) | owner-authored flat export of the same 8 rows; tracked | `dc-data` W1 corpus test (`crates/dc-data/tests/corpus.rs`) |
+| themed-rects-aspose.vsdx  | issue #392 | aspose-diagram/Aspose.Diagram-for-.NET `Examples/Data/Load-Save-Convert/Drawing1.vsdx` (MIT); two rectangles + connector, page ThemeIndex 33, Theme style carries no-arg `THEMEVAL()` — the #392 original evidence (Visio 2021 oracle: fill `#5B9BD5`) | none yet — page-theme fill resolution lands with the #392 fix |
+| themed-flowchart-aspose.vsdx | issue #392 | aspose-diagram/Aspose.Diagram-for-.NET `Examples/Data/Introduction/Drawing1.vsdx` (MIT); four-step flowchart whose labels sit `#FEFFFF` (lt1) on themed fills — the white-label witness | none yet — rides the #392 fix |
+| themed-timeline-aspose.vsdx | issue #392 | aspose-diagram/Aspose.Diagram-for-.NET `Examples/Data/Working-Shapes/DrawingTimeLine.vsdx` (MIT); timeline masters, 175 THEMEVAL cells incl. two-arg forms (Visio 2021 oracle: `#5B9BD5`) | none yet — two-arg THEMEVAL resolution lands with the #392 fix |
+| themed-poi-test.vsdx      | issue #392 | apache/poi `test-data/diagram/test.vsdx` (Apache-2.0); Office theme page, container heading QuickStyleFillColor/Matrix 102 vs star 100 (Visio 2021 oracle: heading `#4F88BB`, star `#5B9BD5`) — bounds the QuickStyle matrix layer beyond plain THEMEVAL | none yet — quick-style matrix work is out of the #392 plain-THEMEVAL scope; fixture pins the oracle |
 
 (Synthetic/ rows: none yet. The committed builder in dc-core that
 produces the blank_doc/shape_doc/etc. fixtures used by

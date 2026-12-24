@@ -291,7 +291,16 @@ fn paint_page_shapes(
             // their subtrees render through the ancestor chain — at
             // their page positions, without the group's own ink or
             // unselected siblings (#466 round 3).
-            render_selected_members(doc, h, &page.part, shape, sel, Some(&fields), svg);
+            render_selected_members(
+                doc,
+                Some(page),
+                h,
+                &page.part,
+                shape,
+                sel,
+                Some(&fields),
+                svg,
+            );
             continue;
         }
         // A jumping connector renders inside page-space clips that cut
@@ -324,6 +333,7 @@ fn paint_page_shapes(
         }
         render_shape(
             doc,
+            Some(page),
             shape,
             h,
             &[],
@@ -411,6 +421,7 @@ fn paint_page_shapes(
             );
             emit_text(
                 doc,
+                Some(page),
                 shape,
                 &[shape],
                 xf.width,

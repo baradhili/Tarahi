@@ -4,6 +4,9 @@
 //! ARM time with its status note and changes nothing, a multi-drag
 //! whose set contains a cell never arms either, and the whole table
 //! keeps its ordinary group move (the group is not its own member).
+//! S5 adds the member-delete guard (`editops.rs`): a cell delete —
+//! single or inside a multi-delete — refuses with its note and
+//! changes nothing, while the whole table still deletes as a group.
 
 mod common;
 
@@ -268,5 +271,120 @@ fn the_whole_table_still_moves_as_a_group() {
     assert!(
         !status.contains("cell move refused"),
         "the whole-table move is not refused: {status}"
+    );
+}
+
+#[test]
+fn deleting_a_table_cell_refuses_with_its_note() {
+    let (mut h, page_id, tid) = harness_with_table();
+    open_group_edit(&mut h, tid);
+
+    // Member (0,0) is the first row-major id after the group; the
+    // click selects it, then Del arrives at `delete_selection`.
+    let cell = tid + 1;
+    let cell_center = shape_center(&h, cell);
+    click_at(&mut h, cell_center, egui::PointerButton::Primary);
+    assert_eq!(
+        h.state().debug_sel(),
+        Some((page_id, cell)),
+        "the click selects the cell"
+    );
+    let (px0, py0) = (
+        cell_of(&h, page_id, cell, "PinX"),
+        cell_of(&h, page_id, cell, "PinY"),
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    h.key_press(egui::Key::Delete);
+    h.run();
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("cell delete refused"),
+        "the member delete raises its refusal note: {status}"
+    );
+    assert_eq!(
+        (
+            cell_of(&h, page_id, cell, "PinX"),
+            cell_of(&h, page_id, cell, "PinY")
+        ),
+        (px0, py0),
+        "the cell survives untouched"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the refused delete commits nothing"
+    );
+    assert_eq!(
+        h.state().debug_sel(),
+        Some((page_id, cell)),
+        "a refused delete keeps the selection"
+    );
+}
+
+#[test]
+fn multi_delete_containing_a_cell_refuses_wholesale() {
+    let (mut h, _page_id, tid) = harness_with_table();
+    open_group_edit(&mut h, tid);
+
+    // Two cells selected: the delete must not strip some shapes and
+    // leave the grid half-intact — nothing in the set goes.
+    let (a, b) = (tid + 1, tid + 2);
+    let (at, bt) = (shape_center(&h, a), shape_center(&h, b));
+    click_at(&mut h, at, egui::PointerButton::Primary);
+    shift_click_at(&mut h, bt);
+    assert_eq!(h.state().debug_sel_set_len(), 2, "both cells selected");
+    let undo0 = h.state().debug_undo_len();
+
+    h.key_press(egui::Key::Delete);
+    h.run();
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("cell delete refused"),
+        "the multi-delete raises the same refusal note: {status}"
+    );
+    for s in [a, b] {
+        assert!(
+            h.state().debug_shape_page_rect(s).is_some(),
+            "cell {s} survives the refused multi-delete"
+        );
+    }
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the refused multi-delete commits nothing"
+    );
+}
+
+#[test]
+fn the_whole_table_still_deletes_as_a_group() {
+    // Negative control for the guard's predicate: the table group is
+    // not its own member, so a page-level Del on it stays an ordinary
+    // group delete — the whole table goes in one undo step.
+    let (mut h, _page_id, tid) = harness_with_table();
+    let undo0 = h.state().debug_undo_len();
+
+    // The page-level hit walk never descends into groups: pressing
+    // the table's centre hits the GROUP (the S4 control's premise).
+    let table_center = shape_center(&h, tid);
+    click_at(&mut h, table_center, egui::PointerButton::Primary);
+    h.key_press(egui::Key::Delete);
+    h.run();
+
+    assert!(
+        h.state().debug_shape_page_rect(tid).is_none(),
+        "the whole-table delete removed the group"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the whole-table delete is one undo step"
+    );
+    let status = h.state().debug_status().to_string();
+    assert!(
+        !status.contains("cell delete refused"),
+        "the whole-table delete is not refused: {status}"
     );
 }

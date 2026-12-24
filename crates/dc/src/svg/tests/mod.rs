@@ -259,7 +259,7 @@ fn text_wrapper_transform(sx: f64, sy: f64, txt_angle_deg: f64) -> Option<(Strin
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, sx, sy, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, sx, sy, false, None, None, &mut out,
     );
     let t = out
         .split("transform=\"")
@@ -484,7 +484,7 @@ fn emit_runs(
         .find(|(n, _)| *n == "Width")
         .map_or(4.0, |(_, v)| v.parse().unwrap());
     emit_text(
-        &doc, &s, &chain, w, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, w, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     out
 }
@@ -561,3 +561,4 @@ mod jumps;
 mod page;
 mod shape_layer;
 mod text;
+mod theme;

@@ -7,6 +7,20 @@ use super::*;
 impl App {
     pub(super) fn delete_selection(&mut self) {
         let Some((page_id, _)) = self.sel else { return };
+        // Tables (#475 S5): any cell in the selection refuses the WHOLE
+        // delete — a multi-delete must not strip some shapes and leave
+        // the grid half-intact, the same wholesale refusal the drag
+        // arm gives a set containing a cell. Clearing a cell is #441
+        // (wave 4) and a row/column delete is #438 (wave 5); deleting
+        // the whole table stays ordinary (it is not its own member).
+        if self
+            .sel_set
+            .iter()
+            .any(|(p, s)| self.table_member_group(*p, *s).is_some())
+        {
+            self.status = crate::i18n::strs().msg_table_cell_delete_refused();
+            return;
+        }
         if self.sel_set.len() > 1 {
             // One undo step for a multi-delete.
             let ids: Vec<i64> = self
@@ -47,8 +61,20 @@ impl App {
     /// Delete a single shape, folding membership-row cleanup into the
     /// same undo step when it is a container (#138) and glue-release
     /// when it is a guide (#113: dependents keep their position, the
-    /// pin formulas referencing the gone guide are stripped).
-    pub(super) fn delete_one(&mut self, page_id: i64, shape_id: i64) {
+    /// pin formulas referencing the gone guide are stripped). Returns
+    /// false (with the refusal note) when the shape is a table cell —
+    /// a delete is refused outright in this wave (#475 S5), and a Cut
+    /// riding this path keeps its selection instead of deselecting.
+    pub(super) fn delete_one(&mut self, page_id: i64, shape_id: i64) -> bool {
+        // Tables (#475 S5): a cell's existence is grid-owned like its
+        // position — clearing a cell is #441 (wave 4), a row/column
+        // delete is #438 (wave 5). Membership resolves through the one
+        // predicate, at any nesting depth; the table itself is not its
+        // own member, so deleting the whole table stays ordinary.
+        if self.table_member_group(page_id, shape_id).is_some() {
+            self.status = crate::i18n::strs().msg_table_cell_delete_refused();
+            return false;
+        }
         let mut cmds: Vec<Box<dyn dc_core::Command>> =
             vec![Box::new(RemoveShape::new(page_id, shape_id))];
         cmds.extend(self.guide_glue_release_cmds(page_id, shape_id));
@@ -64,6 +90,7 @@ impl App {
             crate::i18n::strs().msg_undo_delete_shape(shape_id),
             cmds,
         ));
+        true
     }
 
     /// Marquee selection: page-inch rect (y-down) → every top-level

@@ -1187,6 +1187,7 @@ switch-windows = ウィンドウの切り替え
 switched-to-name = { $name } に切り替えました
 symbol = 記号
 symbol-planned = 記号 — 予定
+table-cell-delete-refused = セルの削除を拒否しました: 表セルはグリッドで管理されています
 table-cell-move-refused = セルの移動を拒否しました: 表セルの位置はグリッドで管理されています — 代わりに行または列のサイズを変更してください
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — クリーンルーム実装の Visio 互換図面ツール
 task-panes = 作業ウィンドウ
