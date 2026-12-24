@@ -35,9 +35,10 @@
 //!
 //! Each member carries its grid position in `User.Pos` (Prompt
 //! `r,c,rs,cs`), so positions stay grid-owned. `is_table` — the
-//! group sheet carries `User.Rows` — is the single detection
-//! predicate every guard and later wave keys on. No authoring UI in
-//! this wave: the Insert ▸ Table dialog is wave 2.
+//! group sheet carries BOTH grid markers, `User.Rows` and
+//! `User.Cols` — is the single detection predicate every guard and
+//! later wave keys on. No authoring UI in this wave: the Insert ▸
+//! Table dialog is wave 2.
 //!
 //! The reader (`grid`, S2) walks the `User` rows in ONE pass,
 //! dispatching counts, lanes and `Merge.*` by row name — a
