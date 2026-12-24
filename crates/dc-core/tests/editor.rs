@@ -1976,6 +1976,11 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
     m1_shape
         .sheet
         .set_cell("Height", cell(format!("MySheet.{m2}!Height")));
+    // A single-quoted shape NAME can carry `Sheet.N!` as part of the
+    // name itself — the quoted span is a name, not a reference token.
+    m1_shape
+        .sheet
+        .set_cell("LineWeight", cell(format!("'A Sheet.{m2}!B'!Width")));
     m1_shape
         .sheet
         .set_cell("Width", cell(format!("SETF(\"Sheet.{m2}!User.flag\",1)")));
@@ -2054,6 +2059,11 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
         format!("MySheet.{m2}!Height"),
         "the `Sheet.` suffix inside a longer name is not remapped"
     );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "LineWeight"),
+        format!("'A Sheet.{m2}!B'!Width"),
+        "the `Sheet.N!` inside a single-quoted shape name is not remapped"
+    );
     // The quoted SETF target follows the clone's fresh ID — the
     // duplicate's wiring stays internal.
     assert_eq!(
@@ -2069,6 +2079,10 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
     assert_eq!(
         formula(&page_shapes, m1, "Height"),
         format!("MySheet.{m2}!Height")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "LineWeight"),
+        format!("'A Sheet.{m2}!B'!Width")
     );
     assert_eq!(
         formula(&page_shapes, m1, "Width"),

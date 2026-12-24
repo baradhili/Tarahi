@@ -4041,6 +4041,9 @@ fn remap_tree_sheet_refs(shapes: &mut [Shape], map: &std::collections::HashMap<i
 ///   carries the target cell or the formula to install). Any other
 ///   string is display text (the Fields dialog's custom-formula
 ///   literal) and must not move with the renumber.
+/// - SINGLE-QUOTED identifiers: a shape name may be `'...'`-quoted,
+///   and `Sheet.N!` can be part of the NAME — the whole span is a
+///   name, never a reference token, and stays verbatim.
 fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<String> {
     if map.is_empty() {
         return None;
@@ -4097,6 +4100,35 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
     }
 
     while i < b.len() {
+        if b[i] == b'\'' {
+            // A single-quoted identifier — a shape NAME (spaces and
+            // token-like text allowed), possibly carrying `Sheet.N!`
+            // as part of the name. Everything to the closing quote
+            // (`''` escapes inside) is the name, never a reference
+            // token: append verbatim.
+            let mut j = i + 1;
+            while j < b.len() {
+                if b[j] == b'\'' {
+                    if j + 1 < b.len() && b[j + 1] == b'\'' {
+                        j += 2;
+                        continue;
+                    }
+                    break;
+                }
+                j += 1;
+            }
+            let close = j.min(b.len());
+            out.push_str(&f[copied..close]);
+            if close < b.len() {
+                out.push('\'');
+                copied = close + 1;
+                i = close + 1;
+            } else {
+                copied = close;
+                i = close;
+            }
+            continue;
+        }
         if b[i] == b'"' {
             // The quoted span: content up to the closing quote
             // (doubled `""` escapes stay inside the content).
