@@ -2192,11 +2192,12 @@ fn duplicate_serializes_fresh_ids_and_remapped_formulas() {
 /// identical; members whose lookup resolved to nothing stay unpinned.
 #[test]
 fn duplicate_pins_bare_members_master_sources_before_renumbering() {
-    // Master 7's child (ID 1) carries Width 3. The page group
-    // instantiates the master and holds a BARE child whose own ID (1)
-    // matches the master child — the lookup `instance_source` uses —
-    // and one whose lookup resolves to nothing (no matching ID, no
-    // NameU base).
+    // Master 7's children: ID 1 (Width 3 — the resolved member's
+    // source) and ID 6 (Width 5 — an UNRELATED source whose ID is
+    // exactly what the second member's fresh ID lands on). The page
+    // group instantiates the master and holds a BARE child whose own
+    // ID (1) matches the first source, and one whose lookup resolves
+    // to nothing (no matching ID, no NameU base).
     let mut doc = vsdx::Document::default();
     let mut mchild = vsdx::model::Shape {
         id: 1,
@@ -2205,9 +2206,16 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
     mchild
         .sheet
         .set_cell("Width", vsdx::model::Cell::value("3"));
+    let mut msource6 = vsdx::model::Shape {
+        id: 6,
+        ..Default::default()
+    };
+    msource6
+        .sheet
+        .set_cell("Width", vsdx::model::Cell::value("5"));
     doc.masters.push(vsdx::model::Master {
         id: 7,
-        shapes: vec![mchild],
+        shapes: vec![mchild, msource6],
         ..Default::default()
     });
     let mut bare = vsdx::model::Shape {
@@ -2238,7 +2246,8 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
     });
     let mut ed = Editor::new(doc);
 
-    // Pre: the bare child resolves its Width from the master child.
+    // Pre: the bare child resolves its Width from the master child;
+    // the second member resolves to nothing (NOT master source 6).
     fn width(ed: &Editor, shapes: &[Shape], page_id: i64, sid: i64) -> Option<f64> {
         let sh = vsdx::model::find_shape_by_id(shapes, sid)?;
         let chain = dc_core::scope::shape_chain(&ed.doc, page_id, sid).ok()?;
@@ -2251,8 +2260,15 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
         Some(3.0),
         "the bare child inherits the master child's Width"
     );
+    let pre_unresolved = width(&ed, &ed.doc.pages[0].shapes, page_id, 2);
+    assert_ne!(
+        pre_unresolved,
+        Some(5.0),
+        "member 2 has no master source before the duplicate"
+    );
 
-    // Duplicate the group: clone root 4, bare children 5 and 6.
+    // Duplicate the group: clone root 4, bare children 5 and 6 —
+    // member 2's fresh ID 6 collides with the unrelated master source.
     ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
         .unwrap();
 
@@ -2270,13 +2286,95 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
     );
     let clone_unresolved = vsdx::model::find_shape_by_id(&page_shapes, 6).unwrap();
     assert_eq!(
-        clone_unresolved.master_shape, None,
-        "a lookup that resolved to nothing stays unpinned"
+        clone_unresolved.master_shape,
+        Some(-1),
+        "a lookup that resolved to nothing pins the no-source sentinel"
+    );
+    assert_eq!(
+        width(&ed, &page_shapes, page_id, 6),
+        pre_unresolved,
+        "the fresh ID does NOT bind the unrelated master source 6"
     );
     // The original is untouched: no pin, original IDs.
     let orig_bare = vsdx::model::find_shape_by_id(&page_shapes, 1).unwrap();
     assert_eq!(orig_bare.master_shape, None);
     assert_eq!(width(&ed, &page_shapes, page_id, 1), Some(3.0));
+
+    // Saving a CODE-BUILT clone (empty attrs) must not lose the
+    // writer-synthesized fields: the attribute sync never appends to
+    // an empty list, so `Type`/`Master`/`MasterShape` serialize from
+    // the parsed fields, not from a truncated attr list.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("master-backed-dup.vsdx");
+    ed.save_as(&out).unwrap();
+    let ed2 = Editor::open(&out).unwrap();
+    let clone_root = vsdx::model::find_shape_by_id(&ed2.doc.pages[0].shapes, 4).unwrap();
+    assert_eq!(
+        clone_root.type_.as_deref(),
+        Some("Group"),
+        "Type survives the save"
+    );
+    assert_eq!(clone_root.master, Some(7), "Master survives the save");
+    let clone_bare2 = vsdx::model::find_shape_by_id(&ed2.doc.pages[0].shapes, 5).unwrap();
+    assert_eq!(
+        clone_bare2.master_shape,
+        Some(1),
+        "the pinned MasterShape serializes from the field"
+    );
+}
+
+/// #637 review: a truncated formula (`Sheet.` or a bare `Sheet.5`)
+/// must not panic the scan — parsed files carry formula text verbatim,
+/// so any string reaches the remap. The token attempt advances past
+/// the word; the scan then re-checks the bound and stops.
+#[test]
+fn duplicate_survives_truncated_sheet_formulas() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let base = dc_core::commands::next_shape_id(&ed.doc, page);
+    let (gid, a, b) = (base, base + 1, base + 2);
+    let cell = |f: &str| vsdx::model::Cell {
+        f: Some(f.to_string()),
+        ..Default::default()
+    };
+    let mut a_shape = Shape {
+        id: a,
+        ..Default::default()
+    };
+    a_shape.sheet.set_cell("PinX", cell("Sheet."));
+    a_shape.sheet.set_cell("Width", cell(&format!("Sheet.{b}")));
+    let b_shape = Shape {
+        id: b,
+        ..Default::default()
+    };
+    let mut group = Shape {
+        id: gid,
+        type_: Some("Group".into()),
+        ..Default::default()
+    };
+    group.sub_shapes = vec![a_shape, b_shape];
+    ed.apply(AddShape {
+        page,
+        parent: None,
+        shape: group,
+    })
+    .unwrap();
+    ed.apply(dc_core::DuplicateShape::new(page, gid, (0.25, 0.0)))
+        .unwrap();
+    // No panic above; the truncated formulas are untouched (nothing
+    // matched), and the unmapped bare `Sheet.<b>` stays verbatim.
+    let page_shapes = ed.doc.pages[0].shapes.clone();
+    let formula = |id: i64, name: &str| -> String {
+        vsdx::model::find_shape_by_id(&page_shapes, id)
+            .unwrap()
+            .sheet
+            .cell(name)
+            .and_then(|cel| cel.f.clone())
+            .unwrap()
+    };
+    let new_root = base + 3;
+    assert_eq!(formula(new_root + 1, "PinX"), "Sheet.");
+    assert_eq!(formula(new_root + 1, "Width"), format!("Sheet.{b}"));
 }
 
 /// #236: a duplicate of a NESTED member lands top-level (apply pushes

@@ -3839,26 +3839,31 @@ fn assign_fresh_ids(
     }
 }
 
-/// Keep one shape attribute in `attrs` in step with its parsed field.
-/// The writer emits the original attribute list verbatim when
-/// non-empty, so an updated `ID` / `MasterShape` that skipped the list
-/// would be lost on save (shapes with an empty list synthesize the
-/// attribute from the parsed field and need nothing).
+/// Keep one shape attribute in `attrs` in step with its parsed field —
+/// IN PLACE only: the writer emits a non-empty attribute list
+/// verbatim, so APPENDING to an empty list would flip it non-empty and
+/// drop every field the writer otherwise synthesizes from the parsed
+/// fields (`Type`, `Master`, `NameU`, …). Parsed shapes always carry
+/// the entries these callers touch (`ID`, `MasterShape`) in a
+/// non-empty list; shapes with an empty list take the writer's
+/// synthesizing path, which reads the parsed fields directly.
 fn sync_shape_attr(attrs: &mut Attrs, name: &str, value: &str) {
-    match attrs.iter_mut().find(|(k, _)| k == name) {
-        Some(slot) => slot.1 = value.to_string(),
-        None => attrs.push((name.to_string(), value.to_string())),
+    if let Some(slot) = attrs.iter_mut().find(|(k, _)| k == name) {
+        slot.1 = value.to_string();
     }
 }
 
-/// #637 review: pin each bare member's resolved master child before
-/// the renumbering changes the ID-keyed lookup. A sub-shape without
+/// #637 review: pin each bare member's master resolution BEFORE the
+/// renumbering changes the ID-keyed lookup. A sub-shape without
 /// `MasterShape` finds its master source by its own ID (NameU-base
-/// fallback); the fresh IDs would break that match — losing inherited
-/// cells, or silently inheriting an UNRELATED master child when a
-/// fresh ID happens to collide. Recording the currently-resolved
-/// source as `MasterShape` fixes the lookup while everything else
-/// renumbers. Members that already carry `MasterShape` (their lookup
+/// fallback); the fresh IDs would break a match — losing inherited
+/// cells — or CREATE one, silently inheriting an UNRELATED master
+/// child when a fresh ID happens to collide with a master source.
+/// Members whose lookup resolves get the resolved source recorded as
+/// `MasterShape`; members under a master-backed group whose lookup
+/// resolves to NOTHING get [`NO_MASTER_SOURCE`], the explicit none
+/// (no master child ever carries that ID, so the fresh IDs can never
+/// bind them). Members that already carry `MasterShape` (their lookup
 /// never used their own ID) and groups outside any master stay as
 /// they are. `copy`'s IDs still equal the source's at call time.
 fn pin_bare_master_sources(doc: &Document, copy: &mut Shape) {
@@ -3870,8 +3875,14 @@ fn pin_bare_master_sources(doc: &Document, copy: &mut Shape) {
     }
 }
 
+/// The explicit "no master source" pin for a bare member of a
+/// master-backed group whose lookup resolved to nothing: no master
+/// child ever carries this ID, so the renumbered member can never
+/// silently bind an unrelated master child by its fresh ID.
+const NO_MASTER_SOURCE: i64 = -1;
+
 /// Walk a cloned subtree immutably, recording `(index path, master
-/// child ID)` for every bare member whose master source resolves.
+/// child ID — or [`NO_MASTER_SOURCE`])` for every bare member.
 fn collect_bare_pins(
     doc: &Document,
     shapes: &[Shape],
@@ -3881,10 +3892,17 @@ fn collect_bare_pins(
 ) {
     for (i, s) in shapes.iter().enumerate() {
         if s.master_shape.is_none() && s.master.is_none() {
-            if let Some(src) = doc.instance_source(s, ancestors) {
+            let source = match doc.instance_source(s, ancestors) {
+                Some(src) => Some(src.id),
+                // Only master-BACKED groups need the none-pin; a plain
+                // group has no master to collide with.
+                None if ancestors.iter().any(|a| a.master.is_some()) => Some(NO_MASTER_SOURCE),
+                None => None,
+            };
+            if let Some(id) = source {
                 let mut path = prefix.to_vec();
                 path.push(i);
-                out.push((path, src.id));
+                out.push((path, id));
             }
         }
         let mut chain: Vec<&Shape> = ancestors.to_vec();
@@ -4094,10 +4112,13 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
             copied = start;
             // Live-target context: the innermost enclosing function
             // consumes the string as a reference (SETF's target or
-            // formula-to-install, GETREF's reference).
+            // formula-to-install, GETREF's reference). A span with
+            // escaped quotes (`""`) carries nested STRING literals —
+            // what SETF installs there is a display value, not a
+            // reference — so the whole span stays verbatim.
             let live = fns.last().is_some_and(|(s, e, _)| {
                 f[*s..*e].eq_ignore_ascii_case("SETF") || f[*s..*e].eq_ignore_ascii_case("GETREF")
-            });
+            }) && !f[start..close].contains('"');
             if live {
                 let mut k = start;
                 while k < close {
@@ -4119,11 +4140,17 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
             }
             continue;
         }
-        // An unquoted `Sheet.<old>!` token attempt.
+        // An unquoted `Sheet.<old>!` token attempt. A non-match after
+        // a prefix hit advanced `i` past the word — possibly to the
+        // very end (a truncated `Sheet.`), so re-check the bound
+        // before falling through to the byte classification.
         if i + 6 <= b.len() && b[i..i + 6].eq_ignore_ascii_case(b"sheet.") {
             if let Some(next) = try_token!(i, 0) {
                 i = next;
                 continue;
+            }
+            if i >= b.len() {
+                break;
             }
         }
         match b[i] {
