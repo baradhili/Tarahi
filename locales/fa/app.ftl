@@ -1260,6 +1260,7 @@ switched-to-name = به { $name } تغییر یافت
 symbol = نماد
 symbol-planned = نماد — برنامه‌ریزی شده
 table-cell-delete-refused = حذف سلول رد شد: سلول‌های جدول متعلق به شبکه هستند
+table-cell-resize-refused = تغییر اندازه سلول رد شد: اندازه سلول‌های جدول متعلق به شبکه است — به‌جای آن اندازه سطرها یا ستون‌ها را تغییر دهید
 table-cell-move-refused = جابه‌جایی سلول رد شد: موقعیت سلول‌های جدول متعلق به شبکه است — به‌جای آن اندازه سطرها یا ستون‌ها را تغییر دهید
 tarahi-v-cargo-pkg-version-clean = طارحی نسخهٔ { $version } — نقاشیِ سازگار با Visio به روش Cleanroom
 task-panes = قاب‌های کاری

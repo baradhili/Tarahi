@@ -7723,6 +7723,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "table-cell-resize-refused",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "table-cell-move-refused",
         attribute: None,
         vars: &[],
@@ -8809,16 +8816,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65029,
-            Self::En => 65029..128724,
-            Self::Es => 128724..196840,
-            Self::Fa => 196840..278696,
-            Self::Ja => 278696..348776,
-            Self::Ko => 348776..413199,
-            Self::PtBR => 413199..476950,
-            Self::PtPT => 476950..540735,
-            Self::Ru => 540735..633900,
-            Self::ZhHans => 633900..689399,
+            Self::De => 0..65190,
+            Self::En => 65190..129001,
+            Self::Es => 129001..197305,
+            Self::Fa => 197305..279398,
+            Self::Ja => 279398..349688,
+            Self::Ko => 349688..414285,
+            Self::PtBR => 414285..478205,
+            Self::PtPT => 478205..542173,
+            Self::Ru => 542173..635601,
+            Self::ZhHans => 635601..691237,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -13105,6 +13112,9 @@ impl L10nLanguage {
     }
     pub fn msg_table_cell_delete_refused(&self) -> String {
         self.0.msg("table-cell-delete-refused", None).unwrap()
+    }
+    pub fn msg_table_cell_resize_refused(&self) -> String {
+        self.0.msg("table-cell-resize-refused", None).unwrap()
     }
     pub fn msg_table_cell_move_refused(&self) -> String {
         self.0.msg("table-cell-move-refused", None).unwrap()
