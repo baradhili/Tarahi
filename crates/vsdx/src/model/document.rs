@@ -576,9 +576,14 @@ impl Document {
                             // Row cells are written with their
                             // attribute list VERBATIM (`push_cell` —
                             // unlike `set_cell`, which rebuilds it),
-                            // so a stripped formula must leave the
-                            // list too.
-                            mc.attrs.retain(|(k, _)| k != "F");
+                            // so a STRIPPED formula must leave the
+                            // list too. A retained formula (themed —
+                            // the theme value carrier) keeps its
+                            // attribute, or the save loses it (#642
+                            // review round 6).
+                            if mc.f.is_none() {
+                                mc.attrs.retain(|(k, _)| k != "F");
+                            }
                             (n.clone(), mc)
                         })
                     })

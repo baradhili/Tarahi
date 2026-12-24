@@ -2592,7 +2592,26 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
             name: "User".into(),
             rows: vec![vsdx::model::Row {
                 n: Some("Meta".into()),
-                cells: vec![("Value".to_string(), Cell::value("7"))],
+                cells: vec![
+                    ("Value".to_string(), Cell::value("7")),
+                    // A themed cell keeps its formula (the theme value
+                    // carrier) — with a SERIALIZED attribute list, so
+                    // the copy must keep the F entry too or the save
+                    // loses the formula (#642 review round 6).
+                    (
+                        "Prompt".to_string(),
+                        Cell {
+                            v: Some("Themed".into()),
+                            f: Some("THEMEVAL()".into()),
+                            attrs: vec![
+                                ("N".into(), "Prompt".into()),
+                                ("V".into(), "Themed".into()),
+                                ("F".into(), "THEMEVAL()".into()),
+                            ],
+                            ..Default::default()
+                        },
+                    ),
+                ],
                 ..Default::default()
             }],
             ..Default::default()
@@ -2791,6 +2810,24 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
         .and_then(|r| r.cell("Value"))
         .and_then(|c| c.v.clone());
     assert_eq!(meta.as_deref(), Some("7"));
+    // The themed cell's formula survived the copy — field AND
+    // serialized attribute.
+    let prompt = clone_m1
+        .sheet
+        .sections_named("User")
+        .iter()
+        .find_map(|sec| sec.named_row("Meta"))
+        .and_then(|r| r.cell("Prompt"))
+        .unwrap();
+    assert_eq!(prompt.f.as_deref(), Some("THEMEVAL()"));
+    assert!(
+        prompt
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "F" && v == "THEMEVAL()"),
+        "the F attribute rides with the retained formula: {:?}",
+        prompt.attrs
+    );
 
     // The member whose lookup resolved to nothing gains nothing
     // (there was nothing to materialize) and stays unpinned: the #637
@@ -2825,6 +2862,17 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
         None,
         "the stripped formula stays stripped through a save"
     );
+    // ...and the retained themed User formula keeps it through the
+    // save too.
+    let prompt2 = sh6
+        .sheet
+        .sections_named("User")
+        .iter()
+        .find_map(|sec| sec.named_row("Meta"))
+        .and_then(|r| r.cell("Prompt"))
+        .unwrap();
+    assert_eq!(prompt2.f.as_deref(), Some("THEMEVAL()"));
+    assert!(prompt2.attrs.iter().any(|(k, _)| k == "F"));
 
     // Undo removes the whole clone; the original still inherits.
     ed.undo().unwrap();
