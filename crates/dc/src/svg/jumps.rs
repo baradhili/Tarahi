@@ -302,9 +302,9 @@ impl<'a> BackdropIndex<'a> {
 /// one composites over whatever is lower (CodeRabbit round on
 /// #324 phase 3 — the old 0.5 threshold threw away a 0.75 panel
 /// and painted uncomposited color at 0.25).
-fn filled<'a>(
+fn filled(
     doc: &Document,
-    page: Option<&'a vsdx::Page>,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
 ) -> Option<(String, f64)> {
@@ -386,9 +386,9 @@ fn filled<'a>(
 /// so a lookup reproduces its hits exactly (#389: the per-hop walk
 /// recomputed every ink box for every hop, every frame).
 #[allow(clippy::too_many_arguments)] // the walk carries its whole environment
-fn collect<'a>(
+fn collect(
     doc: &Document,
-    page: Option<&'a vsdx::Page>,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     page_h: f64,

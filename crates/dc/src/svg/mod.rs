@@ -162,12 +162,20 @@ fn cell_theme_prop(cell: &str) -> Option<&'static str> {
 /// → accent1 — the fill and line oracles; `TextColor` → lt1 — the
 /// white-label witness). Quick-style MATRICES that modulate these
 /// defaults are a separate layer (#167) and are not faked here. Names
-/// arrive lower-cased and trimmed.
+/// arrive lower-cased and trimmed; numeric selectors select by VALUE
+/// (`03` matches `3` — integer literals carry leading zeros legally).
 fn theme_slot_color(doc: &Document, prop: &str) -> Option<String> {
     let hex = |s: &Option<String>| {
         s.clone()
             .filter(|c| c.starts_with('#') && c.len() == 7)
             .map(|c| c.to_ascii_uppercase())
+    };
+    let canonical;
+    let prop = if !prop.is_empty() && prop.chars().all(|c| c.is_ascii_digit()) {
+        canonical = prop.parse::<u32>().ok()?.to_string();
+        &canonical
+    } else {
+        prop
     };
     let scheme = doc.theme_scheme_colors();
     match prop {
@@ -206,8 +214,15 @@ fn theme_formula_color(
     f: &str,
     env: &vsdx::formula::Env,
 ) -> Option<String> {
-    let substituted = substitute_theme_formula(doc, f, cell)?;
+    let substituted = substitute_theme_formula(doc, f, cell, env)?;
     let n = vsdx::formula::eval(&substituted, env).ok()?.as_f64()?;
+    // A packed color fills exactly 24 bits: anything NaN, negative, or
+    // past 0xFFFFFF is not a color — `None` keeps the cached V (and a
+    // themed gradient stop DROPS) rather than painting a bit-wrapped
+    // or zeroed black stand-in.
+    if !n.is_finite() || !(0.0..=16_777_215.0).contains(&n) {
+        return None;
+    }
     // The #122 color model packs a color as `(r<<16) | (g<<8) | b`.
     let n = n as u32;
     Some(format!(
@@ -222,7 +237,12 @@ fn theme_formula_color(
 /// matched as written (Visio formulas are upper-case); string literals
 /// inside THEMEVAL's quoted property are the only non-ASCII carrier and
 /// are skipped over as data.
-fn substitute_theme_formula(doc: &Document, f: &str, cell: &str) -> Option<String> {
+fn substitute_theme_formula(
+    doc: &Document,
+    f: &str,
+    cell: &str,
+    env: &vsdx::formula::Env,
+) -> Option<String> {
     let mut out = String::with_capacity(f.len());
     let mut rest = f;
     loop {
@@ -239,17 +259,29 @@ fn substitute_theme_formula(doc: &Document, f: &str, cell: &str) -> Option<Strin
         match kw {
             "THEMEVAL" => {
                 after = after.strip_prefix('(')?;
-                let (prop, fallback, len) = parse_themeval_args(after)?;
-                // No quoted property: the no-arg form — the cell name
-                // carries the property (the Theme style's cells).
+                let (sel, fallback, len) = parse_themeval_args(after)?;
                 let lowered;
-                let prop = if prop.is_empty() {
-                    cell_theme_prop(cell)?
-                } else {
-                    lowered = prop.to_lowercase();
-                    &lowered
+                let slot = match sel {
+                    // No argument at all: the no-arg form — the cell
+                    // name carries the property (the Theme style's
+                    // cells). Unresolvable, the whole rewrite gives up
+                    // (the caller keeps its V, the gradient walk drops
+                    // the cell).
+                    Selector::None => cell_theme_prop(cell).and_then(|p| theme_slot_color(doc, p)),
+                    Selector::Name(n) => {
+                        lowered = n.to_lowercase();
+                        theme_slot_color(doc, &lowered)
+                    }
+                    // A value expression (THEMEVAL(2+3)): the engine
+                    // evaluates it; the integral result selects the
+                    // slot, anything else falls to the fallback.
+                    Selector::Expr(e) => vsdx::formula::eval(e, env)
+                        .ok()
+                        .and_then(|v| v.as_f64())
+                        .filter(|n| n.is_finite() && (0.0..=8.0).contains(&n.round()))
+                        .and_then(|n| theme_slot_color(doc, &format!("{:.0}", n.round()))),
                 };
-                let replacement = match theme_slot_color(doc, prop) {
+                let replacement = match slot {
                     // `#RRGGBB` → `RGB(r,g,b)` — the engine evaluates
                     // the surrounding arithmetic (`TINT`, `SHADE`, …).
                     Some(hex) => {
@@ -260,7 +292,12 @@ fn substitute_theme_formula(doc: &Document, f: &str, cell: &str) -> Option<Strin
                     }
                     // Unresolvable property: the fallback expression
                     // stands in (it may itself carry THEMEVAL calls).
-                    None => substitute_theme_formula(doc, fallback.trim(), cell)?,
+                    // Parenthesized: a compound fallback (`1+2`) must
+                    // keep its grouping inside the host expression.
+                    None => {
+                        let fb = substitute_theme_formula(doc, fallback.trim(), cell, env)?;
+                        format!("({fb})")
+                    }
                 };
                 out.push_str(&replacement);
                 rest = &after[len..];
@@ -274,7 +311,14 @@ fn substitute_theme_formula(doc: &Document, f: &str, cell: &str) -> Option<Strin
             "SETATREFEXPR" => {
                 after = after.strip_prefix('(')?;
                 let close = matching_paren(after)?;
-                out.push_str(&substitute_theme_formula(doc, &after[..close], cell)?);
+                // The wrapper is transparent (SETATREFEXPR(x) evaluates
+                // x) but NOT removable: the parentheses are the
+                // expression's grouping inside the host (`*2` binds the
+                // whole argument, not its last term).
+                let inner = substitute_theme_formula(doc, &after[..close], cell, env)?;
+                out.push('(');
+                out.push_str(&inner);
+                out.push(')');
                 rest = &after[close + 1..];
             }
             _ => unreachable!("keyword comes from the fixed list above"),
@@ -282,19 +326,61 @@ fn substitute_theme_formula(doc: &Document, f: &str, cell: &str) -> Option<Strin
     }
 }
 
-/// THEMEVAL's argument list: the quoted property (possibly absent for
-/// the no-arg form), the optional fallback expression after the comma,
-/// and how many bytes of `after` the whole call spans (up to and
-/// including its closing paren).
-fn parse_themeval_args(after: &str) -> Option<(&str, &str, usize)> {
+/// THEMEVAL's selector argument: a quoted property NAME, an unquoted
+/// integer literal (`THEMEVAL(4)` selects accent2 like `"4"` per the
+/// THEMEVAL function doc; the slot lookup canonicalizes the VALUE, so
+/// `03` matches `3`), a genuinely empty list, or any other unquoted
+/// VALUE EXPRESSION — `THEMEVAL(2+3)` is selector 3, and eating only
+/// its numeric prefix would change the meaning.
+enum Selector<'a> {
+    None,
+    Name(&'a str),
+    Expr(&'a str),
+}
+
+/// THEMEVAL's argument list: the [`Selector`], the optional fallback
+/// expression after the comma, and how many bytes of `after` the whole
+/// call spans (up to and including its closing paren).
+fn parse_themeval_args(after: &str) -> Option<(Selector<'_>, &str, usize)> {
     let mut rest = after.trim_start();
-    let prop = if let Some(r) = rest.strip_prefix('"') {
+    let sel = if let Some(r) = rest.strip_prefix('"') {
         let end = r.find('"')?;
-        let prop = &r[..end];
+        let name = &r[..end];
         rest = r[end + 1..].trim_start();
-        prop
+        Selector::Name(name)
     } else {
-        ""
+        // An integer literal selects by VALUE — accepted only when the
+        // digits are the whole argument (a trailing `+2` makes the
+        // argument an expression, never a truncated literal).
+        let int_len = rest
+            .char_indices()
+            .take_while(|(_, c)| c.is_ascii_digit())
+            .last()
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        let after_digits = rest[int_len..].trim_start();
+        let start = after.len() - rest.len();
+        if int_len > 0 && (after_digits.starts_with(',') || after_digits.starts_with(')')) {
+            rest = after_digits;
+            Selector::Name(&after[start..start + int_len])
+        } else if rest.starts_with(')') {
+            Selector::None
+        } else {
+            // A value expression: the engine evaluates it whole. A
+            // fallback after the EXPRESSION's own first top-level
+            // comma stays the fallback — `THEMEVAL(2+3,RGB(1,2,3))`
+            // selects with `2+3`, it is not one combined argument. The
+            // walk stops AT the comma so the generic fallback branch
+            // below still parses the second argument.
+            let close = matching_paren(rest)?;
+            let whole = &after[start..start + close];
+            let (expr, consumed) = match top_level_comma(whole) {
+                Some(i) => (&whole[..i], i),
+                None => (whole, close),
+            };
+            rest = &rest[consumed..];
+            Selector::Expr(expr)
+        }
     };
     let (fallback, len) = if let Some(r) = rest.strip_prefix(',') {
         let close = matching_paren(r)?;
@@ -303,7 +389,36 @@ fn parse_themeval_args(after: &str) -> Option<(&str, &str, usize)> {
         let close = matching_paren(rest)?;
         ("", after.len() - rest.len() + close + 1)
     };
-    Some((prop, fallback, len))
+    Some((sel, fallback, len))
+}
+
+/// Index of the first TOP-LEVEL comma in `s` — the split between an
+/// expression selector and its fallback. Parens shift the depth and
+/// string literals are skipped whole, so commas inside nested calls
+/// (`RGB(1,2,3)`) never split.
+fn top_level_comma(s: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+                if i >= bytes.len() {
+                    return None;
+                }
+            }
+            b',' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Index of the `)` matching the `(` at position 0 of `s` (which does

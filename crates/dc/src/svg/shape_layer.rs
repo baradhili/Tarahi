@@ -255,6 +255,7 @@ pub(crate) fn shape_xform(doc: &Document, s: &Shape, chain: &[&Shape], page_h: f
 /// ancestor chain's composite transform (`ancestors_affine` maps the
 /// parent's local SVG frame to the page's — exactly where the full
 /// group walk paints it).
+#[allow(clippy::too_many_arguments)] // mirrors the render walk's context
 pub(crate) fn render_selected_members<'a>(
     doc: &'a Document,
     page: Option<&'a vsdx::Page>,
@@ -1320,6 +1321,7 @@ pub(crate) fn merged_own_geometry(
 /// local units, scaled to the instance size). The instance often carries
 /// other inline sections (Character/Paragraph) — that must not mask the
 /// inherited geometry.
+#[allow(clippy::too_many_arguments)] // the walk's natural inputs (+gname, #249)
 pub(crate) fn render_all_geometry(
     doc: &Document,
     page: Option<&vsdx::Page>,
@@ -3797,22 +3799,10 @@ pub(crate) fn gradient_stops(
     // The page theme lets a Themed stop-color cell carry the value
     // (#392): the witnessed masters' stop rows (`V="Themed"
     // F="THEMEVAL()"`, or a theme-conditional formula over a cached V)
-    // resolve through [`color_value_themed`], while a theme-less page
+    // resolve through the theme evaluator, while a theme-less page
     // keeps dropping them exactly as before. Only the COLOR cell gets
     // this arm — a themed stop's Trans/Position cells have no slot
     // mapping, so they keep today's skip (the position defaults).
-    let themed = page.is_some_and(|p| doc.page_theme_resolves(p));
-    fn color_cell<'a>(rows: &[&'a vsdx::Row], themed: bool) -> Option<&'a vsdx::Cell> {
-        rows.iter()
-            .take_while(|r| !r.is_deleted())
-            .filter_map(|r| r.cell("GradientStopColor"))
-            .find(|c| {
-                if c.is_inherited() {
-                    return false;
-                }
-                !c.is_themed() || themed
-            })
-    }
     let mut stops: Vec<Stop> = ixs
         .into_iter()
         .filter_map(|ix| {
@@ -3829,27 +3819,41 @@ pub(crate) fn gradient_stops(
                     .filter_map(|r| r.cell(n))
                     .find(|c| !c.is_inherited() && !c.is_themed())
             };
-            let col = color_cell(&rows, themed)?;
-            let color = if col.is_themed() {
-                // A themed stop lands in the paint only when the theme
-                // answers it — an unresolvable one keeps today's drop,
-                // never a black stand-in.
-                crate::svg::themed_color_opt(
+            // The stop color walks the layers IN ORDER and takes the
+            // first cell that yields a color: a themed cell the theme
+            // cannot answer falls through to the next layer's explicit
+            // color (the old skip, kept) — never a black stand-in and
+            // never a dropped stop the lower layers could still paint.
+            let mut color = None;
+            for c in rows
+                .iter()
+                .take_while(|r| !r.is_deleted())
+                .filter_map(|r| r.cell("GradientStopColor"))
+                .filter(|c| !c.is_inherited())
+            {
+                if c.is_themed() {
+                    if let Some(hex) = crate::svg::themed_color_opt(
+                        doc,
+                        page,
+                        "GradientStopColor",
+                        c.v.as_deref().unwrap_or(""),
+                        c.f.as_deref(),
+                    ) {
+                        color = Some(hex);
+                        break;
+                    }
+                    continue;
+                }
+                color = Some(color_value_themed(
                     doc,
                     page,
                     "GradientStopColor",
-                    col.v.as_deref().unwrap_or(""),
-                    col.f.as_deref(),
-                )?
-            } else {
-                color_value_themed(
-                    doc,
-                    page,
-                    "GradientStopColor",
-                    col.v.as_deref().unwrap_or(""),
-                    col.f.as_deref(),
-                )
-            };
+                    c.v.as_deref().unwrap_or(""),
+                    c.f.as_deref(),
+                ));
+                break;
+            }
+            let color = color?;
             let fraction = |n: &str| {
                 cell(n)
                     .and_then(|c| {

@@ -147,7 +147,7 @@ fn themed_page_renders_the_scheme_fill_and_the_control_stays_white() {
     assert!(
         svg.contains(r##"fill="#5B9BD5""##),
         "the witnessed fill draws accent1: {}",
-        &svg
+        svg
     );
     assert!(
         svg.contains(r##"stroke="#5B9BD5""##),
@@ -179,12 +179,12 @@ fn themed_text_draws_lt1_and_the_control_stays_black() {
         .sheet
         .set_cell("TheText", Cell::value("themed"));
     let chain = [&doc.pages[0].shapes[0]];
-    let tb = resolve_text_block_for_page(&doc, Some(&doc.pages[0]), &chain[0], &chain, 2.0, 1.0);
+    let tb = resolve_text_block_for_page(&doc, Some(&doc.pages[0]), chain[0], &chain, 2.0, 1.0);
     assert_eq!(tb.color, "#FEFFFF", "the label draws lt1 as stored");
     // Theme-less control: No Style black.
     let (bare, _pid, _sid) = witnessed_doc(None);
     let bare_chain = [&bare.pages[0].shapes[0]];
-    let plain = resolve_text_block_for_page(&bare, None, &bare_chain[0], &bare_chain, 2.0, 1.0);
+    let plain = resolve_text_block_for_page(&bare, None, bare_chain[0], &bare_chain, 2.0, 1.0);
     assert_eq!(plain.color, "#000000");
 }
 
@@ -400,6 +400,176 @@ fn unresolvable_themed_stop_drops_instead_of_painting_black() {
         stops.is_empty(),
         "the unresolvable themed stop drops: {stops:?}"
     );
+}
+
+#[test]
+fn unresolvable_themed_stop_falls_to_the_lower_layer() {
+    let (doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
+    // The row merge walks instance → master → style: an instance stop
+    // whose theme resolution FAILS must fall through to the master's
+    // explicit color — the stop survives with the lower layer's paint,
+    // the way a theme-less page kept it.
+    let mut master_root = Shape {
+        id: 50,
+        ..Shape::default()
+    };
+    master_root
+        .sheet
+        .set_cell("FillGradientEnabled", Cell::value("1"));
+    let row = |ix: i64, v: &str| vsdx::Row {
+        ix,
+        cells: vec![(
+            "GradientStopColor".into(),
+            Cell {
+                v: Some(v.into()),
+                f: Some(format!("GUARD({ix})")),
+                ..Cell::default()
+            },
+        )],
+        ..Row::default()
+    };
+    master_root
+        .sheet
+        .children
+        .push(SheetChild::Section(Section {
+            name: "FillGradient".into(),
+            rows: vec![row(0, "#4E8EC2"), row(1, "#C6D1E3")],
+            ..Section::default()
+        }));
+    let mut themed = doc.clone();
+    themed.masters.push(vsdx::Master {
+        id: 9,
+        shapes: vec![master_root],
+        ..vsdx::Master::default()
+    });
+    let mut inst = Shape {
+        id: 51,
+        master: Some(9),
+        ..Shape::default()
+    };
+    inst.sheet.set_cell("FillGradientEnabled", Cell::value("1"));
+    inst.sheet.children.push(SheetChild::Section(Section {
+        name: "FillGradient".into(),
+        rows: vec![vsdx::Row {
+            ix: 0,
+            cells: vec![(
+                "GradientStopColor".into(),
+                Cell {
+                    v: Some("Themed".into()),
+                    f: Some(r#"THEMEVAL("UnmodeledProp")"#.into()),
+                    ..Cell::default()
+                },
+            )],
+            ..Row::default()
+        }],
+        ..Section::default()
+    }));
+    themed.pages[0].shapes.push(inst);
+    let stops = gradient_stops(
+        &themed,
+        Some(&themed.pages[0]),
+        &themed.pages[0].shapes[1],
+        &[],
+        "Fill",
+    );
+    assert_eq!(stops.len(), 2, "both stops survive");
+    assert_eq!(stops[0].0, "#4E8EC2", "stop 0 keeps the master's color");
+    assert_eq!(stops[1].0, "#C6D1E3", "stop 1 keeps the master's color");
+}
+
+#[test]
+fn substitution_keeps_expression_grouping() {
+    let (doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
+    let themed_cell = |f: &str| Cell {
+        v: Some("Themed".into()),
+        f: Some(f.into()),
+        ..Cell::default()
+    };
+    let mut s = Shape {
+        id: 4,
+        ..Shape::default()
+    };
+    // The reviewer's compound forms: an unparenthesized rewrite would
+    // let `*2` bind only `1` (`RGB(…)+2*1+2`), and a bare fallback
+    // would bind its terms into the host expression (`1+2*8`).
+    s.sheet.set_cell(
+        "LineColor",
+        themed_cell(r#"THEMEVAL("AccentColor")+2*SETATREFEXPR(1+2)"#),
+    );
+    let chain = [&s];
+    assert_eq!(
+        themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "LineColor"),
+        "#5B9BDB",
+        "the packed color gains the whole 2*(1+2)=6 on its low byte \
+         (#112233+2*3=#112239 form); ungrouped 2*1+2 would add 4"
+    );
+    let _ = chain;
+    s.sheet.set_cell(
+        "LineColor",
+        themed_cell(r#"THEMEVAL("UnmodeledProp",1+2)*8"#),
+    );
+    let chain = [&s];
+    assert_eq!(
+        themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "LineColor"),
+        "#000018",
+        "the fallback keeps its grouping: (1+2)*8"
+    );
+}
+
+#[test]
+fn integer_selector_themeval_matches_the_quoted_form() {
+    let (doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
+    let mut s = Shape {
+        id: 5,
+        ..Shape::default()
+    };
+    s.sheet.set_cell(
+        "LineColor",
+        Cell {
+            v: Some("Themed".into()),
+            f: Some("THEMEVAL(4)".into()),
+            ..Cell::default()
+        },
+    );
+    let chain = [&s];
+    assert_eq!(
+        themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "LineColor"),
+        "#ED7D31",
+        "THEMEVAL(4) selects accent2 like \"4\""
+    );
+    // Selectors are integer VALUES: leading zeros spell the same slot,
+    // and an unquoted EXPRESSION evaluates whole — `2+3` is selector
+    // 5, never the truncated `2` (accent2).
+    for (f, want) in [
+        // Selector values select accent(N−2): 3 → accent1, 5 → accent3.
+        ("THEMEVAL(03)", "#5B9BD5"),
+        ("THEMEVAL(2+3)", "#A5A5A5"),
+        // The expression selector separates from its fallback at the
+        // first top-level comma: 2+3 selects (accent3), the fallback
+        // is reserved for a theme-less page.
+        ("THEMEVAL(2+3,RGB(255,0,0))", "#A5A5A5"),
+        // A selector with NO slot — the literal 20 and the expression
+        // 2+30 alike — falls to its fallback argument; a regression in
+        // the Expr path's comma handling lands here (the fallback used
+        // to be swallowed into the selector and the call gave up).
+        ("THEMEVAL(20,RGB(255,0,0))", "#FF0000"),
+        ("THEMEVAL(2+30,RGB(255,0,0))", "#FF0000"),
+    ] {
+        s.sheet.set_cell(
+            "LineColor",
+            Cell {
+                v: Some("Themed".into()),
+                f: Some(f.into()),
+                ..Cell::default()
+            },
+        );
+        let chain = [&s];
+        assert_eq!(
+            themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "LineColor"),
+            want,
+            "{f}"
+        );
+    }
 }
 
 #[test]
