@@ -1217,6 +1217,7 @@ switch-windows = Alternar Janelas
 switched-to-name = alternado para { $name }
 symbol = Símbolo
 symbol-planned = Símbolo — planeado
+table-cell-move-refused = movimento de célula recusado: as posições das células da tabela pertencem à grelha — redimensione linhas ou colunas em vez disso
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramas compatíveis com o Visio (cleanroom)
 task-panes = Painéis de Tarefas
 task-panes-tip = Mostra ou oculta painéis de tarefas (Panorâmica e Zoom, Tamanho e Posição)

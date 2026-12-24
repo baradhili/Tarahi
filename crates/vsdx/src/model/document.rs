@@ -11,7 +11,7 @@ use super::master::Master;
 use super::page::Page;
 use super::raw::{Attrs, RawEl};
 use super::shape::{find_shape_by_id, find_shape_by_name_u, Shape};
-use super::sheet::Sheet;
+use super::sheet::{Sheet, SheetChild};
 use super::style::{builtin_defaults, StyleSheet};
 use super::validation::Validation;
 
@@ -360,6 +360,261 @@ impl Document {
             }
             find_shape_by_name_u(&m.shapes, base)
         })
+    }
+
+    /// Write onto `target` the inheritance its lookup resolves from
+    /// `source`'s sheet — the bulk form of SetRowCell's on-edit
+    /// materialization (#196). A duplicate lifted out of its
+    /// master-backed ancestors (#236, #642) has no context left for
+    /// [`Self::instance_source`] — the #637 `MasterShape` pins record
+    /// the resolved source, but resolving them needs a master-bearing
+    /// ANCESTOR, which the top-level clone lacks — so whatever the
+    /// shapes inherited through the lost ancestors is written on as
+    /// local content:
+    ///
+    /// - top-level cells, per the resolver ownership rules (`page`
+    ///   selects the themed arm): the master cell lands only when the
+    ///   local cell would LOSE the shape-sheet step — absent, or an
+    ///   `F='Inh'` cache the master step used to win. A cached xform
+    ///   snapshot and a genuine local cell stay; a themed cache stays
+    ///   only where the page theme makes it a value
+    ///   (`resolve_cell_for_page` returns it before the master step) —
+    ///   theme-less, the master step won and its value lands;
+    /// - materialized cells are VALUES, not formulas: the formula
+    ///   lived in the MASTER's namespace, where its `Sheet.N!`
+    ///   references name master-tree shapes — on the page they would
+    ///   misbind, and the duplicate's renumbering remap could rewrite
+    ///   them onto unrelated cloned members. Themed cells keep their
+    ///   formula (it IS the theme value carrier, evaluated against
+    ///   the page theme); value-less cells carry nothing and are
+    ///   skipped;
+    /// - the style-id fields — `shape_style_for` falls back through
+    ///   `instance_source` for them — when the target carries none,
+    ///   except that a missing LineStyle is filled only without a
+    ///   target FillStyle (the generic fallback branch must keep its
+    ///   anchor, #642 review);
+    /// - named `User` rows, the [`Self::effective_user_row`] layering
+    ///   (same value rule per cell).
+    ///
+    /// Sections beyond `User` are deliberately NOT copied: geometry
+    /// renders only from OWN sections (`render_all_geometry`), and the
+    /// renderer's row merge and the Field lookups degrade without
+    /// source context exactly as they did before this materialization
+    /// existed — copying master-frame rows would render them unscaled.
+    pub fn materialize_inheritance(&self, target: &mut Shape, source: &Shape, page: &Page) {
+        let themed = self.page_theme_resolves(page);
+        // The resolver's first-step ownership rule (`themed` selects
+        // resolve_cell_for_page's arm): whether this LOCAL cell wins
+        // the shape-sheet step, so the master step — and with it the
+        // cascade — never runs for the name.
+        let owned = |cell: Option<&Cell>, name: &str| -> bool {
+            let Some(local) = cell else {
+                return false;
+            };
+            (local.v.is_some() && is_xform_cell(name))
+                || (!local.is_inherited() && !local.is_themed())
+                || if themed {
+                    local.is_themed()
+                } else {
+                    // Theme-less, a local THEMEVAL cell still wins:
+                    // the resolver diverts it straight to the No
+                    // Style value, never to the master step.
+                    local.is_theme_eval()
+                }
+        };
+        // The materialized form of a source cell: the VALUE as a
+        // snapshot (see the doc comment), `None` for a cell that
+        // carries no value at all.
+        let materialized = |cell: &Cell| -> Option<Cell> {
+            if cell.is_themed() {
+                return Some(cell.clone());
+            }
+            cell.v.clone()?;
+            let mut c = cell.clone();
+            c.f = None;
+            Some(c)
+        };
+        // Cells: the source's non-inherited cells (the master step's
+        // winners — `F='Inh'` cells never won it), skipping names the
+        // target owns outright.
+        for child in &source.sheet.children {
+            let SheetChild::Cell(name, cell) = child else {
+                continue;
+            };
+            if cell.is_inherited() {
+                continue;
+            }
+            let Some(snapshot) = materialized(cell) else {
+                continue;
+            };
+            if !owned(target.sheet.cell(name), name) {
+                target.sheet.set_cell(name, snapshot);
+            }
+        }
+        // Style ids: the shape-sheet fields the style cascade reads.
+        // A missing LineStyle is filled only when the target carries
+        // no FillStyle either: `shape_style_for`'s generic branch
+        // prefers the target's own LineStyle over its FillStyle, so
+        // filling it would re-anchor that fallback from the target's
+        // fill onto the master child's line style and change what
+        // every generic-branch name resolves to (#642 review). A
+        // target-anchored fill keeps answering the generic branch
+        // exactly as before; the master child's LINE cells still ride
+        // the cell materialization above. fill_style and text_style
+        // fill unconditionally — their branches read only their own
+        // field.
+        for (src, attr, slot) in [
+            (source.line_style, "LineStyle", 0usize),
+            (source.fill_style, "FillStyle", 1usize),
+            (source.text_style, "TextStyle", 2usize),
+        ] {
+            let Some(v) = src else { continue };
+            let fills = slot != 0 || target.fill_style.is_none();
+            let field = match slot {
+                0 => &mut target.line_style,
+                1 => &mut target.fill_style,
+                _ => &mut target.text_style,
+            };
+            if field.is_none() && fills {
+                *field = Some(v);
+                sync_shape_attr(&mut target.attrs, attr, &v.to_string());
+            }
+        }
+        // The mixed-style bake (#642 review round 3): when the
+        // LineStyle field was NOT filled above (the target's FillStyle
+        // anchors the generic fallback), the Line* names resolve
+        // post-move from No Style instead of the source's line
+        // cascade — `shape_style_for` picks Line* cells by the
+        // line_style field alone. The cell loop above covered the
+        // master child's OWN cells; whatever only the STYLE cascade
+        // carried is baked here from the source's line style, so the
+        // drawn line formatting survives the lost context.
+        let line_cascade = source
+            .line_style
+            .filter(|_| target.line_style.is_none() && target.fill_style.is_some());
+        if let Some(style_id) = line_cascade {
+            // Every LINE-branch name some style of the source's line
+            // cascade defines — the only Line* names the lost context
+            // could answer. The walk mirrors the cascade's hops (the
+            // sheet's own LineStyle linking cell, else the style's
+            // LineStyle attribute).
+            let mut names: Vec<String> = Vec::new();
+            let mut cur = self.stylesheet(style_id);
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..8 {
+                let Some(style) = cur else { break };
+                if !seen.insert(style.id) {
+                    break;
+                }
+                for child in &style.sheet.children {
+                    if let SheetChild::Cell(name, _) = child {
+                        // "LineStyle" on a style sheet is the parent
+                        // LINK, not a formatting cell.
+                        if name.starts_with("Line") && name != "LineStyle" {
+                            names.push(name.clone());
+                        }
+                    }
+                }
+                let next_id = style
+                    .sheet
+                    .cell("LineStyle")
+                    .and_then(|c| c.numeric())
+                    .map(|v| v as i64)
+                    .or_else(|| {
+                        style
+                            .attrs
+                            .iter()
+                            .find(|(n, _)| n == "LineStyle")
+                            .and_then(|(_, v)| v.parse::<i64>().ok())
+                    });
+                match next_id {
+                    Some(nid) if nid != style.id => cur = self.stylesheet(nid),
+                    _ => break,
+                }
+            }
+            for name in names {
+                // The target's own cell and the master child's cell
+                // both outrank the cascade when they actually WIN — a
+                // mere `F='Inh'` cache does not (it deferred to this
+                // very cascade before the duplicate, so the cascade's
+                // value lands) (#642 review round 4). "Wins" for the
+                // source cell means the master step — which the cell
+                // loop above already materialized.
+                if owned(target.sheet.cell(&name), &name) || owned(source.sheet.cell(&name), &name)
+                {
+                    continue;
+                }
+                if let Some(c) = self.stylesheet_cascade_cell(style_id, &name) {
+                    if let Some(snapshot) = materialized(&c) {
+                        target.sheet.set_cell(&name, snapshot);
+                    }
+                }
+            }
+        }
+        // Named User rows: the target keeps its own (first occurrence
+        // wins, as in `effective_user_row`); the source's land locally,
+        // values only — except the rows a generic snapshot must never
+        // carry (`excluded_from_snapshot_row`).
+        let own_names: Vec<&str> = target
+            .sheet
+            .sections_named("User")
+            .iter()
+            .flat_map(|sec| sec.rows.iter().filter_map(|r| r.n.as_deref()))
+            .collect();
+        let missing: Vec<Row> = source
+            .sheet
+            .sections_named("User")
+            .iter()
+            .flat_map(|sec| sec.rows.iter())
+            .filter(|r| {
+                let Some(name) = r.n.as_deref() else {
+                    return false;
+                };
+                // The table markers are table state only on a GROUP.
+                !own_names.contains(&name)
+                    && !excluded_from_snapshot_row(name, target.type_.as_deref() == Some("Group"))
+            })
+            .map(|r| Row {
+                cells: r
+                    .cells
+                    .iter()
+                    .filter_map(|(n, c)| {
+                        materialized(c).map(|mc| {
+                            let mut mc = mc;
+                            // Row cells are written with their
+                            // attribute list VERBATIM (`push_cell` —
+                            // unlike `set_cell`, which rebuilds it),
+                            // so a STRIPPED formula must leave the
+                            // list too. A retained formula (themed —
+                            // the theme value carrier) keeps its
+                            // attribute, or the save loses it (#642
+                            // review round 6).
+                            if mc.f.is_none() {
+                                mc.attrs.retain(|(k, _)| k != "F");
+                            }
+                            (n.clone(), mc)
+                        })
+                    })
+                    .collect(),
+                ..r.clone()
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let first_user = target.sheet.children.iter_mut().find_map(|c| match c {
+            SheetChild::Section(s) if s.name == "User" => Some(s),
+            _ => None,
+        });
+        match first_user {
+            Some(sec) => sec.rows.extend(missing),
+            None => target.sheet.children.push(SheetChild::Section(Section {
+                name: "User".into(),
+                ix: 0,
+                rows: missing,
+                ..Section::default()
+            })),
+        }
     }
 
     /// Resolve a cell for `shape` walking the inheritance chain:
@@ -924,6 +1179,54 @@ impl Document {
         }
         let src = self.instance_source(shape, ancestors)?;
         src.sheet.section(name, ix)
+    }
+}
+
+/// The named User rows a generic inheritance snapshot must never
+/// carry (#642 architecture review):
+///
+/// - `msvSDContainerShape`, ALWAYS and for every source shape type:
+///   it is a PAGE relationship — its value names a PAGE shape ID, and
+///   a master-side source never expressed one toward the DESTINATION
+///   page. The UI's membership walk (`container_member_ids`) reads
+///   the row locally, so a copy would publish membership in an
+///   unrelated top-level shape the base never had — movable-with,
+///   Disband-offerable, and surviving save/reopen. The exclusion is
+///   unconditional; only a row the TARGET already owns locally — a
+///   real relationship of its own — is untouched, and by the
+///   own-names rule, never by this predicate.
+/// - The #475 table grid markers (`Rows`, `Cols`, `RowH.*`, `ColW.*`,
+///   `Merge.*`) only in GROUP context (`group_context`): they are
+///   table-INTERNAL state, not appearance — a detached group carrying
+///   a lone copied marker classifies as a table the grid reader
+///   cannot supply, and the drag guard over-fires where the base
+///   armed. On a non-Group shape the same names are ordinary custom
+///   User rows and their values are preserved. A real duplicated
+///   table is later-wave table-aware duplicate territory, not
+///   generic inheritance.
+fn excluded_from_snapshot_row(name: &str, group_context: bool) -> bool {
+    name == "msvSDContainerShape"
+        || (group_context
+            && (name == "Rows"
+                || name == "Cols"
+                || name.starts_with("RowH.")
+                || name.starts_with("ColW.")
+                || name.starts_with("Merge.")))
+}
+
+/// Keep one shape attribute in `attrs` in step with its parsed field —
+/// the same contract as dc-core's `sync_shape_attr` twin (which serves
+/// the duplicate surgery's own pins): an existing entry is updated in
+/// place, a missing one is appended only when the list is already
+/// non-empty. An EMPTY list stays empty: the writer synthesizes the
+/// shape's attributes from the parsed fields (`write.rs` `push_shape`)
+/// and appending would flip the list non-empty, dropping every
+/// synthesized attribute — including the one being set.
+fn sync_shape_attr(attrs: &mut Attrs, name: &str, value: &str) {
+    if let Some(slot) = attrs.iter_mut().find(|(k, _)| k == name) {
+        slot.1 = value.to_string();
+    } else if !attrs.is_empty() {
+        attrs.push((name.to_string(), value.to_string()));
     }
 }
 

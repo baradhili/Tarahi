@@ -1259,6 +1259,7 @@ switch-windows = جابه‌جایی پنجره‌ها
 switched-to-name = به { $name } تغییر یافت
 symbol = نماد
 symbol-planned = نماد — برنامه‌ریزی شده
+table-cell-move-refused = جابه‌جایی سلول رد شد: موقعیت سلول‌های جدول متعلق به شبکه است — به‌جای آن اندازه سطرها یا ستون‌ها را تغییر دهید
 tarahi-v-cargo-pkg-version-clean = طارحی نسخهٔ { $version } — نقاشیِ سازگار با Visio به روش Cleanroom
 task-panes = قاب‌های کاری
 task-panes-tip = نمایش یا پنهان‌سازی قاب‌های کاری (پان و بزرگ‌نمایی، اندازه و موقعیت)

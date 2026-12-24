@@ -1,0 +1,272 @@
+//! kittest coverage for native table shapes (#475, #135 wave 1) — the
+//! grid-coherence guards at the real gesture sites. Opens at S4 with
+//! the drag-arm guard (`pointer.rs`): a member drag-move refuses at
+//! ARM time with its status note and changes nothing, a multi-drag
+//! whose set contains a cell never arms either, and the whole table
+//! keeps its ordinary group move (the group is not its own member).
+
+mod common;
+
+use dc_ui::app::App;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
+
+fn table_harness() -> Harness<'static, App> {
+    dc_ui::svgimg::pin_determinism_for_tests();
+    common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        // #203 review: the settle-gate repaint (#124 item 6.2) keeps
+        // frames alive until the zoom bucket holds — the fit-settle
+        // after the insert trips it, so give run() the steps it needs.
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            // `with_blank` builds the document synchronously (File →
+            // New's headless path), so the insert has its page right
+            // away — `with_doc(path)` opens asynchronously.
+            App::with_blank(),
+        )
+}
+
+/// A blank shell with a centred 2×3 table inserted (and selected —
+/// the plain insert selects it). Returns (page_id, table_id).
+fn harness_with_table() -> (Harness<'static, App>, i64, i64) {
+    let mut h = table_harness();
+    h.run();
+    h.run();
+    h.state_mut().debug_insert_table_for_test(2, 3);
+    h.run();
+    let (page_id, tid) = h
+        .state()
+        .debug_sel()
+        .expect("the plain insert selects the table");
+    (h, page_id, tid)
+}
+
+fn shape_center(h: &Harness<'_, App>, sid: i64) -> egui::Pos2 {
+    h.state()
+        .debug_shape_screen_rect_for_test(sid)
+        .map(|r| r.center())
+        .unwrap_or_else(|| panic!("screen rect for shape {sid}"))
+}
+
+fn click_at(h: &mut Harness<'_, App>, pos: egui::Pos2, button: egui::PointerButton) {
+    let b = |pressed| egui::Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.hover_at(pos);
+    h.event(b(true));
+    h.event(b(false));
+    h.run();
+}
+
+/// Shift-click (multi-select, GitHub #26's idiom).
+fn shift_click_at(h: &mut Harness<'_, App>, pos: egui::Pos2) {
+    let shift = egui::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    h.event(egui::Event::ModifiersChanged(shift));
+    h.hover_at(pos);
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: shift,
+    });
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: shift,
+    });
+    h.run();
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+}
+
+/// A natural press-drag-release across frames (the #59 gesture shape;
+/// see `drag_naturally` in `interactions/main.rs`).
+fn drag_naturally(h: &mut Harness<'_, App>, from: egui::Pos2, by: egui::Vec2) {
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.hover_at(from);
+    h.event(b(from, true));
+    h.run();
+    for t in [0.25, 0.5, 0.75, 1.0] {
+        h.hover_at(from + by * t);
+        h.run();
+    }
+    h.event(b(from + by, false));
+    h.run();
+}
+
+/// Menu rows carry their label with leading padding (`ctx_item`
+/// prefixes "  "), so queries match by containment. The Group ▸ flyout
+/// row is the topmost chevron row inside the menu; the submenu opens
+/// beside it, so an item is a matching node OUTSIDE the menu and below
+/// its top (the same shape `group_edit.rs` walks).
+fn open_group_edit(h: &mut Harness<'_, App>, tid: i64) {
+    let center = shape_center(h, tid);
+    click_at(h, center, egui::PointerButton::Secondary);
+    let menu = h.state().debug_ctx_menu_rect().expect("context menu open");
+    let row = h
+        .get_all_by_label_contains("›")
+        .filter(|n| n.rect().height() < 30.0)
+        .find(|n| menu.expand(2.0).contains_rect(n.rect()))
+        .expect("Group ▸ flyout row inside the menu");
+    row.click();
+    h.run();
+    let needle = format!("Group.{tid}");
+    let leaked: &'static str = Box::leak(needle.into_boxed_str());
+    let nodes: Vec<egui_kittest::Node<'_>> = h.get_all_by_label_contains(leaked).collect();
+    nodes
+        .into_iter()
+        .find(|n| !menu.expand(2.0).contains_rect(n.rect()) && n.rect().top() > menu.top())
+        .unwrap_or_else(|| panic!("Open {leaked} flyout item"))
+        .click();
+    h.run();
+}
+
+fn cell_of(h: &Harness<'_, App>, page_id: i64, sid: i64, name: &str) -> f64 {
+    h.state()
+        .debug_cell(page_id, sid, name)
+        .and_then(|(v, _)| v.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("{name} resolves on shape {sid}"))
+}
+
+#[test]
+fn dragging_a_table_cell_refuses_at_arm_time() {
+    let (mut h, page_id, tid) = harness_with_table();
+    open_group_edit(&mut h, tid);
+    assert_eq!(
+        h.state().debug_group_edit(),
+        vec![tid],
+        "the table is open for editing"
+    );
+
+    // Member (0,0) is the first row-major id after the group.
+    let cell = tid + 1;
+    let (px0, py0) = (
+        cell_of(&h, page_id, cell, "PinX"),
+        cell_of(&h, page_id, cell, "PinY"),
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    let from = shape_center(&h, cell);
+    drag_naturally(&mut h, from, egui::vec2(60.0, 40.0));
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("cell move refused"),
+        "the member drag raises its refusal note: {status}"
+    );
+    assert_eq!(
+        (
+            cell_of(&h, page_id, cell, "PinX"),
+            cell_of(&h, page_id, cell, "PinY")
+        ),
+        (px0, py0),
+        "the cell's grid-owned position is untouched"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the refused drag commits nothing"
+    );
+}
+
+#[test]
+fn multi_drag_containing_a_cell_never_arms() {
+    let (mut h, page_id, tid) = harness_with_table();
+    open_group_edit(&mut h, tid);
+
+    // Select two cells: the drag set contains a cell, so the press on
+    // the first must not arm a move of either.
+    let (a, b) = (tid + 1, tid + 2);
+    let (at, bt) = (shape_center(&h, a), shape_center(&h, b));
+    click_at(&mut h, at, egui::PointerButton::Primary);
+    shift_click_at(&mut h, bt);
+    assert_eq!(h.state().debug_sel_set_len(), 2, "both cells selected");
+
+    let pins0: Vec<(f64, f64)> = [a, b]
+        .iter()
+        .map(|&s| {
+            (
+                cell_of(&h, page_id, s, "PinX"),
+                cell_of(&h, page_id, s, "PinY"),
+            )
+        })
+        .collect();
+    let undo0 = h.state().debug_undo_len();
+
+    let from = shape_center(&h, a);
+    drag_naturally(&mut h, from, egui::vec2(50.0, 35.0));
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("cell move refused"),
+        "the multi-drag raises the same refusal note: {status}"
+    );
+    let pins1: Vec<(f64, f64)> = [a, b]
+        .iter()
+        .map(|&s| {
+            (
+                cell_of(&h, page_id, s, "PinX"),
+                cell_of(&h, page_id, s, "PinY"),
+            )
+        })
+        .collect();
+    assert_eq!(pins1, pins0, "no cell in the set moved");
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the unarmed drag commits nothing"
+    );
+}
+
+#[test]
+fn the_whole_table_still_moves_as_a_group() {
+    // Negative control for the guard's predicate: the table group is
+    // not its own member, so a page-level drag of it stays an
+    // ordinary group move (the representation's inherited semantics).
+    let (mut h, _page_id, tid) = harness_with_table();
+    let member = tid + 1;
+    let undo0 = h.state().debug_undo_len();
+    let rect0 =
+        |h: &Harness<'_, App>, s: i64| h.state().debug_shape_page_rect(s).expect("page rect");
+    let (t0, m0) = (rect0(&h, tid), rect0(&h, member));
+
+    // The page-level hit walk never descends into groups: pressing
+    // the table's centre hits the GROUP. Members live in the group's
+    // local frame, so the comparison is page space, not cell pins.
+    let from = shape_center(&h, tid);
+    drag_naturally(&mut h, from, egui::vec2(70.0, 45.0));
+
+    let (tdx, tdy) = (rect0(&h, tid).0 - t0.0, rect0(&h, tid).1 - t0.1);
+    let (mdx, mdy) = (rect0(&h, member).0 - m0.0, rect0(&h, member).1 - m0.1);
+    assert!(tdx.abs() > 1e-4 && tdy.abs() > 1e-4, "the table moved");
+    assert!(
+        (tdx - mdx).abs() < 1e-6 && (tdy - mdy).abs() < 1e-6,
+        "the members moved with the frame: table ({tdx:.4},{tdy:.4}) vs member ({mdx:.4},{mdy:.4})"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the whole-table move is one undo step"
+    );
+    let status = h.state().debug_status().to_string();
+    assert!(
+        !status.contains("cell move refused"),
+        "the whole-table move is not refused: {status}"
+    );
+}
