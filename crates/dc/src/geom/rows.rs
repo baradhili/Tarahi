@@ -266,7 +266,7 @@ pub fn row_cell_value(
         if let Some(v) = literal(c) {
             return Some(v);
         }
-        if let Some(v) = c.f.as_deref().and_then(&eval) {
+        if let Some(v) = c.f.as_deref().and_then(eval) {
             return Some(v);
         }
         // A formula that failed to evaluate: its cached V is the
@@ -276,7 +276,7 @@ pub fn row_cell_value(
         }
     }
     if let Some(c) = master {
-        if let Some(v) = c.f.as_deref().and_then(&eval) {
+        if let Some(v) = c.f.as_deref().and_then(eval) {
             return Some(v);
         }
         if let Some(v) = literal(c) {
