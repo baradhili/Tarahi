@@ -15,7 +15,7 @@
 //!   package carried is written.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -340,17 +340,35 @@ fn set_own_rid(attrs: &mut Attrs, children: &mut [IndexChild], rid: &str) {
 /// reconciliation, the fresh-path rels generation) derives them from
 /// this one function and therefore agrees.
 fn index_rids(own: Vec<Option<String>>, used: &[String]) -> Vec<String> {
-    let mut used: Vec<String> = own
+    // The numeric max and the membership set are built ONCE per call
+    // (calling [`next_free_rid`] per own-less entry re-scanned the id
+    // list for every pick — quadratic over a long run, local
+    // CodeRabbit round); the discipline is the same. A cursor walks
+    // the successor numbers while the space holds; once a sidecar
+    // naming `rId4294967295` exhausts it, each allocation takes the
+    // first hole (deterministically the smallest free number) — the
+    // per-entry search restarts at 1 but every pick joins the set, so
+    // no two entries ever share an id.
+    let mut set: HashSet<String> = own.iter().flatten().chain(used.iter()).cloned().collect();
+    let mut n = set
         .iter()
-        .flatten()
-        .cloned()
-        .chain(used.iter().cloned())
-        .collect();
+        .filter_map(|id| id.strip_prefix("rId").and_then(|s| s.parse::<u32>().ok()))
+        .max()
+        .unwrap_or(0);
     own.into_iter()
         .map(|o| {
             o.unwrap_or_else(|| {
-                let id = next_free_rid(&used);
-                used.push(id.clone());
+                let id = match n.checked_add(1) {
+                    Some(k) => {
+                        n = k;
+                        format!("rId{k}")
+                    }
+                    None => (1u32..)
+                        .map(|k| format!("rId{k}"))
+                        .find(|id| !set.contains(id))
+                        .expect("a finite id list leaves a free rId"),
+                };
+                set.insert(id.clone());
                 id
             })
         })
