@@ -326,3 +326,86 @@ fn layer_name_doors_refuse_illegal_names() {
         "the refused rename changed nothing"
     );
 }
+
+#[test]
+fn the_cell_name_refuses_at_all_three_doors() {
+    // #616 review (PR #646): the NAME is text too — it becomes the
+    // `N` attribute the writer emits verbatim.
+    let (mut ed, page, sid) = blank_with_shape();
+    let scope = Scope::Shape { page, shape: sid };
+
+    let err = ed
+        .apply(SetCell::new(
+            scope.clone(),
+            "Com\u{1}ment",
+            vsdx::Cell::value("x"),
+        ))
+        .expect_err("SetCell refuses an illegal name");
+    assert!(
+        err.to_string().contains("U+0001"),
+        "the refusal names the character: {err}"
+    );
+
+    let err = ed
+        .apply(SetGluedCell::new(
+            scope.clone(),
+            "Com\u{1}ment",
+            vsdx::Cell::value("x"),
+        ))
+        .expect_err("SetGluedCell refuses an illegal name too");
+    assert!(
+        err.to_string().contains("U+0001"),
+        "the refusal names the character: {err}"
+    );
+
+    let err = ed
+        .apply(SetRowCell::new(
+            scope,
+            "User",
+            0,
+            RowSel::Named("Foo".into()),
+            "Val\u{2}ue",
+            vsdx::Cell::value("1"),
+        ))
+        .expect_err("SetRowCell refuses an illegal cell name");
+    assert!(
+        err.to_string().contains("U+0002"),
+        "the refusal names the character: {err}"
+    );
+
+    let sh = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .iter()
+        .find(|s| s.id == sid)
+        .unwrap();
+    // The refused writes changed nothing REAL: the sheet still
+    // carries exactly the geometry cells it started with (a
+    // "Comment"-only probe would pass even if "Com\u{1}ment" had
+    // been written), and the refused SetRowCell materialized neither
+    // its section nor its row.
+    assert!(
+        sh.sheet
+            .children
+            .iter()
+            .all(|c| !matches!(c, vsdx::model::SheetChild::Section(s) if s.name == "User")),
+        "no User section was materialized by the refused SetRowCell"
+    );
+    assert!(
+        sh.sheet.children.len() == 6,
+        "the sheet still carries only its six geometry cells: {:?}",
+        sh.sheet
+            .children
+            .iter()
+            .map(|c| match c {
+                vsdx::model::SheetChild::Cell(n, _) => n.as_str(),
+                vsdx::model::SheetChild::Section(_) => "section",
+                vsdx::model::SheetChild::Raw(_) => "raw",
+            })
+            .collect::<Vec<_>>()
+    );
+}

@@ -1098,17 +1098,30 @@ impl App {
                     // text (original plain + displays, no typing).
                     cmds.extend(dc::textfunc::text_cache_refreshes(doc, &scope, &sess.draft));
                 }
-                if cmds.len() == 1 && !typed {
+                let committed = if cmds.len() == 1 && !typed {
                     // A single field, no typing: the InsertField alone
                     // is the undo step.
                     let cmd = cmds.remove(0);
-                    self.apply_boxed(&crate::i18n::strs().msg_insert_field(), cmd);
+                    self.apply(dc_core::Macro::new(
+                        crate::i18n::strs().msg_insert_field().to_string(),
+                        vec![cmd],
+                    ))
                 } else {
                     let mac = dc_core::Macro::new(
                         crate::i18n::strs().msg_insert_field().to_string(),
                         cmds,
                     );
-                    self.apply(mac);
+                    self.apply(mac)
+                };
+                if !committed {
+                    // #616 review (PR #646): a refused commit — a
+                    // pasted control character the XML door guards
+                    // reject, most commonly — must not throw the edit
+                    // session away: the draft and caret survive so the
+                    // user can remove the character and commit again.
+                    // The refusal text is already in the status bar
+                    // (`App::apply` routes the error there).
+                    self.text_edit = Some(sess);
                 }
             }
         }

@@ -311,7 +311,11 @@ impl crate::Command for SetGluedCell {
         // The XML door guard does NOT waive: machinery-built values
         // and formulas are numeric or `Sheet.N!` references in
         // practice, but this is a name/value door like any other
-        // (#616).
+        // (#616). The NAME is text too — it becomes the `N`
+        // attribute.
+        if let Some(reason) = xml_text_refusal(&format!("cell name '{}'", self.name), &self.name) {
+            bail!("{reason}");
+        }
         if let Some(reason) = xml_cell_refusal(&format!("cell '{}'", self.name), &self.new) {
             bail!("{reason}");
         }
@@ -532,6 +536,11 @@ impl crate::Command for SetCell {
         format!("set {}:{} = {:?}", self.scope, self.name, self.new.v)
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        // The NAME is text too — it becomes the `N` attribute (#616
+        // review round on PR #646).
+        if let Some(reason) = xml_text_refusal(&format!("cell name '{}'", self.name), &self.name) {
+            bail!("{reason}");
+        }
         if let Some(reason) = xml_cell_refusal(&format!("cell '{}'", self.name), &self.new) {
             bail!("{reason}");
         }
@@ -952,8 +961,12 @@ impl crate::Command for SetRowCell {
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
         // The #616 door guard covers the VALUE and the names this
-        // command can materialize — the section, a named row, and the
-        // cell name all become XML text on first edit.
+        // command can materialize — the cell name (the `N`
+        // attribute), the section, and a named row all become XML
+        // text on first edit.
+        if let Some(reason) = xml_text_refusal(&format!("cell name '{}'", self.name), &self.name) {
+            bail!("{reason}");
+        }
         if let Some(reason) = xml_cell_refusal(&format!("cell '{}'", self.name), &self.new) {
             bail!("{reason}");
         }

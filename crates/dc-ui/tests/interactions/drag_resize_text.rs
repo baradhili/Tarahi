@@ -897,3 +897,61 @@ fn page_switch_commits_the_text_edit() {
         "the same-frame keystroke survived into the commit"
     );
 }
+
+/// #616 review (PR #646): a commit the XML door guards refuse — a
+/// pasted control character in the draft (egui-winit pastes
+/// unfiltered) — must not throw the edit session away: the refusal
+/// lands in the status bar and the draft and caret survive, so the
+/// user can remove the character and commit again.
+#[test]
+fn a_refused_text_commit_keeps_the_edit_session() {
+    let mut h = dblclick_harness_with_blank();
+    h.run();
+    let from = h.state().debug_master_cells()[0].1.center();
+    let to = h.state().debug_canvas_rect().center();
+    click_at(&mut h, from, egui::PointerButton::Primary);
+    click_at(&mut h, to, egui::PointerButton::Primary);
+    h.run();
+    let sel = h.state().debug_sel().expect("placed shape selected");
+
+    h.state_mut()
+        .debug_begin_text_edit_for_test(sel.1, "bad \u{1} draft");
+    h.run();
+    assert_eq!(
+        h.state().debug_text_edit(),
+        Some(sel),
+        "the in-place editor is open on the illegal draft"
+    );
+    let undo0 = h.state().debug_undo_len();
+    let text0 = h.state().debug_shape_text(sel.1);
+
+    // Click EMPTY canvas: the click outside commits (Visio
+    // semantics) — and the commit is the refused one.
+    click_at(
+        &mut h,
+        to + egui::vec2(200.0, 200.0),
+        egui::PointerButton::Primary,
+    );
+    h.run();
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("U+0001"),
+        "the refusal names the character: {status}"
+    );
+    assert_eq!(
+        h.state().debug_text_edit(),
+        Some(sel),
+        "the session survives the refused commit"
+    );
+    assert_eq!(
+        h.state().debug_shape_text(sel.1),
+        text0,
+        "the shape text is untouched"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the refused commit recorded nothing"
+    );
+}
