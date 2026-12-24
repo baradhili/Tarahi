@@ -3762,12 +3762,14 @@ impl crate::Command for DuplicateShape {
             .ok_or_else(|| anyhow::anyhow!("shape {} vanished", self.shape))?;
         let mut copy = src.clone();
         let old_root = copy.id;
-        copy.id = new_id;
         // The serialized attribute list is what the writer emits when
         // non-empty — keep the root's `ID` in step with the parsed
         // field, or a saved clone would carry the OLD root ID while
-        // everything inside names the fresh one.
-        sync_shape_attr(&mut copy.attrs, "ID", &new_id.to_string());
+        // everything inside names the fresh one. The root's fresh ID
+        // lands AFTER the #637 pins and the #642 materialization (the
+        // descendants keep their original IDs until the renumbering
+        // below): both probe master sources by ID, and the root is
+        // one of the probed shapes.
         // #637 review: pin each bare member's resolved master child
         // BEFORE renumbering — a sub-shape without `MasterShape` finds
         // its master source by its own ID, which the fresh IDs would
@@ -3775,6 +3777,20 @@ impl crate::Command for DuplicateShape {
         // unrelated master child). Runs while the clone's IDs still
         // equal the source's.
         pin_bare_master_sources(doc, &mut copy);
+        // #642: a subtree duplicated out from under master-backed
+        // ancestors loses their lookup context at the top-level push —
+        // the #637 pins record each bare shape's resolved source, but
+        // `instance_source` needs a master-bearing ANCESTOR to consult
+        // them, and the clone has none. Materialize instead: resolve
+        // every bare shape's inheritance through the ORIGINAL chain
+        // and write it on as local content, so the copy renders
+        // identically everywhere. Runs BEFORE the renumbering (the
+        // resolution is ID-keyed on the still-original IDs) and while
+        // `copy` is still a local — the ancestors borrow the page,
+        // the mutations hit only the clone.
+        materialize_lost_master_context(doc, pi, &path, &mut copy);
+        copy.id = new_id;
+        sync_shape_attr(&mut copy.attrs, "ID", &new_id.to_string());
         // #637: the deep clone kept the source's descendant IDs — two
         // live trees would share them, and every ID-based lookup
         // (`find_shape_by_id` returns the FIRST match) would resolve
@@ -3980,6 +3996,115 @@ fn apply_master_pin(shapes: &mut [Shape], path: &[usize], msid: i64) {
     } else {
         apply_master_pin(&mut s.sub_shapes, &path[1..], msid);
     }
+}
+
+/// #642: write onto every bare shape of the cloned subtree the
+/// inheritance it would lose with its master-backed ancestors. A shape
+/// that instantiates a master resolves itself (`instance_source`
+/// ignores ancestors for it) and a shape whose nearest master-bearing
+/// ancestor is INSIDE the subtree moves along with that ancestor —
+/// both keep resolving after the #236 top-level push, and neither is
+/// materialized. Only the shapes whose nearest master-bearing ancestor
+/// sits ABOVE the subtree lose their lookup context at the push; for
+/// them the resolved source is materialized as local content
+/// (`Document::materialize_inheritance`). Paths are relative to the
+/// subtree root (the root itself is `[]`), and the plan walks the
+/// CLONE whose fields still equal the source's — pre-renumber, so the
+/// ID-keyed lookup answers what the original answered.
+fn materialize_lost_master_context(doc: &Document, pi: usize, path: &[usize], copy: &mut Shape) {
+    // The ancestors above the subtree — the context the push removes.
+    // Built from the page AFTER the take: the walk crosses ancestor
+    // indexes only, which removing the subtree does not disturb.
+    let outside: Vec<&Shape> = {
+        let mut chain = Vec::new();
+        let mut cur: &[Shape] = &doc.pages[pi].shapes;
+        for idx in &path[..path.len().saturating_sub(1)] {
+            chain.push(&cur[*idx]);
+            cur = &cur[*idx].sub_shapes;
+        }
+        chain
+    };
+    if outside.iter().all(|a| a.master.is_none()) {
+        // No master-bearing ancestors above the subtree: the pins (if
+        // any were made) ride the ordinary #637 path and nothing is
+        // lost with the push.
+        return;
+    }
+    let mut plans: Vec<Vec<usize>> = Vec::new();
+    plan_lost_context(&copy.sub_shapes, &[], &outside, &[], &mut plans);
+    if copy.master.is_none() && outside.iter().any(|a| a.master.is_some()) {
+        // The subtree root itself is bare: its own inheritance ran
+        // through the lost ancestors too.
+        plans.push(Vec::new());
+    }
+    for p in plans {
+        let source = if p.is_empty() {
+            doc.instance_source(&*copy, &outside)
+        } else {
+            doc.instance_source(shape_at(&copy.sub_shapes, &p), &outside)
+        };
+        let Some(source) = source else {
+            // A lookup that resolved to nothing before the duplicate
+            // (the #637 sentinel case) has nothing to materialize.
+            continue;
+        };
+        // Snapshot the source: `instance_source`'s returned reference
+        // unifies its lifetime with the probed shape (`copy`), and the
+        // materialization below mutates the clone. Master children are
+        // small sheets — the clone is trivial.
+        let source = source.clone();
+        let target: &mut Shape = if p.is_empty() {
+            &mut *copy
+        } else {
+            shape_at_mut(&mut copy.sub_shapes, &p)
+        };
+        Document::materialize_inheritance(target, &source);
+    }
+}
+
+/// Collect the subtree-relative paths of every bare shape whose
+/// nearest master-bearing ancestor lies in `outside` (above the
+/// subtree). `inside` carries the ancestors within the subtree so far.
+fn plan_lost_context(
+    shapes: &[Shape],
+    prefix: &[usize],
+    outside: &[&Shape],
+    inside: &[&Shape],
+    out: &mut Vec<Vec<usize>>,
+) {
+    for (i, s) in shapes.iter().enumerate() {
+        let mut path = prefix.to_vec();
+        path.push(i);
+        if s.master.is_none() {
+            let full: Vec<&Shape> = outside.iter().chain(inside.iter()).copied().collect();
+            if let Some(idx) = full.iter().rposition(|a| a.master.is_some()) {
+                if idx < outside.len() {
+                    out.push(path.clone());
+                }
+            }
+        }
+        let mut deeper = inside.to_vec();
+        deeper.push(s);
+        plan_lost_context(&s.sub_shapes, &path, outside, &deeper, out);
+    }
+}
+
+/// The shape at a subtree-relative index path (non-empty; the root is
+/// handled by the caller).
+fn shape_at<'a>(shapes: &'a [Shape], path: &[usize]) -> &'a Shape {
+    let mut cur = &shapes[path[0]];
+    for idx in &path[1..] {
+        cur = &cur.sub_shapes[*idx];
+    }
+    cur
+}
+
+fn shape_at_mut<'a>(shapes: &'a mut [Shape], path: &[usize]) -> &'a mut Shape {
+    let mut cur = &mut shapes[path[0]];
+    for idx in &path[1..] {
+        cur = &mut cur.sub_shapes[*idx];
+    }
+    cur
 }
 
 /// Rewrite `Sheet.<old>!` → `Sheet.<new>!` in EVERY formula of one

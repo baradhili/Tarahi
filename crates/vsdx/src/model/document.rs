@@ -11,7 +11,7 @@ use super::master::Master;
 use super::page::Page;
 use super::raw::{Attrs, RawEl};
 use super::shape::{find_shape_by_id, find_shape_by_name_u, Shape};
-use super::sheet::Sheet;
+use super::sheet::{Sheet, SheetChild};
 use super::style::{builtin_defaults, StyleSheet};
 use super::validation::Validation;
 
@@ -360,6 +360,109 @@ impl Document {
             }
             find_shape_by_name_u(&m.shapes, base)
         })
+    }
+
+    /// Write onto `target` the inheritance its lookup resolves from
+    /// `source`'s sheet — the bulk form of SetRowCell's on-edit
+    /// materialization (#196). A duplicate lifted out of its
+    /// master-backed ancestors (#236, #642) has no context left for
+    /// [`Self::instance_source`] — the #637 `MasterShape` pins record
+    /// the resolved source, but resolving them needs a master-bearing
+    /// ANCESTOR, which the top-level clone lacks — so whatever the
+    /// shapes inherited through the lost ancestors is written on as
+    /// local content:
+    ///
+    /// - top-level cells, per the [`Self::resolve_cell`] ownership
+    ///   rules: the master cell lands only when the local cell would
+    ///   LOSE the shape-sheet step (absent, or an `F='Inh'` cache the
+    ///   master step used to win). A cached xform snapshot keeps its
+    ///   instance-local `V`, a real local cell and any themed cache
+    ///   (the page-theme path returns the local cell before the master
+    ///   step) stay untouched;
+    /// - the style-id fields — `shape_style_for` falls back through
+    ///   `instance_source` for them — when the target carries none;
+    /// - named `User` rows, the [`Self::effective_user_row`] layering.
+    ///
+    /// Sections beyond `User` are deliberately NOT copied: geometry
+    /// renders only from OWN sections (`render_all_geometry`), and the
+    /// renderer's row merge and the Field lookups degrade without
+    /// source context exactly as they did before this materialization
+    /// existed — copying master-frame rows would render them unscaled.
+    pub fn materialize_inheritance(target: &mut Shape, source: &Shape) {
+        // Cells: the source's non-inherited cells (the master step's
+        // winners — `F='Inh'` rows never won it), skipping names the
+        // target owns outright.
+        for child in &source.sheet.children {
+            let SheetChild::Cell(name, cell) = child else {
+                continue;
+            };
+            if cell.is_inherited() {
+                continue;
+            }
+            let keeps_local = match target.sheet.cell(name) {
+                None => false,
+                Some(local) => {
+                    // The first-step rules: a cached xform snapshot, a
+                    // genuine local value, or a themed cache — all
+                    // returned before the master step ever ran.
+                    (local.v.is_some() && is_xform_cell(name))
+                        || !local.is_inherited()
+                        || local.is_themed()
+                }
+            };
+            if !keeps_local {
+                target.sheet.set_cell(name, cell.clone());
+            }
+        }
+        // Style ids: the shape-sheet fields the style cascade reads.
+        for (src, attr, slot) in [
+            (source.line_style, "LineStyle", 0usize),
+            (source.fill_style, "FillStyle", 1usize),
+            (source.text_style, "TextStyle", 2usize),
+        ] {
+            let Some(v) = src else { continue };
+            let field = match slot {
+                0 => &mut target.line_style,
+                1 => &mut target.fill_style,
+                _ => &mut target.text_style,
+            };
+            if field.is_none() {
+                *field = Some(v);
+                sync_shape_attr(&mut target.attrs, attr, &v.to_string());
+            }
+        }
+        // Named User rows: the target keeps its own (first occurrence
+        // wins, as in `effective_user_row`); the source's land locally.
+        let own_names: Vec<&str> = target
+            .sheet
+            .sections_named("User")
+            .iter()
+            .flat_map(|sec| sec.rows.iter().filter_map(|r| r.n.as_deref()))
+            .collect();
+        let missing: Vec<Row> = source
+            .sheet
+            .sections_named("User")
+            .iter()
+            .flat_map(|sec| sec.rows.iter())
+            .filter(|r| r.n.is_some() && !own_names.contains(&r.n.as_deref().unwrap()))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let first_user = target.sheet.children.iter_mut().find_map(|c| match c {
+            SheetChild::Section(s) if s.name == "User" => Some(s),
+            _ => None,
+        });
+        match first_user {
+            Some(sec) => sec.rows.extend(missing),
+            None => target.sheet.children.push(SheetChild::Section(Section {
+                name: "User".into(),
+                ix: 0,
+                rows: missing,
+                ..Section::default()
+            })),
+        }
     }
 
     /// Resolve a cell for `shape` walking the inheritance chain:
@@ -924,6 +1027,22 @@ impl Document {
         }
         let src = self.instance_source(shape, ancestors)?;
         src.sheet.section(name, ix)
+    }
+}
+
+/// Keep one shape attribute in `attrs` in step with its parsed field —
+/// the same contract as dc-core's `sync_shape_attr` twin (which serves
+/// the duplicate surgery's own pins): an existing entry is updated in
+/// place, a missing one is appended only when the list is already
+/// non-empty. An EMPTY list stays empty: the writer synthesizes the
+/// shape's attributes from the parsed fields (`write.rs` `push_shape`)
+/// and appending would flip the list non-empty, dropping every
+/// synthesized attribute — including the one being set.
+fn sync_shape_attr(attrs: &mut Attrs, name: &str, value: &str) {
+    if let Some(slot) = attrs.iter_mut().find(|(k, _)| k == name) {
+        slot.1 = value.to_string();
+    } else if !attrs.is_empty() {
+        attrs.push((name.to_string(), value.to_string()));
     }
 }
 

@@ -2563,6 +2563,212 @@ fn duplicate_survives_truncated_sheet_formulas() {
     assert_eq!(formula(new_root + 1, "Width"), format!("Sheet.{b}"));
 }
 
+/// #642: duplicating a bare group nested under a master-backed
+/// ANCESTOR keeps the inherited cells. The #236 top-level push takes
+/// the lookup context away — `instance_source` needs a master-bearing
+/// ancestor to consult the #637 pins, and the clone has none — so the
+/// resolved inheritance is materialized as local content before the
+/// renumbering: cells per the `resolve_cell` ownership rules (own
+/// cells and cached xform snapshots stay, inherited `F='Inh'` caches
+/// take the master's value), the style-id fields, and named User rows.
+#[test]
+fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
+    // Master 7: child 1 is bare member 1's source (Width, formatting,
+    // a style id, a User row); child 3 is the bare GROUP's own source.
+    // Member 4 has no source at all.
+    let mut doc = vsdx::Document::default();
+    let mut mchild1 = Shape {
+        id: 1,
+        line_style: Some(3),
+        ..Default::default()
+    };
+    mchild1.sheet.set_cell("Width", Cell::value("3"));
+    mchild1.sheet.set_cell("FillForegnd", Cell::value("4"));
+    mchild1
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "User".into(),
+            rows: vec![vsdx::model::Row {
+                n: Some("Meta".into()),
+                cells: vec![("Value".to_string(), Cell::value("7"))],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+    let mut mchild3 = Shape {
+        id: 3,
+        ..Default::default()
+    };
+    mchild3.sheet.set_cell("Width", Cell::value("5"));
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![mchild1, mchild3],
+        ..Default::default()
+    });
+
+    // Page: master instance 2 → bare group 3 → bare members 1 and 4.
+    let parsed = |id: i64| Shape {
+        id,
+        attrs: vec![
+            ("ID".to_string(), id.to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+        ],
+        ..Default::default()
+    };
+    let mut m1 = parsed(1);
+    // A cached xform snapshot (V stays instance-local under F='Inh')
+    // and a formatting cell of each ownership kind: an OWN LineWeight
+    // (first-step winner, never overwritten) and an inherited
+    // FillForegnd cache (the master step's winner when it resolves).
+    m1.sheet.set_cell(
+        "PinX",
+        Cell {
+            v: Some("0.5".into()),
+            f: Some("Inh".into()),
+            ..Default::default()
+        },
+    );
+    m1.sheet.set_cell("LineWeight", Cell::value("0.01"));
+    m1.sheet.set_cell(
+        "FillForegnd",
+        Cell {
+            v: Some("2".into()),
+            f: Some("Inh".into()),
+            ..Default::default()
+        },
+    );
+    let m4 = parsed(4);
+    let mut group = parsed(3);
+    group.type_ = Some("Group".into());
+    group.sub_shapes = vec![m1, m4];
+    let instance = Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![group],
+        ..Default::default()
+    };
+    let page_id = 1;
+    doc.pages.push(vsdx::model::Page {
+        id: page_id,
+        name: "Page-1".into(),
+        shapes: vec![instance],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    fn resolved(ed: &Editor, shapes: &[Shape], page_id: i64, sid: i64, name: &str) -> Option<f64> {
+        let sh = vsdx::model::find_shape_by_id(shapes, sid)?;
+        let chain = dc_core::scope::shape_chain(&ed.doc, page_id, sid).ok()?;
+        ed.doc
+            .resolve_cell(sh, &chain, name)
+            .and_then(|c| c.numeric())
+    }
+
+    // Pre: both bare shapes inherit THROUGH the master-backed
+    // ancestor — the member from master child 1, the group from
+    // child 3 — and the ownership rules already hold.
+    let shapes = ed.doc.pages[0].shapes.clone();
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "Width"), Some(3.0));
+    assert_eq!(resolved(&ed, &shapes, page_id, 3, "Width"), Some(5.0));
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "PinX"), Some(0.5));
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "LineWeight"), Some(0.01));
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "FillForegnd"), Some(4.0));
+
+    // Duplicate the bare group: the clone lands TOP-LEVEL with fresh
+    // IDs — root 5, members 6 and 7.
+    ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+        .unwrap();
+
+    let shapes = ed.doc.pages[0].shapes.clone();
+    let clone_m1 = vsdx::model::find_shape_by_id(&shapes, 6).unwrap();
+    let clone_m4 = vsdx::model::find_shape_by_id(&shapes, 7).unwrap();
+
+    // The inheritance SURVIVES the push — resolved from local cells
+    // now (the clone root carries none to consult).
+    assert_eq!(
+        resolved(&ed, &shapes, page_id, 6, "Width"),
+        Some(3.0),
+        "the member's inherited Width materialized"
+    );
+    assert_eq!(
+        resolved(&ed, &shapes, page_id, 5, "Width"),
+        Some(5.0),
+        "the bare group's own inherited Width materialized too"
+    );
+    // The ownership rules: the cached xform snapshot and the OWN cell
+    // stay; the inherited cache takes the master's value.
+    let pin = clone_m1.sheet.cell("PinX").unwrap();
+    assert_eq!(pin.v.as_deref(), Some("0.5"));
+    assert_eq!(pin.f.as_deref(), Some("Inh"));
+    assert_eq!(resolved(&ed, &shapes, page_id, 6, "PinX"), Some(0.5));
+    assert_eq!(resolved(&ed, &shapes, page_id, 6, "LineWeight"), Some(0.01));
+    assert_eq!(
+        clone_m1.sheet.cell("LineWeight").unwrap().f,
+        None,
+        "the own cell is kept verbatim, not replaced by a cache"
+    );
+    assert_eq!(resolved(&ed, &shapes, page_id, 6, "FillForegnd"), Some(4.0));
+    assert_eq!(
+        clone_m1.sheet.cell("FillForegnd").unwrap().v.as_deref(),
+        Some("4"),
+        "the inherited cache took the master's value"
+    );
+    // The style id and the named User row rode along — resolvable
+    // with an EMPTY chain (the lost context is not needed anymore).
+    assert_eq!(clone_m1.line_style, Some(3));
+    assert!(
+        clone_m1
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "LineStyle" && v == "3"),
+        "the style id reached the serialized attribute list: {:?}",
+        clone_m1.attrs
+    );
+    let meta = ed
+        .doc
+        .effective_user_row(clone_m1, &[], "Meta")
+        .and_then(|r| r.cell("Value"))
+        .and_then(|c| c.v.clone());
+    assert_eq!(meta.as_deref(), Some("7"));
+
+    // The member whose lookup resolved to nothing gains nothing
+    // (there was nothing to materialize) and stays unpinned: the #637
+    // sentinel guards members under a master-backed group that
+    // remains in scope, and this member's master-bearing ancestor sat
+    // ABOVE the duplicated subtree — gone with the push, so no master
+    // is ever consulted for the fresh IDs to collide with.
+    assert_eq!(clone_m4.master_shape, None);
+    assert_eq!(clone_m4.sheet.cell("Width"), None);
+
+    // The originals are untouched — no local materialized cells; they
+    // still inherit through the master.
+    let orig_m1 = vsdx::model::find_shape_by_id(&shapes, 1).unwrap();
+    assert_eq!(orig_m1.sheet.cell("Width"), None);
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "Width"), Some(3.0));
+    let orig_group = vsdx::model::find_shape_by_id(&shapes, 3).unwrap();
+    assert_eq!(orig_group.sheet.cell("Width"), None);
+    assert_eq!(orig_group.line_style, None);
+
+    // The materialized clone round-trips a save.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("lost-context-dup.vsdx");
+    ed.save_as(&out).unwrap();
+    let back = Editor::open(&out).unwrap();
+    let sh6 = vsdx::model::find_shape_by_id(&back.doc.pages[0].shapes, 6).unwrap();
+    assert_eq!(
+        sh6.sheet.cell("Width").and_then(|c| c.v.as_deref()),
+        Some("3")
+    );
+
+    // Undo removes the whole clone; the original still inherits.
+    ed.undo().unwrap();
+    assert!(vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 5).is_none());
+    let shapes = ed.doc.pages[0].shapes.clone();
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "Width"), Some(3.0));
+}
+
 /// #236: a duplicate of a NESTED member lands top-level (apply pushes
 /// the clone to page.shapes), so its touched() is the clone's new
 /// membership — not Ink on the containing group, which never changed.
