@@ -2596,6 +2596,19 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
             }],
             ..Default::default()
         }));
+    // A master-namespace formula: `Sheet.9!` names MASTER-tree shape
+    // 9 in the master's own context — and the cloned subtree carries
+    // a page member whose ORIGINAL id is also 9, so a verbatim copy
+    // would be REWRITTEN by the renumbering remap onto that unrelated
+    // clone (#642 review round 4: materialize values, not formulas).
+    mchild1.sheet.set_cell(
+        "Height",
+        Cell {
+            v: Some("2".into()),
+            f: Some("Sheet.9!Width".into()),
+            ..Default::default()
+        },
+    );
     let mut mchild3 = Shape {
         id: 3,
         ..Default::default()
@@ -2607,7 +2620,8 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
         ..Default::default()
     });
 
-    // Page: master instance 2 → bare group 3 → bare members 1 and 4.
+    // Page: master instance 2 → bare group 3 → bare members 1, 4 and
+    // 9 (9 = the formula's master-tree ID above).
     let parsed = |id: i64| Shape {
         id,
         attrs: vec![
@@ -2617,10 +2631,11 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
         ..Default::default()
     };
     let mut m1 = parsed(1);
-    // A cached xform snapshot (V stays instance-local under F='Inh')
-    // and a formatting cell of each ownership kind: an OWN LineWeight
-    // (first-step winner, never overwritten) and an inherited
-    // FillForegnd cache (the master step's winner when it resolves).
+    // A cached xform snapshot (V stays instance-local under F='Inh'),
+    // an OWN LineWeight (first-step winner, never overwritten), and a
+    // themed FillForegnd cache on a THEME-LESS page (the resolver
+    // does not return it — the master step won pre-move, so the
+    // master's value must land).
     m1.sheet.set_cell(
         "PinX",
         Cell {
@@ -2633,15 +2648,16 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
     m1.sheet.set_cell(
         "FillForegnd",
         Cell {
-            v: Some("2".into()),
+            v: Some("Themed".into()),
             f: Some("Inh".into()),
             ..Default::default()
         },
     );
     let m4 = parsed(4);
+    let m9 = parsed(9);
     let mut group = parsed(3);
     group.type_ = Some("Group".into());
-    group.sub_shapes = vec![m1, m4];
+    group.sub_shapes = vec![m1, m4, m9];
     let instance = Shape {
         id: 2,
         type_: Some("Group".into()),
@@ -2668,53 +2684,74 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
 
     // Pre: both bare shapes inherit THROUGH the master-backed
     // ancestor — the member from master child 1, the group from
-    // child 3 — and the ownership rules already hold.
+    // child 3 — and the ownership rules already hold: the
+    // master-namespace formula resolves through the master (Height's
+    // answer is 2), and the themed cache defers to the master's 4 on
+    // this theme-less page.
     let shapes = ed.doc.pages[0].shapes.clone();
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "Width"), Some(3.0));
     assert_eq!(resolved(&ed, &shapes, page_id, 3, "Width"), Some(5.0));
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "PinX"), Some(0.5));
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "LineWeight"), Some(0.01));
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "FillForegnd"), Some(4.0));
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "Height"), Some(2.0));
 
     // Duplicate the bare group: the clone lands TOP-LEVEL with fresh
-    // IDs — root 5, members 6 and 7.
+    // IDs — root 10, members 11..=13 (the renumber map contains 9→13,
+    // the formula's master-tree ID).
     ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
         .unwrap();
 
     let shapes = ed.doc.pages[0].shapes.clone();
-    let clone_m1 = vsdx::model::find_shape_by_id(&shapes, 6).unwrap();
-    let clone_m4 = vsdx::model::find_shape_by_id(&shapes, 7).unwrap();
+    let clone_m1 = vsdx::model::find_shape_by_id(&shapes, 11).unwrap();
+    let clone_m4 = vsdx::model::find_shape_by_id(&shapes, 12).unwrap();
 
     // The inheritance SURVIVES the push — resolved from local cells
     // now (the clone root carries none to consult).
     assert_eq!(
-        resolved(&ed, &shapes, page_id, 6, "Width"),
+        resolved(&ed, &shapes, page_id, 11, "Width"),
         Some(3.0),
         "the member's inherited Width materialized"
     );
     assert_eq!(
-        resolved(&ed, &shapes, page_id, 5, "Width"),
+        resolved(&ed, &shapes, page_id, 10, "Width"),
         Some(5.0),
         "the bare group's own inherited Width materialized too"
     );
     // The ownership rules: the cached xform snapshot and the OWN cell
-    // stay; the inherited cache takes the master's value.
+    // stay; the inherited themed cache takes the master's value
+    // (theme-less, the resolver never returns the cache).
     let pin = clone_m1.sheet.cell("PinX").unwrap();
     assert_eq!(pin.v.as_deref(), Some("0.5"));
     assert_eq!(pin.f.as_deref(), Some("Inh"));
-    assert_eq!(resolved(&ed, &shapes, page_id, 6, "PinX"), Some(0.5));
-    assert_eq!(resolved(&ed, &shapes, page_id, 6, "LineWeight"), Some(0.01));
+    assert_eq!(resolved(&ed, &shapes, page_id, 11, "PinX"), Some(0.5));
+    assert_eq!(
+        resolved(&ed, &shapes, page_id, 11, "LineWeight"),
+        Some(0.01)
+    );
     assert_eq!(
         clone_m1.sheet.cell("LineWeight").unwrap().f,
         None,
         "the own cell is kept verbatim, not replaced by a cache"
     );
-    assert_eq!(resolved(&ed, &shapes, page_id, 6, "FillForegnd"), Some(4.0));
+    assert_eq!(
+        resolved(&ed, &shapes, page_id, 11, "FillForegnd"),
+        Some(4.0)
+    );
     assert_eq!(
         clone_m1.sheet.cell("FillForegnd").unwrap().v.as_deref(),
         Some("4"),
-        "the inherited cache took the master's value"
+        "the themed cache took the master's value"
     );
+    // Materialized cells are VALUES: the master-namespace formula
+    // cannot ride along — on the page its `Sheet.9!` would misbind,
+    // and the remap holds 9→8 (a page member!), so a verbatim copy
+    // would have been rewritten onto the unrelated clone. The value
+    // stands alone.
+    let height = clone_m1.sheet.cell("Height").unwrap();
+    assert_eq!(height.v.as_deref(), Some("2"));
+    assert_eq!(height.f, None, "the master-namespace formula is stripped");
+    assert_eq!(resolved(&ed, &shapes, page_id, 11, "Height"), Some(2.0));
     // The style id and the named User row rode along — resolvable
     // with an EMPTY chain (the lost context is not needed anymore).
     assert_eq!(clone_m1.line_style, Some(3));
@@ -2756,15 +2793,20 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
     let out = tmp.path().join("lost-context-dup.vsdx");
     ed.save_as(&out).unwrap();
     let back = Editor::open(&out).unwrap();
-    let sh6 = vsdx::model::find_shape_by_id(&back.doc.pages[0].shapes, 6).unwrap();
+    let sh6 = vsdx::model::find_shape_by_id(&back.doc.pages[0].shapes, 11).unwrap();
     assert_eq!(
         sh6.sheet.cell("Width").and_then(|c| c.v.as_deref()),
         Some("3")
     );
+    assert_eq!(
+        sh6.sheet.cell("Height").and_then(|c| c.f.clone()),
+        None,
+        "the stripped formula stays stripped through a save"
+    );
 
     // Undo removes the whole clone; the original still inherits.
     ed.undo().unwrap();
-    assert!(vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 5).is_none());
+    assert!(vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 10).is_none());
     let shapes = ed.doc.pages[0].shapes.clone();
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "Width"), Some(3.0));
 }
@@ -2914,7 +2956,7 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
         shapes: vec![mchild1],
         ..Default::default()
     });
-    let m1 = Shape {
+    let mut m1 = Shape {
         id: 1,
         fill_style: Some(2),
         attrs: vec![
@@ -2924,6 +2966,17 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
         ],
         ..Default::default()
     };
+    // An inherited LineColor cache: presence is not ownership — the
+    // cache defers to the cascade exactly as before the duplicate, so
+    // the bake must still land (#642 review round 4).
+    m1.sheet.set_cell(
+        "LineColor",
+        Cell {
+            v: Some("1".into()),
+            f: Some("Inh".into()),
+            ..Default::default()
+        },
+    );
     let mut group = Shape {
         id: 3,
         type_: Some("Group".into()),
@@ -2990,7 +3043,11 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
         "the generic fallback keeps the fill's value, not the line style's"
     );
     // The line formatting that only the style cascade carried is
-    // baked in as local cells, so it survives the lost context.
+    // baked in as local cells, so it survives the lost context —
+    // including past the member's own inherited cache: the cache
+    // (V=1, F='Inh') deferred to this very cascade pre-move, so the
+    // bake replaces it; without that the clone would resolve 0 from
+    // No Style.
     assert_eq!(
         resolved(&ed, &shapes, page_id, 5, "LineColor"),
         Some(2.0),
@@ -3004,6 +3061,11 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
             .and_then(|c| c.v.as_deref()),
         Some("2"),
         "the bake is a local cell, not a live cascade"
+    );
+    assert_eq!(
+        clone_m1.sheet.cell("LineColor").unwrap().f,
+        None,
+        "baked cells are values, not formulas"
     );
     // The inherited cell values still arrive — the cell materialization
     // is unaffected by the style-field rule.

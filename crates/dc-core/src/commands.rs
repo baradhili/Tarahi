@@ -4065,7 +4065,10 @@ fn materialize_lost_master_context(doc: &Document, pi: usize, path: &[usize], co
         } else {
             shape_at_mut(&mut copy.sub_shapes, &p)
         };
-        doc.materialize_inheritance(target, &source);
+        // The landing page decides the themed arm: a resolving page
+        // theme makes a local themed cache a value before the master
+        // step runs; theme-less, the master step won it.
+        doc.materialize_inheritance(target, &source, &doc.pages[pi]);
     }
 }
 

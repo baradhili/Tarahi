@@ -372,28 +372,67 @@ impl Document {
     /// shapes inherited through the lost ancestors is written on as
     /// local content:
     ///
-    /// - top-level cells, per the [`Self::resolve_cell`] ownership
-    ///   rules: the master cell lands only when the local cell would
-    ///   LOSE the shape-sheet step (absent, or an `F='Inh'` cache the
-    ///   master step used to win). A cached xform snapshot keeps its
-    ///   instance-local `V`, a real local cell and any themed cache
-    ///   (the page-theme path returns the local cell before the master
-    ///   step) stay untouched;
+    /// - top-level cells, per the resolver ownership rules (`page`
+    ///   selects the themed arm): the master cell lands only when the
+    ///   local cell would LOSE the shape-sheet step — absent, or an
+    ///   `F='Inh'` cache the master step used to win. A cached xform
+    ///   snapshot and a genuine local cell stay; a themed cache stays
+    ///   only where the page theme makes it a value
+    ///   (`resolve_cell_for_page` returns it before the master step) —
+    ///   theme-less, the master step won and its value lands;
+    /// - materialized cells are VALUES, not formulas: the formula
+    ///   lived in the MASTER's namespace, where its `Sheet.N!`
+    ///   references name master-tree shapes — on the page they would
+    ///   misbind, and the duplicate's renumbering remap could rewrite
+    ///   them onto unrelated cloned members. Themed cells keep their
+    ///   formula (it IS the theme value carrier, evaluated against
+    ///   the page theme); value-less cells carry nothing and are
+    ///   skipped;
     /// - the style-id fields — `shape_style_for` falls back through
     ///   `instance_source` for them — when the target carries none,
     ///   except that a missing LineStyle is filled only without a
     ///   target FillStyle (the generic fallback branch must keep its
     ///   anchor, #642 review);
-    /// - named `User` rows, the [`Self::effective_user_row`] layering.
+    /// - named `User` rows, the [`Self::effective_user_row`] layering
+    ///   (same value rule per cell).
     ///
     /// Sections beyond `User` are deliberately NOT copied: geometry
     /// renders only from OWN sections (`render_all_geometry`), and the
     /// renderer's row merge and the Field lookups degrade without
     /// source context exactly as they did before this materialization
     /// existed — copying master-frame rows would render them unscaled.
-    pub fn materialize_inheritance(&self, target: &mut Shape, source: &Shape) {
+    pub fn materialize_inheritance(&self, target: &mut Shape, source: &Shape, page: &Page) {
+        let themed = self.page_theme_resolves(page);
+        // The resolver's first-step ownership rule (`themed` selects
+        // resolve_cell_for_page's arm): whether this LOCAL cell wins
+        // the shape-sheet step, so the master step — and with it the
+        // cascade — never runs for the name.
+        let owned = |cell: Option<&Cell>, name: &str| -> bool {
+            let Some(local) = cell else {
+                return false;
+            };
+            (local.v.is_some() && is_xform_cell(name))
+                || (!local.is_inherited() && !local.is_themed())
+                || if themed {
+                    local.is_themed()
+                } else {
+                    self.theme_evaluates(local)
+                }
+        };
+        // The materialized form of a source cell: the VALUE as a
+        // snapshot (see the doc comment), `None` for a cell that
+        // carries no value at all.
+        let materialized = |cell: &Cell| -> Option<Cell> {
+            if cell.is_themed() {
+                return Some(cell.clone());
+            }
+            cell.v.clone()?;
+            let mut c = cell.clone();
+            c.f = None;
+            Some(c)
+        };
         // Cells: the source's non-inherited cells (the master step's
-        // winners — `F='Inh'` rows never won it), skipping names the
+        // winners — `F='Inh'` cells never won it), skipping names the
         // target owns outright.
         for child in &source.sheet.children {
             let SheetChild::Cell(name, cell) = child else {
@@ -402,19 +441,11 @@ impl Document {
             if cell.is_inherited() {
                 continue;
             }
-            let keeps_local = match target.sheet.cell(name) {
-                None => false,
-                Some(local) => {
-                    // The first-step rules: a cached xform snapshot, a
-                    // genuine local value, or a themed cache — all
-                    // returned before the master step ever ran.
-                    (local.v.is_some() && is_xform_cell(name))
-                        || !local.is_inherited()
-                        || local.is_themed()
-                }
+            let Some(snapshot) = materialized(cell) else {
+                continue;
             };
-            if !keeps_local {
-                target.sheet.set_cell(name, cell.clone());
+            if !owned(target.sheet.cell(name), name) {
+                target.sheet.set_cell(name, snapshot);
             }
         }
         // Style ids: the shape-sheet fields the style cascade reads.
@@ -500,18 +531,26 @@ impl Document {
             }
             for name in names {
                 // The target's own cell and the master child's cell
-                // both outrank the cascade — the former stays, the
-                // latter was already materialized by the cell loop.
-                if target.sheet.cell(&name).is_some() || source.sheet.cell(&name).is_some() {
+                // both outrank the cascade when they actually WIN — a
+                // mere `F='Inh'` cache does not (it deferred to this
+                // very cascade before the duplicate, so the cascade's
+                // value lands) (#642 review round 4). "Wins" for the
+                // source cell means the master step — which the cell
+                // loop above already materialized.
+                if owned(target.sheet.cell(&name), &name) || owned(source.sheet.cell(&name), &name)
+                {
                     continue;
                 }
                 if let Some(c) = self.stylesheet_cascade_cell(style_id, &name) {
-                    target.sheet.set_cell(&name, c);
+                    if let Some(snapshot) = materialized(&c) {
+                        target.sheet.set_cell(&name, snapshot);
+                    }
                 }
             }
         }
         // Named User rows: the target keeps its own (first occurrence
-        // wins, as in `effective_user_row`); the source's land locally.
+        // wins, as in `effective_user_row`); the source's land locally,
+        // values only.
         let own_names: Vec<&str> = target
             .sheet
             .sections_named("User")
@@ -524,7 +563,25 @@ impl Document {
             .iter()
             .flat_map(|sec| sec.rows.iter())
             .filter(|r| r.n.is_some() && !own_names.contains(&r.n.as_deref().unwrap()))
-            .cloned()
+            .map(|r| Row {
+                cells: r
+                    .cells
+                    .iter()
+                    .filter_map(|(n, c)| {
+                        materialized(c).map(|mc| {
+                            let mut mc = mc;
+                            // Row cells are written with their
+                            // attribute list VERBATIM (`push_cell` —
+                            // unlike `set_cell`, which rebuilds it),
+                            // so a stripped formula must leave the
+                            // list too.
+                            mc.attrs.retain(|(k, _)| k != "F");
+                            (n.clone(), mc)
+                        })
+                    })
+                    .collect(),
+                ..r.clone()
+            })
             .collect();
         if missing.is_empty() {
             return;
