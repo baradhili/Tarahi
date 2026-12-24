@@ -1989,6 +1989,21 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
         "FillForegnd",
         cell(format!("SETF(GetRef(User.x),\"Sheet.{m2}!Width\")")),
     );
+    // An installed formula with its OWN string literals: the escaped
+    // `""yes""`/`""no""` are display values of the installed formula —
+    // the reference OUTSIDE them is live and follows the clone.
+    m1_shape.sheet.set_cell(
+        "TxtPinX",
+        cell(format!(
+            "SETF(GetRef(User.x),\"IF(Sheet.{m2}!Width>0,\"\"yes\"\",\"\"no\"\")\")"
+        )),
+    );
+    // …while a reference INSIDE the installed string literals is a
+    // display value and stays.
+    m1_shape.sheet.set_cell(
+        "ShdwForegnd",
+        cell(format!("SETF(GetRef(User.y),\"\"\"Sheet.{m2}!Width\"\"\")")),
+    );
     let m2_shape = Shape {
         id: m2,
         ..Default::default()
@@ -2081,6 +2096,30 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
     assert_eq!(
         formula(&page_shapes, m1, "FillForegnd"),
         format!("SETF(GetRef(User.x),\"Sheet.{m2}!Width\")")
+    );
+    // The installed formula's reference (outside its literals) follows
+    // the clone; the literals and their escaping stay verbatim.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "TxtPinX"),
+        format!(
+            "SETF(GetRef(User.x),\"IF(Sheet.{}!Width>0,\"\"yes\"\",\"\"no\"\")\")",
+            new_root + 2
+        ),
+        "the installed formula's live reference follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "ShdwForegnd"),
+        format!("SETF(GetRef(User.y),\"\"\"Sheet.{m2}!Width\"\"\")"),
+        "the reference inside the installed string literal stays"
+    );
+    // And the originals keep both verbatim.
+    assert_eq!(
+        formula(&page_shapes, m1, "TxtPinX"),
+        format!("SETF(GetRef(User.x),\"IF(Sheet.{m2}!Width>0,\"\"yes\"\",\"\"no\"\")\")")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "ShdwForegnd"),
+        format!("SETF(GetRef(User.y),\"\"\"Sheet.{m2}!Width\"\"\")")
     );
 }
 
@@ -2220,11 +2259,22 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
     });
     let mut bare = vsdx::model::Shape {
         id: 1,
+        // Parsed-style attrs: non-empty, and NO `MasterShape` entry —
+        // the pin must still serialize (the sync appends to a
+        // non-empty list; it never flips an empty one non-empty).
+        attrs: vec![
+            ("ID".to_string(), "1".to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+        ],
         ..Default::default()
     };
     bare.sheet.set_cell("PinX", vsdx::model::Cell::value("0"));
     let mut unresolved = vsdx::model::Shape {
         id: 2,
+        attrs: vec![
+            ("ID".to_string(), "2".to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+        ],
         ..Default::default()
     };
     unresolved
@@ -2287,7 +2337,7 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
     let clone_unresolved = vsdx::model::find_shape_by_id(&page_shapes, 6).unwrap();
     assert_eq!(
         clone_unresolved.master_shape,
-        Some(-1),
+        Some(4_294_967_295),
         "a lookup that resolved to nothing pins the no-source sentinel"
     );
     assert_eq!(
@@ -2300,10 +2350,10 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
     assert_eq!(orig_bare.master_shape, None);
     assert_eq!(width(&ed, &page_shapes, page_id, 1), Some(3.0));
 
-    // Saving a CODE-BUILT clone (empty attrs) must not lose the
-    // writer-synthesized fields: the attribute sync never appends to
-    // an empty list, so `Type`/`Master`/`MasterShape` serialize from
-    // the parsed fields, not from a truncated attr list.
+    // Saving must not lose anything: the CODE-BUILT clone root (empty
+    // attrs) serializes `Type`/`Master` from the parsed fields; the
+    // pinned PARSED members (non-empty attrs, no MasterShape entry)
+    // get the pin APPENDED to their attribute lists.
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("master-backed-dup.vsdx");
     ed.save_as(&out).unwrap();
@@ -2319,7 +2369,21 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
     assert_eq!(
         clone_bare2.master_shape,
         Some(1),
-        "the pinned MasterShape serializes from the field"
+        "the resolved pin survives the save"
+    );
+    assert!(
+        clone_bare2
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "MasterShape" && v == "1"),
+        "the pin is in the serialized attribute list: {:?}",
+        clone_bare2.attrs
+    );
+    let clone_unres2 = vsdx::model::find_shape_by_id(&ed2.doc.pages[0].shapes, 6).unwrap();
+    assert_eq!(
+        clone_unres2.master_shape,
+        Some(4_294_967_295),
+        "the sentinel survives the save"
     );
 }
 

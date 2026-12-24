@@ -3839,17 +3839,20 @@ fn assign_fresh_ids(
     }
 }
 
-/// Keep one shape attribute in `attrs` in step with its parsed field —
-/// IN PLACE only: the writer emits a non-empty attribute list
-/// verbatim, so APPENDING to an empty list would flip it non-empty and
-/// drop every field the writer otherwise synthesizes from the parsed
-/// fields (`Type`, `Master`, `NameU`, …). Parsed shapes always carry
-/// the entries these callers touch (`ID`, `MasterShape`) in a
-/// non-empty list; shapes with an empty list take the writer's
-/// synthesizing path, which reads the parsed fields directly.
+/// Keep one shape attribute in `attrs` in step with its parsed field.
+/// The writer emits a non-empty attribute list verbatim, so two rules
+/// apply: an EXISTING entry is updated in place, and a MISSING entry
+/// is appended only when the list is already non-empty (a parsed bare
+/// member has no `MasterShape` attribute — without the append the pin
+/// would be lost on save). An EMPTY list stays empty: appending would
+/// flip it non-empty and drop every field the writer otherwise
+/// synthesizes from the parsed fields (`Type`, `Master`, `NameU`, …
+/// — including the very attribute being set).
 fn sync_shape_attr(attrs: &mut Attrs, name: &str, value: &str) {
     if let Some(slot) = attrs.iter_mut().find(|(k, _)| k == name) {
         slot.1 = value.to_string();
+    } else if !attrs.is_empty() {
+        attrs.push((name.to_string(), value.to_string()));
     }
 }
 
@@ -3878,8 +3881,10 @@ fn pin_bare_master_sources(doc: &Document, copy: &mut Shape) {
 /// The explicit "no master source" pin for a bare member of a
 /// master-backed group whose lookup resolved to nothing: no master
 /// child ever carries this ID, so the renumbered member can never
-/// silently bind an unrelated master child by its fresh ID.
-const NO_MASTER_SOURCE: i64 = -1;
+/// silently bind an unrelated master child by its fresh ID. The value
+/// is the top of the schema's `MasterShape` domain (`xsd:unsignedInt`)
+/// — a serialized pin stays format-valid while remaining unresolvable.
+const NO_MASTER_SOURCE: i64 = u32::MAX as i64;
 
 /// Walk a cloned subtree immutably, recording `(index path, master
 /// child ID — or [`NO_MASTER_SOURCE`])` for every bare member.
@@ -4112,16 +4117,32 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
             copied = start;
             // Live-target context: the innermost enclosing function
             // consumes the string as a reference (SETF's target or
-            // formula-to-install, GETREF's reference). A span with
-            // escaped quotes (`""`) carries nested STRING literals —
-            // what SETF installs there is a display value, not a
-            // reference — so the whole span stays verbatim.
+            // formula-to-install, GETREF's reference). The span's
+            // content is then a FORMULA at its own quoting level:
+            // escaped-quote pairs (`""`) are THAT formula's string
+            // delimiters, so they toggle a nested-literal state —
+            // tokens inside stay verbatim (display values), tokens
+            // outside are live references and follow the clone.
             let live = fns.last().is_some_and(|(s, e, _)| {
                 f[*s..*e].eq_ignore_ascii_case("SETF") || f[*s..*e].eq_ignore_ascii_case("GETREF")
-            }) && !f[start..close].contains('"');
+            });
             if live {
                 let mut k = start;
+                let mut in_nested = false;
                 while k < close {
+                    if b[k] == b'"' {
+                        if k + 1 < close && b[k + 1] == b'"' {
+                            k += 2;
+                            in_nested = !in_nested;
+                        } else {
+                            k += 1;
+                        }
+                        continue;
+                    }
+                    if in_nested {
+                        k += 1;
+                        continue;
+                    }
                     if let Some(next) = try_token!(k, start) {
                         k = next;
                     } else {
