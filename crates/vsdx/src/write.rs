@@ -346,15 +346,22 @@ fn index_rids(own: Vec<Option<String>>, used: &[String]) -> Vec<String> {
     // CodeRabbit round); the discipline is the same. A cursor walks
     // the successor numbers while the space holds; once a sidecar
     // naming `rId4294967295` exhausts it, each allocation takes the
-    // first hole (deterministically the smallest free number) — the
-    // per-entry search restarts at 1 but every pick joins the set, so
-    // no two entries ever share an id.
+    // first hole (deterministically the smallest free number). Holes
+    // are allocated in increasing order and the set only grows, so a
+    // hole cursor resumes where the last search left off instead of
+    // re-walking the taken prefix from 1 — no two entries ever share
+    // an id.
     let mut set: HashSet<String> = own.iter().flatten().chain(used.iter()).cloned().collect();
     let mut n = set
         .iter()
         .filter_map(|id| id.strip_prefix("rId").and_then(|s| s.parse::<u32>().ok()))
         .max()
         .unwrap_or(0);
+    // `None` until the first exhausted pick; reset to `None` when the
+    // cursor sat at the last number, which can only mean every id is
+    // now taken and the next pick finds no free one (its walk panics
+    // at the same bound).
+    let mut hole: Option<u32> = None;
     own.into_iter()
         .map(|o| {
             o.unwrap_or_else(|| {
@@ -363,10 +370,20 @@ fn index_rids(own: Vec<Option<String>>, used: &[String]) -> Vec<String> {
                         n = k;
                         format!("rId{k}")
                     }
-                    None => (1u32..)
-                        .map(|k| format!("rId{k}"))
-                        .find(|id| !set.contains(id))
-                        .expect("a finite id list leaves a free rId"),
+                    None => {
+                        let mut k = hole.unwrap_or(1);
+                        let id = loop {
+                            let id = format!("rId{k}");
+                            if !set.contains(&id) {
+                                break id;
+                            }
+                            k = k
+                                .checked_add(1)
+                                .expect("a finite id list leaves a free rId");
+                        };
+                        hole = k.checked_add(1);
+                        id
+                    }
                 };
                 set.insert(id.clone());
                 id
