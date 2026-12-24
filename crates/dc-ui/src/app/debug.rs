@@ -2010,6 +2010,13 @@ impl App {
     pub fn debug_status(&self) -> &str {
         &self.status
     }
+    /// #475 tests: the plain table insert — this wave's suites put a
+    /// table on the page through it (the wave-2 dialog owns the real
+    /// entry).
+    #[doc(hidden)]
+    pub fn debug_insert_table_for_test(&mut self, rows: usize, cols: usize) {
+        self.insert_table(rows, cols);
+    }
     /// #149 item 2 tests: the Format pane section a mini-toolbar
     /// Format icon targeted. This is the LAST target (the one-shot
     /// scroll focus is consumed by the pane's first render).

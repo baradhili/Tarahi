@@ -457,6 +457,23 @@ impl App {
         } else {
             Vec::new()
         };
+        // Tables (#475 S4): a cell's position is grid-owned, so a
+        // member drag-move refuses at ARM time — no lying preview
+        // draws, and a multi-drag whose set contains a cell never
+        // arms either (a retained cell selection can't leak into a
+        // move of the others). Membership resolves through the one
+        // predicate, at any nesting depth; the table group itself is
+        // not its own member, so dragging the whole table stays an
+        // ordinary group move. Selection itself is untouched: the
+        // release-as-click still selects the cell.
+        let cell_in_drag = self.table_member_group(page_id, shape_id).is_some()
+            || group
+                .iter()
+                .any(|&s| self.table_member_group(page_id, s).is_some());
+        if cell_in_drag {
+            self.status = crate::i18n::strs().msg_table_cell_move_refused();
+            return;
+        }
         self.drag = Some(DragState {
             shape: shape_id,
             grab_off: (pin_px - page_pos.0, pin_py - page_pos.1),
