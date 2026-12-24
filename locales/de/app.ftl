@@ -1269,6 +1269,7 @@ switch-windows = Fenster wechseln
 switched-to-name = gewechselt zu { $name }
 symbol = Symbol
 symbol-planned = Symbol — geplant
+table-cell-delete-refused = Zelllöschung abgelehnt: eine Tabellenzelle gehört zu ihrem Raster
 table-cell-move-refused = Zellverschiebung abgelehnt: Zellpositionen sind an das Raster gebunden — stattdessen Zeilen oder Spalten in der Größe ändern
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — Visio-kompatibles Diagramming im Cleanroom-Verfahren
 task-panes = Aufgabenbereiche

@@ -1391,6 +1391,7 @@ switch-windows = Switch Windows
 switched-to-name = switched to { $name }
 symbol = Symbol
 symbol-planned = Symbol — planned
+table-cell-delete-refused = cell delete refused: table cells are part of their grid
 table-cell-move-refused = cell move refused: table cell positions are grid-owned — resize rows or columns instead
 # $version (String) - argument
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — cleanroom Visio-compatible diagramming

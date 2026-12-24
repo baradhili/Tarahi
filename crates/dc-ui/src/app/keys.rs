@@ -324,8 +324,11 @@ impl App {
                 if ctrl && i.key_pressed(egui::Key::X) {
                     self.copy_selection();
                     let (p, s) = self.sel.unwrap();
-                    self.delete_one(p, s);
-                    self.set_selection(None);
+                    // #475 S5: a refused cell delete (the note in
+                    // `delete_one`) keeps the selection.
+                    if self.delete_one(p, s) {
+                        self.set_selection(None);
+                    }
                 }
                 if ctrl && i.key_pressed(egui::Key::C) {
                     self.copy_selection();

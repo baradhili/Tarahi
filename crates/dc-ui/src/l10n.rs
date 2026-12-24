@@ -7716,6 +7716,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "table-cell-delete-refused",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "table-cell-move-refused",
         attribute: None,
         vars: &[],
@@ -8802,16 +8809,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..64933,
-            Self::En => 64933..128544,
-            Self::Es => 128544..196553,
-            Self::Fa => 196553..278291,
-            Self::Ja => 278291..348253,
-            Self::Ko => 348253..412568,
-            Self::PtBR => 412568..476215,
-            Self::PtPT => 476215..539892,
-            Self::Ru => 539892..632906,
-            Self::ZhHans => 632906..688319,
+            Self::De => 0..65029,
+            Self::En => 65029..128724,
+            Self::Es => 128724..196840,
+            Self::Fa => 196840..278696,
+            Self::Ja => 278696..348776,
+            Self::Ko => 348776..413199,
+            Self::PtBR => 413199..476950,
+            Self::PtPT => 476950..540735,
+            Self::Ru => 540735..633900,
+            Self::ZhHans => 633900..689399,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -13095,6 +13102,9 @@ impl L10nLanguage {
     }
     pub fn msg_symbol_planned(&self) -> String {
         self.0.msg("symbol-planned", None).unwrap()
+    }
+    pub fn msg_table_cell_delete_refused(&self) -> String {
+        self.0.msg("table-cell-delete-refused", None).unwrap()
     }
     pub fn msg_table_cell_move_refused(&self) -> String {
         self.0.msg("table-cell-move-refused", None).unwrap()

@@ -774,8 +774,10 @@ impl App {
             }
             Act::Cut | Act::Copy => {
                 self.copy_selection();
-                if a == Act::Cut {
-                    self.delete_one(page_id, shape_id);
+                // #475 S5: a refused cell delete (the note in
+                // `delete_one`) keeps the selection — the cut did not
+                // happen, so the cell stays selected.
+                if a == Act::Cut && self.delete_one(page_id, shape_id) {
                     self.set_selection(None);
                 }
             }
