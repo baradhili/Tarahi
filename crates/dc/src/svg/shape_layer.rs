@@ -171,6 +171,7 @@ fn render_shape_layer_inner(
     if !hidden_member(shape) {
         render_shape(
             doc,
+            Some(page),
             shape,
             page_h,
             &[],
@@ -256,6 +257,7 @@ pub(crate) fn shape_xform(doc: &Document, s: &Shape, chain: &[&Shape], page_h: f
 /// group walk paints it).
 pub(crate) fn render_selected_members<'a>(
     doc: &'a Document,
+    page: Option<&'a vsdx::Page>,
     page_h: f64,
     part: &str,
     root: &'a Shape,
@@ -266,6 +268,7 @@ pub(crate) fn render_selected_members<'a>(
     #[allow(clippy::too_many_arguments)] // mirrors the render walk's context
     fn walk<'a>(
         doc: &'a Document,
+        page: Option<&'a vsdx::Page>,
         page_h: f64,
         part: &str,
         anc: &[&'a Shape],
@@ -283,15 +286,15 @@ pub(crate) fn render_selected_members<'a>(
                 r#"<g transform="matrix({:.6} {:.6} {:.6} {:.6} {:.6} {:.6})">"#,
                 m.a, m.b, m.c, m.d, m.e, m.f
             );
-            render_shape_local(doc, s, anc, part, None, None, None, fields, out);
+            render_shape_local(doc, page, s, anc, part, None, None, None, fields, out);
             let _ = writeln!(out, "</g>");
             return; // the member's subtree is rendered — no descent
         }
         for sub in &s.sub_shapes {
-            walk(doc, page_h, part, &chain, sub, sel, fields, out);
+            walk(doc, page, page_h, part, &chain, sub, sel, fields, out);
         }
     }
-    walk(doc, page_h, part, &[], root, sel, fields, out);
+    walk(doc, page, page_h, part, &[], root, sel, fields, out);
 }
 
 /// Render a shape in absolute page coordinates: the XForm transform
@@ -300,6 +303,7 @@ pub(crate) fn render_selected_members<'a>(
 #[allow(clippy::too_many_arguments)] // the render walk carries its whole environment
 pub(crate) fn render_shape<'a>(
     doc: &'a Document,
+    page: Option<&'a vsdx::Page>,
     s: &'a Shape,
     page_h: f64,
     chain: &[&'a Shape],
@@ -354,7 +358,7 @@ pub(crate) fn render_shape<'a>(
     // the first root.
     let multi_root = multi_root_master(doc, s);
     if !multi_root {
-        render_all_geometry(doc, s, &chain, width, height, jump_radius, out);
+        render_all_geometry(doc, page, s, &chain, width, height, jump_radius, out);
         // Embedded image (ForeignData → media part via this part's rels).
         if let Some(uri) = foreign_image_uri(doc, part, s, &chain) {
             let _ = writeln!(
@@ -376,12 +380,15 @@ pub(crate) fn render_shape<'a>(
         if cull.is_some_and(|c| c.skips(sub.id)) {
             continue;
         }
-        render_shape_local(doc, sub, &chain, part, skip_text, greek, cull, fields, out);
+        render_shape_local(
+            doc, page, sub, &chain, part, skip_text, greek, cull, fields, out,
+        );
     }
-    mirror_master(doc, s, &chain, width, height, greek, fields, out);
+    mirror_master(doc, page, s, &chain, width, height, greek, fields, out);
 
     emit_text(
         doc,
+        page,
         s,
         &chain,
         width,
@@ -401,6 +408,7 @@ pub(crate) fn render_shape<'a>(
 #[allow(clippy::too_many_arguments)] // the render walk's context rides one call (#236 cull)
 fn render_shape_local<'a>(
     doc: &'a Document,
+    page: Option<&'a vsdx::Page>,
     s: &'a Shape,
     chain: &[&'a Shape],
     part: &str,
@@ -446,7 +454,7 @@ fn render_shape_local<'a>(
         // Group children aren't in the jump overlay's crossing set
         // (page_jumps collects top-level connectors only, #294
         // review): their stored jump arcs keep rendering as ink.
-        render_all_geometry(doc, s, &chain, width, height, (0.0, 0.0), out);
+        render_all_geometry(doc, page, s, &chain, width, height, (0.0, 0.0), out);
         if let Some(uri) = foreign_image_uri(doc, part, s, &chain) {
             let _ = writeln!(
                 out,
@@ -465,13 +473,16 @@ fn render_shape_local<'a>(
         if cull.is_some_and(|c| c.skips(sub.id)) {
             continue;
         }
-        render_shape_local(doc, sub, &chain, part, skip_text, greek, cull, fields, out);
+        render_shape_local(
+            doc, page, sub, &chain, part, skip_text, greek, cull, fields, out,
+        );
     }
-    mirror_master(doc, s, &chain, width, height, greek, fields, out);
+    mirror_master(doc, page, s, &chain, width, height, greek, fields, out);
     // The text keeps its glyphs upright inside the member's flip, as on
     // the page.
     emit_text(
         doc,
+        page,
         s,
         &chain,
         width,
@@ -512,6 +523,7 @@ fn multi_root_master(doc: &Document, s: &Shape) -> bool {
 #[allow(clippy::too_many_arguments)] // the render walk's context rides one flat set
 fn mirror_master(
     doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     width: f64,
@@ -573,7 +585,7 @@ fn mirror_master(
             // Master-canvas roots of a multi-root master: the union
             // bbox maps into the instance rect, which the node's own
             // ink box bounds — no cull of their own (#236).
-            render_shape_local(doc, r, &[], mpart, None, greek, None, fields, out);
+            render_shape_local(doc, page, r, &[], mpart, None, greek, None, fields, out);
         }
         drop(_ws);
         let _ = writeln!(out, "</g>");
@@ -605,7 +617,7 @@ fn mirror_master(
             // Mirrored master children map into the instance's local
             // frame, bounded by the node's own ink box — no cull of
             // their own (#236).
-            render_shape_local(doc, sub, chain, mpart, None, greek, None, fields, out);
+            render_shape_local(doc, page, sub, chain, mpart, None, greek, None, fields, out);
             drop(_ws);
             if wrapper.is_some() {
                 let _ = writeln!(out, "</g>");
@@ -1310,6 +1322,7 @@ pub(crate) fn merged_own_geometry(
 /// inherited geometry.
 pub(crate) fn render_all_geometry(
     doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     width: f64,
@@ -1342,6 +1355,7 @@ pub(crate) fn render_all_geometry(
             let gname = format!("Geometry{}", i + 1);
             render_geometry(
                 doc,
+                page,
                 s,
                 chain,
                 geo,
@@ -1417,6 +1431,7 @@ pub(crate) fn render_all_geometry(
         // units (that skews rectangles into triangles).
         render_geometry(
             doc,
+            page,
             s,
             chain,
             geo,
@@ -1448,6 +1463,7 @@ enum Frame<'a> {
 #[allow(clippy::too_many_arguments)] // the walk's natural inputs (+gname, #249)
 fn render_geometry(
     doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     section: &vsdx::Section,
@@ -1513,9 +1529,9 @@ fn render_geometry(
         })
     }
 
-    let fill_color = themed_color_string(doc, s, chain, "FillForegnd");
-    let line_color = themed_color_string(doc, s, chain, "LineColor");
-    let fill_bkgnd = themed_color_string(doc, s, chain, "FillBkgnd");
+    let fill_color = themed_color_string(doc, page, s, chain, "FillForegnd");
+    let line_color = themed_color_string(doc, page, s, chain, "LineColor");
+    let fill_bkgnd = themed_color_string(doc, page, s, chain, "FillBkgnd");
     let line_weight = doc
         .resolve_cell(s, chain, "LineWeight")
         .and_then(|c| cell_num(&c, env))
@@ -1546,6 +1562,7 @@ fn render_geometry(
     } else {
         gradient_paint(
             doc,
+            page,
             s,
             chain,
             env,
@@ -1633,6 +1650,7 @@ fn render_geometry(
     // to linear); arrowheads keep the solid LineColor.
     let stroke_paint = match gradient_paint(
         doc,
+        page,
         s,
         chain,
         env,
@@ -3718,6 +3736,7 @@ pub(crate) type Stop = (String, f64, f64);
 /// #578).
 pub(crate) fn gradient_stops(
     doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     prefix: &str,
@@ -3775,6 +3794,25 @@ pub(crate) fn gradient_stops(
         .collect();
     ixs.sort_unstable();
     ixs.dedup();
+    // The page theme lets a Themed stop-color cell carry the value
+    // (#392): the witnessed masters' stop rows (`V="Themed"
+    // F="THEMEVAL()"`, or a theme-conditional formula over a cached V)
+    // resolve through [`color_value_themed`], while a theme-less page
+    // keeps dropping them exactly as before. Only the COLOR cell gets
+    // this arm — a themed stop's Trans/Position cells have no slot
+    // mapping, so they keep today's skip (the position defaults).
+    let themed = page.is_some_and(|p| doc.page_theme_resolves(p));
+    fn color_cell<'a>(rows: &[&'a vsdx::Row], themed: bool) -> Option<&'a vsdx::Cell> {
+        rows.iter()
+            .take_while(|r| !r.is_deleted())
+            .filter_map(|r| r.cell("GradientStopColor"))
+            .find(|c| {
+                if c.is_inherited() {
+                    return false;
+                }
+                !c.is_themed() || themed
+            })
+    }
     let mut stops: Vec<Stop> = ixs
         .into_iter()
         .filter_map(|ix| {
@@ -3791,8 +3829,27 @@ pub(crate) fn gradient_stops(
                     .filter_map(|r| r.cell(n))
                     .find(|c| !c.is_inherited() && !c.is_themed())
             };
-            let col = cell("GradientStopColor")?;
-            let color = color_value(doc, col.v.as_deref().unwrap_or(""), col.f.as_deref());
+            let col = color_cell(&rows, themed)?;
+            let color = if col.is_themed() {
+                // A themed stop lands in the paint only when the theme
+                // answers it — an unresolvable one keeps today's drop,
+                // never a black stand-in.
+                crate::svg::themed_color_opt(
+                    doc,
+                    page,
+                    "GradientStopColor",
+                    col.v.as_deref().unwrap_or(""),
+                    col.f.as_deref(),
+                )?
+            } else {
+                color_value_themed(
+                    doc,
+                    page,
+                    "GradientStopColor",
+                    col.v.as_deref().unwrap_or(""),
+                    col.f.as_deref(),
+                )
+            };
             let fraction = |n: &str| {
                 cell(n)
                     .and_then(|c| {
@@ -3925,6 +3982,7 @@ pub(crate) fn stop_elems(stops: &[Stop]) -> String {
 #[allow(clippy::too_many_arguments)]
 fn gradient_paint(
     doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     env: &vsdx::formula::Env,
@@ -3941,7 +3999,7 @@ fn gradient_paint(
     if num("GradientEnabled").is_none_or(|v| v == 0.0) {
         return None;
     }
-    let mut stops = gradient_stops(doc, s, chain, prefix);
+    let mut stops = gradient_stops(doc, page, s, chain, prefix);
     if stops.is_empty() {
         stops = vec![
             (fallback.0.to_string(), 1.0, 0.0),
@@ -4612,12 +4670,26 @@ pub(crate) fn line_dasharray(pattern: f64, weight: f64) -> Option<String> {
 
 pub(crate) fn themed_color_string(
     doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     cell: &str,
 ) -> String {
-    match doc.resolve_cell(s, chain, cell) {
-        Some(c) => color_value(doc, c.v.as_deref().unwrap_or(""), c.f.as_deref()),
+    // The page-aware walk (#392): a resolving page theme returns the
+    // Theme style's Themed cell with its formula for the color cells;
+    // `None` or a theme-less page gets the plain walk byte-for-byte.
+    let resolve = |doc: &Document| match page {
+        Some(p) => doc.resolve_cell_for_page(p, s, chain, cell),
+        None => doc.resolve_cell(s, chain, cell),
+    };
+    match resolve(doc) {
+        Some(c) => color_value_themed(
+            doc,
+            page,
+            cell,
+            c.v.as_deref().unwrap_or(""),
+            c.f.as_deref(),
+        ),
         None => palette(-1),
     }
 }

@@ -1348,6 +1348,7 @@ pub fn page_jumps_stripping(
         // drew every such crossing's under line and hop arc in gray.
         let color = parse_hex_rgb(&crate::svg::themed_color_string(
             doc,
+            Some(page),
             s,
             &chain,
             "LineColor",

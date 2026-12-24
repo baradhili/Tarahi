@@ -24,7 +24,7 @@ fn char_color_accepts_hex_and_palette_index() {
         let chain = [&s];
         let mut out = String::new();
         emit_text(
-            &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+            &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
         );
         out
     };
@@ -49,7 +49,7 @@ fn char_color_accepts_hex_and_palette_index() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert!(
         out.contains(r##"fill="#000000""##),
@@ -165,7 +165,7 @@ fn emitted_text_carries_the_font_family_chain() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert!(
         out.contains(r#"font-family="Arial, 'Liberation Sans', Carlito, sans-serif""#),
@@ -203,6 +203,7 @@ fn text_greeks_below_the_pixel_threshold() {
     let mut out = String::new();
     emit_text(
         &doc,
+        None,
         &s,
         &chain,
         2.0,
@@ -230,6 +231,7 @@ fn text_greeks_below_the_pixel_threshold() {
     let mut out = String::new();
     emit_text(
         &doc,
+        None,
         &s,
         &chain,
         2.0,
@@ -258,7 +260,7 @@ fn text_greeks_below_the_pixel_threshold() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert!(out.contains("tiny text"), "export never greeks: {out}");
 }
@@ -1165,7 +1167,7 @@ fn measured_wrap_keeps_the_utilisation_1065_lines() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     let lines = text_lines(&out);
     assert_eq!(
@@ -1191,7 +1193,7 @@ fn wrap_is_character_exact_on_spaces() {
         let chain = [&s];
         let mut out = String::new();
         emit_text(
-            &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+            &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
         );
         assert!(out.is_empty(), "no text, no text element: {out}");
     }
@@ -1204,7 +1206,7 @@ fn wrap_is_character_exact_on_spaces() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert_eq!(
         text_lines(&out),
@@ -1341,7 +1343,7 @@ fn rtl_paragraph_wraps_and_emits_isolated_at_visual_right() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 3.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 3.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     // The isolate pair wraps the line content.
     assert!(
@@ -1378,7 +1380,7 @@ fn rtl_paragraph_wraps_and_emits_isolated_at_visual_right() {
     let chain = [&s];
     let mut out2 = String::new();
     emit_text(
-        &doc, &s, &chain, 3.0, 1.0, 1.0, 1.0, false, None, None, &mut out2,
+        &doc, None, &s, &chain, 3.0, 1.0, 1.0, 1.0, false, None, None, &mut out2,
     );
     let x2: f64 = out2
         .split(r#"<tspan x=""#)
@@ -1435,7 +1437,7 @@ fn larger_complex_script_lines_take_taller_slots() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 3.0, 1.2, 1.5, 0.6, false, None, None, &mut out,
+        &doc, None, &s, &chain, 3.0, 1.2, 1.5, 0.6, false, None, None, &mut out,
     );
     let ys: Vec<f64> = out
         .split(r#" y=""#)
@@ -1499,7 +1501,7 @@ fn mixed_latin_then_larger_cs_lines_keep_their_ascents() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 3.0, 1.4, 1.5, 0.7, false, None, None, &mut out,
+        &doc, None, &s, &chain, 3.0, 1.4, 1.5, 0.7, false, None, None, &mut out,
     );
     let ys: Vec<f64> = out
         .split(r#" y=""#)
@@ -1531,7 +1533,7 @@ fn ltr_blocks_emit_without_direction_marks() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert!(!out.contains("direction="), "no direction attr: {out}");
     assert!(!out.contains('\u{2067}'), "no isolates: {out}");
@@ -1607,7 +1609,7 @@ fn narrow_wrap_breaking_in_a_space_run_keeps_the_space() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert_eq!(
         text_lines(&out),
@@ -1629,7 +1631,7 @@ fn measured_wrap_splits_genuinely_overflowing_runs() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     let lines = text_lines(&out);
     assert!(lines.len() > 1, "must wrap: {lines:?}");
@@ -1660,7 +1662,7 @@ fn measured_wrap_hard_splits_single_long_words() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     let lines = text_lines(&out);
     assert!(
@@ -1777,7 +1779,7 @@ fn crlf_and_lone_cr_each_break_one_line() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 8.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 8.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert_eq!(
         text_lines(&out),
@@ -1905,7 +1907,7 @@ fn character_pos_scripts_the_block() {
         let chain = [&s];
         let mut out = String::new();
         emit_text(
-            &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+            &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
         );
         out
     };
@@ -1990,7 +1992,7 @@ fn text_bkgnd_paints_the_laid_out_extent() {
         let chain = [&s];
         let mut out = String::new();
         emit_text(
-            &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+            &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
         );
         out
     };
@@ -2031,7 +2033,7 @@ fn text_bkgnd_paints_the_laid_out_extent() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert!(
         out.contains(r##"fill="#ffffff""##),
@@ -2077,7 +2079,7 @@ fn text_bkgnd_paints_the_laid_out_extent() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert!(
         out.contains(r##"fill="#000000""##) && out.contains("<rect"),
@@ -2122,7 +2124,7 @@ fn bullets_place_text_at_the_tab_stop() {
         let chain = [&s];
         let mut out = String::new();
         emit_text(
-            &doc, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+            &doc, None, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
         );
         out
     };
@@ -2213,7 +2215,7 @@ fn bullets_place_text_at_the_tab_stop() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     // The element anchor is middle; only the bullet tspan pins
     // "start" (the main text tspan's override carries no
@@ -2250,7 +2252,7 @@ fn bullet_font_size_minus_one_is_the_text_size() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     let scale: f64 = out
         .split("scale(")
@@ -2294,7 +2296,7 @@ fn unsupported_numeric_bullets_stay_off() {
         let chain = [&s];
         let mut out = String::new();
         emit_text(
-            &doc, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+            &doc, None, &s, &chain, 4.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
         );
         out
     };
@@ -2623,7 +2625,7 @@ fn field_marker_falls_back_to_the_cached_display() {
     let chain = [&s];
     let mut out = String::new();
     emit_text(
-        &doc, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
+        &doc, None, &s, &chain, 2.0, 1.0, 1.0, 1.0, false, None, None, &mut out,
     );
     assert!(
         out.contains("value: 4/17"),

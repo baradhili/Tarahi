@@ -69,6 +69,7 @@ pub fn render_masters(doc: &Document) -> anyhow::Result<String> {
         for shape in &m.shapes {
             render_shape(
                 doc,
+                None,
                 shape,
                 master_h,
                 &[],
@@ -189,6 +190,7 @@ pub fn render_master(doc: &Document, m: &vsdx::Master) -> anyhow::Result<String>
     for shape in &m.shapes {
         render_shape(
             doc,
+            None,
             shape,
             master_h,
             &[],

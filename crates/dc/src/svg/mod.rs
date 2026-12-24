@@ -85,6 +85,260 @@ fn color_value(doc: &Document, v: &str, f: Option<&str>) -> String {
     }
 }
 
+/// [`color_value`] with the page theme armed (GitHub #392): a cell the
+/// page-aware walk resolved as `V='Themed'`, or any THEMEVAL-bearing
+/// formula, evaluates against the page's scheme — Visio evaluates the
+/// formula, the cached V is the THEME-LESS fallback the file carried.
+/// `None` (master contact sheets carry no page) means theme-less, as
+/// does an unresolving page theme or a formula that cannot be
+/// substituted/evaluated: the output is exactly [`color_value`]'s then.
+pub(crate) fn color_value_themed(
+    doc: &Document,
+    page: Option<&vsdx::Page>,
+    cell: &str,
+    v: &str,
+    f: Option<&str>,
+) -> String {
+    themed_color_opt(doc, page, cell, v, f).unwrap_or_else(|| color_value(doc, v, f))
+}
+
+/// The theme evaluation behind [`color_value_themed`], as an Option:
+/// `Some` when the page theme answers this cell's color, `None` when
+/// the caller keeps the cached V — or drops the cell outright (the
+/// gradient stop walk drops a themed stop the theme cannot resolve,
+/// never painting a black stand-in). A `V='Themed'` cell the page-aware
+/// walk returned, or any THEMEVAL-bearing formula, evaluates against
+/// the page's scheme; everything else is `None`.
+pub(crate) fn themed_color_opt(
+    doc: &Document,
+    page: Option<&vsdx::Page>,
+    cell: &str,
+    v: &str,
+    f: Option<&str>,
+) -> Option<String> {
+    if !page.is_some_and(|p| doc.page_theme_resolves(p)) {
+        return None;
+    }
+    let themed = v.trim().eq_ignore_ascii_case("Themed");
+    let has_themeval = f.is_some_and(|f| f.contains("THEMEVAL"));
+    if themed && !has_themeval {
+        // `F='Inh'` Themed rows carry no formula of their own —
+        // the cell NAME is what maps to the theme property (the
+        // #392 witnessed chain: `FillForegnd`/`LineColor` inherit
+        // `F='Inh'` through the in-between styles onto the Theme
+        // style's cells).
+        return cell_theme_prop(cell).and_then(|p| theme_slot_color(doc, p));
+    }
+    if has_themeval {
+        // No cell environment: the witnessed theme formulas
+        // (`GUARD(IF(ISTHEMED(),TINT(THEMEVAL("FillColor"),20)),…)`)
+        // reference no shape cells, and anything else fails the
+        // evaluation into the caller's V fallback.
+        let env = vsdx::formula::Env::new();
+        return theme_formula_color(doc, cell, f.unwrap_or(""), &env);
+    }
+    None
+}
+
+/// The theme property a cell NAME resolves to for the no-arg form
+/// (`V='Themed' F='THEMEVAL()'` — the Theme style's cells; #392
+/// witness: `FillForegnd`/`LineColor` draw accent1, the Character
+/// row's `Color` draws TextColor → lt1 `FEFFFF`, the Theme-style
+/// gradient stop draws the fill's first stop). Pattern-class cells are
+/// deliberately absent: they are numeric, and their reads keep landing
+/// on the No Style solid value (1) through the plain walk.
+fn cell_theme_prop(cell: &str) -> Option<&'static str> {
+    match cell {
+        "FillForegnd" | "LineColor" | "GradientStopColor" => Some("accentcolor"),
+        "Color" => Some("textcolor"),
+        _ => None,
+    }
+}
+
+/// One THEMEVAL property name → the scheme slot's `#rrggbb` (#392).
+/// The MS-VSDX direct-name table (numbers 1–8, dark/light,
+/// accentcolor/N, backgroundcolor) plus the plain-default selector
+/// properties the witnessed cells map through (`FillColor`/`LineColor`
+/// → accent1 — the fill and line oracles; `TextColor` → lt1 — the
+/// white-label witness). Quick-style MATRICES that modulate these
+/// defaults are a separate layer (#167) and are not faked here. Names
+/// arrive lower-cased and trimmed.
+fn theme_slot_color(doc: &Document, prop: &str) -> Option<String> {
+    let hex = |s: &Option<String>| {
+        s.clone()
+            .filter(|c| c.starts_with('#') && c.len() == 7)
+            .map(|c| c.to_ascii_uppercase())
+    };
+    let scheme = doc.theme_scheme_colors();
+    match prop {
+        "1" | "dark" => hex(&scheme.dk1),
+        "2" | "light" => hex(&scheme.lt1),
+        "3" | "accentcolor" | "fillcolor" | "linecolor" => hex(&scheme.accent1),
+        "4" | "accentcolor2" => hex(&scheme.accent2),
+        "5" | "accentcolor3" => hex(&scheme.accent3),
+        "6" | "accentcolor4" => hex(&scheme.accent4),
+        "7" | "accentcolor5" => hex(&scheme.accent5),
+        "8" | "accentcolor6" => hex(&scheme.accent6),
+        "backgroundcolor" => hex(&scheme.bkgnd),
+        "textcolor" => hex(&scheme.lt1),
+        p if p.starts_with("variantcolor") => p
+            .strip_prefix("variantcolor")
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|n| (1..=8).contains(n))
+            .and_then(|n| doc.theme_variant_colors().get(n - 1).cloned()),
+        _ => None,
+    }
+}
+
+/// Evaluate a THEMEVAL-bearing cell formula against the page theme
+/// (#392): every `THEMEVAL("Prop"[, fallback])` in the text is
+/// replaced with the resolved slot color as an RGB literal (an
+/// unresolvable property substitutes its fallback expression; with no
+/// fallback the whole evaluation gives up), `ISTHEMED()` becomes true,
+/// and `SETATREFEXPR(…)` wrappers unwrap to their expression — the
+/// formula engine already evaluates the rest (`GUARD`, `IF`,
+/// `TINT`/`SHADE`, `RGB`), which is what the shipped masters'
+/// theme-conditional stop and fill formulas need. `None` when anything
+/// fails to substitute or evaluate — the caller keeps the cached V.
+fn theme_formula_color(
+    doc: &Document,
+    cell: &str,
+    f: &str,
+    env: &vsdx::formula::Env,
+) -> Option<String> {
+    let substituted = substitute_theme_formula(doc, f, cell)?;
+    let n = vsdx::formula::eval(&substituted, env).ok()?.as_f64()?;
+    // The #122 color model packs a color as `(r<<16) | (g<<8) | b`.
+    let n = n as u32;
+    Some(format!(
+        "#{:02X}{:02X}{:02X}",
+        n >> 16,
+        (n >> 8) & 0xFF,
+        n & 0xFF
+    ))
+}
+
+/// The text rewrite behind [`theme_formula_color`]. Keywords are
+/// matched as written (Visio formulas are upper-case); string literals
+/// inside THEMEVAL's quoted property are the only non-ASCII carrier and
+/// are skipped over as data.
+fn substitute_theme_formula(doc: &Document, f: &str, cell: &str) -> Option<String> {
+    let mut out = String::with_capacity(f.len());
+    let mut rest = f;
+    loop {
+        let hit = ["THEMEVAL", "ISTHEMED", "SETATREFEXPR"]
+            .iter()
+            .filter_map(|k| rest.find(k).map(|p| (p, *k)))
+            .min_by_key(|(p, _)| *p);
+        let Some((p, kw)) = hit else {
+            out.push_str(rest);
+            return Some(out);
+        };
+        out.push_str(&rest[..p]);
+        let mut after = rest[p + kw.len()..].trim_start();
+        match kw {
+            "THEMEVAL" => {
+                after = after.strip_prefix('(')?;
+                let (prop, fallback, len) = parse_themeval_args(after)?;
+                // No quoted property: the no-arg form — the cell name
+                // carries the property (the Theme style's cells).
+                let lowered;
+                let prop = if prop.is_empty() {
+                    cell_theme_prop(cell)?
+                } else {
+                    lowered = prop.to_lowercase();
+                    &lowered
+                };
+                let replacement = match theme_slot_color(doc, prop) {
+                    // `#RRGGBB` → `RGB(r,g,b)` — the engine evaluates
+                    // the surrounding arithmetic (`TINT`, `SHADE`, …).
+                    Some(hex) => {
+                        let r = u8::from_str_radix(&hex[1..3], 16).ok()?;
+                        let g = u8::from_str_radix(&hex[3..5], 16).ok()?;
+                        let b = u8::from_str_radix(&hex[5..7], 16).ok()?;
+                        format!("RGB({r},{g},{b})")
+                    }
+                    // Unresolvable property: the fallback expression
+                    // stands in (it may itself carry THEMEVAL calls).
+                    None => substitute_theme_formula(doc, fallback.trim(), cell)?,
+                };
+                out.push_str(&replacement);
+                rest = &after[len..];
+            }
+            "ISTHEMED" => {
+                after = after.strip_prefix('(')?.trim_start();
+                after = after.strip_prefix(')')?;
+                out.push('1');
+                rest = after;
+            }
+            "SETATREFEXPR" => {
+                after = after.strip_prefix('(')?;
+                let close = matching_paren(after)?;
+                out.push_str(&substitute_theme_formula(doc, &after[..close], cell)?);
+                rest = &after[close + 1..];
+            }
+            _ => unreachable!("keyword comes from the fixed list above"),
+        }
+    }
+}
+
+/// THEMEVAL's argument list: the quoted property (possibly absent for
+/// the no-arg form), the optional fallback expression after the comma,
+/// and how many bytes of `after` the whole call spans (up to and
+/// including its closing paren).
+fn parse_themeval_args(after: &str) -> Option<(&str, &str, usize)> {
+    let mut rest = after.trim_start();
+    let prop = if let Some(r) = rest.strip_prefix('"') {
+        let end = r.find('"')?;
+        let prop = &r[..end];
+        rest = r[end + 1..].trim_start();
+        prop
+    } else {
+        ""
+    };
+    let (fallback, len) = if let Some(r) = rest.strip_prefix(',') {
+        let close = matching_paren(r)?;
+        (&r[..close], after.len() - r.len() + close + 1)
+    } else {
+        let close = matching_paren(rest)?;
+        ("", after.len() - rest.len() + close + 1)
+    };
+    Some((prop, fallback, len))
+}
+
+/// Index of the `)` matching the `(` at position 0 of `s` (which does
+/// not include the open paren). Parens inside a quoted string literal
+/// are data: the literal is skipped whole.
+fn matching_paren(s: &str) -> Option<usize> {
+    let mut depth = 1i32;
+    let mut i = 0;
+    let bytes = s.as_bytes();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            b'"' => {
+                // A string literal's parens are data: skip it whole.
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+                if i >= bytes.len() {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Standard color table for indices 0–23, verbatim from [MS-VSDX]
 /// "Color Table": any integer color value ≤ 23 resolves here; ≥ 24 resolves
 /// through the document `Colors` table.

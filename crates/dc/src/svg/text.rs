@@ -184,7 +184,14 @@ pub fn text_block(doc: &Document, page: &vsdx::Page, shape_id: i64) -> Option<Te
     };
     let width = get("Width").unwrap_or(1.0);
     let height = get("Height").unwrap_or(1.0);
-    Some(resolve_text_block(doc, s, &chain, width, height))
+    Some(resolve_text_block_for_page(
+        doc,
+        Some(page),
+        s,
+        &chain,
+        width,
+        height,
+    ))
 }
 
 /// The shape's text block in PAGE coordinates (inches, y-up, origin
@@ -207,7 +214,7 @@ pub fn text_block_page_rect(
     };
     let width = get("Width").unwrap_or(1.0);
     let height = get("Height").unwrap_or(1.0);
-    let tb = resolve_text_block(doc, s, &chain, width, height);
+    let tb = resolve_text_block_for_page(doc, Some(page), s, &chain, width, height);
     // Shape-local → parent-local (v1, unrotated: the same
     // pin-anchored placement `shape_page_rect` uses for the shape
     // rect) → page through the ancestor chain.
@@ -292,8 +299,25 @@ pub fn text_first_baseline(tb: &TextBlock, total_h: f64, first_line_size: f64) -
 
 /// The cell resolution behind [`TextBlock`] — shared by `emit_text`
 /// (which paints from it) and the public [`text_block`] wrapper.
+/// Theme-less: the MEASUREMENT paths (`SheetTextMeasure`, the ink-box
+/// walk) call this — a block's color never moves its layout, and the
+/// callers have no page to arm the theme with.
 pub(crate) fn resolve_text_block(
     doc: &Document,
+    s: &Shape,
+    chain: &[&Shape],
+    width: f64,
+    height: f64,
+) -> TextBlock {
+    resolve_text_block_for_page(doc, None, s, chain, width, height)
+}
+
+/// [`resolve_text_block`] with the page theme armed (#392): the block's
+/// color cell — `THEMEVAL()` on the Theme style's Character row —
+/// resolves against the page's scheme instead of falling to black.
+pub(crate) fn resolve_text_block_for_page(
+    doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     width: f64,
@@ -318,7 +342,15 @@ pub(crate) fn resolve_text_block(
     // `char_cell`, so a LangID-only instance row picks them up from the
     // master/style rows instead of silently taking the built-in defaults.
     let color = char_cell(doc, s, chain, "Color")
-        .map(|c| color_value(doc, c.v.as_deref().unwrap_or(""), c.f.as_deref()))
+        .map(|c| {
+            color_value_themed(
+                doc,
+                page,
+                "Color",
+                c.v.as_deref().unwrap_or(""),
+                c.f.as_deref(),
+            )
+        })
         .unwrap_or_else(|| "#000000".into());
     let style_bits = char_cell(doc, s, chain, "Style")
         .and_then(|c| c.numeric())
@@ -1103,6 +1135,7 @@ pub(crate) fn text_hidden(doc: &Document, s: &Shape, chain: &[&Shape]) -> bool {
 #[allow(clippy::too_many_arguments)] // placement + flip axes + the #22 skip + #124 greek ctx + #267 fields
 pub(crate) fn emit_text(
     doc: &Document,
+    page: Option<&vsdx::Page>,
     s: &Shape,
     chain: &[&Shape],
     width: f64,
@@ -1145,13 +1178,13 @@ pub(crate) fn emit_text(
     else {
         return;
     };
-    let tb = resolve_text_block(doc, s, chain, width, height);
+    let tb = resolve_text_block_for_page(doc, page, s, chain, width, height);
     // Character runs (`<cp IX='n'/>` markers → Character rows) and the
     // layout text: U+2028 is a line break, a tab advances like four
     // spaces (Visio 2021 witness c03 — tab stops are not modeled).
     // Blocks without differing runs keep their exact former output.
     let runs = if substituted.is_none() {
-        text_runs(doc, s, chain, &tb)
+        text_runs_for_page(doc, page, s, chain, &tb)
     } else {
         None
     };
@@ -2189,6 +2222,18 @@ pub(crate) fn text_runs(
     chain: &[&Shape],
     tb: &TextBlock,
 ) -> Option<TextRuns> {
+    text_runs_for_page(doc, None, s, chain, tb)
+}
+
+/// [`text_runs`] with the page theme armed (#392): a themed run color
+/// resolves against the page's scheme instead of falling to black.
+pub(crate) fn text_runs_for_page(
+    doc: &Document,
+    page: Option<&vsdx::Page>,
+    s: &Shape,
+    chain: &[&Shape],
+    tb: &TextBlock,
+) -> Option<TextRuns> {
     let tsheet = crate::fields::text_sheet(doc, s, chain);
     let raw = tsheet.text_raw.as_deref()?;
     if !raw.contains("<cp") {
@@ -2258,7 +2303,15 @@ pub(crate) fn text_runs(
             // row's color (the network LLD: address lines under a green
             // heading came out green, Visio draws them black).
             let color = row_cell_with(ix, "Color", true)
-                .map(|c| color_value(doc, c.v.as_deref().unwrap_or(""), c.f.as_deref()))
+                .map(|c| {
+                    color_value_themed(
+                        doc,
+                        page,
+                        "Color",
+                        c.v.as_deref().unwrap_or(""),
+                        c.f.as_deref(),
+                    )
+                })
                 .filter(|c| !c.eq_ignore_ascii_case(&tb.color));
             let bits = row_cell(ix, "Style")
                 .and_then(|c| c.numeric())

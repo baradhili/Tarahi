@@ -1,0 +1,427 @@
+//! The page-theme render resolution (#392): the synthetic fixture
+//! rebuilds the witnessed chain — an inline package carrying the
+//! Office `<a:clrScheme>`, a page sheet with `ThemeIndex`/
+//! `ColorSchemeIndex`, the No Style → Normal → Theme stylesheet chain
+//! with `V='Themed' F='THEMEVAL()'` cells, and shapes carrying no
+//! fill/line cells of their own — and pins both directions: the
+//! themed render carries the scheme colors (`#5B9BD5` fill, lt1
+//! `#FEFFFF` labels — the Visio 2021 oracle), the theme-less control
+//! stays white/black, and the two-arg `THEMEVAL("Prop", fallback)`
+//! resolves each way. Values are the corpus witnesses
+//! (`themed-rects-aspose.vsdx` and friends), never Microsoft content:
+//! the fixture is built inline through the model, like every synthetic
+//! one.
+
+use super::*;
+use std::io::Write as _;
+use vsdx::model::{IndexChild, StyleSheet};
+
+/// The Office `<a:clrScheme>` every #392 themed sample ships — twelve
+/// srgbClr slots plus the `vt:bkgnd` extension, values as witnessed
+/// (`lt1` off-by-one white included).
+const OFFICE_CLR_SCHEME: &str = r#"<a:theme><a:themeElements><a:clrScheme name="Office">
+<a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FEFFFF"/></a:lt1>
+<a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>
+<a:accent1><a:srgbClr val="5B9BD5"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+<a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+<a:accent5><a:srgbClr val="4672C4"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+<a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink>
+<a:extLst><a:ext uri="{E5AB0F22-1F6E-4C1F-AFAB-0C16D3C8B3D8}">
+<vt:bkgnd><a:srgbClr val="FFFFFF"/></vt:bkgnd></a:ext></a:extLst>
+</a:clrScheme></a:themeElements></a:theme>"#;
+
+/// An inline package whose only part is `visio/theme/theme1.xml` —
+/// enough for [`Document::theme_scheme_colors`] to read the scheme.
+fn doc_with_theme_xml(theme_xml: &str) -> Document {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("[Content_Types].xml", opts).unwrap();
+        z.write_all(br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#)
+            .unwrap();
+        z.start_file("visio/theme/theme1.xml", opts).unwrap();
+        z.write_all(theme_xml.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    buf.set_position(0);
+    Document {
+        package: Some(vsdx::Package::from_reader(buf).unwrap()),
+        ..Document::default()
+    }
+}
+
+/// A page sheet carrying the theme selector cells (`33` = the Office
+/// scheme the samples ship); `None` builds a bare theme-less page.
+fn themed_page(index: Option<&str>) -> Page {
+    let mut page = Page::default();
+    if let Some(v) = index {
+        let mut sheet = Sheet::default();
+        sheet.set_cell("ThemeIndex", Cell::value(v));
+        sheet.set_cell("ColorSchemeIndex", Cell::value(v));
+        page.children.push(IndexChild::Sheet {
+            tag: "PageSheet".to_string(),
+            sheet,
+        });
+    }
+    page
+}
+
+/// The witnessed chain: No Style (white fill / black line) ← Normal ←
+/// Theme (`V='Themed' F='THEMEVAL()'` on the fill, line, and first
+/// Character row), plus the plain 1×1 shape on `page` with no fill or
+/// line cells of its own. Returns (doc, page_id, shape_id).
+fn witnessed_doc(theme_index: Option<&str>) -> (Document, i64, i64) {
+    let mut doc = doc_with_theme_xml(OFFICE_CLR_SCHEME);
+    let themed = |f: &str| Cell {
+        v: Some("Themed".into()),
+        f: Some(f.into()),
+        ..Cell::default()
+    };
+    let mut no_style = StyleSheet::default();
+    no_style.sheet.set_cell("FillForegnd", Cell::value("1"));
+    no_style.sheet.set_cell("LineColor", Cell::value("0"));
+    no_style.sheet.set_cell("FillPattern", Cell::value("1"));
+    let mut normal = StyleSheet {
+        id: 3,
+        ..Default::default()
+    };
+    for a in ["LineStyle", "FillStyle", "TextStyle"] {
+        normal.attrs.push((a.to_string(), "6".to_string()));
+    }
+    let mut theme = StyleSheet {
+        id: 6,
+        ..Default::default()
+    };
+    theme.sheet.set_cell("FillForegnd", themed("THEMEVAL()"));
+    theme.sheet.set_cell("LineColor", themed("THEMEVAL()"));
+    let mut char_row = Row::default();
+    char_row.cells.push(("Color".into(), themed("THEMEVAL()")));
+    theme.sheet.children.push(SheetChild::Section(Section {
+        name: "Character".into(),
+        rows: vec![char_row],
+        ..Section::default()
+    }));
+    doc.stylesheets.extend([no_style, normal, theme]);
+    let mut shape = Shape {
+        id: 1,
+        fill_style: Some(3),
+        line_style: Some(3),
+        text_style: Some(3),
+        ..Shape::default()
+    };
+    shape.sheet.set_cell("Width", Cell::value("2"));
+    shape.sheet.set_cell("Height", Cell::value("1"));
+    shape.sheet.set_cell("PinX", Cell::value("3"));
+    shape.sheet.set_cell("PinY", Cell::value("3"));
+    shape.sheet.set_cell("LocPinX", Cell::value("1"));
+    shape.sheet.set_cell("LocPinY", Cell::value("0.5"));
+    // The rectangle outline: a plain MoveTo/LineTo loop in local units.
+    let pt = |t: &str, x: &str, y: &str| vsdx::Row {
+        t: Some(t.into()),
+        cells: vec![("X".into(), Cell::value(x)), ("Y".into(), Cell::value(y))],
+        ..Row::default()
+    };
+    shape.sheet.children.push(SheetChild::Section(Section {
+        name: "Geometry".into(),
+        cells: vec![("NoFill".into(), Cell::value("0"))],
+        rows: vec![
+            pt("MoveTo", "0", "0"),
+            pt("LineTo", "Width", "0"),
+            pt("LineTo", "Width", "Height"),
+            pt("LineTo", "0", "Height"),
+            pt("LineTo", "0", "0"),
+        ],
+        ..Section::default()
+    }));
+    doc.pages.push(themed_page(theme_index));
+    let page_id = doc.pages[0].id;
+    doc.pages[0].shapes.push(shape);
+    (doc, page_id, 1)
+}
+
+#[test]
+fn themed_page_renders_the_scheme_fill_and_the_control_stays_white() {
+    let (doc, _page_id, shape_id) = witnessed_doc(Some("33"));
+    let svg = render_page(&doc, &doc.pages[0]).unwrap();
+    assert!(
+        svg.contains(r##"fill="#5B9BD5""##),
+        "the witnessed fill draws accent1: {}",
+        &svg
+    );
+    assert!(
+        svg.contains(r##"stroke="#5B9BD5""##),
+        "the witnessed line draws accent1 (theme blue)"
+    );
+    // The corpus witness behind the issue: the same drawing with the
+    // page theme gone keeps No Style — white fill, black line.
+    let (bare, _pid, _sid) = witnessed_doc(None);
+    let plain = render_page(&bare, &bare.pages[0]).unwrap();
+    assert!(
+        plain.contains(r##"fill="#FFFFFF""##),
+        "the theme-less control keeps the No Style white fill"
+    );
+    assert!(
+        plain.contains(r##"stroke="#000000""##),
+        "the theme-less control keeps the No Style black line"
+    );
+    assert!(
+        !plain.contains("#5B9BD5"),
+        "theme-less paint never shows a theme color"
+    );
+    let _ = shape_id;
+}
+
+#[test]
+fn themed_text_draws_lt1_and_the_control_stays_black() {
+    let (mut doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
+    doc.pages[0].shapes[0]
+        .sheet
+        .set_cell("TheText", Cell::value("themed"));
+    let chain = [&doc.pages[0].shapes[0]];
+    let tb = resolve_text_block_for_page(&doc, Some(&doc.pages[0]), &chain[0], &chain, 2.0, 1.0);
+    assert_eq!(tb.color, "#FEFFFF", "the label draws lt1 as stored");
+    // Theme-less control: No Style black.
+    let (bare, _pid, _sid) = witnessed_doc(None);
+    let bare_chain = [&bare.pages[0].shapes[0]];
+    let plain = resolve_text_block_for_page(&bare, None, &bare_chain[0], &bare_chain, 2.0, 1.0);
+    assert_eq!(plain.color, "#000000");
+}
+
+#[test]
+fn two_arg_themeval_resolves_both_ways() {
+    let (doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
+    // The shipped-masters form: `V` caches the theme-less fallback,
+    // the formula names the property (`LineColor`/`TextColor` carry
+    // plain defaults, `ShadowColor` has no slot in the table and
+    // keeps the fallback).
+    let master = vsdx::Master {
+        id: 7,
+        shapes: vec![{
+            let mut root = Shape {
+                id: 70,
+                ..Shape::default()
+            };
+            root.sheet.set_cell(
+                "LineColor",
+                Cell {
+                    v: Some("#373773".into()),
+                    f: Some(r#"THEMEVAL("LineColor",RGB(55,55,115))"#.into()),
+                    ..Cell::default()
+                },
+            );
+            root
+        }],
+        ..vsdx::Master::default()
+    };
+    let mut themed = doc.clone();
+    themed.masters.push(master);
+    let inst = Shape {
+        id: 90,
+        master: Some(7),
+        ..Shape::default()
+    };
+    themed.pages[0].shapes.push(inst.clone());
+    let page = &themed.pages[0];
+    assert_eq!(
+        themed_color_string(&themed, Some(page), &inst, &[], "LineColor"),
+        "#5B9BD5",
+        "the themed page answers the named property"
+    );
+    // Theme-less: the cached V stands (the second argument's value, as
+    // Visio wrote it).
+    let themeless0 = witnessed_doc(None).0;
+    let mut themeless = themeless0;
+    themeless.masters = themed.masters.clone();
+    themeless.pages[0].shapes.push(inst);
+    assert_eq!(
+        themed_color_string(
+            &themeless,
+            None,
+            &themeless.pages[0].shapes[1],
+            &[],
+            "LineColor"
+        ),
+        "#373773",
+        "the theme-less page keeps the cached fallback"
+    );
+    // An unresolvable property with a fallback expression resolves to
+    // the fallback even themed — the master's ShadowColor form.
+    let m2 = vsdx::Master {
+        id: 8,
+        shapes: vec![{
+            let mut root = Shape {
+                id: 71,
+                ..Shape::default()
+            };
+            root.sheet.set_cell(
+                "LineColor",
+                Cell {
+                    v: Some("#dddddd".into()),
+                    f: Some(r#"THEMEVAL("ShadowColor",RGB(221,221,221))"#.into()),
+                    ..Cell::default()
+                },
+            );
+            root
+        }],
+        ..vsdx::Master::default()
+    };
+    themed.masters.push(m2);
+    let inst2 = Shape {
+        id: 91,
+        master: Some(8),
+        ..Shape::default()
+    };
+    themed.pages[0].shapes.push(inst2);
+    assert_eq!(
+        themed_color_string(
+            &themed,
+            Some(&themed.pages[0]),
+            &themed.pages[0].shapes[2],
+            &[],
+            "LineColor"
+        ),
+        "#DDDDDD",
+        "a property with no slot falls to its fallback argument"
+    );
+}
+
+#[test]
+fn theme_conditional_gradient_stop_resolves_the_tint() {
+    let (doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
+    // The netloc-m Cloud stop form: cached theme-less V, the formula
+    // guarded between ISTHEMED() branches, TINT over THEMEVAL inside.
+    let mut s = Shape {
+        id: 2,
+        ..Shape::default()
+    };
+    s.sheet.set_cell("FillGradientEnabled", Cell::value("1"));
+    let stop = |ix: i64, v: &str, f: &str| vsdx::Row {
+        ix,
+        cells: vec![(
+            "GradientStopColor".into(),
+            Cell {
+                v: Some(v.into()),
+                f: Some(f.into()),
+                ..Cell::default()
+            },
+        )],
+        ..Row::default()
+    };
+    s.sheet.children.push(SheetChild::Section(Section {
+        name: "FillGradient".into(),
+        rows: vec![
+            stop(
+                0,
+                "#ffffff",
+                r#"GUARD(IF(ISTHEMED(),SETATREFEXPR(TINT(THEMEVAL("FillColor"),20)),SETATREFEXPR(RGB(255,255,255))))"#,
+            ),
+            stop(
+                1,
+                "#dfdfdf",
+                r#"GUARD(IF(ISTHEMED(),SETATREFEXPR(SHADE(THEMEVAL("FillColor2"),20)),SETATREFEXPR(RGB(223,223,223))))"#,
+            ),
+        ],
+        ..Section::default()
+    }));
+    let mut themed = doc.clone();
+    themed.pages[0].shapes.push(s.clone());
+    let stops = gradient_stops(
+        &themed,
+        Some(&themed.pages[0]),
+        &themed.pages[0].shapes[1],
+        &[],
+        "Fill",
+    );
+    assert_eq!(stops.len(), 2, "both stops survive the themed page");
+    // TINT(accent1, 20) through the formula engine — the same
+    // #122-parity arithmetic Visio applies.
+    let e = vsdx::formula::Env::new();
+    let tinted = vsdx::formula::eval("TINT(RGB(91,155,213),20)", &e)
+        .unwrap()
+        .as_f64()
+        .unwrap() as u32;
+    let expected = format!(
+        "#{:02X}{:02X}{:02X}",
+        tinted >> 16,
+        (tinted >> 8) & 0xFF,
+        tinted & 0xFF
+    );
+    assert_eq!(stops[0].0, expected, "stop 0 tints accent1");
+    // Theme-less: the cached V stands for every stop.
+    let themeless0 = witnessed_doc(None).0;
+    let mut themeless = themeless0;
+    themeless.pages[0].shapes.push(s);
+    let plain = gradient_stops(&themeless, None, &themeless.pages[0].shapes[1], &[], "Fill");
+    assert_eq!(
+        plain.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),
+        vec!["#ffffff", "#dfdfdf"],
+        "the theme-less page keeps the cached stop colors"
+    );
+}
+
+#[test]
+fn unresolvable_themed_stop_drops_instead_of_painting_black() {
+    let (doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
+    // A stop whose THEMEVAL names a property with no slot and carries
+    // no fallback: the theme cannot answer it, so the stop drops —
+    // never a black stand-in (the #392 collapse the fix removes).
+    let mut s = Shape {
+        id: 3,
+        ..Shape::default()
+    };
+    s.sheet.set_cell("FillGradientEnabled", Cell::value("1"));
+    s.sheet.children.push(SheetChild::Section(Section {
+        name: "FillGradient".into(),
+        rows: vec![vsdx::Row {
+            ix: 0,
+            cells: vec![(
+                "GradientStopColor".into(),
+                Cell {
+                    v: Some("Themed".into()),
+                    f: Some(r#"THEMEVAL("UnmodeledProp")"#.into()),
+                    ..Cell::default()
+                },
+            )],
+            ..Row::default()
+        }],
+        ..Section::default()
+    }));
+    let mut themed = doc.clone();
+    themed.pages[0].shapes.push(s);
+    let stops = gradient_stops(
+        &themed,
+        Some(&themed.pages[0]),
+        &themed.pages[0].shapes[1],
+        &[],
+        "Fill",
+    );
+    assert!(
+        stops.is_empty(),
+        "the unresolvable themed stop drops: {stops:?}"
+    );
+}
+
+#[test]
+fn legacy_theme_fill_regression_shape() {
+    // The regression shape for the whole fix: the witnessed rects
+    // drawing's master instance (fill cells only on the Theme style,
+    // nothing local) on a themed page paints accent1; the same
+    // instance theme-less paints No Style. A future regression in the
+    // cascade, the resolver, or the render threading fails here.
+    for (index, fill, line) in [
+        (Some("33"), "#5B9BD5", "#5B9BD5"),
+        (None, "#FFFFFF", "#000000"),
+    ] {
+        let (doc, _pid, _sid) = witnessed_doc(index);
+        let svg = render_page(&doc, &doc.pages[0]).unwrap();
+        assert!(
+            svg.contains(&format!(r##"fill="{fill}""##)),
+            "index {index:?}: the fill draws {fill}"
+        );
+        assert!(
+            svg.contains(&format!(r##"stroke="{line}""##)),
+            "index {index:?}: the line draws {line}"
+        );
+    }
+}
