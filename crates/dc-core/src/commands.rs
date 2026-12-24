@@ -3741,6 +3741,23 @@ impl crate::Command for DuplicateShape {
         if !shape_path(&doc.pages[pi].shapes, self.shape, &mut path) {
             bail!("shape {} not found on page {}", self.shape, self.page);
         }
+        // #637 review: enforce the no-source sentinel's "never
+        // resolves" claim BEFORE any mutation — see
+        // `check_no_master_source_collision`.
+        {
+            let shapes = &doc.pages[pi].shapes;
+            let mut chain: Vec<&Shape> = Vec::new();
+            let mut cur: &[Shape] = shapes;
+            for idx in &path[..path.len() - 1] {
+                chain.push(&cur[*idx]);
+                cur = &cur[*idx].sub_shapes;
+            }
+            if let Some(last) = path.last() {
+                let source: &Shape = &cur[*last];
+                chain.push(source);
+                check_no_master_source_collision(doc, &source.sub_shapes, &chain)?;
+            }
+        }
         let src = take_shape(&mut doc.pages[pi].shapes, self.shape)
             .ok_or_else(|| anyhow::anyhow!("shape {} vanished", self.shape))?;
         let mut copy = src.clone();
@@ -3885,6 +3902,41 @@ fn pin_bare_master_sources(doc: &Document, copy: &mut Shape) {
 /// is the top of the schema's `MasterShape` domain (`xsd:unsignedInt`)
 /// — a serialized pin stays format-valid while remaining unresolvable.
 const NO_MASTER_SOURCE: i64 = u32::MAX as i64;
+
+/// Enforce the sentinel's "never resolves" claim before a duplicate
+/// mutates anything: if a master a bare member of `subtree` would pin
+/// against really carries a child with the sentinel ID, the pin would
+/// silently bind it — refuse the duplicate instead. No real file has
+/// such an ID (master IDs are sequential and tiny), but the claim is
+/// enforced, not assumed.
+fn check_no_master_source_collision(
+    doc: &Document,
+    subtree: &[Shape],
+    ancestors: &[&Shape],
+) -> Result<()> {
+    for s in subtree {
+        if s.master_shape.is_none() && s.master.is_none() {
+            if let Some(a) = ancestors.iter().rev().find(|a| a.master.is_some()) {
+                if doc.instance_source(s, ancestors).is_none() {
+                    let m = doc.master(a.master.unwrap_or(0));
+                    if m.is_some_and(|m| {
+                        vsdx::model::find_shape_by_id(&m.shapes, NO_MASTER_SOURCE).is_some()
+                    }) {
+                        bail!(
+                            "cannot duplicate: master {} carries a shape with the reserved \
+                             no-source ID {NO_MASTER_SOURCE}",
+                            a.master.unwrap_or(0)
+                        );
+                    }
+                }
+            }
+        }
+        let mut chain: Vec<&Shape> = ancestors.to_vec();
+        chain.push(s);
+        check_no_master_source_collision(doc, &s.sub_shapes, &chain)?;
+    }
+    Ok(())
+}
 
 /// Walk a cloned subtree immutably, recording `(index path, master
 /// child ID — or [`NO_MASTER_SOURCE`])` for every bare member.
@@ -4149,37 +4201,23 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
             copied = start;
             // Live-target context: the innermost enclosing function
             // consumes the string as a reference (SETF's target or
-            // formula-to-install, GETREF's reference). The span's
-            // content is then a FORMULA at its own quoting level:
-            // escaped-quote pairs (`""`) are THAT formula's string
-            // delimiters, so they toggle a nested-literal state —
-            // tokens inside stay verbatim (display values), tokens
-            // outside are live references and follow the clone.
+            // formula-to-install, GETREF's reference). The content is
+            // then a FORMULA at its own quoting level: decode the
+            // `""` escapes and scan it with THESE SAME RULES — the
+            // recursion handles its strings, its function contexts
+            // (a nested `GETREF("Sheet.3!W")` target follows the
+            // clone; an `IF` branch string stays display text) and
+            // single-quoted names — and the result is re-escaped.
             let live = fns.last().is_some_and(|(s, e, _)| {
                 f[*s..*e].eq_ignore_ascii_case("SETF") || f[*s..*e].eq_ignore_ascii_case("GETREF")
             });
             if live {
-                let mut k = start;
-                let mut in_nested = false;
-                while k < close {
-                    if b[k] == b'"' {
-                        if k + 1 < close && b[k + 1] == b'"' {
-                            k += 2;
-                            in_nested = !in_nested;
-                        } else {
-                            k += 1;
-                        }
-                        continue;
-                    }
-                    if in_nested {
-                        k += 1;
-                        continue;
-                    }
-                    if let Some(next) = try_token!(k, start) {
-                        k = next;
-                    } else {
-                        k += 1;
-                    }
+                let decoded = f[start..close].replace("\"\"", "\"");
+                if let Some(installed) = remap_formula(&decoded, map) {
+                    out.push_str(&f[copied..start]);
+                    out.push_str(&installed.replace('"', "\"\""));
+                    copied = close;
+                    changed = true;
                 }
             }
             out.push_str(&f[copied..close]);
@@ -4212,8 +4250,17 @@ fn remap_formula(f: &str, map: &std::collections::HashMap<i64, i64>) -> Option<S
                 while i < b.len() && is_ident_byte(b[i]) {
                     i += 1;
                 }
-                if i < b.len() && b[i] == b'(' {
+                // The formula lexer accepts whitespace between the
+                // function name and its `(` (`SETF ("…",1)`) — skip
+                // it before the call test, keeping the recorded name
+                // range on the name alone.
+                let mut j = i;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < b.len() && b[j] == b'(' {
                     fns.push((s0, i, depth + 1));
+                    i = j;
                 }
             }
             b'(' => {

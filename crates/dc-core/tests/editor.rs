@@ -2009,6 +2009,25 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
         "ShdwForegnd",
         cell(format!("SETF(GetRef(User.y),\"\"\"Sheet.{m2}!Width\"\"\")")),
     );
+    // A NESTED live target one quoting level down: the installed
+    // formula is itself a SETF whose target carries the reference.
+    m1_shape.sheet.set_cell(
+        "FillBkgnd",
+        cell(format!(
+            "SETF(GetRef(User.z),\"SETF(\"\"Sheet.{m2}!Width\"\",1)\")"
+        )),
+    );
+    // A single-quoted shape NAME inside a live quoted target stays a
+    // name.
+    m1_shape.sheet.set_cell(
+        "LinePattern",
+        cell(format!("SETF(GetRef(User.w),\"'A Sheet.{m2}!B'!Width\")")),
+    );
+    // The formula lexer accepts whitespace before the call's `(` —
+    // the function context must survive it.
+    m1_shape
+        .sheet
+        .set_cell("Angle", cell(format!("SETF (\"Sheet.{m2}!User.flag\",1)")));
     let m2_shape = Shape {
         id: m2,
         ..Default::default()
@@ -2134,6 +2153,40 @@ fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
     assert_eq!(
         formula(&page_shapes, m1, "ShdwForegnd"),
         format!("SETF(GetRef(User.y),\"\"\"Sheet.{m2}!Width\"\"\")")
+    );
+    // The nested SETF target one quoting level down is live and
+    // follows the clone; the single-quoted NAME inside the quoted
+    // target does not; the whitespace-separated SETF is recognized.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "FillBkgnd"),
+        format!(
+            "SETF(GetRef(User.z),\"SETF(\"\"Sheet.{}!Width\"\",1)\")",
+            new_root + 2
+        ),
+        "the nested installed SETF target follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "LinePattern"),
+        format!("SETF(GetRef(User.w),\"'A Sheet.{m2}!B'!Width\")"),
+        "the single-quoted name inside the quoted target stays"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "Angle"),
+        format!("SETF (\"Sheet.{}!User.flag\",1)", new_root + 2),
+        "whitespace before the call parenthesis keeps the context"
+    );
+    // And the originals keep all three verbatim.
+    assert_eq!(
+        formula(&page_shapes, m1, "FillBkgnd"),
+        format!("SETF(GetRef(User.z),\"SETF(\"\"Sheet.{m2}!Width\"\",1)\")")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "LinePattern"),
+        format!("SETF(GetRef(User.w),\"'A Sheet.{m2}!B'!Width\")")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "Angle"),
+        format!("SETF (\"Sheet.{m2}!User.flag\",1)")
     );
 }
 
@@ -2398,6 +2451,61 @@ fn duplicate_pins_bare_members_master_sources_before_renumbering() {
         clone_unres2.master_shape,
         Some(4_294_967_295),
         "the sentinel survives the save"
+    );
+}
+
+/// #637 review: the no-source sentinel's "never resolves" claim is
+/// ENFORCED, not assumed — a master that really carries a child with
+/// the sentinel ID (absurd for real files, representable per schema)
+/// refuses the duplicate BEFORE any mutation, leaving the document
+/// untouched.
+#[test]
+fn duplicate_refuses_when_the_no_source_pin_could_resolve() {
+    let mut doc = vsdx::Document::default();
+    let sentinel_child = vsdx::model::Shape {
+        id: 4_294_967_295,
+        ..Default::default()
+    };
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![sentinel_child],
+        ..Default::default()
+    });
+    let bare = vsdx::model::Shape {
+        id: 1,
+        ..Default::default()
+    };
+    let group = vsdx::model::Shape {
+        id: 3,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![bare],
+        ..Default::default()
+    };
+    let page_id = 1;
+    doc.pages.push(vsdx::model::Page {
+        id: page_id,
+        name: "Page-1".into(),
+        shapes: vec![group],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    // The duplicate is refused: the bare member's master lookup
+    // resolves to nothing, so pinning it would need the sentinel —
+    // and the consulted master carries a child with exactly that ID.
+    assert!(
+        ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+            .is_err(),
+        "the sentinel collision refuses the duplicate"
+    );
+    // Nothing changed: the source is intact with its original IDs.
+    let page_shapes = ed.doc.pages[0].shapes.clone();
+    assert_eq!(page_shapes.len(), 1);
+    assert_eq!(page_shapes[0].id, 3);
+    assert_eq!(
+        page_shapes[0].sub_shapes[0].id, 1,
+        "the source stayed put with original IDs"
     );
 }
 
