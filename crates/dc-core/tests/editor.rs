@@ -2879,10 +2879,30 @@ fn duplicate_keeps_a_master_backed_roots_children_live() {
 /// LineStyle over its FillStyle, so filling the missing LineStyle
 /// field would re-anchor every generic-branch name from the target's
 /// fill onto the master child's line style — the field stays empty
-/// and the target's fill keeps answering.
+/// and the target's fill keeps answering. With DISTINCT stylesheet
+/// values on the two styles, the generic branch must resolve the
+/// fill's value before AND after, while the line formatting that
+/// only the source's line cascade carried is baked in as cells.
 #[test]
 fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
     let mut doc = vsdx::Document::default();
+    // Style 2 (the target's fill anchor): the generic branch's value.
+    // Style 3 (the master child's line cascade): the line formatting,
+    // and a DIFFERENT generic value the target must never pick up.
+    let mut style2 = vsdx::model::StyleSheet {
+        id: 2,
+        ..Default::default()
+    };
+    style2.sheet.set_cell("Rounding", Cell::value("0.1"));
+    let mut style3 = vsdx::model::StyleSheet {
+        id: 3,
+        ..Default::default()
+    };
+    style3.sheet.set_cell("Rounding", Cell::value("0.5"));
+    style3.sheet.set_cell("LineColor", Cell::value("2"));
+    style3.sheet.set_cell("LineWeight", Cell::value("0.05"));
+    doc.stylesheets.push(style2);
+    doc.stylesheets.push(style3);
     let mut mchild1 = Shape {
         id: 1,
         line_style: Some(3),
@@ -2894,7 +2914,7 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
         shapes: vec![mchild1],
         ..Default::default()
     });
-    let mut m1 = Shape {
+    let m1 = Shape {
         id: 1,
         fill_style: Some(2),
         attrs: vec![
@@ -2930,6 +2950,21 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
     });
     let mut ed = Editor::new(doc);
 
+    // Pre: the generic branch answers from the FILL style (0.1, never
+    // the line style's 0.5); the line formatting cascades through the
+    // master child's line style (style 3).
+    fn resolved(ed: &Editor, shapes: &[Shape], page_id: i64, sid: i64, name: &str) -> Option<f64> {
+        let sh = vsdx::model::find_shape_by_id(shapes, sid)?;
+        let chain = dc_core::scope::shape_chain(&ed.doc, page_id, sid).ok()?;
+        ed.doc
+            .resolve_cell(sh, &chain, name)
+            .and_then(|c| c.numeric())
+    }
+    let shapes = ed.doc.pages[0].shapes.clone();
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "Rounding"), Some(0.1));
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "LineColor"), Some(2.0));
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "LineWeight"), Some(0.05));
+
     ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
         .unwrap();
 
@@ -2948,15 +2983,31 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
         !clone_m1.attrs.iter().any(|(k, _)| k == "LineStyle"),
         "and nothing leaked into the serialized attributes"
     );
+    // The generic branch still answers from the fill style.
+    assert_eq!(
+        resolved(&ed, &shapes, page_id, 5, "Rounding"),
+        Some(0.1),
+        "the generic fallback keeps the fill's value, not the line style's"
+    );
+    // The line formatting that only the style cascade carried is
+    // baked in as local cells, so it survives the lost context.
+    assert_eq!(
+        resolved(&ed, &shapes, page_id, 5, "LineColor"),
+        Some(2.0),
+        "LineColor cascaded through the source's line style is baked"
+    );
+    assert_eq!(resolved(&ed, &shapes, page_id, 5, "LineWeight"), Some(0.05));
+    assert_eq!(
+        clone_m1
+            .sheet
+            .cell("LineColor")
+            .and_then(|c| c.v.as_deref()),
+        Some("2"),
+        "the bake is a local cell, not a live cascade"
+    );
     // The inherited cell values still arrive — the cell materialization
     // is unaffected by the style-field rule.
-    let chain = dc_core::scope::shape_chain(&ed.doc, page_id, 5).unwrap();
-    assert_eq!(
-        ed.doc
-            .resolve_cell(clone_m1, &chain, "Width")
-            .and_then(|c| c.numeric()),
-        Some(3.0)
-    );
+    assert_eq!(resolved(&ed, &shapes, page_id, 5, "Width"), Some(3.0));
 }
 
 /// #236: a duplicate of a NESTED member lands top-level (apply pushes

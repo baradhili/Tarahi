@@ -4065,7 +4065,7 @@ fn materialize_lost_master_context(doc: &Document, pi: usize, path: &[usize], co
         } else {
             shape_at_mut(&mut copy.sub_shapes, &p)
         };
-        Document::materialize_inheritance(target, &source);
+        doc.materialize_inheritance(target, &source);
     }
 }
 

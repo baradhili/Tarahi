@@ -391,7 +391,7 @@ impl Document {
     /// renderer's row merge and the Field lookups degrade without
     /// source context exactly as they did before this materialization
     /// existed — copying master-frame rows would render them unscaled.
-    pub fn materialize_inheritance(target: &mut Shape, source: &Shape) {
+    pub fn materialize_inheritance(&self, target: &mut Shape, source: &Shape) {
         // Cells: the source's non-inherited cells (the master step's
         // winners — `F='Inh'` rows never won it), skipping names the
         // target owns outright.
@@ -444,6 +444,70 @@ impl Document {
             if field.is_none() && fills {
                 *field = Some(v);
                 sync_shape_attr(&mut target.attrs, attr, &v.to_string());
+            }
+        }
+        // The mixed-style bake (#642 review round 3): when the
+        // LineStyle field was NOT filled above (the target's FillStyle
+        // anchors the generic fallback), the Line* names resolve
+        // post-move from No Style instead of the source's line
+        // cascade — `shape_style_for` picks Line* cells by the
+        // line_style field alone. The cell loop above covered the
+        // master child's OWN cells; whatever only the STYLE cascade
+        // carried is baked here from the source's line style, so the
+        // drawn line formatting survives the lost context.
+        let line_cascade = source
+            .line_style
+            .filter(|_| target.line_style.is_none() && target.fill_style.is_some());
+        if let Some(style_id) = line_cascade {
+            // Every LINE-branch name some style of the source's line
+            // cascade defines — the only Line* names the lost context
+            // could answer. The walk mirrors the cascade's hops (the
+            // sheet's own LineStyle linking cell, else the style's
+            // LineStyle attribute).
+            let mut names: Vec<String> = Vec::new();
+            let mut cur = self.stylesheet(style_id);
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..8 {
+                let Some(style) = cur else { break };
+                if !seen.insert(style.id) {
+                    break;
+                }
+                for child in &style.sheet.children {
+                    if let SheetChild::Cell(name, _) = child {
+                        // "LineStyle" on a style sheet is the parent
+                        // LINK, not a formatting cell.
+                        if name.starts_with("Line") && name != "LineStyle" {
+                            names.push(name.clone());
+                        }
+                    }
+                }
+                let next_id = style
+                    .sheet
+                    .cell("LineStyle")
+                    .and_then(|c| c.numeric())
+                    .map(|v| v as i64)
+                    .or_else(|| {
+                        style
+                            .attrs
+                            .iter()
+                            .find(|(n, _)| n == "LineStyle")
+                            .and_then(|(_, v)| v.parse::<i64>().ok())
+                    });
+                match next_id {
+                    Some(nid) if nid != style.id => cur = self.stylesheet(nid),
+                    _ => break,
+                }
+            }
+            for name in names {
+                // The target's own cell and the master child's cell
+                // both outrank the cascade — the former stays, the
+                // latter was already materialized by the cell loop.
+                if target.sheet.cell(&name).is_some() || source.sheet.cell(&name).is_some() {
+                    continue;
+                }
+                if let Some(c) = self.stylesheet_cascade_cell(style_id, &name) {
+                    target.sheet.set_cell(&name, c);
+                }
             }
         }
         // Named User rows: the target keeps its own (first occurrence
