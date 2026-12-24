@@ -104,6 +104,39 @@ const PAGE1: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 </Connects>
 </PageContents>"#;
 
+/// The page with a top-level group (ID 2) of two parsed members —
+/// member 3 references sibling 4 (in-tree), member 4 references the
+/// outside shape 1 and carries a section-LEVEL cell formula referencing
+/// member 3. The duplicate tests reopen a saved copy of this page.
+const PAGE1_GROUPED: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+</Shape>
+<Shape ID='2' Type='Group' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='1'/><Cell N='PinY' V='1'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='0'/><Cell N='LocPinY' V='0'/>
+  <Shapes>
+  <Shape ID='3' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+    <Cell N='PinX' V='0' F='Sheet.4!PinX*2'/><Cell N='PinY' V='0'/>
+    <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  </Shape>
+  <Shape ID='4' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+    <Cell N='PinX' V='1' F='Sheet.1!PinX'/><Cell N='PinY' V='0'/>
+    <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+    <Section N='Geometry' IX='0'>
+      <Cell N='NoShow' F='Sheet.3!User.Hide'/>
+      <Row T='MoveTo' IX='1'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row>
+    </Section>
+  </Shape>
+  </Shapes>
+</Shape>
+</Shapes>
+</PageContents>"#;
+
 const MASTERS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
 <Master ID='7' NameU='Box'>
@@ -148,7 +181,8 @@ fn fixture(tmp: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// The fixture package with further stored parts beside the standard
-/// ones.
+/// ones; an `extra` entry whose name matches a standard part REPLACES
+/// it (a same-named zip entry twice is an invalid archive).
 fn fixture_with(tmp: &std::path::Path, extra: &[(&str, &str)]) -> std::path::PathBuf {
     let path = tmp.join("fixture-with-extra.vsdx");
     write_fixture(&path, extra);
@@ -171,7 +205,13 @@ fn write_fixture(path: &std::path::Path, extra: &[(&str, &str)]) {
         ("visio/masters/_rels/masters.xml.rels", MASTERS_RELS),
         ("visio/masters/master1.xml", MASTER1),
     ];
-    for (name, data) in standard.iter().copied().chain(extra.iter().copied()) {
+    let mut parts: Vec<(&str, &str)> = standard
+        .iter()
+        .copied()
+        .filter(|(name, _)| !extra.iter().any(|(e, _)| e == name))
+        .collect();
+    parts.extend_from_slice(extra);
+    for (name, data) in parts {
         w.start_file(name, opts).unwrap();
         std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
     }
@@ -1627,6 +1667,900 @@ fn duplicate_shape_clones_offsets_and_undoes() {
     let shapes = &ed.doc.pages.iter().find(|p| p.id == page).unwrap().shapes;
     assert_eq!(shapes.len(), 1, "undo removes the duplicate only");
     assert_eq!(shapes[0].id, first);
+}
+
+/// #637: duplicating a group renumbers the cloned descendants — the
+/// deep clone used to keep the source's IDs, so two live trees
+/// collided and every first-match ID lookup resolved the copy's
+/// members into the original. In-tree `Sheet.<id>!` formulas follow
+/// the fresh IDs (a member's reference to a sibling names the clone's
+/// sibling, at any nesting depth), references to shapes OUTSIDE the
+/// subtree keep pointing at the originals, and the rewrite is
+/// case-insensitive (real files write `sheet.7!` inside quoted
+/// arguments) while re-emitting the canonical `Sheet.` form. Undo
+/// still removes the whole clone.
+#[test]
+fn duplicate_group_renumbers_descendants_and_rewires_in_tree_refs() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let base = dc_core::commands::next_shape_id(&ed.doc, page);
+    let (outside, gid, a, b, sub, c) = (base, base + 1, base + 2, base + 3, base + 4, base + 5);
+    ed.apply(AddShape {
+        page,
+        parent: None,
+        shape: Shape {
+            id: outside,
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    // The group: member a references SIBLING b (in-tree), member b
+    // references the OUTSIDE shape, and the nested sub's member c
+    // references UNCLE a (in-tree, cross-level, lowercase `sheet.`).
+    let cell = |f: String| vsdx::model::Cell {
+        f: Some(f),
+        ..Default::default()
+    };
+    let mut c_shape = Shape {
+        id: c,
+        ..Default::default()
+    };
+    c_shape
+        .sheet
+        .set_cell("Width", cell(format!("sheet.{a}!Width+0.5")));
+    let mut sub_shape = Shape {
+        id: sub,
+        type_: Some("Group".into()),
+        ..Default::default()
+    };
+    sub_shape.sub_shapes.push(c_shape);
+    let mut a_shape = Shape {
+        id: a,
+        ..Default::default()
+    };
+    a_shape
+        .sheet
+        .set_cell("PinX", cell(format!("Sheet.{b}!PinX*2")));
+    let mut b_shape = Shape {
+        id: b,
+        ..Default::default()
+    };
+    b_shape
+        .sheet
+        .set_cell("PinX", cell(format!("Sheet.{outside}!PinX")));
+    let mut group = Shape {
+        id: gid,
+        type_: Some("Group".into()),
+        ..Default::default()
+    };
+    group.sub_shapes = vec![a_shape, b_shape, sub_shape];
+    ed.apply(AddShape {
+        page,
+        parent: None,
+        shape: group,
+    })
+    .unwrap();
+
+    // Duplicate the whole group: the copy lands top-level at the
+    // page's next ID, members renumbered in document order beneath it.
+    let new_root = dc_core::commands::next_shape_id(&ed.doc, page);
+    ed.apply(dc_core::DuplicateShape::new(page, gid, (0.25, -0.25)))
+        .unwrap();
+
+    // No ID collisions anywhere on the page — the whole point.
+    fn collect(shapes: &[Shape], ids: &mut Vec<i64>) {
+        for s in shapes {
+            ids.push(s.id);
+            collect(&s.sub_shapes, ids);
+        }
+    }
+    fn formula(shapes: &[Shape], id: i64, name: &str) -> String {
+        vsdx::model::find_shape_by_id(shapes, id)
+            .unwrap_or_else(|| panic!("shape {id} missing"))
+            .sheet
+            .cell(name)
+            .and_then(|cel| cel.f.clone())
+            .unwrap_or_else(|| panic!("shape {id} has no {name} formula"))
+    }
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    let mut ids = Vec::new();
+    collect(&page_shapes, &mut ids);
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(ids.len(), unique.len(), "no colliding IDs: {ids:?}");
+
+    let clone = vsdx::model::find_shape_by_id(&page_shapes, new_root).unwrap();
+    // The clone's members are fresh document-order IDs (a', b', sub',
+    // then c' one level deeper); the originals keep theirs.
+    assert_eq!(
+        clone.sub_shapes.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![new_root + 1, new_root + 2, new_root + 3],
+        "the clone's members are fresh, document-order IDs"
+    );
+    assert_eq!(
+        clone.sub_shapes[2]
+            .sub_shapes
+            .iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>(),
+        vec![new_root + 4],
+        "the nested sub renumbered one level deeper"
+    );
+    // In-tree references follow the clone's fresh IDs at any depth;
+    // the rewrite emits the canonical `Sheet.` form whatever case it
+    // matched. The reference to the OUTSIDE shape stays original.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "PinX"),
+        format!("Sheet.{}!PinX*2", new_root + 2),
+        "a's reference to sibling b follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 4, "Width"),
+        format!("Sheet.{}!Width+0.5", new_root + 1),
+        "c's lowercase cross-level reference to uncle a follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 2, "PinX"),
+        format!("Sheet.{outside}!PinX"),
+        "b's reference to the outside shape keeps pointing at the original"
+    );
+    // The originals are untouched, original case included.
+    assert_eq!(
+        formula(&page_shapes, a, "PinX"),
+        format!("Sheet.{b}!PinX*2")
+    );
+    assert_eq!(
+        formula(&page_shapes, c, "Width"),
+        format!("sheet.{a}!Width+0.5")
+    );
+    assert_eq!(
+        formula(&page_shapes, b, "PinX"),
+        format!("Sheet.{outside}!PinX")
+    );
+
+    // Undo removes the whole clone and disturbs nothing else.
+    ed.undo().unwrap();
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    assert!(
+        page_shapes.iter().all(|s| s.id != new_root),
+        "undo removes the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, a, "PinX"),
+        format!("Sheet.{b}!PinX*2")
+    );
+}
+
+/// #637 against the real glue corpus: connectors1.vsdx carries two
+/// 3-member groups (IDs 5 and 9) and 20 top-level connectors glued to
+/// them with `Sheet.5!` / `Sheet.9!` formulas. Duplicating group 5
+/// must leave the page free of ID collisions, keep the original
+/// members under their IDs, and leave every connector formula
+/// pointing at the ORIGINAL groups — references from OUTSIDE the
+/// cloned subtree stay put, and with the renumbering in place they
+/// still resolve uniquely.
+#[test]
+fn duplicate_corpus_group_leaves_no_id_collisions_and_keeps_outside_glue() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/imported/connectors1.vsdx");
+    let mut ed = Editor::open(&path).unwrap();
+    let page = ed.doc.pages[0].id;
+    // The glued connectors (IDs 13..=32) sit OUTSIDE the group that is
+    // about to be duplicated; keep their formulas to compare after.
+    let glue_formulas = |shapes: &[Shape]| -> Vec<(i64, String, Option<String>)> {
+        let mut out = Vec::new();
+        for s in shapes {
+            if (13..=32).contains(&s.id) {
+                for child in &s.sheet.children {
+                    if let vsdx::model::SheetChild::Cell(name, cel) = child {
+                        if cel.f.is_some() {
+                            out.push((s.id, name.clone(), cel.f.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    };
+    let new_root = dc_core::commands::next_shape_id(&ed.doc, page);
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    let before = glue_formulas(&page_shapes);
+    assert!(
+        before.len() >= 20,
+        "the corpus drawing carries glued connectors"
+    );
+
+    ed.apply(dc_core::DuplicateShape::new(page, 5, (0.25, -0.25)))
+        .unwrap();
+
+    fn collect(shapes: &[Shape], ids: &mut Vec<i64>) {
+        for s in shapes {
+            ids.push(s.id);
+            collect(&s.sub_shapes, ids);
+        }
+    }
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    let mut ids = Vec::new();
+    collect(&page_shapes, &mut ids);
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(
+        ids.len(),
+        unique.len(),
+        "no colliding IDs after the duplicate"
+    );
+
+    // The original group 5 keeps its members; the clone carries the
+    // fresh document-order block above every existing ID.
+    let original = vsdx::model::find_shape_by_id(&page_shapes, 5).unwrap();
+    assert_eq!(
+        original.sub_shapes.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![6, 7, 8],
+        "the original keeps its members"
+    );
+    let clone = vsdx::model::find_shape_by_id(&page_shapes, new_root).unwrap();
+    assert_eq!(
+        clone.sub_shapes.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![new_root + 1, new_root + 2, new_root + 3],
+        "the clone's members are fresh IDs"
+    );
+    // Every outside connector keeps its glue formulas verbatim — they
+    // still resolve to the surviving originals.
+    assert_eq!(
+        glue_formulas(&page_shapes),
+        before,
+        "outside glue formulas are untouched"
+    );
+}
+
+/// #637 scope edges, corpus-verified: a cross-page-QUALIFIED
+/// reference (`Pages[Other]!Sheet.N!Width`) resolves its ID on the
+/// NAMED page's namespace and is NOT remapped (zero occurrences in
+/// the 685-package corpus, but the documented syntax allows them),
+/// while a quoted string argument that carries a live reference —
+/// `SETF("Sheet.N!User.flag", 1)`; the corpus's 122 quoted
+/// occurrences are all `SETF`/`GETREF` targets — MUST follow the
+/// clone, or the duplicate's wiring would retarget the original.
+#[test]
+fn duplicate_rewrites_quoted_setf_refs_but_not_cross_page_qualified_ones() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let base = dc_core::commands::next_shape_id(&ed.doc, page);
+    let (gid, m1, m2) = (base, base + 1, base + 2);
+    let cell = |f: String| vsdx::model::Cell {
+        f: Some(f),
+        ..Default::default()
+    };
+    let mut m1_shape = Shape {
+        id: m1,
+        ..Default::default()
+    };
+    // The qualifier's bracket names a page that does not exist here —
+    // the reference is not this page's namespace either way. The
+    // NameU reference below carries `Sheet.{m2}!` only as a SUFFIX of
+    // the longer name `MySheet.{m2}` — matching inside the name would
+    // corrupt a by-name reference to an outside shape.
+    m1_shape
+        .sheet
+        .set_cell("PinX", cell(format!("Pages[Other]!Sheet.{m2}!Width")));
+    m1_shape
+        .sheet
+        .set_cell("Height", cell(format!("MySheet.{m2}!Height")));
+    // A single-quoted shape NAME can carry `Sheet.N!` as part of the
+    // name itself — the quoted span is a name, not a reference token.
+    m1_shape
+        .sheet
+        .set_cell("LineWeight", cell(format!("'A Sheet.{m2}!B'!Width")));
+    m1_shape
+        .sheet
+        .set_cell("Width", cell(format!("SETF(\"Sheet.{m2}!User.flag\",1)")));
+    // Display text under a non-reference function, and a SETF whose
+    // formula-to-install argument carries the reference (the corpus's
+    // SETF wiring shape).
+    m1_shape
+        .sheet
+        .set_cell("TxtWidth", cell(format!("IF(\"Sheet.{m2}!Width\",1,0)")));
+    m1_shape.sheet.set_cell(
+        "FillForegnd",
+        cell(format!("SETF(GetRef(User.x),\"Sheet.{m2}!Width\")")),
+    );
+    // An installed formula with its OWN string literals: the escaped
+    // `""yes""`/`""no""` are display values of the installed formula —
+    // the reference OUTSIDE them is live and follows the clone.
+    m1_shape.sheet.set_cell(
+        "TxtPinX",
+        cell(format!(
+            "SETF(GetRef(User.x),\"IF(Sheet.{m2}!Width>0,\"\"yes\"\",\"\"no\"\")\")"
+        )),
+    );
+    // …while a reference INSIDE the installed string literals is a
+    // display value and stays.
+    m1_shape.sheet.set_cell(
+        "ShdwForegnd",
+        cell(format!("SETF(GetRef(User.y),\"\"\"Sheet.{m2}!Width\"\"\")")),
+    );
+    // A NESTED live target one quoting level down: the installed
+    // formula is itself a SETF whose target carries the reference.
+    m1_shape.sheet.set_cell(
+        "FillBkgnd",
+        cell(format!(
+            "SETF(GetRef(User.z),\"SETF(\"\"Sheet.{m2}!Width\"\",1)\")"
+        )),
+    );
+    // A single-quoted shape NAME inside a live quoted target stays a
+    // name.
+    m1_shape.sheet.set_cell(
+        "LinePattern",
+        cell(format!("SETF(GetRef(User.w),\"'A Sheet.{m2}!B'!Width\")")),
+    );
+    // The formula lexer accepts whitespace before the call's `(` —
+    // the function context must survive it.
+    m1_shape
+        .sheet
+        .set_cell("Angle", cell(format!("SETF (\"Sheet.{m2}!User.flag\",1)")));
+    let m2_shape = Shape {
+        id: m2,
+        ..Default::default()
+    };
+    let mut group = Shape {
+        id: gid,
+        type_: Some("Group".into()),
+        ..Default::default()
+    };
+    group.sub_shapes = vec![m1_shape, m2_shape];
+    ed.apply(AddShape {
+        page,
+        parent: None,
+        shape: group,
+    })
+    .unwrap();
+
+    let new_root = dc_core::commands::next_shape_id(&ed.doc, page);
+    ed.apply(dc_core::DuplicateShape::new(page, gid, (0.25, -0.25)))
+        .unwrap();
+    let page_shapes = ed
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page)
+        .unwrap()
+        .shapes
+        .clone();
+    let formula = |shapes: &[Shape], id: i64, name: &str| -> String {
+        vsdx::model::find_shape_by_id(shapes, id)
+            .unwrap_or_else(|| panic!("shape {id} missing"))
+            .sheet
+            .cell(name)
+            .and_then(|cel| cel.f.clone())
+            .unwrap_or_else(|| panic!("shape {id} has no {name} formula"))
+    };
+    // The qualified reference keeps pointing across pages (m2's id was
+    // in the map — a blind rewrite would have corrupted it), and so
+    // does the by-NameU reference whose `Sheet.{m2}!` is only a name
+    // suffix.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "PinX"),
+        format!("Pages[Other]!Sheet.{m2}!Width"),
+        "the cross-page-qualified reference is not remapped"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "Height"),
+        format!("MySheet.{m2}!Height"),
+        "the `Sheet.` suffix inside a longer name is not remapped"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "LineWeight"),
+        format!("'A Sheet.{m2}!B'!Width"),
+        "the `Sheet.N!` inside a single-quoted shape name is not remapped"
+    );
+    // The quoted SETF target follows the clone's fresh ID — the
+    // duplicate's wiring stays internal.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "Width"),
+        format!("SETF(\"Sheet.{}!User.flag\",1)", new_root + 2),
+        "the quoted SETF target follows the clone"
+    );
+    // The originals keep their exact formulas.
+    assert_eq!(
+        formula(&page_shapes, m1, "PinX"),
+        format!("Pages[Other]!Sheet.{m2}!Width")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "Height"),
+        format!("MySheet.{m2}!Height")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "LineWeight"),
+        format!("'A Sheet.{m2}!B'!Width")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "Width"),
+        format!("SETF(\"Sheet.{m2}!User.flag\",1)")
+    );
+    // Quoted strings OUTSIDE a live-target context are display text
+    // (the Fields dialog's custom-formula literal) and must not move:
+    // an IF argument is not a SETF/GETREF reference.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "TxtWidth"),
+        format!("IF(\"Sheet.{m2}!Width\",1,0)"),
+        "the quoted string under IF is display text and stays"
+    );
+    // …but a SETF's formula-to-install argument IS a live context —
+    // the corpus's SETF wiring lives exactly there.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "FillForegnd"),
+        format!("SETF(GetRef(User.x),\"Sheet.{}!Width\")", new_root + 2),
+        "the SETF formula argument follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "TxtWidth"),
+        format!("IF(\"Sheet.{m2}!Width\",1,0)")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "FillForegnd"),
+        format!("SETF(GetRef(User.x),\"Sheet.{m2}!Width\")")
+    );
+    // The installed formula's reference (outside its literals) follows
+    // the clone; the literals and their escaping stay verbatim.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "TxtPinX"),
+        format!(
+            "SETF(GetRef(User.x),\"IF(Sheet.{}!Width>0,\"\"yes\"\",\"\"no\"\")\")",
+            new_root + 2
+        ),
+        "the installed formula's live reference follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "ShdwForegnd"),
+        format!("SETF(GetRef(User.y),\"\"\"Sheet.{m2}!Width\"\"\")"),
+        "the reference inside the installed string literal stays"
+    );
+    // And the originals keep both verbatim.
+    assert_eq!(
+        formula(&page_shapes, m1, "TxtPinX"),
+        format!("SETF(GetRef(User.x),\"IF(Sheet.{m2}!Width>0,\"\"yes\"\",\"\"no\"\")\")")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "ShdwForegnd"),
+        format!("SETF(GetRef(User.y),\"\"\"Sheet.{m2}!Width\"\"\")")
+    );
+    // The nested SETF target one quoting level down is live and
+    // follows the clone; the single-quoted NAME inside the quoted
+    // target does not; the whitespace-separated SETF is recognized.
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "FillBkgnd"),
+        format!(
+            "SETF(GetRef(User.z),\"SETF(\"\"Sheet.{}!Width\"\",1)\")",
+            new_root + 2
+        ),
+        "the nested installed SETF target follows the clone"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "LinePattern"),
+        format!("SETF(GetRef(User.w),\"'A Sheet.{m2}!B'!Width\")"),
+        "the single-quoted name inside the quoted target stays"
+    );
+    assert_eq!(
+        formula(&page_shapes, new_root + 1, "Angle"),
+        format!("SETF (\"Sheet.{}!User.flag\",1)", new_root + 2),
+        "whitespace before the call parenthesis keeps the context"
+    );
+    // And the originals keep all three verbatim.
+    assert_eq!(
+        formula(&page_shapes, m1, "FillBkgnd"),
+        format!("SETF(GetRef(User.z),\"SETF(\"\"Sheet.{m2}!Width\"\",1)\")")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "LinePattern"),
+        format!("SETF(GetRef(User.w),\"'A Sheet.{m2}!B'!Width\")")
+    );
+    assert_eq!(
+        formula(&page_shapes, m1, "Angle"),
+        format!("SETF (\"Sheet.{m2}!User.flag\",1)")
+    );
+}
+
+/// #637 review: the renumber must reach the SERIALIZED attribute list.
+/// Parsed shapes carry `ID` in `attrs`, and the writer emits a
+/// non-empty attribute list verbatim — a clone whose attrs kept the
+/// old IDs would save them and collide with the original on reopen.
+/// This test duplicates a parsed group, saves the package, reopens it,
+/// and asserts the fresh IDs and the remapped formulas (row cells and
+/// section-level cells alike) in the REOPENED document.
+#[test]
+fn duplicate_serializes_fresh_ids_and_remapped_formulas() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fixture_with(tmp.path(), &[("visio/pages/page1.xml", PAGE1_GROUPED)]);
+    let mut ed = Editor::open(&path).unwrap();
+    let page = ed.doc.pages[0].id;
+    // Sanity: the fixture parsed real attribute lists — member 3
+    // carries its ID in attrs (the premise of the finding).
+    let page_shapes = ed.doc.pages[0].shapes.clone();
+    let member3 = vsdx::model::find_shape_by_id(&page_shapes, 3).unwrap();
+    assert!(
+        member3.attrs.iter().any(|(k, v)| k == "ID" && v == "3"),
+        "parsed shapes carry ID in attrs: {:?}",
+        member3.attrs
+    );
+    let formula_of = |shapes: &[Shape], id: i64, name: &str| -> String {
+        vsdx::model::find_shape_by_id(shapes, id)
+            .unwrap_or_else(|| panic!("shape {id} missing"))
+            .sheet
+            .cell(name)
+            .and_then(|cel| cel.f.clone())
+            .unwrap_or_else(|| panic!("shape {id} has no {name} formula"))
+    };
+
+    // Duplicate the group: clone root 5, members 6 and 7.
+    ed.apply(dc_core::DuplicateShape::new(page, 2, (0.25, 0.0)))
+        .unwrap();
+    let out = tmp.path().join("duplicated.vsdx");
+    ed.save_as(&out).unwrap();
+
+    let ed2 = Editor::open(&out).unwrap();
+    assert_eq!(ed2.doc.pages[0].id, page, "the page keeps its id");
+    fn collect(shapes: &[Shape], ids: &mut Vec<i64>) {
+        for s in shapes {
+            ids.push(s.id);
+            collect(&s.sub_shapes, ids);
+        }
+    }
+    let mut ids = Vec::new();
+    collect(&ed2.doc.pages[0].shapes, &mut ids);
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(
+        ids.len(),
+        unique.len(),
+        "no ID collisions in the REOPENED package: {ids:?}"
+    );
+    let reopened = ed2.doc.pages[0].shapes.clone();
+    // The clone's members must NOT carry the old IDs in their
+    // serialized attribute lists — the old 3/4 stay only on the
+    // originals.
+    for (id, old) in [(6i64, "3"), (7, "4")] {
+        let s = vsdx::model::find_shape_by_id(&reopened, id).unwrap();
+        assert!(
+            !s.attrs.iter().any(|(k, v)| k == "ID" && v == old),
+            "shape {id} must not carry the old ID {old} in attrs: {:?}",
+            s.attrs
+        );
+    }
+    assert!(
+        vsdx::model::find_shape_by_id(&reopened, 6)
+            .unwrap()
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "ID" && v == "6"),
+        "the fresh ID is serialized"
+    );
+    // The formulas rewired in the saved package: in-tree follows the
+    // fresh sibling, outside stays, and the section-LEVEL cell moved
+    // with the renumber.
+    assert_eq!(formula_of(&reopened, 6, "PinX"), "Sheet.7!PinX*2");
+    assert_eq!(formula_of(&reopened, 7, "PinX"), "Sheet.1!PinX");
+    let clone7 = vsdx::model::find_shape_by_id(&reopened, 7).unwrap();
+    let noshow = clone7
+        .sheet
+        .children
+        .iter()
+        .find_map(|c| match c {
+            vsdx::model::SheetChild::Section(sec) if sec.name == "Geometry" => sec.cell("NoShow"),
+            _ => None,
+        })
+        .expect("member 4's Geometry section carries NoShow");
+    assert_eq!(
+        noshow.f.as_deref(),
+        Some("Sheet.6!User.Hide"),
+        "the section-level cell formula follows the clone"
+    );
+    // The originals keep their exact formulas.
+    assert_eq!(formula_of(&reopened, 3, "PinX"), "Sheet.4!PinX*2");
+    assert_eq!(formula_of(&reopened, 4, "PinX"), "Sheet.1!PinX");
+}
+
+/// #637 review: duplicating a MASTER-BACKED group pins each bare
+/// member's resolved master child before renumbering. A bare sub-shape
+/// (no `MasterShape`) resolves its master source by its own ID —
+/// fresh IDs would lose the inherited cells, or silently inherit an
+/// unrelated master child on a collision. The pin keeps the resolution
+/// identical; members whose lookup resolved to nothing stay unpinned.
+#[test]
+fn duplicate_pins_bare_members_master_sources_before_renumbering() {
+    // Master 7's children: ID 1 (Width 3 — the resolved member's
+    // source) and ID 6 (Width 5 — an UNRELATED source whose ID is
+    // exactly what the second member's fresh ID lands on). The page
+    // group instantiates the master and holds a BARE child whose own
+    // ID (1) matches the first source, and one whose lookup resolves
+    // to nothing (no matching ID, no NameU base).
+    let mut doc = vsdx::Document::default();
+    let mut mchild = vsdx::model::Shape {
+        id: 1,
+        ..Default::default()
+    };
+    mchild
+        .sheet
+        .set_cell("Width", vsdx::model::Cell::value("3"));
+    let mut msource6 = vsdx::model::Shape {
+        id: 6,
+        ..Default::default()
+    };
+    msource6
+        .sheet
+        .set_cell("Width", vsdx::model::Cell::value("5"));
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![mchild, msource6],
+        ..Default::default()
+    });
+    let mut bare = vsdx::model::Shape {
+        id: 1,
+        // Parsed-style attrs: non-empty, and NO `MasterShape` entry —
+        // the pin must still serialize (the sync appends to a
+        // non-empty list; it never flips an empty one non-empty).
+        attrs: vec![
+            ("ID".to_string(), "1".to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+        ],
+        ..Default::default()
+    };
+    bare.sheet.set_cell("PinX", vsdx::model::Cell::value("0"));
+    let mut unresolved = vsdx::model::Shape {
+        id: 2,
+        attrs: vec![
+            ("ID".to_string(), "2".to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+        ],
+        ..Default::default()
+    };
+    unresolved
+        .sheet
+        .set_cell("PinX", vsdx::model::Cell::value("1"));
+    let group = vsdx::model::Shape {
+        id: 3,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![bare, unresolved],
+        ..Default::default()
+    };
+    let page_id = 1;
+    doc.pages.push(vsdx::model::Page {
+        id: page_id,
+        name: "Page-1".into(),
+        shapes: vec![group],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    // Pre: the bare child resolves its Width from the master child;
+    // the second member resolves to nothing (NOT master source 6).
+    fn width(ed: &Editor, shapes: &[Shape], page_id: i64, sid: i64) -> Option<f64> {
+        let sh = vsdx::model::find_shape_by_id(shapes, sid)?;
+        let chain = dc_core::scope::shape_chain(&ed.doc, page_id, sid).ok()?;
+        ed.doc
+            .resolve_cell(sh, &chain, "Width")
+            .and_then(|c| c.numeric())
+    }
+    assert_eq!(
+        width(&ed, &ed.doc.pages[0].shapes, page_id, 1),
+        Some(3.0),
+        "the bare child inherits the master child's Width"
+    );
+    let pre_unresolved = width(&ed, &ed.doc.pages[0].shapes, page_id, 2);
+    assert_ne!(
+        pre_unresolved,
+        Some(5.0),
+        "member 2 has no master source before the duplicate"
+    );
+
+    // Duplicate the group: clone root 4, bare children 5 and 6 —
+    // member 2's fresh ID 6 collides with the unrelated master source.
+    ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+        .unwrap();
+
+    let page_shapes = ed.doc.pages[0].shapes.clone();
+    let clone_bare = vsdx::model::find_shape_by_id(&page_shapes, 5).unwrap();
+    assert_eq!(
+        clone_bare.master_shape,
+        Some(1),
+        "the resolved master child is pinned before the renumber"
+    );
+    assert_eq!(
+        width(&ed, &page_shapes, page_id, 5),
+        Some(3.0),
+        "the renumbered child keeps its inherited Width"
+    );
+    let clone_unresolved = vsdx::model::find_shape_by_id(&page_shapes, 6).unwrap();
+    assert_eq!(
+        clone_unresolved.master_shape,
+        Some(4_294_967_295),
+        "a lookup that resolved to nothing pins the no-source sentinel"
+    );
+    assert_eq!(
+        width(&ed, &page_shapes, page_id, 6),
+        pre_unresolved,
+        "the fresh ID does NOT bind the unrelated master source 6"
+    );
+    // The original is untouched: no pin, original IDs.
+    let orig_bare = vsdx::model::find_shape_by_id(&page_shapes, 1).unwrap();
+    assert_eq!(orig_bare.master_shape, None);
+    assert_eq!(width(&ed, &page_shapes, page_id, 1), Some(3.0));
+
+    // Saving must not lose anything: the CODE-BUILT clone root (empty
+    // attrs) serializes `Type`/`Master` from the parsed fields; the
+    // pinned PARSED members (non-empty attrs, no MasterShape entry)
+    // get the pin APPENDED to their attribute lists.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("master-backed-dup.vsdx");
+    ed.save_as(&out).unwrap();
+    let ed2 = Editor::open(&out).unwrap();
+    let clone_root = vsdx::model::find_shape_by_id(&ed2.doc.pages[0].shapes, 4).unwrap();
+    assert_eq!(
+        clone_root.type_.as_deref(),
+        Some("Group"),
+        "Type survives the save"
+    );
+    assert_eq!(clone_root.master, Some(7), "Master survives the save");
+    let clone_bare2 = vsdx::model::find_shape_by_id(&ed2.doc.pages[0].shapes, 5).unwrap();
+    assert_eq!(
+        clone_bare2.master_shape,
+        Some(1),
+        "the resolved pin survives the save"
+    );
+    assert!(
+        clone_bare2
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "MasterShape" && v == "1"),
+        "the pin is in the serialized attribute list: {:?}",
+        clone_bare2.attrs
+    );
+    let clone_unres2 = vsdx::model::find_shape_by_id(&ed2.doc.pages[0].shapes, 6).unwrap();
+    assert_eq!(
+        clone_unres2.master_shape,
+        Some(4_294_967_295),
+        "the sentinel survives the save"
+    );
+}
+
+/// #637 review: the no-source sentinel's "never resolves" claim is
+/// ENFORCED, not assumed — a master that really carries a child with
+/// the sentinel ID (absurd for real files, representable per schema)
+/// refuses the duplicate BEFORE any mutation, leaving the document
+/// untouched.
+#[test]
+fn duplicate_refuses_when_the_no_source_pin_could_resolve() {
+    let mut doc = vsdx::Document::default();
+    let sentinel_child = vsdx::model::Shape {
+        id: 4_294_967_295,
+        ..Default::default()
+    };
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![sentinel_child],
+        ..Default::default()
+    });
+    let bare = vsdx::model::Shape {
+        id: 1,
+        ..Default::default()
+    };
+    let group = vsdx::model::Shape {
+        id: 3,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![bare],
+        ..Default::default()
+    };
+    let page_id = 1;
+    doc.pages.push(vsdx::model::Page {
+        id: page_id,
+        name: "Page-1".into(),
+        shapes: vec![group],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    // The duplicate is refused: the bare member's master lookup
+    // resolves to nothing, so pinning it would need the sentinel —
+    // and the consulted master carries a child with exactly that ID.
+    assert!(
+        ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+            .is_err(),
+        "the sentinel collision refuses the duplicate"
+    );
+    // Nothing changed: the source is intact with its original IDs.
+    let page_shapes = ed.doc.pages[0].shapes.clone();
+    assert_eq!(page_shapes.len(), 1);
+    assert_eq!(page_shapes[0].id, 3);
+    assert_eq!(
+        page_shapes[0].sub_shapes[0].id, 1,
+        "the source stayed put with original IDs"
+    );
+}
+
+/// #637 review: a truncated formula (`Sheet.` or a bare `Sheet.5`)
+/// must not panic the scan — parsed files carry formula text verbatim,
+/// so any string reaches the remap. The token attempt advances past
+/// the word; the scan then re-checks the bound and stops.
+#[test]
+fn duplicate_survives_truncated_sheet_formulas() {
+    let mut ed = Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let base = dc_core::commands::next_shape_id(&ed.doc, page);
+    let (gid, a, b) = (base, base + 1, base + 2);
+    let cell = |f: &str| vsdx::model::Cell {
+        f: Some(f.to_string()),
+        ..Default::default()
+    };
+    let mut a_shape = Shape {
+        id: a,
+        ..Default::default()
+    };
+    a_shape.sheet.set_cell("PinX", cell("Sheet."));
+    a_shape.sheet.set_cell("Width", cell(&format!("Sheet.{b}")));
+    let b_shape = Shape {
+        id: b,
+        ..Default::default()
+    };
+    let mut group = Shape {
+        id: gid,
+        type_: Some("Group".into()),
+        ..Default::default()
+    };
+    group.sub_shapes = vec![a_shape, b_shape];
+    ed.apply(AddShape {
+        page,
+        parent: None,
+        shape: group,
+    })
+    .unwrap();
+    ed.apply(dc_core::DuplicateShape::new(page, gid, (0.25, 0.0)))
+        .unwrap();
+    // No panic above; the truncated formulas are untouched (nothing
+    // matched), and the unmapped bare `Sheet.<b>` stays verbatim.
+    let page_shapes = ed.doc.pages[0].shapes.clone();
+    let formula = |id: i64, name: &str| -> String {
+        vsdx::model::find_shape_by_id(&page_shapes, id)
+            .unwrap()
+            .sheet
+            .cell(name)
+            .and_then(|cel| cel.f.clone())
+            .unwrap()
+    };
+    let new_root = base + 3;
+    assert_eq!(formula(new_root + 1, "PinX"), "Sheet.");
+    assert_eq!(formula(new_root + 1, "Width"), format!("Sheet.{b}"));
 }
 
 /// #236: a duplicate of a NESTED member lands top-level (apply pushes

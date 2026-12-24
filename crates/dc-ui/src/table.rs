@@ -17,10 +17,11 @@
 //!   recomputing `RowH.*` / `ColW.*` — not derivation from the
 //!   members. Until those steps land, lane metadata is
 //!   builder-written and update-free.
-//! - **Duplicate**: `DuplicateShape` renumbers only the cloned root;
-//!   descendants keep their original IDs — a pre-existing dc-core gap
-//!   for every group with sub-shapes (#637). A duplicated table
-//!   inherits that gap; it is not a table-specific guarantee.
+//! - **Duplicate**: `DuplicateShape` renumbers the cloned subtree and
+//!   rewrites the copy's in-tree `Sheet.<id>!` formulas (#637), so a
+//!   duplicated table carries unique member IDs. The `User.Pos`
+//!   positions are plain metadata strings, not formulas, and clone
+//!   verbatim.
 //!
 //! Grid metadata (row name → meaning):
 //!
