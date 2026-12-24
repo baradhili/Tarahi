@@ -202,6 +202,112 @@ fn themed_text_draws_lt1_and_the_control_stays_black() {
 }
 
 #[test]
+fn inherited_instance_color_marker_defers_to_the_master() {
+    // An instance Character row carrying `Color V='Themed' F='Inh'` is
+    // a marker for the NEXT source, never a value: the block Color
+    // lookup skips it (like the run lookup's inherited rejection) and
+    // consults the master — whose explicit black wins even on a
+    // resolving page. Mapping the marker straight to lt1 would paint
+    // white text on the master's say-so black.
+    let mut master_root = Shape {
+        id: 60,
+        ..Shape::default()
+    };
+    let row = |v: &str, f: Option<&str>| vsdx::Row {
+        cells: vec![(
+            "Color".into(),
+            Cell {
+                v: Some(v.into()),
+                f: f.map(str::to_string),
+                ..Cell::default()
+            },
+        )],
+        ..Row::default()
+    };
+    master_root
+        .sheet
+        .children
+        .push(SheetChild::Section(Section {
+            name: "Character".into(),
+            rows: vec![row("#1A1A1A", None)],
+            ..Section::default()
+        }));
+    let (doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
+    let mut themed = doc.clone();
+    themed.masters.push(vsdx::Master {
+        id: 10,
+        shapes: vec![master_root],
+        ..vsdx::Master::default()
+    });
+    let mut inst = Shape {
+        id: 61,
+        master: Some(10),
+        ..Shape::default()
+    };
+    inst.sheet.children.push(SheetChild::Section(Section {
+        name: "Character".into(),
+        rows: vec![row("Themed", Some("Inh"))],
+        ..Section::default()
+    }));
+    themed.pages[0].shapes.push(inst);
+    let chain = [&themed.pages[0].shapes[1]];
+    assert_eq!(
+        resolve_text_block_for_page(&themed, Some(&themed.pages[0]), chain[0], &chain, 2.0, 1.0)
+            .color,
+        "#1A1A1A",
+        "the master's explicit color wins over the inherited marker"
+    );
+    // The marker still reaches a THEMED master: drop the master row's
+    // explicit color and the skip lands on the master's THEMEVAL cell,
+    // which the page maps to lt1.
+    // The marker still reaches a THEMED master: a second instance on a
+    // master whose Character row carries THEMEVAL resolves lt1 — the
+    // skip lands on the themed cell, not past it.
+    let mut themed2 = doc.clone();
+    themed2.masters.push(vsdx::Master {
+        id: 11,
+        shapes: vec![{
+            let mut root = Shape {
+                id: 62,
+                ..Shape::default()
+            };
+            root.sheet.children.push(SheetChild::Section(Section {
+                name: "Character".into(),
+                rows: vec![row("Themed", Some("THEMEVAL()"))],
+                ..Section::default()
+            }));
+            root
+        }],
+        ..vsdx::Master::default()
+    });
+    let mut inst2 = Shape {
+        id: 63,
+        master: Some(11),
+        ..Shape::default()
+    };
+    inst2.sheet.children.push(SheetChild::Section(Section {
+        name: "Character".into(),
+        rows: vec![row("Themed", Some("Inh"))],
+        ..Section::default()
+    }));
+    themed2.pages[0].shapes.push(inst2);
+    let chain2 = [&themed2.pages[0].shapes[1]];
+    assert_eq!(
+        resolve_text_block_for_page(
+            &themed2,
+            Some(&themed2.pages[0]),
+            chain2[0],
+            &chain2,
+            2.0,
+            1.0
+        )
+        .color,
+        "#FEFFFF",
+        "an inherited marker still reaches a themed master cell"
+    );
+}
+
+#[test]
 fn two_arg_themeval_resolves_both_ways() {
     let (doc, _page_id, _shape_id) = witnessed_doc(Some("33"));
     // The shipped-masters form: `V` caches the theme-less fallback,

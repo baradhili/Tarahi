@@ -341,7 +341,7 @@ pub(crate) fn resolve_text_block_for_page(
     // Style bitmask (1 = bold, 2 = italic). Both resolve per-cell through
     // `char_cell`, so a LangID-only instance row picks them up from the
     // master/style rows instead of silently taking the built-in defaults.
-    let color = char_cell(doc, s, chain, "Color")
+    let color = char_cell_for_page(doc, page, s, chain, "Color")
         .map(|c| {
             color_value_themed(
                 doc,
@@ -2504,6 +2504,33 @@ fn char_cell<'a>(
     chain: &[&'a Shape],
     name: &str,
 ) -> Option<&'a Cell> {
+    char_cell_walk(doc, s, chain, name, false)
+}
+
+/// [`char_cell`] with the page theme armed (#392): an `F='Inh'` cell is
+/// a marker for the NEXT source, never a value — the run lookup already
+/// rejects inherited cells, and the block Color lookup must too, or an
+/// instance's inherited Themed marker shadows the master's explicit
+/// color and the page-aware conversion maps the marker to lt1.
+pub(crate) fn char_cell_for_page<'a>(
+    doc: &'a Document,
+    page: Option<&vsdx::Page>,
+    s: &'a Shape,
+    chain: &[&'a Shape],
+    name: &str,
+) -> Option<&'a Cell> {
+    let themed = page.is_some_and(|p| doc.page_theme_resolves(p));
+    char_cell_walk(doc, s, chain, name, themed)
+}
+
+fn char_cell_walk<'a>(
+    doc: &'a Document,
+    s: &'a Shape,
+    chain: &[&'a Shape],
+    name: &str,
+    skip_inherited: bool,
+) -> Option<&'a Cell> {
+    let take = |c: &'a Cell| (!skip_inherited || !c.is_inherited()).then_some(c);
     let first_row = |sheet: &'a Sheet| {
         sheet
             .sections_named("Character")
@@ -2511,12 +2538,18 @@ fn char_cell<'a>(
             .next()
             .and_then(|sec| sec.rows.first())
     };
-    if let Some(c) = first_row(&s.sheet).and_then(|r| r.cell(name)) {
+    if let Some(c) = first_row(&s.sheet)
+        .and_then(|r| r.cell(name))
+        .and_then(take)
+    {
         return Some(c);
     }
     let source = doc.instance_source(s, chain);
     if let Some(src) = source {
-        if let Some(c) = first_row(&src.sheet).and_then(|r| r.cell(name)) {
+        if let Some(c) = first_row(&src.sheet)
+            .and_then(|r| r.cell(name))
+            .and_then(take)
+        {
             return Some(c);
         }
     }
@@ -2528,7 +2561,10 @@ fn char_cell<'a>(
         .or_else(|| source.and_then(|src| src.text_style))?;
     let mut cur = doc.stylesheet(style_id)?;
     for _ in 0..8 {
-        if let Some(c) = first_row(&cur.sheet).and_then(|r| r.cell(name)) {
+        if let Some(c) = first_row(&cur.sheet)
+            .and_then(|r| r.cell(name))
+            .and_then(take)
+        {
             return Some(c);
         }
         let next_id = cur
