@@ -416,7 +416,10 @@ impl Document {
                 || if themed {
                     local.is_themed()
                 } else {
-                    self.theme_evaluates(local)
+                    // Theme-less, a local THEMEVAL cell still wins:
+                    // the resolver diverts it straight to the No
+                    // Style value, never to the master step.
+                    local.is_theme_eval()
                 }
         };
         // The materialized form of a source cell: the VALUE as a

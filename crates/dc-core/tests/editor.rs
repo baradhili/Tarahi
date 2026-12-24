@@ -2584,6 +2584,7 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
     };
     mchild1.sheet.set_cell("Width", Cell::value("3"));
     mchild1.sheet.set_cell("FillForegnd", Cell::value("4"));
+    mchild1.sheet.set_cell("LineColor", Cell::value("2"));
     mchild1
         .sheet
         .children
@@ -2632,10 +2633,13 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
     };
     let mut m1 = parsed(1);
     // A cached xform snapshot (V stays instance-local under F='Inh'),
-    // an OWN LineWeight (first-step winner, never overwritten), and a
+    // an OWN LineWeight (first-step winner, never overwritten), a
     // themed FillForegnd cache on a THEME-LESS page (the resolver
     // does not return it — the master step won pre-move, so the
-    // master's value must land).
+    // master's value must land), and a local THEMEVAL cell that
+    // selects the No Style fallback outright (the resolver diverts
+    // it before the master step — the master's LineColor must NOT
+    // displace it, #642 review round 5).
     m1.sheet.set_cell(
         "PinX",
         Cell {
@@ -2650,6 +2654,14 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
         Cell {
             v: Some("Themed".into()),
             f: Some("Inh".into()),
+            ..Default::default()
+        },
+    );
+    m1.sheet.set_cell(
+        "LineColor",
+        Cell {
+            v: Some("Themed".into()),
+            f: Some("THEMEVAL()".into()),
             ..Default::default()
         },
     );
@@ -2695,6 +2707,10 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "LineWeight"), Some(0.01));
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "FillForegnd"), Some(4.0));
     assert_eq!(resolved(&ed, &shapes, page_id, 1, "Height"), Some(2.0));
+    // The THEMEVAL cell diverts to No Style (no style sheets in this
+    // fixture → the terminal default); the master's LineColor=2 never
+    // answers.
+    assert_eq!(resolved(&ed, &shapes, page_id, 1, "LineColor"), Some(0.0));
 
     // Duplicate the bare group: the clone lands TOP-LEVEL with fresh
     // IDs — root 10, members 11..=13 (the renumber map contains 9→13,
@@ -2752,6 +2768,12 @@ fn duplicate_materializes_inheritance_lost_with_master_backed_ancestors() {
     assert_eq!(height.v.as_deref(), Some("2"));
     assert_eq!(height.f, None, "the master-namespace formula is stripped");
     assert_eq!(resolved(&ed, &shapes, page_id, 11, "Height"), Some(2.0));
+    // The THEMEVAL cell is a winning local step theme-less (No Style
+    // diversion): it is kept, and the master's LineColor=2 never
+    // displaces it.
+    let linecolor = clone_m1.sheet.cell("LineColor").unwrap();
+    assert_eq!(linecolor.v.as_deref(), Some("Themed"));
+    assert_eq!(resolved(&ed, &shapes, page_id, 11, "LineColor"), Some(0.0));
     // The style id and the named User row rode along — resolvable
     // with an EMPTY chain (the lost context is not needed anymore).
     assert_eq!(clone_m1.line_style, Some(3));
