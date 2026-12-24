@@ -553,7 +553,8 @@ impl Document {
         }
         // Named User rows: the target keeps its own (first occurrence
         // wins, as in `effective_user_row`); the source's land locally,
-        // values only.
+        // values only — except the rows a generic snapshot must never
+        // carry (`excluded_from_snapshot_row`).
         let own_names: Vec<&str> = target
             .sheet
             .sections_named("User")
@@ -565,7 +566,12 @@ impl Document {
             .sections_named("User")
             .iter()
             .flat_map(|sec| sec.rows.iter())
-            .filter(|r| r.n.is_some() && !own_names.contains(&r.n.as_deref().unwrap()))
+            .filter(|r| {
+                let Some(name) = r.n.as_deref() else {
+                    return false;
+                };
+                !own_names.contains(&name) && !excluded_from_snapshot_row(name)
+            })
             .map(|r| Row {
                 cells: r
                     .cells
@@ -1172,6 +1178,32 @@ impl Document {
         let src = self.instance_source(shape, ancestors)?;
         src.sheet.section(name, ix)
     }
+}
+
+/// The named User rows a generic inheritance snapshot must never
+/// carry (#642 architecture review):
+///
+/// - `msvSDContainerShape` is a PAGE relationship — its value names a
+///   PAGE shape ID, and a master-side source never expressed one
+///   toward the DESTINATION page. The UI's membership walk
+///   (`container_member_ids`) reads the row locally, so a copy would
+///   publish membership in an unrelated top-level shape the base never
+///   had — movable-with, Disband-offerable, and surviving save/reopen.
+///   A genuinely local row on the source is a real page relationship
+///   and is kept by the own-names rule.
+/// - The #475 table grid markers (`Rows`, `Cols`, `RowH.*`, `ColW.*`,
+///   `Merge.*`) are table-INTERNAL state, not appearance: a detached
+///   group carrying a lone copied marker classifies as a table the
+///   grid reader cannot supply, and the drag guard over-fires where
+///   the base armed. A real duplicated table is later-wave
+///   table-aware duplicate territory, not generic inheritance.
+fn excluded_from_snapshot_row(name: &str) -> bool {
+    name == "msvSDContainerShape"
+        || name == "Rows"
+        || name == "Cols"
+        || name.starts_with("RowH.")
+        || name.starts_with("ColW.")
+        || name.starts_with("Merge.")
 }
 
 /// Keep one shape attribute in `attrs` in step with its parsed field —

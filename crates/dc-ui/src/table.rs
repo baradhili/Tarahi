@@ -86,10 +86,18 @@ impl Default for CellDefaults {
 }
 
 /// The single detection predicate: a table is a `Type='Group'` shape
-/// whose sheet carries `User.Rows`. Every guard and later wave
-/// resolves table membership through helpers built on this.
+/// whose sheet carries BOTH grid markers, `User.Rows` and `User.Cols`
+/// — the pair the builder always writes, and the only pair a grid
+/// reader could actually supply. Every guard and later wave resolves
+/// table membership through helpers built on this. A lone `Rows`
+/// marker (a stray user row, or one copied onto a detached group by a
+/// generic inheritance snapshot) must NOT classify a table: the grid
+/// reader refuses without `Cols`, and the drag guard would over-fire
+/// on children the base armed (#642 architecture review).
 pub fn is_table(shape: &Shape) -> bool {
-    shape.type_.as_deref() == Some("Group") && user_row(shape, "Rows").is_some()
+    shape.type_.as_deref() == Some("Group")
+        && user_row(shape, "Rows").is_some()
+        && user_row(shape, "Cols").is_some()
 }
 
 /// The named `User` row on a shape's sheet, skipping locally deleted
@@ -598,6 +606,19 @@ mod tests {
             }
         }
         assert!(!is_table(&deleted));
+        // A lone `Rows` marker without `Cols` is not a grid the reader
+        // can supply — a stray user row, or one a generic inheritance
+        // snapshot copied onto a detached group, must not classify a
+        // table (#642 architecture review).
+        let mut rows_only = table_shape(40, 2, 2, (0.0, 0.0), (0.5, 0.5), CellDefaults::default());
+        for c in rows_only.sheet.children.iter_mut() {
+            if let SheetChild::Section(s) = c {
+                if s.name == "User" {
+                    s.rows.retain(|r| r.n.as_deref() == Some("Rows"));
+                }
+            }
+        }
+        assert!(!is_table(&rows_only));
     }
 
     #[test]

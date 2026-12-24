@@ -3142,6 +3142,127 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
     assert_eq!(resolved(&ed, &shapes, page_id, 5, "Width"), Some(3.0));
 }
 
+/// #642 architecture review: a generic inheritance snapshot keeps
+/// PAGE relationships and table-INTERNAL state out of the clone. A
+/// master-side `User.msvSDContainerShape` names a page shape ID in the
+/// MASTER's context — copied, it would publish membership in an
+/// unrelated top-level shape (the UI reads the row locally), and a
+/// copied lone `User.Rows` marker would classify the detached group as
+/// a table the grid reader cannot supply. Both rows are excluded; an
+/// innocent named row still rides.
+#[test]
+fn duplicate_keeps_page_relationships_and_table_markers_out_of_the_snapshot() {
+    let mut doc = vsdx::Document::default();
+    let mut mchild1 = Shape {
+        id: 1,
+        ..Default::default()
+    };
+    mchild1.sheet.set_cell("Width", Cell::value("3"));
+    mchild1
+        .sheet
+        .children
+        .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+            name: "User".into(),
+            rows: vec![
+                vsdx::model::Row {
+                    n: Some("msvSDContainerShape".into()),
+                    cells: vec![("Value".to_string(), Cell::value("9"))],
+                    ..Default::default()
+                },
+                vsdx::model::Row {
+                    n: Some("Rows".into()),
+                    cells: vec![("Value".to_string(), Cell::value("2"))],
+                    ..Default::default()
+                },
+                vsdx::model::Row {
+                    n: Some("Note".into()),
+                    cells: vec![("Value".to_string(), Cell::value("hi"))],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }));
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![mchild1],
+        ..Default::default()
+    });
+    let parsed = |id: i64| Shape {
+        id,
+        attrs: vec![
+            ("ID".to_string(), id.to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+        ],
+        ..Default::default()
+    };
+    let m1 = parsed(1);
+    let mut group = parsed(3);
+    group.type_ = Some("Group".into());
+    group.sub_shapes = vec![m1];
+    let instance = Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![group],
+        ..Default::default()
+    };
+    let page_id = 1;
+    doc.pages.push(vsdx::model::Page {
+        id: page_id,
+        name: "Page-1".into(),
+        // Shape 9: the UNRELATED top-level shape the membership marker
+        // would bind to (the membership convention reads the row's
+        // value as a PAGE id).
+        shapes: vec![instance, parsed(9)],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    // Pre: the source member's rows are master-side (nothing local).
+    let shapes = ed.doc.pages[0].shapes.clone();
+    let orig_m1 = vsdx::model::find_shape_by_id(&shapes, 1).unwrap();
+    assert_eq!(
+        orig_m1.sheet.sections_named("User").len(),
+        0,
+        "nothing is local before the duplicate"
+    );
+
+    // Duplicate the bare group: clone root 10, member 11.
+    ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+        .unwrap();
+
+    let shapes = ed.doc.pages[0].shapes.clone();
+    let clone_m1 = vsdx::model::find_shape_by_id(&shapes, 11).unwrap();
+    let user_rows = |s: &Shape, name: &str| -> bool {
+        s.sheet
+            .sections_named("User")
+            .iter()
+            .any(|sec| sec.named_row(name).is_some())
+    };
+    // The page relationship and the table marker did NOT come along —
+    // no membership in the unrelated shape 9, no phantom table grid.
+    assert!(
+        !user_rows(clone_m1, "msvSDContainerShape"),
+        "the page-relationship marker is kept out of the snapshot"
+    );
+    assert!(
+        !user_rows(clone_m1, "Rows"),
+        "the table grid marker is kept out of the snapshot"
+    );
+    // An innocent named row still rides, and so does the cell content.
+    assert!(user_rows(clone_m1, "Note"));
+    let chain = dc_core::scope::shape_chain(&ed.doc, page_id, 11).unwrap();
+    assert_eq!(
+        ed.doc
+            .resolve_cell(clone_m1, &chain, "Width")
+            .and_then(|c| c.numeric()),
+        Some(3.0)
+    );
+    // The unrelated shape 9 is untouched and bound to nothing.
+    let shape9 = vsdx::model::find_shape_by_id(&shapes, 9).unwrap();
+    assert_eq!(shape9.sheet.sections_named("User").len(), 0);
+}
+
 /// #236: a duplicate of a NESTED member lands top-level (apply pushes
 /// the clone to page.shapes), so its touched() is the clone's new
 /// membership — not Ink on the containing group, which never changed.
