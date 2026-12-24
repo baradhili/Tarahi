@@ -1341,7 +1341,7 @@ switched-to-name = se cambió a { $name }
 symbol = Símbolo
 symbol-planned = Símbolo — planeado
 table-cell-delete-refused = eliminación de celda rechazada: una celda de tabla pertenece a su cuadrícula
-table-cell-resize-refused = cambio de tamaño de celda rechazado: los tamaños de las celdas de tabla pertenecen a la cuadrícula — cambie el tamaño de las filas o columnas en su lugar
+table-cell-resize-refused = cambio de tamaño de celda rechazado: los tamaños de las celdas de tabla pertenecen a la cuadrícula — cambiar el tamaño de las filas o columnas aún no está disponible
 table-cell-move-refused = movimiento de celda rechazado: las posiciones de las celdas de tabla pertenecen a la cuadrícula — cambie el tamaño de las filas o columnas en su lugar
 # $version - argumento
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramación compatible con Visio sin copias de Microsoft
