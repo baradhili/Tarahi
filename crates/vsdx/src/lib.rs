@@ -22,4 +22,4 @@ pub mod write;
 
 pub use model::{AuthoredDataParts, Cell, Document, Master, Page, Row, Section, Shape, Sheet};
 pub use opc::Package;
-pub use write::{canonical_form, save, save_with};
+pub use write::{canonical_form, first_xml_illegal_char, save, save_with, xml_illegal_char};

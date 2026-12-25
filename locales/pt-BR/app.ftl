@@ -1220,6 +1220,12 @@ symbol-planned = Símbolo — planejado
 table-cell-delete-refused = exclusão de célula recusada: as células de tabela pertencem à sua grade
 table-cell-resize-refused = redimensionamento de célula recusado: os tamanhos das células de tabela pertencem à grade — redimensionar linhas ou colunas ainda não é suportado
 table-cell-move-refused = movimento de célula recusado: as posições das células de tabela pertencem à grade — redimensione linhas ou colunas em vez disso
+# $n - células de tabela que a movimentação do contêiner deixa no lugar
+table-cells-skipped-in-container-move = { $n ->
+    [one] a movimentação do contêiner ignorou a célula de tabela — a posição dela pertence à grade
+   *[other] a movimentação do contêiner ignorou { $n } células de tabela — as posições delas pertencem à grade
+}
+table-mixed-selection-refused = movimentação recusada: a seleção contém uma célula de tabela — desmarque a célula para mover o restante
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramas compatíveis com o Visio (cleanroom)
 task-panes = Painéis de Tarefas
 task-panes-tip = Mostra ou oculta painéis de tarefas (Panorâmica e Zoom, Tamanho e Posição)

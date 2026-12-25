@@ -308,6 +308,17 @@ impl crate::Command for SetGluedCell {
 
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
         // Only the GUARD waiver differs from SetCell (locks included).
+        // The XML door guard does NOT waive: machinery-built values
+        // and formulas are numeric or `Sheet.N!` references in
+        // practice, but this is a name/value door like any other
+        // (#616). The NAME is text too — it becomes the `N`
+        // attribute.
+        if let Some(reason) = xml_text_refusal(&format!("cell name '{}'", self.name), &self.name) {
+            bail!("{reason}");
+        }
+        if let Some(reason) = xml_cell_refusal(&format!("cell '{}'", self.name), &self.new) {
+            bail!("{reason}");
+        }
         if let Some(reason) = protection_refusal(doc, &self.scope, &self.name, &self.new, true) {
             bail!("{reason}");
         }
@@ -525,6 +536,14 @@ impl crate::Command for SetCell {
         format!("set {}:{} = {:?}", self.scope, self.name, self.new.v)
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        // The NAME is text too — it becomes the `N` attribute (#616
+        // review round on PR #646).
+        if let Some(reason) = xml_text_refusal(&format!("cell name '{}'", self.name), &self.name) {
+            bail!("{reason}");
+        }
+        if let Some(reason) = xml_cell_refusal(&format!("cell '{}'", self.name), &self.new) {
+            bail!("{reason}");
+        }
         if let Some(reason) = protection_refusal(doc, &self.scope, &self.name, &self.new, false) {
             bail!("{reason}");
         }
@@ -709,6 +728,41 @@ fn scale_members_of(
             scale_members_of(doc, page, m, kx, ky, cmds);
         }
     }
+}
+
+/// The #616 door guard: text a saved package could not carry is
+/// refused at the command layer, before any mutation lands — the same
+/// stance (and the same [`vsdx::xml_illegal_char`] predicate) the
+/// datalink boundary applies at import/refresh. XML 1.0 forbids these
+/// characters in every position and no character reference can spell
+/// them (`&#1;` is ill-formed), so there is no legal encoding and the
+/// writer could only emit a part every conforming processor rejects.
+/// `field` names what the command was writing, for the refusal.
+pub(crate) fn xml_text_refusal(field: &str, value: &str) -> Option<String> {
+    vsdx::first_xml_illegal_char(value).map(|bad| {
+        format!(
+            "{field} carries the character U+{:04X} — XML 1.0 cannot \
+             carry it in any position",
+            bad as u32
+        )
+    })
+}
+
+/// The cell-level form of [`xml_text_refusal`]: a [`Cell`]'s `V` and
+/// `F` are the user-text doors (`U` and the retained attribute list
+/// are never command-authored).
+fn xml_cell_refusal(field: &str, cell: &Cell) -> Option<String> {
+    if let Some(v) = cell.v.as_deref() {
+        if let Some(reason) = xml_text_refusal(&format!("{field} value"), v) {
+            return Some(reason);
+        }
+    }
+    if let Some(f) = cell.f.as_deref() {
+        if let Some(reason) = xml_text_refusal(&format!("{field} formula"), f) {
+            return Some(reason);
+        }
+    }
+    None
 }
 
 /// Visio protection semantics shared by every surface (#97 §6 item 6):
@@ -906,6 +960,26 @@ impl crate::Command for SetRowCell {
         )
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        // The #616 door guard covers the VALUE and the names this
+        // command can materialize — the cell name (the `N`
+        // attribute), the section, and a named row all become XML
+        // text on first edit.
+        if let Some(reason) = xml_text_refusal(&format!("cell name '{}'", self.name), &self.name) {
+            bail!("{reason}");
+        }
+        if let Some(reason) = xml_cell_refusal(&format!("cell '{}'", self.name), &self.new) {
+            bail!("{reason}");
+        }
+        if let Some(reason) =
+            xml_text_refusal(&format!("section '{}'", self.section), &self.section)
+        {
+            bail!("{reason}");
+        }
+        if let RowSel::Named(name) = &self.row {
+            if let Some(reason) = xml_text_refusal(&format!("row name '{name}'"), name) {
+                bail!("{reason}");
+            }
+        }
         // Visio materializes inherited sections/rows on first edit: when
         // the local sheet lacks the section or row, create it seeded with
         // the inherited cells so untouched values keep their master's
@@ -1414,6 +1488,9 @@ impl crate::Command for SetText {
         format!("set text of {} = {:?}", self.scope, self.text)
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        if let Some(reason) = xml_text_refusal("the text", &self.text) {
+            bail!("{reason}");
+        }
         let s = sheet_mut(doc, &self.scope)?;
         self.old = Some((s.text.clone(), s.text_raw.clone()));
         let escaped = self
@@ -1516,6 +1593,9 @@ impl crate::Command for ReplaceTextRange {
     }
 
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        if let Some(reason) = xml_text_refusal("the replacement text", &self.replacement) {
+            bail!("{reason}");
+        }
         let scope = self.scope.clone();
         let escape = |t: &str| {
             t.replace('&', "&amp;")
@@ -5461,6 +5541,9 @@ impl crate::Command for AddPage {
         }
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        if let Some(reason) = xml_text_refusal("the page name", &self.name) {
+            bail!("{reason}");
+        }
         // An EXPLICIT source must resolve — falling back to the last
         // page on a stale id would silently seed the wrong setup
         // (#68 review); the fallback belongs to `source: None` only.
@@ -5566,6 +5649,9 @@ impl crate::Command for RenamePage {
         format!("rename page {} to {:?}", self.page, self.new_name)
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
+        if let Some(reason) = xml_text_refusal("the page name", &self.new_name) {
+            bail!("{reason}");
+        }
         let p = doc
             .pages
             .iter_mut()

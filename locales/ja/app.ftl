@@ -1190,6 +1190,11 @@ symbol-planned = 記号 — 予定
 table-cell-delete-refused = セルの削除を拒否しました: 表セルはグリッドで管理されています
 table-cell-resize-refused = セルのサイズ変更を拒否しました: 表セルのサイズはグリッドで管理されています — 行または列のサイズ変更はまだサポートされていません
 table-cell-move-refused = セルの移動を拒否しました: 表セルの位置はグリッドで管理されています — 代わりに行または列のサイズを変更してください
+# $n - コンテナー移動後にその場に残った表セルの数
+table-cells-skipped-in-container-move = { $n ->
+   *[other] コンテナー移動は表セル { $n } 個をスキップしました — その位置はグリッドで管理されています
+}
+table-mixed-selection-refused = 移動を拒否しました: 選択に表セルが含まれています — 残りを移動するにはセルの選択を解除してください
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — クリーンルーム実装の Visio 互換図面ツール
 task-panes = 作業ウィンドウ
 task-panes-tip = 作業ウィンドウの表示/非表示を切り替えます（パンとズーム、サイズと位置）

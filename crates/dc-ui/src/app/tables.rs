@@ -15,6 +15,31 @@
 use super::*;
 
 impl App {
+    /// #475 S7: the container drag's carry set, partitioned — the
+    /// members a container move may carry, and how many grid-owned
+    /// table cells the carry set held. A cell's position belongs to
+    /// its grid, so it never rides a container move: the caller moves
+    /// the rest and reports the skips (the note survives the move's
+    /// own apply label). Membership resolves through the one
+    /// predicate, at any nesting depth; the table group itself is not
+    /// its own member, so a table in the carry set moves whole.
+    pub(super) fn container_drag_movers(
+        &self,
+        page_id: i64,
+        member_ids: &[i64],
+    ) -> (Vec<i64>, usize) {
+        let mut movers = Vec::with_capacity(member_ids.len());
+        let mut skipped = 0usize;
+        for &sid in member_ids {
+            if self.table_member_group(page_id, sid).is_some() {
+                skipped += 1;
+            } else {
+                movers.push(sid);
+            }
+        }
+        (movers, skipped)
+    }
+
     /// The owning table of shape `sid` at ANY depth: the nearest
     /// enclosing table in `page_id`'s shape trees, `None` for a shape
     /// outside every table — including the tables themselves (moving,
@@ -200,6 +225,43 @@ mod tests {
         // The wrapping group is not a table and its own id is nobody's
         // member either.
         assert_eq!(app.table_member_group(page_id, wrapper), None);
+    }
+
+    #[test]
+    fn container_drag_partition_skips_grid_owned_members() {
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let Some((_, tid)) = app.sel else {
+            panic!("the plain insert selects the new table");
+        };
+        // Members id+1..id+6: the carry partition skips exactly those,
+        // through the one predicate (at any depth — these are direct
+        // children, but the predicate is depth-free).
+        let cells = [tid + 1, tid + 2, tid + 3];
+        let (movers, skipped) = app.container_drag_movers(page_id, &cells);
+        assert!(movers.is_empty(), "no cell rides a container move");
+        assert_eq!(skipped, 3, "every cell is reported as skipped");
+
+        // The table group itself is NOT grid-owned: a table in a
+        // carry set moves whole (ordinary group semantics).
+        let (movers, skipped) = app.container_drag_movers(page_id, &[tid, cells[0]]);
+        assert_eq!(movers, vec![tid], "the table moves whole");
+        assert_eq!(skipped, 1, "only its member was skipped");
+
+        // Shapes outside every table pass through untouched, and
+        // order is preserved for the move's own command build.
+        let other = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        app.apply(dc_core::AddShape {
+            page: page_id,
+            parent: None,
+            shape: vsdx::model::Shape {
+                id: other,
+                ..Default::default()
+            },
+        });
+        let (movers, skipped) = app.container_drag_movers(page_id, &[other, cells[1], other]);
+        assert_eq!(movers, vec![other, other], "non-members keep their order");
+        assert_eq!(skipped, 1);
     }
 
     #[test]

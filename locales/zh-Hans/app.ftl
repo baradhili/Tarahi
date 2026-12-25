@@ -1194,6 +1194,11 @@ symbol-planned = 符号 — 计划中
 table-cell-delete-refused = 单元格删除被拒绝：表格单元格属于其网格
 table-cell-resize-refused = 单元格大小调整被拒绝：表格单元格大小由网格决定——调整行或列的大小尚不支持
 table-cell-move-refused = 单元格移动被拒绝：表格单元格位置由网格决定——请改为调整行或列的大小
+# $n - 容器移动后留在原处的表格单元格数量
+table-cells-skipped-in-container-move = { $n ->
+   *[other] 容器移动已跳过 { $n } 个表格单元格——其位置由网格决定
+}
+table-mixed-selection-refused = 移动被拒绝：所选内容包含表格单元格——请先取消选择该单元格，再移动其余内容
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version }——净室开发的 Visio 兼容绘图工具
 task-panes = 任务窗格
 task-panes-tip = 显示或隐藏任务窗格（平移和缩放、大小和位置）

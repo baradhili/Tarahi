@@ -1093,7 +1093,7 @@ pub fn refresh(
                 .as_deref()
                 .into_iter()
                 .flat_map(str::chars)
-                .find(|ch| xml_illegal_text(*ch))
+                .find(|ch| vsdx::xml_illegal_char(*ch))
             {
                 bail!(
                     "the fresh source's row {i} column {:?} carries a value \
@@ -1833,20 +1833,6 @@ fn first_free_row_id(rs: &vsdx::model::DataRecordSet, cache: &AdoCache) -> i64 {
         .unwrap_or(0)
         .max(max_row_id.saturating_add(1))
         .max(max_referenced.saturating_add(1))
-}
-
-/// A character a fresh value cannot carry into the cache part's
-/// XML: the C0 controls other than tab/newline/carriage-return
-/// (those three stay — the writer escapes them, as import authoring
-/// keeps them) and the two noncharacters U+FFFE/U+FFFF. The same
-/// rule dc-data's authoring enforces (`dc-data/src/author.rs`),
-/// restated here because dc-core's [`FreshSource`] is public and
-/// hand-buildable — no import path has vetted its values — and
-/// dc-data itself stays out of dc-core's dependency graph (the
-/// wasm build).
-fn xml_illegal_text(c: char) -> bool {
-    let u = c as u32;
-    (u < 0x20 && !matches!(u, 0x9 | 0xA | 0xD)) || matches!(u, 0xFFFE | 0xFFFF)
 }
 
 /// Every cached row's planning baseline: its index, its RowID when

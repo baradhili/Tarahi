@@ -1275,6 +1275,12 @@ symbol-planned = Symbol — geplant
 table-cell-delete-refused = Zelllöschung abgelehnt: eine Tabellenzelle gehört zu ihrem Raster
 table-cell-resize-refused = Zellgrößenänderung abgelehnt: Zellgrößen sind an das Raster gebunden — das Ändern der Größe von Zeilen oder Spalten wird noch nicht unterstützt
 table-cell-move-refused = Zellverschiebung abgelehnt: Zellpositionen sind an das Raster gebunden — stattdessen Zeilen oder Spalten in der Größe ändern
+# $n - Tabellenzellen, die die Containerverschiebung an ihrem Platz lässt
+table-cells-skipped-in-container-move = { $n ->
+    [one] Containerverschiebung überspringt die Tabellenzelle — ihre Position ist an das Raster gebunden
+   *[other] Containerverschiebung überspringt { $n } Tabellenzellen — ihre Positionen sind an das Raster gebunden
+}
+table-mixed-selection-refused = Verschiebung abgelehnt: die Auswahl enthält eine Tabellenzelle — heben Sie die Auswahl der Zelle auf, um den Rest zu verschieben
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — Visio-kompatibles Diagramming im Cleanroom-Verfahren
 task-panes = Aufgabenbereiche
 task-panes-tip = Aufgabenbereiche ein- oder ausblenden (Verschieben & Zoomen, Grösse und Position)
@@ -2868,6 +2874,12 @@ symbol-planned = Symbol — planned
 table-cell-delete-refused = cell delete refused: table cells are part of their grid
 table-cell-resize-refused = cell resize refused: table cell sizes are grid-owned — resizing rows or columns is not supported yet
 table-cell-move-refused = cell move refused: table cell positions are grid-owned — resize rows or columns instead
+# $n (Number) - table cells the container move left in place
+table-cells-skipped-in-container-move = { $n ->
+    [one] container move skipped the table cell — its position is grid-owned
+   *[other] container move skipped { $n } table cells — their positions are grid-owned
+}
+table-mixed-selection-refused = move refused: the selection holds a table cell — deselect the cell to move the rest
 # $version (String) - argument
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — cleanroom Visio-compatible diagramming
 task-panes = Task Panes
@@ -4414,6 +4426,12 @@ symbol-planned = Símbolo — planeado
 table-cell-delete-refused = eliminación de celda rechazada: una celda de tabla pertenece a su cuadrícula
 table-cell-resize-refused = cambio de tamaño de celda rechazado: los tamaños de las celdas de tabla pertenecen a la cuadrícula — cambiar el tamaño de las filas o columnas aún no está disponible
 table-cell-move-refused = movimiento de celda rechazado: las posiciones de las celdas de tabla pertenecen a la cuadrícula — cambie el tamaño de las filas o columnas en su lugar
+# $n - celdas de tabla que el movimiento del contenedor deja en su sitio
+table-cells-skipped-in-container-move = { $n ->
+    [one] el movimiento del contenedor omitió la celda de tabla — su posición pertenece a la cuadrícula
+   *[other] el movimiento del contenedor omitió { $n } celdas de tabla — sus posiciones pertenecen a la cuadrícula
+}
+table-mixed-selection-refused = movimiento rechazado: la selección contiene una celda de tabla — deseleccione la celda para mover el resto
 # $version - argumento
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramación compatible con Visio sin copias de Microsoft
 task-panes = Paneles de tareas
@@ -5877,6 +5895,12 @@ symbol-planned = نماد — برنامه‌ریزی شده
 table-cell-delete-refused = حذف سلول رد شد: سلول‌های جدول متعلق به شبکه هستند
 table-cell-resize-refused = تغییر اندازه سلول رد شد: اندازه سلول‌های جدول متعلق به شبکه است — تغییر اندازه سطرها یا ستون‌ها هنوز پشتیبانی نمی‌شود
 table-cell-move-refused = جابه‌جایی سلول رد شد: موقعیت سلول‌های جدول متعلق به شبکه است — به‌جای آن اندازه سطرها یا ستون‌ها را تغییر دهید
+# $n - سلول‌های جدولی که جابه‌جایی ظرف در جای خود باقی می‌گذارد
+table-cells-skipped-in-container-move = { $n ->
+    [one] جابه‌جایی ظرف از سلول جدول صرف‌نظر کرد — موقعیت آن متعلق به شبکه است
+   *[other] جابه‌جایی ظرف از { $n } سلول جدول صرف‌نظر کرد — موقعیت آن‌ها متعلق به شبکه است
+}
+table-mixed-selection-refused = جابه‌جایی رد شد: انتخاب شامل یک سلول جدول است — برای جابه‌جایی بقیه، انتخاب سلول را لغو کنید
 tarahi-v-cargo-pkg-version-clean = طارحی نسخهٔ { $version } — نقاشیِ سازگار با Visio به روش Cleanroom
 task-panes = قاب‌های کاری
 task-panes-tip = نمایش یا پنهان‌سازی قاب‌های کاری (پان و بزرگ‌نمایی، اندازه و موقعیت)
@@ -7266,6 +7290,11 @@ symbol-planned = 記号 — 予定
 table-cell-delete-refused = セルの削除を拒否しました: 表セルはグリッドで管理されています
 table-cell-resize-refused = セルのサイズ変更を拒否しました: 表セルのサイズはグリッドで管理されています — 行または列のサイズ変更はまだサポートされていません
 table-cell-move-refused = セルの移動を拒否しました: 表セルの位置はグリッドで管理されています — 代わりに行または列のサイズを変更してください
+# $n - コンテナー移動後にその場に残った表セルの数
+table-cells-skipped-in-container-move = { $n ->
+   *[other] コンテナー移動は表セル { $n } 個をスキップしました — その位置はグリッドで管理されています
+}
+table-mixed-selection-refused = 移動を拒否しました: 選択に表セルが含まれています — 残りを移動するにはセルの選択を解除してください
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — クリーンルーム実装の Visio 互換図面ツール
 task-panes = 作業ウィンドウ
 task-panes-tip = 作業ウィンドウの表示/非表示を切り替えます（パンとズーム、サイズと位置）
@@ -8622,6 +8651,12 @@ symbol-planned = 기호 — 예정
 table-cell-delete-refused = 셀 삭제가 거부되었습니다: 표 셀은 눈금선으로 관리됩니다
 table-cell-resize-refused = 셀 크기 조정이 거부되었습니다: 표 셀 크기는 눈금선으로 관리됩니다 — 행 또는 열 크기 조정은 아직 지원되지 않습니다
 table-cell-move-refused = 셀 이동이 거부되었습니다: 표 셀 위치는 눈금선으로 관리됩니다 — 대신 행 또는 열 크기를 조정하세요
+# $n - 컨테이너 이동 후 제자리에 남은 표 셀 수
+table-cells-skipped-in-container-move = { $n ->
+    [one] 컨테이너 이동에서 표 셀 1개를 건너뛰었습니다 — 그 위치는 눈금선으로 관리됩니다
+   *[other] 컨테이너 이동에서 표 셀 { $n }개를 건너뛰었습니다 — 그 위치는 눈금선으로 관리됩니다
+}
+table-mixed-selection-refused = 이동이 거부되었습니다: 선택 항목에 표 셀이 포함되어 있습니다 — 나머지를 이동하려면 셀 선택을 해제하세요
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — 클린룸 Visio 호환 드로잉 도구
 task-panes = 작업 창
 task-panes-tip = 작업 창 표시 또는 숨기기(이동 및 확대/축소, 크기 및 위치)
@@ -10007,6 +10042,12 @@ symbol-planned = Símbolo — planejado
 table-cell-delete-refused = exclusão de célula recusada: as células de tabela pertencem à sua grade
 table-cell-resize-refused = redimensionamento de célula recusado: os tamanhos das células de tabela pertencem à grade — redimensionar linhas ou colunas ainda não é suportado
 table-cell-move-refused = movimento de célula recusado: as posições das células de tabela pertencem à grade — redimensione linhas ou colunas em vez disso
+# $n - células de tabela que a movimentação do contêiner deixa no lugar
+table-cells-skipped-in-container-move = { $n ->
+    [one] a movimentação do contêiner ignorou a célula de tabela — a posição dela pertence à grade
+   *[other] a movimentação do contêiner ignorou { $n } células de tabela — as posições delas pertencem à grade
+}
+table-mixed-selection-refused = movimentação recusada: a seleção contém uma célula de tabela — desmarque a célula para mover o restante
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramas compatíveis com o Visio (cleanroom)
 task-panes = Painéis de Tarefas
 task-panes-tip = Mostra ou oculta painéis de tarefas (Panorâmica e Zoom, Tamanho e Posição)
@@ -11397,6 +11438,12 @@ symbol-planned = Símbolo — planeado
 table-cell-delete-refused = eliminação de célula recusada: as células de tabela pertencem à sua grelha
 table-cell-resize-refused = alteração de tamanho de célula recusada: os tamanhos das células da tabela pertencem à grelha — alterar o tamanho das linhas ou colunas ainda não é suportado
 table-cell-move-refused = movimento de célula recusado: as posições das células da tabela pertencem à grelha — redimensione linhas ou colunas em vez disso
+# $n - células da tabela que a movimentação do contentor deixa no lugar
+table-cells-skipped-in-container-move = { $n ->
+    [one] a movimentação do contentor ignorou a célula da tabela — a posição dela pertence à grelha
+   *[other] a movimentação do contentor ignorou { $n } células da tabela — as posições delas pertencem à grelha
+}
+table-mixed-selection-refused = movimentação recusada: a seleção contém uma célula da tabela — desmarque a célula para mover o restante
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramas compatíveis com o Visio (cleanroom)
 task-panes = Painéis de Tarefas
 task-panes-tip = Mostra ou oculta painéis de tarefas (Panorâmica e Zoom, Tamanho e Posição)
@@ -12810,6 +12857,14 @@ symbol-planned = Символ — запланировано
 table-cell-delete-refused = удаление ячейки отклонено: ячейки таблицы принадлежат своей сетке
 table-cell-resize-refused = изменение размера ячейки отклонено: размеры ячеек таблицы принадлежат сетке — изменение размера строк или столбцов пока не поддерживается
 table-cell-move-refused = перемещение ячейки отклонено: позиции ячеек таблицы принадлежат сетке — вместо этого измените размер строк или столбцов
+# $n - ячейки таблицы, которые перемещение контейнера оставило на месте
+table-cells-skipped-in-container-move = { $n ->
+    [one] перемещение контейнера пропустило { $n } ячейку таблицы — позиция каждой принадлежит сетке
+    [few] перемещение контейнера пропустило { $n } ячейки таблицы — их позиции принадлежат сетке
+    [many] перемещение контейнера пропустило { $n } ячеек таблицы — их позиции принадлежат сетке
+   *[other] перемещение контейнера пропустило { $n } ячейки таблицы — их позиции принадлежат сетке
+}
+table-mixed-selection-refused = перемещение отклонено: выделение содержит ячейку таблицы — снимите выделение с ячейки, чтобы переместить остальное
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — средство построения диаграмм, совместимое с Visio (чистая реализация)
 task-panes = Области задач
 task-panes-tip = Показ или скрытие областей задач («Панорама и масштаб», «Размер и положение»)
@@ -14183,6 +14238,11 @@ symbol-planned = 符号 — 计划中
 table-cell-delete-refused = 单元格删除被拒绝：表格单元格属于其网格
 table-cell-resize-refused = 单元格大小调整被拒绝：表格单元格大小由网格决定——调整行或列的大小尚不支持
 table-cell-move-refused = 单元格移动被拒绝：表格单元格位置由网格决定——请改为调整行或列的大小
+# $n - 容器移动后留在原处的表格单元格数量
+table-cells-skipped-in-container-move = { $n ->
+   *[other] 容器移动已跳过 { $n } 个表格单元格——其位置由网格决定
+}
+table-mixed-selection-refused = 移动被拒绝：所选内容包含表格单元格——请先取消选择该单元格，再移动其余内容
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version }——净室开发的 Visio 兼容绘图工具
 task-panes = 任务窗格
 task-panes-tip = 显示或隐藏任务窗格（平移和缩放、大小和位置）

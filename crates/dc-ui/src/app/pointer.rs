@@ -52,8 +52,15 @@ impl App {
                         self.apply_guide_move(page_id, d.shape, d.last_pin);
                     } else if d.group.is_empty() {
                         // A container drag carries its members (Visio,
-                        // #27): one undo step.
-                        let member_ids = self.container_member_ids(page_id, d.shape);
+                        // #27): one undo step. #475 S7: grid-owned
+                        // table cells never ride the carry — their
+                        // positions belong to the grid, so the move
+                        // commits without them and the skip note
+                        // survives the move's own apply label below.
+                        let (member_ids, skipped_cells) = self.container_drag_movers(
+                            page_id,
+                            &self.container_member_ids(page_id, d.shape),
+                        );
                         if member_ids.is_empty() {
                             let label = crate::i18n::strs().msg_undo_move_shape(d.shape);
                             let cmd = self.move_cmd_for(page_id, d.shape, d.last_pin);
@@ -207,6 +214,14 @@ impl App {
                                 crate::i18n::strs().msg_move_container_and_members(),
                                 cmds,
                             ));
+                        }
+                        // #475 S7: set AFTER the apply, so the skip
+                        // note survives the move's own apply label —
+                        // the last thing the status bar shows is why
+                        // cells were left behind.
+                        if skipped_cells > 0 {
+                            self.status = crate::i18n::strs()
+                                .msg_table_cells_skipped_in_container_move(skipped_cells);
                         }
                     } else {
                         let Some(ed) = self.ed() else { return };
@@ -466,12 +481,32 @@ impl App {
         // not its own member, so dragging the whole table stays an
         // ordinary group move. Selection itself is untouched: the
         // release-as-click still selects the cell.
-        let cell_in_drag = self.table_member_group(page_id, shape_id).is_some()
-            || group
-                .iter()
-                .any(|&s| self.table_member_group(page_id, s).is_some());
-        if cell_in_drag {
-            self.status = crate::i18n::strs().msg_table_cell_move_refused();
+        // #475 S7: a MIXED set — a cell riding along with shapes
+        // outside every table — gets the deselect-first note (the
+        // rest of the selection is movable once the cell is deselected
+        // and the press re-lands on it); a cell-only set keeps the
+        // plain grid-owned note.
+        let pressed_member = self.table_member_group(page_id, shape_id).is_some();
+        let group_members = group
+            .iter()
+            .filter(|&&s| self.table_member_group(page_id, s).is_some())
+            .count();
+        if pressed_member || group_members > 0 {
+            // The pressed shape only joins the set when it is in the
+            // selection (otherwise `group` is empty and the set is the
+            // press alone); an unselected non-member press never
+            // reaches this branch.
+            let outsiders = if pressed_member {
+                group.len() - group_members
+            } else {
+                // The pressed shape itself rides along as a non-member.
+                group.len() - group_members + 1
+            };
+            self.status = if outsiders > 0 {
+                crate::i18n::strs().msg_table_mixed_selection_refused()
+            } else {
+                crate::i18n::strs().msg_table_cell_move_refused()
+            };
             return;
         }
         self.drag = Some(DragState {

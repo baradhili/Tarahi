@@ -1343,6 +1343,12 @@ symbol-planned = Símbolo — planeado
 table-cell-delete-refused = eliminación de celda rechazada: una celda de tabla pertenece a su cuadrícula
 table-cell-resize-refused = cambio de tamaño de celda rechazado: los tamaños de las celdas de tabla pertenecen a la cuadrícula — cambiar el tamaño de las filas o columnas aún no está disponible
 table-cell-move-refused = movimiento de celda rechazado: las posiciones de las celdas de tabla pertenecen a la cuadrícula — cambie el tamaño de las filas o columnas en su lugar
+# $n - celdas de tabla que el movimiento del contenedor deja en su sitio
+table-cells-skipped-in-container-move = { $n ->
+    [one] el movimiento del contenedor omitió la celda de tabla — su posición pertenece a la cuadrícula
+   *[other] el movimiento del contenedor omitió { $n } celdas de tabla — sus posiciones pertenecen a la cuadrícula
+}
+table-mixed-selection-refused = movimiento rechazado: la selección contiene una celda de tabla — deseleccione la celda para mover el resto
 # $version - argumento
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramación compatible con Visio sin copias de Microsoft
 task-panes = Paneles de tareas

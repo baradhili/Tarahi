@@ -56,6 +56,24 @@ fn esc_text(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Whether `c` is a character XML 1.0 forbids in EVERY position — the
+/// C0 controls other than tab, LF and CR, and the noncharacters
+/// U+FFFE/U+FFFF. No character reference can spell them either
+/// (`&#1;` is ill-formed), so text carrying one cannot be escaped or
+/// encoded into a well-formed part: it must be refused before it
+/// reaches the model (#616 — the same predicate the datalink boundary
+/// applies at import/refresh).
+pub fn xml_illegal_char(c: char) -> bool {
+    let u = c as u32;
+    (u < 0x20 && !matches!(u, 0x9 | 0xA | 0xD)) || matches!(u, 0xFFFE | 0xFFFF)
+}
+
+/// The first XML-1.0-illegal character of `s`, if any — the check
+/// every user-text command door and the save path run.
+pub fn first_xml_illegal_char(s: &str) -> Option<char> {
+    s.chars().find(|&c| xml_illegal_char(c))
+}
+
 fn push_open(out: &mut String, name: &str, attrs: &[(String, String)], self_close: bool) {
     out.push('<');
     out.push_str(name);
@@ -1643,6 +1661,10 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
             doc.main_content_type.as_deref(),
             pkg.part("[Content_Types].xml"),
         )?;
+        let modeled = modeled_xml_parts(doc);
+        for (name, data) in &parts {
+            check_part_writable(name, &modeled, data)?;
+        }
         return Ok(parts);
     }
 
@@ -1717,6 +1739,10 @@ pub fn build_parts(doc: &Document) -> Result<BTreeMap<String, Vec<u8>>> {
     );
     embed_authored_data(&mut parts, &doc_part, doc.authored_data.as_ref())?;
     ensure_visio_parts(&mut parts, &doc_part, &pages_part, !doc.pages.is_empty());
+    let modeled = modeled_xml_parts(doc);
+    for (name, data) in &parts {
+        check_part_writable(name, &modeled, data)?;
+    }
     Ok(parts)
 }
 
@@ -1907,6 +1933,191 @@ pub fn save(doc: &Document, path: &Path) -> Result<()> {
 pub fn save_with<W: std::io::Write + std::io::Seek>(doc: &Document, w: W) -> Result<()> {
     let parts = build_parts(doc)?;
     write_parts(&parts, w)
+}
+
+/// The save-path backstop (#616): refuse an XML part that still
+/// carries a character XML 1.0 cannot encode — the C0 controls other
+/// than tab/LF/CR and the noncharacters U+FFFE/U+FFFF. Every
+/// conforming processor rejects such a part outright (the writer
+/// cannot escape them and no character reference can spell them), so
+/// the save refuses instead of writing a file the ecosystem cannot
+/// open. The command-layer doors refuse user text before it reaches
+/// the model; this catches anything that slips past one.
+///
+/// The scan judges CHARACTERS, not bytes, and runs on the decoded
+/// text: a BOM-prefixed UTF-16 part (XML 1.0's other legal encoding;
+/// unmodeled parts like `customXml/item1.xml` round-trip verbatim)
+/// carries an ordinary 0x00 byte in every second position, which is
+/// markup, not a forbidden control. Extension matching is
+/// case-insensitive — the writer preserves a source part's own
+/// spelling (`page1.XML` rounds through unchanged). Media and font
+/// entries are binary and may legitimately carry any byte.
+fn check_part_writable(name: &str, modeled: &[&str], data: &[u8]) -> Result<()> {
+    // XML parts: by extension (case-insensitive — the writer preserves
+    // a source part's own spelling, `page1.XML` rounds through
+    // unchanged) OR by modeled role, matched without ASCII case
+    // either (the retained path moves rewritten bytes into the
+    // STORED entry's spelling, which need not share the model's
+    // case). Media and font entries are binary and may legitimately
+    // carry any byte.
+    let lower = name.to_ascii_lowercase();
+    let modeled_role = modeled.iter().any(|m| m.eq_ignore_ascii_case(name));
+    if !lower.ends_with(".xml") && !lower.ends_with(".rels") && !modeled_role {
+        return Ok(());
+    }
+    // XML requires the BOM for UTF-16, so FF FE / FE FF opens the part;
+    // anything else is UTF-8 (lossy — an invalid sequence is not ours
+    // to judge beyond what decodes).
+    let utf16 = data.len() >= 2
+        && ((data[0], data[1]) == (0xFF, 0xFE) || (data[0], data[1]) == (0xFE, 0xFF));
+    let decoded: String;
+    let text: &str = if utf16 {
+        let big_endian = data[0] == 0xFE;
+        let units: Vec<u16> = data[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if big_endian {
+                    u16::from_be_bytes(*c)
+                } else {
+                    u16::from_le_bytes(*c)
+                }
+            })
+            .collect();
+        decoded = String::from_utf16_lossy(&units);
+        &decoded
+    } else {
+        decoded = String::from_utf8_lossy(data).into_owned();
+        &decoded
+    };
+    if let Some(bad) = first_xml_illegal_char(text) {
+        anyhow::bail!(
+            "part {name} carries the character U+{:04X} — XML 1.0 \
+             cannot carry it in any position; the save was refused",
+            bad as u32
+        );
+    }
+    if let Some(bad) = first_forbidden_active_char_ref(text) {
+        anyhow::bail!(
+            "part {name} carries the character reference {bad} — XML 1.0 \
+             cannot carry it in any position; the save was refused"
+        );
+    }
+    Ok(())
+}
+
+/// The model-given names of the parts build_parts SERIALIZES as XML —
+/// a page or master lands at whatever name its model carries, so the
+/// scan follows the role, not just the `.xml` spelling. The
+/// retained-package path's other serialized roles ride along: the
+/// validation part, the data-recordsets container and its ADO caches.
+fn modeled_xml_parts(doc: &Document) -> Vec<&str> {
+    let mut v = vec![doc.doc_part.as_str(), doc.pages_part.as_str()];
+    v.extend(doc.pages.iter().map(|p| p.part.as_str()));
+    v.extend(doc.masters.iter().map(|m| m.part.as_str()));
+    if let Some(mp) = &doc.masters_part {
+        v.push(mp.as_str());
+    }
+    if let Some(validation) = &doc.validation {
+        if !validation.part.is_empty() {
+            v.push(validation.part.as_str());
+        }
+    }
+    if let Some(data) = &doc.data_parts {
+        if !data.part.is_empty() {
+            v.push(data.part.as_str());
+        }
+        v.extend(
+            data.caches
+                .iter()
+                .filter(|c| !c.part.is_empty())
+                .map(|c| c.part.as_str()),
+        );
+    }
+    v
+}
+
+/// The code point of the first ACTIVE numeric character reference an
+/// XML 1.0 document cannot carry (`&#1;`, `&#xFFFF;`, …) — every byte
+/// of the spelling is a legal character, but a conforming processor
+/// resolving the reference hits an ill-formed character (#616 review
+/// on PR #646: a lenient parser accepts such a file on open, and
+/// `text_raw`/raw content round-trip verbatim). Character data only:
+/// inside a comment, CDATA section or processing instruction a
+/// `&#…;` spelling is literal text, not a reference — skipping those
+/// regions keeps a legal file carrying the literals saveable.
+/// Named/unknown entities are not our class (a processor resolves
+/// them or errors as undefined entities — a different conformance
+/// failure than an unspellable character). The returned fragment
+/// names the offending value (`U+0001`, `U+D800`, `U+110000`, the
+/// literal digits past `u128`), for the refusal message.
+fn first_forbidden_active_char_ref(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' if text[i..].starts_with("<!--") => {
+                i = text[i + 4..]
+                    .find("-->")
+                    .map_or(text.len(), |p| i + 4 + p + 3);
+            }
+            b'<' if text[i..].starts_with("<![CDATA[") => {
+                i = text[i + 9..]
+                    .find("]]>")
+                    .map_or(text.len(), |p| i + 9 + p + 3);
+            }
+            b'<' if text[i..].starts_with("<?") => {
+                i = text[i + 2..]
+                    .find("?>")
+                    .map_or(text.len(), |p| i + 2 + p + 2);
+            }
+            b'&' if text[i..].starts_with("&#") => {
+                let rest = &text[i + 2..];
+                let Some(end) = rest.find(';') else {
+                    // No semicolon ahead: no COMPLETE numeric
+                    // reference exists in the remaining text — stop
+                    // scanning instead of re-searching the same
+                    // suffix per unterminated spelling.
+                    break;
+                };
+                let digits = &rest[..end];
+                let (hex, body) = match digits.strip_prefix(['x', 'X']) {
+                    Some(b) => (true, b),
+                    None => (false, digits),
+                };
+                let trimmed = body.trim_start_matches('0');
+                // The legal range tops out at U+10FFFF — six hex or
+                // seven decimal digits. Longer spellings are out of
+                // range by construction, however they'd parse.
+                let max_digits = if hex { 6 } else { 7 };
+                let value = if trimmed.chars().count() <= max_digits {
+                    if hex {
+                        u128::from_str_radix(trimmed, 16).ok()
+                    } else {
+                        trimmed.parse::<u128>().ok()
+                    }
+                } else {
+                    None
+                };
+                let legal = match value {
+                    Some(v) if v <= 0x10FFFF => {
+                        char::from_u32(v as u32).is_some_and(|c| !xml_illegal_char(c))
+                    }
+                    _ => false,
+                };
+                if !legal {
+                    return Some(match value {
+                        Some(v) => format!("U+{v:04X}"),
+                        None => format!("U+{}{}", if hex { "0x" } else { "" }, trimmed),
+                    });
+                }
+                i += 2 + end + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn write_parts<W: std::io::Write + std::io::Seek>(
