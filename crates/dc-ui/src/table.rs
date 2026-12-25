@@ -7,7 +7,7 @@
 //! from existing group semantics. Synthetic cells only — no Microsoft
 //! content (cleanroom policy).
 //!
-//! Two of those inherited group semantics need naming so the lane
+//! Three of those inherited group semantics need naming so the lane
 //! metadata's owner stays unambiguous:
 //!
 //! - **Resize**: a group resize scales the members' literal XForm
@@ -22,6 +22,12 @@
 //!   duplicated table carries unique member IDs. The `User.Pos`
 //!   positions are plain metadata strings, not formulas, and clone
 //!   verbatim.
+//! - **Ungroup** (S8): `UngroupShape` removes the group sheet, and
+//!   the grid's `User` rows die with it — the break is one-way
+//!   (re-grouping makes an ordinary group, never a table) and the
+//!   status note says so. The members stay as bare cell rectangles:
+//!   their leftover `User.Pos` rows are inert with no owning table,
+//!   and nothing strips them.
 //!
 //! Grid metadata (row name → meaning):
 //!

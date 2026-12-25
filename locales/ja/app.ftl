@@ -1195,6 +1195,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] コンテナー移動は表セル { $n } 個をスキップしました — その位置はグリッドで管理されています
 }
 table-mixed-selection-refused = 移動を拒否しました: 選択に表セルが含まれています — 残りを移動するにはセルの選択を解除してください
+table-ungrouped-one-way = 表のグループを解除しました: セルは現在単純な長方形です — グリッドは失われ、再度グループ化しても表は復元されません
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — クリーンルーム実装の Visio 互換図面ツール
 task-panes = 作業ウィンドウ
 task-panes-tip = 作業ウィンドウの表示/非表示を切り替えます（パンとズーム、サイズと位置）

@@ -1226,6 +1226,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] a movimentação do contentor ignorou { $n } células da tabela — as posições delas pertencem à grelha
 }
 table-mixed-selection-refused = movimentação recusada: a seleção contém uma célula da tabela — desmarque a célula para mover o restante
+table-ungrouped-one-way = tabela desagrupada: as células são agora retângulos simples — a grelha foi removida e voltar a agrupar não restaurará a tabela
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramas compatíveis com o Visio (cleanroom)
 task-panes = Painéis de Tarefas
 task-panes-tip = Mostra ou oculta painéis de tarefas (Panorâmica e Zoom, Tamanho e Posição)

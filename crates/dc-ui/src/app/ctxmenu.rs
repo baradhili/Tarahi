@@ -746,13 +746,29 @@ impl App {
                 self.format_pane_last_focus = Some(section);
             }
             Act::Ungroup => {
-                let first_member = self.ed().and_then(|ed| {
-                    ed.doc.pages.get(self.page_idx).and_then(|p| {
-                        vsdx::model::find_shape_by_id(&p.shapes, shape_id)
-                            .and_then(|g| g.sub_shapes.first().map(|m| m.id))
+                // #475 S8: ungrouping a table is the one-way break —
+                // the group sheet (and the grid's `User` rows with it)
+                // is removed, leaving bare cell rectangles. The table
+                // is detected BEFORE the apply consumes the group; the
+                // note reports only a success and rides after the
+                // apply so it survives the plain label.
+                let (first_member, was_table) = self
+                    .ed()
+                    .and_then(|ed| {
+                        ed.doc.pages.get(self.page_idx).and_then(|p| {
+                            vsdx::model::find_shape_by_id(&p.shapes, shape_id).map(|g| {
+                                (
+                                    g.sub_shapes.first().map(|m| m.id),
+                                    crate::table::is_table(g),
+                                )
+                            })
+                        })
                     })
-                });
-                self.apply(dc_core::commands::UngroupShape::new(page_id, shape_id));
+                    .unwrap_or((None, false));
+                if self.apply(dc_core::commands::UngroupShape::new(page_id, shape_id)) && was_table
+                {
+                    self.status = crate::i18n::strs().msg_table_ungrouped_one_way();
+                }
                 if let Some(m) = first_member {
                     self.set_selection(Some((page_id, m)));
                 }

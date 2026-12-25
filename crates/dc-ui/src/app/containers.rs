@@ -701,6 +701,9 @@ impl App {
 
     /// #252 Home ▸ Arrange: ungroup every selected group — one Macro
     /// (one undo step); the first ex-member becomes the selection.
+    /// #475 S8: a table in the set flattens one-way with the same
+    /// `UngroupShape` (its grid's `User` rows go with the group sheet)
+    /// and the note says so.
     pub(super) fn ungroup_selection(&mut self) {
         let Some(page_id) = self.page_id() else {
             return;
@@ -709,36 +712,48 @@ impl App {
         let Some(page) = ed.doc.pages.iter().find(|p| p.id == page_id) else {
             return;
         };
-        let groups: Vec<(i64, Option<i64>)> = self
+        let groups: Vec<(i64, Option<i64>, bool)> = self
             .sel_set
             .iter()
             .filter(|(p, _)| *p == page_id)
             .map(|(_, sid)| {
-                let first_member = vsdx::model::find_shape_by_id(&page.shapes, *sid)
-                    .and_then(|g| g.sub_shapes.first().map(|m| m.id));
-                (*sid, first_member)
+                let g = vsdx::model::find_shape_by_id(&page.shapes, *sid);
+                (
+                    *sid,
+                    g.as_ref().and_then(|g| g.sub_shapes.first().map(|m| m.id)),
+                    g.is_some_and(crate::table::is_table),
+                )
             })
             .collect();
         let cmds: Vec<Box<dyn dc_core::Command>> = groups
             .iter()
-            .filter(|(_, m)| m.is_some())
-            .map(|(sid, _)| Box::new(dc_core::commands::UngroupShape::new(page_id, *sid)) as _)
+            .filter(|(_, m, _)| m.is_some())
+            .map(|(sid, _, _)| Box::new(dc_core::commands::UngroupShape::new(page_id, *sid)) as _)
             .collect();
         if cmds.is_empty() {
             self.status = crate::i18n::strs().msg_select_a_group_to_ungroup();
             return;
         }
         let n = cmds.len();
-        self.apply(dc_core::Macro::new(
+        // #475 S8: only a group actually ungrouped counts (`m.is_some()`
+        // mirrors the cmds filter), and the Macro is transactional — a
+        // true apply means every group went, table included. The note
+        // rides after the apply like the S7 skip note; a failed apply
+        // owns `status` with its error.
+        let had_table = groups.iter().any(|(_, m, t)| *t && m.is_some());
+        let ungrouped = self.apply(dc_core::Macro::new(
             crate::i18n::strs().msg_undo_ungroup_n(n),
             cmds,
         ));
+        if ungrouped && had_table {
+            self.status = crate::i18n::strs().msg_table_ungrouped_one_way();
+        }
         // The selection becomes the first EX-MEMBER of a group that
         // was actually ungrouped — `groups.first()` can be a plain
         // shape (None member), which left sel_set holding the removed
         // group ids and rolled back a following Delete (#218 review
         // round). Reset either way: the old ids are gone.
-        let first = groups.iter().find_map(|(_, m)| *m);
+        let first = groups.iter().find_map(|(_, m, _)| *m);
         self.set_selection(first.map(|m| (page_id, m)));
     }
 }
