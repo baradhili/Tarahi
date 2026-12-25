@@ -514,88 +514,6 @@ pub fn load_custom_from_for_test(path: &std::path::Path) -> Vec<String> {
 // Dialog
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use vsdx::model::Shape;
-
-    fn doc_with_shape_text(text: &str) -> Document {
-        let sheet = vsdx::model::Sheet {
-            text_raw: Some(text.to_string()),
-            text: Some(text.to_string()),
-            ..vsdx::model::Sheet::default()
-        };
-        let shape = Shape {
-            id: 1,
-            type_: Some("Shape".into()),
-            sheet,
-            ..Shape::default()
-        };
-        let page = vsdx::model::Page {
-            id: 0,
-            name: "P1".into(),
-            shapes: vec![shape],
-            ..vsdx::model::Page::default()
-        };
-        Document {
-            pages: vec![page],
-            ..Document::default()
-        }
-    }
-
-    /// #282 review round: the status-bar stem names the chosen
-    /// dictionary, else the cached effective stem, else the subtag —
-    /// and the per-frame path never scans. The local-scan list is
-    /// emptied (dc's machine-independence hook), so the resolution
-    /// sees the embedded dictionaries only and stays deterministic.
-    #[test]
-    fn proofing_stem_prefers_chosen_then_resolved_then_subtag() {
-        spellcheck::set_local_dirs_for_test(Vec::new());
-        let mut s = SpellState::headless();
-        // Cold (headless never resolves): the UI language's subtag.
-        assert_eq!(s.proofing_stem(), "en");
-        // A chosen dictionary always wins.
-        s.lang = "de_DE_frami".into();
-        assert_eq!(s.proofing_stem(), "de_DE_frami");
-        // After the mutable-seam refresh: the embedded en dictionary —
-        // the language a pass would really check, not the subtag.
-        s.lang.clear();
-        s.refresh_ui_stem();
-        assert_eq!(s.proofing_stem(), "en_US");
-    }
-
-    /// CodeRabbit round: Change All must not leave the scan offset
-    /// stale — replacing BOTH occurrences in "tehhh tehhh wrng" moves
-    /// "wrng" from 12 to 8, and the resumed scan must still flag it.
-    #[test]
-    fn change_all_rescans_the_updated_text() {
-        let doc = doc_with_shape_text("tehhh tehhh wrng");
-        let page = 0;
-        let shapes = vec![1];
-        let mut mac = change_all_macro(&doc, page, &shapes, "en_US", "tehhh", "the")
-            .expect("replacements exist");
-        let mut probe = doc.clone();
-        mac.apply(&mut probe).unwrap();
-        // The word list of the UPDATED text: no tehhh left, and wrng
-        // sits at its new position 8.
-        let raw = spellcheck::effective_raw(&probe, page, 1).unwrap();
-        let toks = spellcheck::words(&raw);
-        assert_eq!(
-            toks.iter().map(|t| t.word.as_str()).collect::<Vec<_>>(),
-            vec!["the", "the", "wrng"]
-        );
-        let wrng = toks.last().unwrap();
-        assert_eq!(wrng.start, 8, "the scan sees the UPDATED offsets");
-        assert_eq!(&raw[wrng.start..wrng.end], "wrng");
-        // A fresh scan from cursor 0 (what the Change All handler does)
-        // flags wrng — nothing is skipped.
-        let dict = spellcheck::get("en_US").unwrap();
-        let checker = Checker::new(dict);
-        let flagged = checker.first_misspelling(&raw, 0).expect("wrng flagged");
-        assert_eq!(flagged.word, "wrng");
-    }
-}
-
 /// What the dialog decided this frame (the fields_dlg outcome pattern —
 /// app.rs performs the commands).
 #[derive(Debug, Clone, PartialEq)]
@@ -756,4 +674,86 @@ pub(crate) fn window(ctx: &Context, open: &mut bool, state: &mut SpellState) -> 
         outcome = SpellOutcome::Close;
     }
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vsdx::model::Shape;
+
+    fn doc_with_shape_text(text: &str) -> Document {
+        let sheet = vsdx::model::Sheet {
+            text_raw: Some(text.to_string()),
+            text: Some(text.to_string()),
+            ..vsdx::model::Sheet::default()
+        };
+        let shape = Shape {
+            id: 1,
+            type_: Some("Shape".into()),
+            sheet,
+            ..Shape::default()
+        };
+        let page = vsdx::model::Page {
+            id: 0,
+            name: "P1".into(),
+            shapes: vec![shape],
+            ..vsdx::model::Page::default()
+        };
+        Document {
+            pages: vec![page],
+            ..Document::default()
+        }
+    }
+
+    /// #282 review round: the status-bar stem names the chosen
+    /// dictionary, else the cached effective stem, else the subtag —
+    /// and the per-frame path never scans. The local-scan list is
+    /// emptied (dc's machine-independence hook), so the resolution
+    /// sees the embedded dictionaries only and stays deterministic.
+    #[test]
+    fn proofing_stem_prefers_chosen_then_resolved_then_subtag() {
+        spellcheck::set_local_dirs_for_test(Vec::new());
+        let mut s = SpellState::headless();
+        // Cold (headless never resolves): the UI language's subtag.
+        assert_eq!(s.proofing_stem(), "en");
+        // A chosen dictionary always wins.
+        s.lang = "de_DE_frami".into();
+        assert_eq!(s.proofing_stem(), "de_DE_frami");
+        // After the mutable-seam refresh: the embedded en dictionary —
+        // the language a pass would really check, not the subtag.
+        s.lang.clear();
+        s.refresh_ui_stem();
+        assert_eq!(s.proofing_stem(), "en_US");
+    }
+
+    /// CodeRabbit round: Change All must not leave the scan offset
+    /// stale — replacing BOTH occurrences in "tehhh tehhh wrng" moves
+    /// "wrng" from 12 to 8, and the resumed scan must still flag it.
+    #[test]
+    fn change_all_rescans_the_updated_text() {
+        let doc = doc_with_shape_text("tehhh tehhh wrng");
+        let page = 0;
+        let shapes = vec![1];
+        let mut mac = change_all_macro(&doc, page, &shapes, "en_US", "tehhh", "the")
+            .expect("replacements exist");
+        let mut probe = doc.clone();
+        mac.apply(&mut probe).unwrap();
+        // The word list of the UPDATED text: no tehhh left, and wrng
+        // sits at its new position 8.
+        let raw = spellcheck::effective_raw(&probe, page, 1).unwrap();
+        let toks = spellcheck::words(&raw);
+        assert_eq!(
+            toks.iter().map(|t| t.word.as_str()).collect::<Vec<_>>(),
+            vec!["the", "the", "wrng"]
+        );
+        let wrng = toks.last().unwrap();
+        assert_eq!(wrng.start, 8, "the scan sees the UPDATED offsets");
+        assert_eq!(&raw[wrng.start..wrng.end], "wrng");
+        // A fresh scan from cursor 0 (what the Change All handler does)
+        // flags wrng — nothing is skipped.
+        let dict = spellcheck::get("en_US").unwrap();
+        let checker = Checker::new(dict);
+        let flagged = checker.first_misspelling(&raw, 0).expect("wrng flagged");
+        assert_eq!(flagged.word, "wrng");
+    }
 }

@@ -2944,7 +2944,7 @@ impl Command for ReconcileLineJumps {
             let dir_of = |a: (f64, f64), b: (f64, f64)| -> Option<(f64, f64)> {
                 let d = (b.0 - a.0, b.1 - a.1);
                 let l = d.0.hypot(d.1);
-                (l > 1e-9).then(|| (d.0 / l, d.1 / l))
+                (l > 1e-9).then_some((d.0 / l, d.1 / l))
             };
             let mut gap_row;
             for (ri, r) in live.iter().enumerate() {
