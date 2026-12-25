@@ -4371,7 +4371,9 @@ fn reconcile_master_parts(
 // ---------------------------------------------------------------------------
 
 /// Deterministic canonical form of an XML part for equality checks:
-/// - XML declaration, comments, PIs, whitespace-only text dropped;
+/// - XML declaration, comments, PIs dropped; whitespace-only text
+///   dropped only when ADJACENT TO MARKUP (indentation) and kept
+///   between character data (#522);
 /// - attributes sorted by name, values unescaped then uniformly re-escaped;
 /// - empty elements normalized to the expanded `<n></n>` form;
 /// - CDATA and escaped text normalized to the same escaped form.
@@ -4383,21 +4385,48 @@ pub fn canonical_form(bytes: &[u8]) -> String {
     let mut r = quick_xml::Reader::from_str(s);
     let mut out = String::new();
     let mut buf = Vec::new();
+    // #522: a whitespace-only text node is indentation only when it
+    // is adjacent to element markup — the previous event was
+    // Start/Empty/End (or the document start) or the next one is (or
+    // it is the end of input). Between two character-data events —
+    // text, a general reference, CDATA — it is character data itself
+    // and must survive: dropping it made `a&amp; &amp;b` canonically
+    // EQUAL to `a&amp;&amp;b` (a false PASS) and a re-spelled
+    // CDATA/escaped pair canonically UNEQUAL (a false FAIL). The left
+    // neighbor is the running `prev_chardata`; the right needs one
+    // event of lookahead, so a whitespace-only node with a
+    // character-data left neighbor is held back for the next event to
+    // settle. Comments, declarations and PIs are not character data —
+    // they settle a held node like markup does.
+    let mut prev_chardata = false;
+    let mut held: Option<String> = None;
     loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => canon_tag(&mut out, &e, false),
-            Ok(Event::Empty(e)) => canon_tag(&mut out, &e, true),
+            Ok(Event::Start(e)) => {
+                settle_held(&mut out, &mut held, false);
+                canon_tag(&mut out, &e, false);
+                prev_chardata = false;
+            }
+            Ok(Event::Empty(e)) => {
+                settle_held(&mut out, &mut held, false);
+                canon_tag(&mut out, &e, true);
+                prev_chardata = false;
+            }
             Ok(Event::End(e)) => {
+                settle_held(&mut out, &mut held, false);
                 out.push_str("</");
                 out.push_str(e.name().as_ref());
                 out.push('>');
+                prev_chardata = false;
             }
             Ok(Event::Text(t)) => {
-                let txt = t.as_ref().to_string();
-                if !txt.trim().is_empty() {
-                    out.push_str(&esc_text(&txt));
-                }
+                push_chardata(
+                    &mut out,
+                    &mut held,
+                    &mut prev_chardata,
+                    t.as_ref().to_string(),
+                );
             }
             Ok(Event::GeneralRef(r)) => {
                 // Decoded completely — the crate's `unescape` stops a
@@ -4407,21 +4436,64 @@ pub fn canonical_form(bytes: &[u8]) -> String {
                     Ok(c) => c.to_string(),
                     Err(_) => format!("&{};", r.as_ref()),
                 };
-                if !txt.trim().is_empty() {
-                    out.push_str(&esc_text(&txt));
-                }
+                push_chardata(&mut out, &mut held, &mut prev_chardata, txt);
             }
             Ok(Event::CData(t)) => {
-                let txt = t.as_ref().to_string();
-                if !txt.trim().is_empty() {
-                    out.push_str(&esc_text(&txt));
-                }
+                push_chardata(
+                    &mut out,
+                    &mut held,
+                    &mut prev_chardata,
+                    t.as_ref().to_string(),
+                );
             }
-            Ok(Event::Eof) | Err(_) => break,
-            _ => {}
+            Ok(Event::Eof) | Err(_) => {
+                settle_held(&mut out, &mut held, false);
+                break;
+            }
+            _ => {
+                settle_held(&mut out, &mut held, false);
+                prev_chardata = false;
+            }
         }
     }
     out
+}
+
+/// Emit the held whitespace-only node when the arriving event is
+/// character data, drop it when it is markup — the #522 right-hand
+/// half of the adjacency rule.
+fn settle_held(out: &mut String, held: &mut Option<String>, next_chardata: bool) {
+    if let Some(ws) = held.take() {
+        if next_chardata {
+            out.push_str(&ws);
+        }
+    }
+}
+
+/// One character-data run (text, a decoded reference, CDATA content)
+/// under the #522 adjacency rule. Blank-only content with a
+/// character-data LEFT neighbor is held for the next event to settle
+/// (it is character data, not indentation) — settling any earlier
+/// held node first, since this run is the character data on its
+/// right; with a markup left neighbor it is indentation and drops
+/// outright. Non-blank content settles a held predecessor the same
+/// way and is emitted.
+fn push_chardata(
+    out: &mut String,
+    held: &mut Option<String>,
+    prev_chardata: &mut bool,
+    txt: String,
+) {
+    if txt.trim().is_empty() {
+        if *prev_chardata {
+            settle_held(out, held, true);
+            *held = Some(esc_text(&txt));
+        }
+    } else {
+        settle_held(out, held, true);
+        out.push_str(&esc_text(&txt));
+    }
+    *prev_chardata = true;
 }
 
 fn canon_tag(out: &mut String, e: &quick_xml::events::BytesStart<'_>, empty: bool) {
