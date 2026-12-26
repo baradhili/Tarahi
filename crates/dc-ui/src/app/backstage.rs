@@ -375,13 +375,16 @@ impl App {
         if ix >= self.docs.len() || self.doc_bound_picker_pending() {
             return;
         }
-        let mut incoming = self.docs.swap_remove(ix);
-        // Commit the live text edit against the OUTGOING document —
-        // a surviving session would write its draft into the incoming
-        // one (CodeRabbit PR review).
-        if self.text_edit.is_some() {
-            self.end_text_edit(true);
+        // Commit the live text edit against the ACTIVE document BEFORE
+        // the incoming one leaves the list — a surviving session would
+        // write its draft into the incoming editor (CodeRabbit PR
+        // review), and a REFUSED commit stops the activation with the
+        // draft still live (#656): the refusal note is in the status
+        // bar; the user removes the offending character and retries.
+        if self.text_edit.is_some() && !self.end_text_edit(true) {
+            return;
         }
+        let mut incoming = self.docs.swap_remove(ix);
         self.stash_active_doc();
         self.ed = Some(incoming.ed);
         // #416 (Greptile #552 round): the Tell Me document cache keys
@@ -463,10 +466,13 @@ impl App {
             return;
         }
         // Commit the live text edit against the document being closed
-        // (or the one promoting to active below) — same ownership
-        // rule as activate_doc (CodeRabbit PR review).
-        if self.text_edit.is_some() {
-            self.end_text_edit(true);
+        // (or the one promoting to active below) — same ownership rule
+        // as activate_doc (CodeRabbit PR review). A REFUSED commit
+        // stops the close (#656): the draft is still live in the
+        // document the close would take away — fix it (or abandon the
+        // edit) and close again.
+        if self.text_edit.is_some() && !self.end_text_edit(true) {
+            return;
         }
         // #213: the document closed (saved or explicitly discarded) —
         // its recovery copy goes with it; the next start must not

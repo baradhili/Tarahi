@@ -912,6 +912,111 @@ fn dbl_click_honors_the_event_cell() {
     );
 }
 
+/// #656: a refused text commit keeps the session, the draft AND the
+/// editing view — and every transition that would replace the editor
+/// (window activation, close, open, page switch, blank New) is
+/// DECLINED until the draft commits or is abandoned: a surviving
+/// session must never resolve its page/shape IDs against a different
+/// editor. Fixing the draft lets every transition through again.
+#[test]
+fn a_refused_text_commit_stops_the_document_transitions() {
+    let mut app = App::with_doc_opt(None);
+    app.do_new();
+    app.path = PathBuf::from("/tmp/first.vsdx");
+    app.stash_active_doc();
+    app.do_new();
+    app.path = PathBuf::from("/tmp/second.vsdx");
+    assert_eq!(app.docs.len(), 1);
+
+    // A shape to edit in the ACTIVE (second) document, its existing
+    // text differing from the draft about to refuse.
+    let page_id = app.page_id().unwrap();
+    let mut sh = vsdx::model::Shape {
+        id: 42,
+        ..Default::default()
+    };
+    for (n, v) in [
+        ("PinX", "4.0"),
+        ("PinY", "5.5"),
+        ("Width", "2.0"),
+        ("Height", "1.0"),
+    ] {
+        sh.sheet.set_cell(n, vsdx::Cell::value(v));
+    }
+    sh.sheet.text = Some("ok".into());
+    app.apply(dc_core::commands::AddShape {
+        page: page_id,
+        parent: None,
+        shape: sh,
+    });
+
+    // The draft carries what the XML door refuses (#616); the entry
+    // zoom stands in for the one the central panel applies.
+    assert!(app.begin_text_edit(42, "\u{1}".into()));
+    app.view.zoom = 4.0;
+    assert!(!app.end_text_edit(true), "the commit refuses");
+    assert!(app.text_edit.is_some(), "the draft survives the refusal");
+    assert_eq!(app.view.zoom, 4.0, "the editing view survives with it");
+
+    // Window activation: declined — the incoming document stays in
+    // the list and the active one keeps the live draft.
+    app.activate_doc(0);
+    assert_eq!(
+        app.path,
+        PathBuf::from("/tmp/second.vsdx"),
+        "the activation stopped — the draft stays with its document"
+    );
+    assert_eq!(app.docs.len(), 1, "nothing was dropped from the list");
+    assert!(app.text_edit.is_some());
+
+    // Close: declined the same way.
+    app.close_doc();
+    assert_eq!(app.path, PathBuf::from("/tmp/second.vsdx"));
+    assert!(app.text_edit.is_some(), "the close stopped too");
+
+    // Open: refused — no editor lands.
+    let fresh = dc_core::Editor::new_blank().doc;
+    assert!(!app.finish_load("/tmp/third.vsdx".into(), Ok(fresh), None));
+    assert_eq!(app.path, PathBuf::from("/tmp/second.vsdx"));
+    assert!(app.text_edit.is_some(), "the open was refused");
+
+    // The blank-New gate: declined.
+    app.do_new();
+    assert_eq!(app.path, PathBuf::from("/tmp/second.vsdx"));
+    assert!(app.text_edit.is_some(), "the New stopped too");
+
+    // The page switch: declined (a second page exists to switch to).
+    assert!(app.apply(dc_core::commands::AddPage::new("Page-2")));
+    app.switch_page(1);
+    assert_eq!(app.page_idx, 0, "the page switch stopped");
+    assert!(app.text_edit.is_some());
+
+    // Fixing the draft lets everything through: the commit lands, the
+    // view restores, and the activation proceeds.
+    app.text_edit.as_mut().unwrap().draft = "fixed".into();
+    assert!(app.end_text_edit(true), "the fixed draft commits");
+    assert!(app.text_edit.is_none());
+    assert_eq!(app.view.zoom, 1.0, "the ended session restores the view");
+    let text = app
+        .ed
+        .as_ref()
+        .unwrap()
+        .doc
+        .pages
+        .iter()
+        .find(|p| p.id == page_id)
+        .and_then(|p| vsdx::model::find_shape_by_id(&p.shapes, 42))
+        .and_then(|s| s.sheet.text.clone())
+        .unwrap_or_default();
+    assert_eq!(text, "fixed", "the cleaned draft is the shape's text");
+    app.activate_doc(0);
+    assert_eq!(
+        app.path,
+        PathBuf::from("/tmp/first.vsdx"),
+        "the activation goes through once the draft is gone"
+    );
+}
+
 /// A stencil placement consumes its click pair: the double-click
 /// completing it must not open an editor over the placed shape,
 /// while a later, separate double-click works normally.

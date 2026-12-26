@@ -1015,13 +1015,10 @@ impl App {
         {
             return true;
         }
-        if self.text_edit.is_some() {
-            self.end_text_edit(true);
-            if self.text_edit.is_some() {
-                // The commit was refused and the session came back —
-                // the switch is declined, the draft stays live.
-                return false;
-            }
+        if self.text_edit.is_some() && !self.end_text_edit(true) {
+            // The commit was refused and the session came back —
+            // the switch is declined, the draft stays live.
+            return false;
         }
         // The AutoAdd popup does not outlive the edit it overlaps: a
         // pick during an edit would autoadd against a draft-holding
@@ -1034,18 +1031,26 @@ impl App {
         true
     }
 
-    /// End the in-place editor: restore the pre-edit view, and commit
-    /// the draft through `SetText` (one undo step, dirty, texture
-    /// invalidation — the retired dialog's commit path). A no-change
-    /// exit (open, close, type nothing) applies nothing — Visio does
-    /// not record an undo step for it.
-    pub(super) fn end_text_edit(&mut self, commit: bool) {
+    /// End the in-place editor: commit the draft through `SetText`
+    /// (one undo step, dirty, texture invalidation — the retired
+    /// dialog's commit path) and restore the pre-edit view when the
+    /// session actually ends. A no-change exit (open, close, type
+    /// nothing) applies nothing — Visio does not record an undo step
+    /// for it.
+    ///
+    /// Returns whether the session ENDED. A refused commit (#616's
+    /// door guards, most commonly) keeps the draft, the caret AND the
+    /// editing view live (#648, #656) — and the caller owns the
+    /// transition it was about to make (#656): a surviving session
+    /// must never resolve its page/shape IDs against a different
+    /// editor.
+    pub(super) fn end_text_edit(&mut self, commit: bool) -> bool {
         let Some(sess) = self.text_edit.take() else {
-            return;
+            return true; // nothing live: the caller is free to proceed
         };
-        sess.restore_view(&mut self.view);
         if !commit {
-            return;
+            sess.restore_view(&mut self.view);
+            return true;
         }
         // The click that OPENED the Insert Field dialog commits the
         // edit through this path — and dispatch may run after the
@@ -1070,7 +1075,10 @@ impl App {
             .and_then(|p| vsdx::model::find_shape_by_id(&p.shapes, sess.shape))
             .map(|s| s.sheet.text.clone().unwrap_or_default());
         let Some(current) = current else {
-            return;
+            // The shape is gone: the draft cannot land anywhere — drop
+            // it with the view restored (#22 review).
+            sess.restore_view(&mut self.view);
+            return true;
         };
         // #267: parked field insertions commit with the text — the
         // marker lands where each display chunk sits (caret-precise),
@@ -1170,11 +1178,18 @@ impl App {
                     // session away: the draft and caret survive so the
                     // user can remove the character and commit again.
                     // The refusal text is already in the status bar
-                    // (`App::apply` routes the error there).
+                    // (`App::apply` routes the error there). #656: the
+                    // editing view survives with them — the pre-edit
+                    // view restores only when the session ends.
                     self.text_edit = Some(sess);
+                    return false;
                 }
             }
         }
+        // Ended — committed, or a no-change exit: restore the view
+        // Visio zooms back out to.
+        sess.restore_view(&mut self.view);
+        true
     }
 
     // -------------------------------------------------------------------

@@ -376,8 +376,10 @@ impl App {
                     // to it — inside the branch, a draft over a clean
                     // document committed at the landing and the text
                     // went out with the abandoned editor (greptile P1).
-                    if self.text_edit.is_some() {
-                        self.end_text_edit(true);
+                    // A REFUSED commit refuses the landing (#656): no
+                    // editor lands, the draft stays with its document.
+                    if self.text_edit.is_some() && !self.end_text_edit(true) {
+                        return false;
                     }
                     if self.dirty && self.ed.is_some() {
                         // The stash carries the just-committed text;
@@ -391,6 +393,18 @@ impl App {
                     );
                     return true;
                 }
+                // #192 spec: opening ADDS a document — the active one
+                // (if any) becomes an inactive session first. The
+                // live text edit commits against the OLD document
+                // BEFORE anything the landing would touch: a surviving
+                // session would resolve its page/shape IDs against the
+                // NEW document and write the old draft's text and
+                // field formulas there (CodeRabbit PR review) — a
+                // REFUSED commit refuses the OPEN the same way (#656):
+                // no editor lands, the draft stays with its document.
+                if self.text_edit.is_some() && !self.end_text_edit(true) {
+                    return false;
+                }
                 self.status = crate::i18n::strs().msg_opened_path(path.display().to_string());
                 // #213: a RESTORE's landing records nothing — the MRU
                 // keeps real documents, not recovery snapshots (the
@@ -398,16 +412,6 @@ impl App {
                 // the state swap below).
                 if self.restore_landing.is_none() {
                     self.recent.record(&path);
-                }
-                // #192 spec: opening ADDS a document — the active one
-                // (if any) becomes an inactive session first. The
-                // live text edit commits against the OLD document
-                // BEFORE the swap: a surviving session would resolve
-                // its page/shape IDs against the NEW document and
-                // write the old draft's text and field formulas there
-                // (CodeRabbit PR review).
-                if self.text_edit.is_some() {
-                    self.end_text_edit(true);
                 }
                 self.stash_active_doc();
                 // The Insert Field dialog never carries across the
@@ -814,9 +818,11 @@ impl App {
         };
         // An in-place text edit ends on the page switch (Visio commits
         // on the focus change; #22 review) — before the view parks, so
-        // the parked view is the pre-edit one.
-        if self.text_edit.is_some() {
-            self.end_text_edit(true);
+        // the parked view is the pre-edit one. A REFUSED commit stops
+        // the switch (#656): the draft stays with its page, and the
+        // refusal note is in the status bar.
+        if self.text_edit.is_some() && !self.end_text_edit(true) {
+            return;
         }
         // The Insert Field dialog closes too (#267, CodeRabbit round
         // 1): it is bound to a SHAPE ID, and ids collide across pages

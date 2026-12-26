@@ -1185,8 +1185,15 @@ impl App {
                 // NOT also end the edit (#267: the dialog inserts at
                 // the caret mid-edit, like Visio's).
                 crate::textedit::EditFlow::Commit if self.fields_open.is_some() => {}
-                crate::textedit::EditFlow::Commit => self.end_text_edit(true),
-                crate::textedit::EditFlow::Abandon => self.end_text_edit(false),
+                // The editor's own commit path: a refusal keeps the
+                // session by design (#648) — no transition rides this
+                // arm, so the completion result is not consumed.
+                crate::textedit::EditFlow::Commit => {
+                    self.end_text_edit(true);
+                }
+                crate::textedit::EditFlow::Abandon => {
+                    self.end_text_edit(false);
+                }
                 crate::textedit::EditFlow::Active => {}
             }
         }
