@@ -751,3 +751,181 @@ fn legacy_theme_fill_regression_shape() {
         );
     }
 }
+
+#[test]
+fn themed_palette_index_results_render_as_palette_colors() {
+    // #657: a formula that EVALUATES to a small number yields a
+    // palette INDEX, not a packed literal — `IF(1,1,…)` selects index
+    // 1, white; the old packed formatting painted `#000001`. The
+    // evaluator's own decoder (`color_channels`) is the one
+    // convention: 0–23 indices, ≥24 packed.
+    let (doc, _pid, _sid) = witnessed_doc(Some("33"));
+    let mut doc = doc;
+    let mut s = Shape {
+        id: 40,
+        ..Shape::default()
+    };
+    for (formula, expect) in [
+        (r#"IF(1,1,THEMEVAL("AccentColor"))"#, "#FFFFFF"),
+        (r#"IF(1,0,THEMEVAL("AccentColor"))"#, "#000000"),
+    ] {
+        s.sheet.set_cell(
+            "FillForegnd",
+            Cell {
+                v: Some("0".into()),
+                f: Some(formula.into()),
+                ..Cell::default()
+            },
+        );
+        doc.pages[0].shapes.push(s.clone());
+        let last = doc.pages[0].shapes.len() - 1;
+        let chain = [&doc.pages[0].shapes[last]];
+        assert_eq!(
+            themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "FillForegnd"),
+            expect,
+            "{formula} renders the palette index, not a packed literal"
+        );
+        doc.pages[0].shapes.pop();
+    }
+    // The packed range still packs: a direct THEMEVAL result is
+    // accent1's 0x5B9BD5, far above the palette.
+    s.sheet.set_cell(
+        "FillForegnd",
+        Cell {
+            v: Some("0".into()),
+            f: Some(r#"THEMEVAL("AccentColor")"#.into()),
+            ..Cell::default()
+        },
+    );
+    doc.pages[0].shapes.push(s);
+    let last = doc.pages[0].shapes.len() - 1;
+    let chain = [&doc.pages[0].shapes[last]];
+    assert_eq!(
+        themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "FillForegnd"),
+        "#5B9BD5",
+        "a packed result still renders packed"
+    );
+}
+
+#[test]
+fn a_quoted_isthemed_literal_stays_data() {
+    // #657: the keyword scan matched inside string literals — the
+    // condition `"ISTHEMED()"="1"` compares STRINGS (the evaluator
+    // supports it), so the color is the false branch's red; the old
+    // rewrite flipped the condition to `"1"="1"` and drew accent1.
+    let (doc, _pid, _sid) = witnessed_doc(Some("33"));
+    let mut doc = doc;
+    let mut s = Shape {
+        id: 41,
+        ..Shape::default()
+    };
+    s.sheet.set_cell(
+        "FillForegnd",
+        Cell {
+            v: Some("#00FF00".into()),
+            f: Some(
+                r#"IF("ISTHEMED()"="1",THEMEVAL("AccentColor"),RGB(0,255,0))"#.into(),
+            ),
+            ..Cell::default()
+        },
+    );
+    doc.pages[0].shapes.push(s);
+    let last = doc.pages[0].shapes.len() - 1;
+    let chain = [&doc.pages[0].shapes[last]];
+    assert_eq!(
+        themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "FillForegnd"),
+        "#00FF00",
+        "the string literal keeps its data — the false branch's green"
+    );
+}
+
+#[test]
+fn themeval_selector_requires_an_integral_one_to_eight() {
+    // #657: the documented numeric-selector domain is INTEGERS 1–8.
+    // A non-integral result (8.4) is the invalid-selector FALLBACK —
+    // the old filter rounded it up to accent6; valid arithmetic
+    // (2+3 → selector 5, accent3) still selects.
+    let (doc, _pid, _sid) = witnessed_doc(Some("33"));
+    let mut doc = doc;
+    let mut s = Shape {
+        id: 42,
+        ..Shape::default()
+    };
+    for (f, expect, note) in [
+        (
+            r#"THEMEVAL(8.4,RGB(255,0,0))"#,
+            "#FF0000",
+            "a non-integral selector falls to its fallback",
+        ),
+        (
+            r#"THEMEVAL(0.5,RGB(255,0,0))"#,
+            "#FF0000",
+            "a fractional low selector falls too",
+        ),
+        (
+            r#"THEMEVAL(2+3)"#,
+            "#A5A5A5",
+            "valid arithmetic selects — 2+3 is selector 5, accent3",
+        ),
+    ] {
+        s.sheet.set_cell(
+            "FillForegnd",
+            Cell {
+                v: Some("0".into()),
+                f: Some(f.into()),
+                ..Cell::default()
+            },
+        );
+        doc.pages[0].shapes.push(s.clone());
+        let last = doc.pages[0].shapes.len() - 1;
+        let chain = [&doc.pages[0].shapes[last]];
+        assert_eq!(
+            themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "FillForegnd"),
+            expect,
+            "{f}: {note}"
+        );
+        doc.pages[0].shapes.pop();
+    }
+}
+
+#[test]
+fn isthemed_follows_the_shapes_own_theme_row() {
+    // #657: ISTHEMED() resolves from the SHAPE's effective theme
+    // state. A shape CAN carry its own Theme Properties row (the
+    // timeline corpus sample's shape carries the full set): its index
+    // 0 is the explicit opt-OUT — the conditional keeps its green —
+    // while an opt-in row (33) or no row of its own (the page's
+    // theming) draws the theme's accent.
+    let formula = r#"IF(ISTHEMED(),THEMEVAL("AccentColor"),RGB(0,255,0))"#;
+    for (own_index, expect, note) in [
+        (Some("0"), "#00FF00", "an own row of 0 opts the shape out"),
+        (Some("33"), "#5B9BD5", "an own row of 33 opts the shape in"),
+        (None, "#5B9BD5", "no row of its own inherits the page's theming"),
+    ] {
+        let (doc, _pid, _sid) = witnessed_doc(Some("33"));
+        let mut doc = doc;
+        let mut s = Shape {
+            id: 43,
+            ..Shape::default()
+        };
+        if let Some(v) = own_index {
+            s.sheet.set_cell("ColorSchemeIndex", Cell::value(v));
+        }
+        s.sheet.set_cell(
+            "FillForegnd",
+            Cell {
+                v: Some("#00FF00".into()),
+                f: Some(formula.into()),
+                ..Cell::default()
+            },
+        );
+        doc.pages[0].shapes.push(s);
+        let last = doc.pages[0].shapes.len() - 1;
+        let chain = [&doc.pages[0].shapes[last]];
+        assert_eq!(
+            themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "FillForegnd"),
+            expect,
+            "own ColorSchemeIndex {own_index:?}: {note}"
+        );
+    }
+}

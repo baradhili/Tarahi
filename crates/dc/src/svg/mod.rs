@@ -92,14 +92,17 @@ fn color_value(doc: &Document, v: &str, f: Option<&str>) -> String {
 /// `None` (master contact sheets carry no page) means theme-less, as
 /// does an unresolving page theme or a formula that cannot be
 /// substituted/evaluated: the output is exactly [`color_value`]'s then.
+/// `shape` is the cell's owner — its own Theme Properties row decides
+/// `ISTHEMED()` (#657).
 pub(crate) fn color_value_themed(
     doc: &Document,
     page: Option<&vsdx::Page>,
+    shape: Option<&vsdx::model::Shape>,
     cell: &str,
     v: &str,
     f: Option<&str>,
 ) -> String {
-    themed_color_opt(doc, page, cell, v, f).unwrap_or_else(|| color_value(doc, v, f))
+    themed_color_opt(doc, page, shape, cell, v, f).unwrap_or_else(|| color_value(doc, v, f))
 }
 
 /// The theme evaluation behind [`color_value_themed`], as an Option:
@@ -112,6 +115,7 @@ pub(crate) fn color_value_themed(
 pub(crate) fn themed_color_opt(
     doc: &Document,
     page: Option<&vsdx::Page>,
+    shape: Option<&vsdx::model::Shape>,
     cell: &str,
     v: &str,
     f: Option<&str>,
@@ -119,9 +123,23 @@ pub(crate) fn themed_color_opt(
     if !page.is_some_and(|p| doc.page_theme_resolves(p)) {
         return None;
     }
-    let themed = v.trim().eq_ignore_ascii_case("Themed");
+    // #657: `ISTHEMED()` resolves from the SHAPE's effective theme
+    // state, not the page's bare "a theme exists". A shape CAN carry
+    // its own Theme Properties row (the timeline corpus sample's shape
+    // carries the full set at 33) — its index 0 is the explicit
+    // opt-OUT; a shape with no row of its own inherits the page's,
+    // which the gate above already proved themed.
+    let themed = match shape.and_then(|s| {
+        ["ColorSchemeIndex", "ThemeIndex"]
+            .into_iter()
+            .find_map(|n| s.sheet.cell(n).and_then(|c| c.numeric()))
+    }) {
+        Some(v) => v > 0.0,
+        None => true,
+    };
+    let themed_v = v.trim().eq_ignore_ascii_case("Themed");
     let has_themeval = f.is_some_and(|f| f.contains("THEMEVAL"));
-    if themed && !has_themeval {
+    if themed_v && !has_themeval {
         // `F='Inh'` Themed rows carry no formula of their own —
         // the cell NAME is what maps to the theme property (the
         // #392 witnessed chain: `FillForegnd`/`LineColor` inherit
@@ -135,7 +153,7 @@ pub(crate) fn themed_color_opt(
         // reference no shape cells, and anything else fails the
         // evaluation into the caller's V fallback.
         let env = vsdx::formula::Env::new();
-        return theme_formula_color(doc, cell, f.unwrap_or(""), &env);
+        return theme_formula_color(doc, cell, f.unwrap_or(""), &env, themed);
     }
     None
 }
@@ -210,8 +228,10 @@ fn theme_slot_color(doc: &Document, prop: &str) -> Option<String> {
 /// (#392): every `THEMEVAL("Prop"[, fallback])` in the text is
 /// replaced with the resolved slot color as an RGB literal (an
 /// unresolvable property substitutes its fallback expression; with no
-/// fallback the whole evaluation gives up), `ISTHEMED()` becomes true,
-/// and `SETATREFEXPR(…)` wrappers unwrap to their expression — the
+/// fallback the whole evaluation gives up), `ISTHEMED()` becomes the
+/// SHAPE's effective theme state (`themed` — #657: a shape carrying
+/// its own `ColorSchemeIndex` 0 on a themed page is NOT themed), and
+/// `SETATREFEXPR(…)` wrappers unwrap to their expression — the
 /// formula engine already evaluates the rest (`GUARD`, `IF`,
 /// `TINT`/`SHADE`, `RGB`), which is what the shipped masters'
 /// theme-conditional stop and fill formulas need. `None` when anything
@@ -221,8 +241,9 @@ fn theme_formula_color(
     cell: &str,
     f: &str,
     env: &vsdx::formula::Env,
+    themed: bool,
 ) -> Option<String> {
-    let substituted = substitute_theme_formula(doc, f, cell, env)?;
+    let substituted = substitute_theme_formula(doc, f, cell, env, themed)?;
     let n = vsdx::formula::eval(&substituted, env).ok()?.as_f64()?;
     // A packed color fills exactly 24 bits: anything NaN, negative, or
     // past 0xFFFFFF is not a color — `None` keeps the cached V (and a
@@ -231,34 +252,32 @@ fn theme_formula_color(
     if !n.is_finite() || !(0.0..=16_777_215.0).contains(&n) {
         return None;
     }
-    // The #122 color model packs a color as `(r<<16) | (g<<8) | b`.
-    let n = n as u32;
-    Some(format!(
-        "#{:02X}{:02X}{:02X}",
-        n >> 16,
-        (n >> 8) & 0xFF,
-        n & 0xFF
-    ))
+    // #657: within the ceiling, the EVALUATOR's own color convention
+    // decodes the number — 0–23 are palette INDICES (index 1 is white;
+    // packing them as `(r<<16)|(g<<8)|b` painted `IF(1,1,…)` results
+    // like index 1 as the near-black `#000001`), ≥24 the packed
+    // literal. One decoder for the engine and the renderer, never two
+    // conventions drifting.
+    let [r, g, b] = vsdx::formula::color_channels(n)?;
+    Some(format!("#{r:02X}{g:02X}{b:02X}"))
 }
 
 /// The text rewrite behind [`theme_formula_color`]. Keywords are
-/// matched as written (Visio formulas are upper-case); string literals
-/// inside THEMEVAL's quoted property are the only non-ASCII carrier and
-/// are skipped over as data.
+/// matched as written (Visio formulas are upper-case) — OUTSIDE quoted
+/// string literals, at identifier boundaries, and followed by the
+/// call's `(` (#657: `find_theme_keyword`); string literals are data,
+/// never a place to rewrite.
 fn substitute_theme_formula(
     doc: &Document,
     f: &str,
     cell: &str,
     env: &vsdx::formula::Env,
+    themed: bool,
 ) -> Option<String> {
     let mut out = String::with_capacity(f.len());
     let mut rest = f;
     loop {
-        let hit = ["THEMEVAL", "ISTHEMED", "SETATREFEXPR"]
-            .iter()
-            .filter_map(|k| rest.find(k).map(|p| (p, *k)))
-            .min_by_key(|(p, _)| *p);
-        let Some((p, kw)) = hit else {
+        let Some((p, kw)) = find_theme_keyword(rest) else {
             out.push_str(rest);
             return Some(out);
         };
@@ -284,13 +303,14 @@ fn substitute_theme_formula(
                     // any formula first (a nested THEMEVAL inside the
                     // selector resolves; plain arithmetic passes
                     // through unchanged), then the engine evaluates it;
-                    // the integral result selects the slot, anything
-                    // else falls to the fallback.
-                    Selector::Expr(e) => substitute_theme_formula(doc, e, cell, env)
+                    // the INTEGRAL 1–8 result selects the slot (#657:
+                    // the documented numeric domain — 8.4 is the
+                    // invalid-selector FALLBACK, never 8 rounded up).
+                    Selector::Expr(e) => substitute_theme_formula(doc, e, cell, env, themed)
                         .and_then(|e| vsdx::formula::eval(&e, env).ok())
                         .and_then(|v| v.as_f64())
-                        .filter(|n| n.is_finite() && (0.0..=8.0).contains(&n.round()))
-                        .and_then(|n| theme_slot_color(doc, &format!("{:.0}", n.round()))),
+                        .filter(|n| n.is_finite() && n.fract() == 0.0 && (1.0..=8.0).contains(n))
+                        .and_then(|n| theme_slot_color(doc, &format!("{n:.0}"))),
                 };
                 let replacement = match slot {
                     // `#RRGGBB` → `RGB(r,g,b)` — the engine evaluates
@@ -306,7 +326,7 @@ fn substitute_theme_formula(
                     // Parenthesized: a compound fallback (`1+2`) must
                     // keep its grouping inside the host expression.
                     None => {
-                        let fb = substitute_theme_formula(doc, fallback.trim(), cell, env)?;
+                        let fb = substitute_theme_formula(doc, fallback.trim(), cell, env, themed)?;
                         format!("({fb})")
                     }
                 };
@@ -316,7 +336,10 @@ fn substitute_theme_formula(
             "ISTHEMED" => {
                 after = after.strip_prefix('(')?.trim_start();
                 after = after.strip_prefix(')')?;
-                out.push('1');
+                // The SHAPE's effective theme state (#657) — a
+                // member of a themed page without an opt-out, a
+                // page-theming member with one (its own index 0).
+                out.push(if themed { '1' } else { '0' });
                 rest = after;
             }
             "SETATREFEXPR" => {
@@ -326,7 +349,8 @@ fn substitute_theme_formula(
                 // x) but NOT removable: the parentheses are the
                 // expression's grouping inside the host (`*2` binds the
                 // whole argument, not its last term).
-                let inner = substitute_theme_formula(doc, &after[..close], cell, env)?;
+                let inner =
+                    substitute_theme_formula(doc, &after[..close], cell, env, themed)?;
                 out.push('(');
                 out.push_str(&inner);
                 out.push(')');
@@ -335,6 +359,58 @@ fn substitute_theme_formula(
             _ => unreachable!("keyword comes from the fixed list above"),
         }
     }
+}
+
+/// The earliest theme-function keyword in `f` OUTSIDE quoted string
+/// literals, at identifier boundaries, and followed by the call's `(`
+/// (#657). The raw substring search this replaces matched inside
+/// string data — `IF("ISTHEMED()"="1",THEMEVAL(…),RGB(0,255,0))` had
+/// its condition rewritten to `"1"="1"`, flipping the branch the
+/// author pinned — and matched identifiers embedding the name
+/// (`MYTHEMEVAL(`). Quoted strings skip whole, the way the
+/// evaluator's lexer reads them: to the next `"`, no escape form.
+fn find_theme_keyword(f: &str) -> Option<(usize, &'static str)> {
+    const KEYWORDS: [&str; 3] = ["THEMEVAL", "ISTHEMED", "SETATREFEXPR"];
+    let is_id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let bytes = f.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+                i += 1; // past the close (or the end)
+            }
+            _ => {
+                let mut hit = None;
+                for k in KEYWORDS {
+                    if f[i..].starts_with(k) {
+                        hit = Some(k);
+                        break;
+                    }
+                }
+                let Some(k) = hit else {
+                    // Advance a whole character: `f[i..]` slicing below
+                    // needs `i` on a boundary, and multibyte text is
+                    // data the keywords never straddle.
+                    i += f[i..].chars().next().map_or(1, char::len_utf8);
+                    continue;
+                };
+                let after = i + k.len();
+                let boundary_before = i == 0 || !is_id(bytes[i - 1]);
+                let boundary_after = after >= bytes.len() || !is_id(bytes[after]);
+                if boundary_before && boundary_after && f[after..].trim_start().starts_with('(') {
+                    return Some((i, k));
+                }
+                // A keyword-shaped identifier (`MYTHEMEVAL(`) or a
+                // non-call occurrence: data, not a function — scan on.
+                i = after;
+            }
+        }
+    }
+    None
 }
 
 /// THEMEVAL's selector argument: a quoted property NAME, an unquoted
