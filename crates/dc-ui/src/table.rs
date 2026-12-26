@@ -129,6 +129,27 @@ fn user_prompt(shape: &Shape, name: &str) -> Option<String> {
         .and_then(|c| c.v.clone())
 }
 
+/// Does the named lane row's `Value` cell carry a real formula (an
+/// `F` that is neither `Inh` nor `No Formula`)? A formula-owned lane
+/// is never the resize re-sync's to write (#475 S9): the author
+/// pinned the value (a `GUARD`, a function), and overwriting the
+/// cell would destroy the formula silently — the same
+/// never-ours-to-write rule `scale_group_members` applies to a
+/// member's formula-driven Xform cells. The row keeps evaluating to
+/// what its author pinned; the re-sync leaves it and scales the
+/// other lanes. The reader still reads the row's cached `V`
+/// (`Cell::numeric` does not consult `F`), so such a lane stays a
+/// valid grid lane — readable, not writable. A locally deleted row
+/// is the reader's absent-lane case and remains materializable.
+pub fn lane_formula_owned(shape: &Shape, name: &str) -> bool {
+    user_row(shape, name)
+        .and_then(|r| r.cell("Value"))
+        .is_some_and(|c| {
+            c.f.as_deref()
+                .is_some_and(|f| f != "Inh" && f != "No Formula")
+        })
+}
+
 /// The parsed grid: counts materialized as lane-size vectors (top
 /// row / leftmost column first), inches throughout, plus the merged
 /// regions.
@@ -561,6 +582,54 @@ mod tests {
             }
         }
         panic!("no User.{name} row to delete");
+    }
+
+    /// Set (or clear, `None`) a named User row's Value-cell formula —
+    /// the formula-owned-lane tests' lever.
+    fn set_user_formula(s: &mut Shape, name: &str, f: Option<&str>) {
+        for c in s.sheet.children.iter_mut() {
+            if let SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) && !r.is_deleted() {
+                            for (n, cell) in r.cells.iter_mut() {
+                                if n == "Value" {
+                                    cell.f = f.map(|f| f.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row to edit");
+    }
+
+    #[test]
+    fn lane_formula_owned_marks_only_real_formulas() {
+        let mut t = table_shape(10, 2, 2, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        assert!(
+            !lane_formula_owned(&t, "RowH.0"),
+            "a literal lane is writable"
+        );
+        set_user_formula(&mut t, "RowH.0", Some("GUARD(0.35 in)"));
+        assert!(
+            lane_formula_owned(&t, "RowH.0"),
+            "a real formula pins the lane"
+        );
+        // `Inh` and `No Formula` are not authored formulas — the row
+        // stays writable (a first edit materializes the literal, the
+        // #196 seeding semantics).
+        set_user_formula(&mut t, "RowH.1", Some("Inh"));
+        assert!(!lane_formula_owned(&t, "RowH.1"));
+        set_user_formula(&mut t, "ColW.0", Some("No Formula"));
+        assert!(!lane_formula_owned(&t, "ColW.0"));
+        // An absent or unknown row is the materializable absent-lane
+        // case, not a formula.
+        del_user_row(&mut t, "ColW.1");
+        assert!(!lane_formula_owned(&t, "ColW.1"));
+        assert!(!lane_formula_owned(&t, "RowH.9"));
     }
 
     /// Rewrite a member's `User.Pos` Prompt — the position codec

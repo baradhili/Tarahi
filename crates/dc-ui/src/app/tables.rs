@@ -52,13 +52,22 @@ impl App {
     /// page. Every lane value is the GRID READER's — an absent lane
     /// row's documented default included: `SetRowCell` materializes
     /// the row on first edit, so the reader pins the scaled value
-    /// instead of re-deriving the unscaled default. The writes ride
-    /// the resize's own Macro — one undo step reverts frame, members
-    /// and metadata together. A no-op axis (the frame's guarded axis,
-    /// a same-size drag) writes nothing on that axis, the same
-    /// per-axis gate `scale_group_members` applies; an unreadable
-    /// grid has no lane values to recompute and is left as it is. S10
-    /// adds the effective-lock cancellation.
+    /// instead of re-deriving the unscaled default — but a
+    /// FORMULA-owned lane is skipped (`lane_formula_owned`): the
+    /// author pinned the value and it is never ours to overwrite, so
+    /// the row keeps evaluating while the other lanes scale, and a
+    /// written lane always parses back POSITIVE (the six-decimal house
+    /// form falls back to the shortest round-trip spelling when it
+    /// would round a tiny lane to zero — the reader refuses a
+    /// present-but-non-positive lane, and the re-sync must never
+    /// write a grid it just synchronized into unreadability). The
+    /// writes ride the resize's own Macro — one undo step reverts
+    /// frame, members and metadata together. A no-op axis (the
+    /// frame's guarded axis, a same-size drag) writes nothing on
+    /// that axis, the same per-axis gate `scale_group_members`
+    /// applies; an unreadable grid has no lane values to recompute
+    /// and is left as it is. S10 adds the effective-lock
+    /// cancellation.
     pub(super) fn table_resize_resync(
         &self,
         page_id: i64,
@@ -92,14 +101,10 @@ impl App {
                 continue;
             };
             if scale_y {
-                for (i, h) in g.row_h.iter().enumerate() {
-                    cmds.push(lane_resync_cmd(page_id, t.id, &format!("RowH.{i}"), h * ky));
-                }
+                push_lanes(t, page_id, "RowH", &g.row_h, ky, &mut cmds);
             }
             if scale_x {
-                for (j, w) in g.col_w.iter().enumerate() {
-                    cmds.push(lane_resync_cmd(page_id, t.id, &format!("ColW.{j}"), w * kx));
-                }
+                push_lanes(t, page_id, "ColW", &g.col_w, kx, &mut cmds);
             }
         }
         cmds
@@ -196,6 +201,31 @@ fn subtree_tables<'a>(sh: &'a Shape, out: &mut Vec<&'a Shape>) {
     }
 }
 
+/// The re-sync writes for ONE axis's lanes: every lane the reader
+/// sees, except a formula-owned row (never ours to overwrite) and a
+/// non-finite product (nothing resize_core's clamps can produce —
+/// leave the lane rather than write an unreadable one).
+fn push_lanes(
+    t: &Shape,
+    page: i64,
+    prefix: &str,
+    values: &[f64],
+    k: f64,
+    out: &mut Vec<Box<dyn dc_core::Command>>,
+) {
+    for (i, v) in values.iter().enumerate() {
+        let name = format!("{prefix}.{i}");
+        if crate::table::lane_formula_owned(t, &name) {
+            continue;
+        }
+        let scaled = v * k;
+        if !scaled.is_finite() {
+            continue;
+        }
+        out.push(lane_resync_cmd(page, t.id, &name, scaled));
+    }
+}
+
 /// One lane-row write for the re-sync: `SetRowCell` on the table
 /// group's `User` section (ix 0 — the builder's single section),
 /// addressed by row NAME so a missing or locally deleted lane row
@@ -208,8 +238,24 @@ fn lane_resync_cmd(page: i64, shape: i64, name: &str, v: f64) -> Box<dyn dc_core
         0,
         dc_core::commands::RowSel::Named(name.to_string()),
         "Value",
-        vsdx::model::Cell::value(format!("{v:.6}")),
+        vsdx::model::Cell::value(lane_value_string(v)),
     ))
+}
+
+/// The lane write's value string: the house six-decimal form, falling
+/// back to the shortest round-trip form when six decimals would
+/// round a positive lane to zero — a present-but-non-positive lane
+/// is exactly the grid reader's refusal case, and the re-sync must
+/// never write a grid the reader would reject (round-1 review).
+fn lane_value_string(v: f64) -> String {
+    let fixed = format!("{v:.6}");
+    if fixed.parse::<f64>().is_ok_and(|p| p > 0.0) {
+        fixed
+    } else {
+        // Only a positive lane rounding to zero lands here; Display
+        // round-trips the value exactly (no exponent form).
+        format!("{v}")
+    }
 }
 
 #[cfg(test)]
@@ -696,5 +742,156 @@ mod tests {
         // goes back to locally deleted, the frame to its old height.
         app.do_undo();
         assert_eq!(lanes(&app, page_id, t), (rh0, cw0));
+    }
+
+    /// Pin a lane row's Value cell with a formula (its cached V stays
+    /// — the reader keeps reading it) — the formula-owned-lane lever,
+    /// straight on the model (test setup, not a command under test).
+    fn set_lane_formula(app: &mut App, page_id: i64, sid: i64, name: &str, f: &str) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) && !r.is_deleted() {
+                            for (n, cell) in r.cells.iter_mut() {
+                                if n == "Value" {
+                                    cell.f = Some(f.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row on shape {sid}");
+    }
+
+    #[test]
+    fn resize_resync_leaves_formula_owned_lanes_alone() {
+        // Round-1 review finding, fixed: a lane row whose Value cell
+        // carries a real formula (readable through its cached V) is
+        // never the re-sync's to overwrite — `set_row_cell` replaces
+        // the slot wholesale, so a write would destroy the formula
+        // silently. The guarded lane keeps its pinned value; the
+        // other lanes scale; the resize itself commits (the lane is
+        // SKIPPED, not written — a refused macro child would abort
+        // the whole resize, #172).
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        set_lane_formula(&mut app, page_id, t, "RowH.0", "GUARD(0.35 in)");
+        let h0 = num(&app, page_id, t, "Height");
+        let (_, cw0) = lanes(&app, page_id, t);
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w * 1.5, h * 2.0), None);
+
+        assert!(
+            (num(&app, page_id, t, "Height") - h0 * 2.0).abs() < 1e-9,
+            "the resize itself commits — nothing is refused"
+        );
+        let (rh1, cw1) = lanes(&app, page_id, t);
+        assert_eq!(
+            rh1[0], 0.35,
+            "the formula-owned lane keeps its pinned value"
+        );
+        assert!(
+            (rh1[1] - 0.35 * 2.0).abs() < 1e-9,
+            "the free lane scales: {} -> {}",
+            0.35,
+            rh1[1]
+        );
+        for (v0, v1) in cw0.iter().zip(&cw1) {
+            assert!((v1 - v0 * 1.5).abs() < 1e-9, "the column lanes scale");
+        }
+        assert!(
+            crate::table::lane_formula_owned(shape_at(&app, page_id, t), "RowH.0"),
+            "the formula survives verbatim"
+        );
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+        // Undo restores the free lane; the guarded lane was never
+        // written.
+        app.do_undo();
+        assert_eq!(lanes(&app, page_id, t).0, vec![0.35, 0.35]);
+    }
+
+    /// Overwrite a lane row's Value cell text — the tiny-lane lever,
+    /// straight on the model (test setup, not a command under test).
+    fn set_lane_value(app: &mut App, page_id: i64, sid: i64, name: &str, v: &str) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) && !r.is_deleted() {
+                            for (n, cell) in r.cells.iter_mut() {
+                                if n == "Value" {
+                                    cell.v = Some(v.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row on shape {sid}");
+    }
+
+    #[test]
+    fn resize_resync_never_rounds_a_lane_to_zero() {
+        // Round-1b review finding, fixed: a tiny positive lane scaled
+        // by a deep shrink would have formatted to "0.000000" — a
+        // present-but-non-positive lane, the grid reader's refusal
+        // case, poisoning the very grid the re-sync exists to keep
+        // readable. The write falls back to a precision that keeps
+        // the lane positive.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        set_lane_value(&mut app, page_id, t, "ColW.0", "0.000001");
+        let w0 = num(&app, page_id, t, "Width");
+        let undo0 = app.debug_undo_len();
+
+        // Shrink to the resize's floor: kx = 0.05 / w0.
+        app.resize_core(|_w, h| (0.05, h), None);
+
+        // The grid still reads — without the fix, the ColW.0 write
+        // rounded the scaled tiny lane to zero and refused the grid.
+        let (_, cw1) = lanes(&app, page_id, t);
+        assert!(
+            cw1[0] > 0.0 && (cw1[0] / 1e-6 - 0.05 / w0).abs() < 1e-3,
+            "the tiny lane stays positive and scaled: {}",
+            cw1[0]
+        );
+        // The ordinary lanes keep positive six-decimal values.
+        for v in &cw1[1..] {
+            assert!(*v > 0.0, "an ordinary lane stays positive: {v}");
+        }
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
     }
 }
