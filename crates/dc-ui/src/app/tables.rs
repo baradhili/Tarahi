@@ -120,7 +120,7 @@ impl App {
             // S10, the member half: a locked cell breaks the uniform
             // scale the lanes would write — the axis keeps them. (The
             // ancestor half already cancelled the carried factor.)
-            let (x_locked, y_locked) = self.table_axis_locked(page_id, t);
+            let (x_locked, y_locked) = table_member_axis_locked(&ed.doc, page_id, t);
             if (tky - 1.0).abs() >= NO_SCALE && !y_locked {
                 push_lanes(t, page_id, "RowH.", &g.row_h, tky, &mut cmds);
             }
@@ -129,34 +129,6 @@ impl App {
             }
         }
         cmds
-    }
-
-    /// #475 S10, the member half of the cancellation: whether an
-    /// EFFECTIVE Protection lock on any DIRECT member (the cells
-    /// whose sizes the lanes describe) cancels a table's axis —
-    /// resolved through the shape chain the way `protection_flag`
-    /// resolves every lock: the shape's own sheet first, then the
-    /// master's. One locked member is enough — member scaling keeps
-    /// its size while its siblings scale, so no uniform lane scale
-    /// describes the grid anymore. (The table's own and its
-    /// ancestors' locks cancel earlier, in the walk's carried
-    /// factors.)
-    fn table_axis_locked(&self, page_id: i64, t: &Shape) -> (bool, bool) {
-        let Some(ed) = self.ed.as_ref() else {
-            return (false, false);
-        };
-        let (mut x, mut y) = (false, false);
-        for sh in t.sub_shapes.iter() {
-            let Ok(chain) = shape_chain(&ed.doc, page_id, sh.id) else {
-                continue;
-            };
-            x |= protection_flag(&ed.doc, sh, &chain, "LockWidth");
-            y |= protection_flag(&ed.doc, sh, &chain, "LockHeight");
-            if x && y {
-                break;
-            }
-        }
-        (x, y)
     }
 
     /// The owning table of shape `sid` at ANY depth: the nearest
@@ -234,6 +206,37 @@ impl App {
         self.set_selection(Some((page_id, id)));
         self.sel_set = vec![(page_id, id)];
     }
+}
+
+/// #475 S10, the member half of the cancellation: whether an
+/// EFFECTIVE Protection lock on any direct member cancels a table's
+/// axis — the grid owns every cell's size, so one locked cell makes
+/// the axis's uniform scale impossible and the frame, the members
+/// and the lanes keep it together (the resize treats the table
+/// exactly as if its own sheet carried the lock). Only the cells the
+/// lanes describe participate: a direct child WITHOUT `User.Pos` (an
+/// imported table can carry one) is not a grid cell, and its locks
+/// are its own, never the grid's (PR #652 review).
+pub(super) fn table_member_axis_locked(
+    doc: &vsdx::model::Document,
+    page_id: i64,
+    t: &Shape,
+) -> (bool, bool) {
+    let (mut x, mut y) = (false, false);
+    for sh in t.sub_shapes.iter() {
+        if crate::table::member_pos(sh).is_none() {
+            continue; // not a grid cell — not the grid's lock
+        }
+        let Ok(chain) = shape_chain(doc, page_id, sh.id) else {
+            continue;
+        };
+        x |= protection_flag(doc, sh, &chain, "LockWidth");
+        y |= protection_flag(doc, sh, &chain, "LockHeight");
+        if x && y {
+            break;
+        }
+    }
+    (x, y)
 }
 
 /// The re-sync's walk (S9/S10): every table in the resized subtree,
@@ -1292,18 +1295,27 @@ mod tests {
 
     #[test]
     fn resize_resync_cancels_an_axis_a_member_locks() {
-        // The rationale case: member scaling skips locked CELLS — one
-        // locked member keeps its size while its siblings scale, so
-        // no uniform lane scale describes the grid anymore. The
-        // axis's metadata stays verbatim rather than guessing.
+        // PR #652 review finding, fixed: a member lock cancels the
+        // axis for the WHOLE table, not just its lane writes — the
+        // grid owns every cell's size, so one locked cell makes the
+        // axis's uniform scale impossible and the frame, the members
+        // and the lanes keep it together (the first cut scaled the
+        // frame and the unlocked cells while freezing the lanes,
+        // leaving the metadata describing a grid that no longer
+        // existed).
         let (mut app, page_id) = blank_app();
         app.insert_table(2, 3);
         let (_, t) = app.sel.expect("the insert selects the table");
         let member = t + 1;
+        let free_member = t + 2;
         app.set_protection_for_test(page_id, member, "LockWidth", true);
         let (mw0, mh0) = (
             num(&app, page_id, member, "Width"),
             num(&app, page_id, member, "Height"),
+        );
+        let (fw0, fh0) = (
+            num(&app, page_id, free_member, "Width"),
+            num(&app, page_id, free_member, "Height"),
         );
         let (tw0, th0) = (
             num(&app, page_id, t, "Width"),
@@ -1314,15 +1326,95 @@ mod tests {
 
         app.resize_core(|w, h| (w * 2.0, h * 1.5), None);
 
-        // The premise: the locked member keeps its width (its height
-        // still scales), the unlocked frame scales on both axes.
+        // The locked axis cancels everywhere in the table: the frame
+        // keeps its width, the LOCKED member and the FREE members
+        // keep theirs — no mixed scaling — and the lanes match what
+        // the geometry kept.
+        assert_eq!(num(&app, page_id, t, "Width"), tw0, "the frame keeps width");
         assert_eq!(num(&app, page_id, member, "Width"), mw0);
-        assert!((num(&app, page_id, member, "Height") - mh0 * 1.5).abs() < 1e-9);
-        assert!(
-            (num(&app, page_id, t, "Width") - tw0 * 2.0).abs() < 1e-9
-                && (num(&app, page_id, t, "Height") - th0 * 1.5).abs() < 1e-9,
-            "the unlocked frame scales on both axes"
+        assert_eq!(
+            num(&app, page_id, free_member, "Width"),
+            fw0,
+            "a free member keeps width too — the axis cancelled whole"
         );
+        // The free axis scales everywhere: frame, members, lanes.
+        assert!((num(&app, page_id, t, "Height") - th0 * 1.5).abs() < 1e-9);
+        assert!((num(&app, page_id, member, "Height") - mh0 * 1.5).abs() < 1e-9);
+        assert!((num(&app, page_id, free_member, "Height") - fh0 * 1.5).abs() < 1e-9);
+        let (rh1, cw1) = lanes(&app, page_id, t);
+        assert_eq!(cw1, cw0, "the member-locked axis keeps its lanes");
+        for (v0, v1) in rh0.iter().zip(&rh1) {
+            assert!((v1 - v0 * 1.5).abs() < 1e-9, "the free lanes scale");
+        }
+        // The kept lanes still sum to the kept frame — the coherence
+        // the cancellation exists for.
+        assert!(
+            (cw1.iter().sum::<f64>() - num(&app, page_id, t, "Width")).abs() < 1e-6,
+            "lanes and frame agree"
+        );
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+    }
+
+    #[test]
+    fn resize_resync_cancels_an_axis_a_nested_member_locks() {
+        // PR #652 review, the nested half: a table inside a resized
+        // ordinary group with ONE locked cell — the virtual-lock
+        // predicate threads the member lock through the member walk,
+        // so the nested table behaves exactly as if its own frame
+        // carried the lock.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        app.set_protection_for_test(page_id, t + 1, "LockWidth", true);
+        let other = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        app.apply(dc_core::AddShape {
+            page: page_id,
+            parent: None,
+            shape: vsdx::model::Shape {
+                id: other,
+                ..Default::default()
+            },
+        });
+        let wrapper = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        assert!(
+            app.apply(dc_core::commands::GroupShapes::new(page_id, vec![t, other])),
+            "the wrapper groups the table and the plain shape"
+        );
+        let free_member = t + 2;
+        let (tw0, th0) = (
+            num(&app, page_id, t, "Width"),
+            num(&app, page_id, t, "Height"),
+        );
+        let (fw0, fh0) = (
+            num(&app, page_id, free_member, "Width"),
+            num(&app, page_id, free_member, "Height"),
+        );
+        let (ww0, wh0) = (
+            num(&app, page_id, wrapper, "Width"),
+            num(&app, page_id, wrapper, "Height"),
+        );
+        let (rh0, cw0) = lanes(&app, page_id, t);
+        let undo0 = app.debug_undo_len();
+
+        app.set_selection(Some((page_id, wrapper)));
+        app.resize_core(|w, h| (w * 2.0, h * 1.5), None);
+
+        // The wrapper scaled on both axes; the nested member-locked
+        // table kept its whole horizontal geometry — frame, free
+        // cells — and its lanes with it.
+        assert!(
+            (num(&app, page_id, wrapper, "Width") - ww0 * 2.0).abs() < 1e-6
+                && (num(&app, page_id, wrapper, "Height") - wh0 * 1.5).abs() < 1e-6,
+            "the wrapper grew on both axes"
+        );
+        assert_eq!(num(&app, page_id, t, "Width"), tw0, "the frame keeps width");
+        assert_eq!(
+            num(&app, page_id, free_member, "Width"),
+            fw0,
+            "a free member keeps width — the axis cancelled whole"
+        );
+        assert!((num(&app, page_id, t, "Height") - th0 * 1.5).abs() < 1e-9);
+        assert!((num(&app, page_id, free_member, "Height") - fh0 * 1.5).abs() < 1e-9);
         let (rh1, cw1) = lanes(&app, page_id, t);
         assert_eq!(cw1, cw0, "the member-locked axis keeps its lanes");
         for (v0, v1) in rh0.iter().zip(&rh1) {
@@ -1406,5 +1498,75 @@ mod tests {
 
         app.do_undo();
         assert_eq!(lanes(&app, page_id, t), (rh0, cw0));
+    }
+
+    /// Park a plain shape (no `User.Pos`) as a DIRECT child of a
+    /// top-level shape — the imported-table non-cell-child lever,
+    /// straight on the model (test setup, not a command under test).
+    fn add_plain_child(app: &mut App, page_id: i64, parent: i64) -> i64 {
+        let id = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == parent)
+            .expect("the top-level parent");
+        sh.sub_shapes.push(vsdx::model::Shape {
+            id,
+            ..Default::default()
+        });
+        id
+    }
+
+    #[test]
+    fn a_non_cell_childs_lock_does_not_cancel_the_lanes() {
+        // PR #652 review (minor), fixed: only the cells the lanes
+        // describe — `User.Pos` carriers — participate in the
+        // member-lock predicate. An imported table can carry a direct
+        // child with no grid position; its lock is its own, never the
+        // grid's, so the resize (and the lane re-sync with it) scales
+        // right past it.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        let child = add_plain_child(&mut app, page_id, t);
+        assert!(
+            crate::table::member_pos(shape_at(&app, page_id, child)).is_none(),
+            "the plain child carries no grid position"
+        );
+        app.set_protection_for_test(page_id, child, "LockWidth", true);
+        let (tw0, th0) = (
+            num(&app, page_id, t, "Width"),
+            num(&app, page_id, t, "Height"),
+        );
+        let (rh0, cw0) = lanes(&app, page_id, t);
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w * 2.0, h), None);
+
+        assert!(
+            (num(&app, page_id, t, "Width") - tw0 * 2.0).abs() < 1e-9,
+            "the frame scales — the non-cell lock never cancelled it"
+        );
+        assert_eq!(
+            num(&app, page_id, t, "Height"),
+            th0,
+            "the y axis was a no-op"
+        );
+        let (rh1, cw1) = lanes(&app, page_id, t);
+        assert_eq!(rh1, rh0, "the no-op axis writes nothing");
+        for (v0, v1) in cw0.iter().zip(&cw1) {
+            assert!(
+                (v1 - v0 * 2.0).abs() < 1e-9,
+                "the lanes scale past the lock"
+            );
+        }
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
     }
 }

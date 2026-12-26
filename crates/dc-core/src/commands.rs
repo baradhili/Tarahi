@@ -594,9 +594,9 @@ fn sheet_locked(sheet: &vsdx::model::Sheet, name: &str) -> bool {
 
 /// A Protection flag resolved through the member's inheritance chain:
 /// its own sheet first, then the master source's (`instance_source`) —
-/// the EFFECTIVE lock the size skip and the subtree factor
-/// cancellation key on (#475 S10, matching the resize guard).
-fn member_locked(
+/// the EFFECTIVE lock the resize walks key on (#475 S10, matching the
+/// resize guard; dc-ui's cache-refresh walk shares this predicate).
+pub fn member_locked(
     doc: &Document,
     m: &vsdx::model::Shape,
     chain: &[&vsdx::model::Shape],
@@ -656,13 +656,33 @@ pub fn effective_formula(
 ///   scaled members would overflow the frame the lock held); each
 ///   level's members scale exactly once (the child group's own Xform
 ///   scales as a member, and the no-scale convention means its
-///   members need the same factor applied directly).
+///   members need the same factor applied directly). A VIRTUAL lock
+///   (a caller-supplied predicate, e.g. dc-ui's member-locked table
+///   rule) cancels exactly like a Protection one.
 pub fn scale_group_members(
     doc: &Document,
     page: i64,
     group: i64,
     kx: f64,
     ky: f64,
+) -> Vec<Box<dyn crate::Command>> {
+    scale_group_members_with(doc, page, group, kx, ky, &|_, _| (false, false))
+}
+
+/// [`scale_group_members`] with a VIRTUAL-lock predicate: `virtually`
+/// names group shapes whose axis counts as locked for reasons beyond
+/// the Protection section (#475 S10: a table whose MEMBER carries the
+/// lock — the grid owns every cell's size, so the frame, the members
+/// and the lane metadata keep that axis together, exactly as if the
+/// group's own sheet carried the lock). The predicate sees groups
+/// only; leaf members keep the plain Protection rule.
+pub fn scale_group_members_with(
+    doc: &Document,
+    page: i64,
+    group: i64,
+    kx: f64,
+    ky: f64,
+    virtually: &dyn Fn(&Document, &vsdx::model::Shape) -> (bool, bool),
 ) -> Vec<Box<dyn crate::Command>> {
     if ((kx - 1.0).abs() < 1e-9) && ((ky - 1.0).abs() < 1e-9) {
         return Vec::new();
@@ -674,22 +694,35 @@ pub fn scale_group_members(
         return Vec::new();
     };
     let mut cmds = Vec::new();
-    scale_members_of(doc, page, root, kx, ky, &mut cmds);
+    scale_members_of(doc, page, root, kx, ky, virtually, &mut cmds);
     cmds
 }
 
 /// One group's direct members; nested groups recurse after their own
-/// Xform scales.
+/// Xform scales. `virtually` carries the caller's virtual-lock
+/// predicate (see [`scale_group_members_with`]).
 fn scale_members_of(
     doc: &Document,
     page: i64,
     group: &vsdx::model::Shape,
     kx: f64,
     ky: f64,
+    virtually: &dyn Fn(&Document, &vsdx::model::Shape) -> (bool, bool),
     cmds: &mut Vec<Box<dyn crate::Command>>,
 ) {
     for m in &group.sub_shapes {
         let chain = crate::scope::shape_chain(doc, page, m.id).unwrap_or_default();
+        // A GROUP member's effectively locked axis — its own
+        // Protection lock, or a caller's virtual one — keeps the size
+        // AND cancels the subtree factor (#475 S10). Leaf members keep
+        // the plain per-cell Protection skip below.
+        let group_locks = m.type_.as_deref().is_some_and(|t| t == "Group").then(|| {
+            let (vx, vy) = virtually(doc, m);
+            (
+                vx || member_locked(doc, m, &chain, "LockWidth"),
+                vy || member_locked(doc, m, &chain, "LockHeight"),
+            )
+        });
         for (name, k) in [
             ("PinX", kx),
             ("PinY", ky),
@@ -702,7 +735,12 @@ fn scale_members_of(
                 continue; // a guarded group axis: nothing to scale
             }
             let is_size = matches!(name, "Width" | "Height");
-            if is_size && member_locked(doc, m, &chain, lock_for(name).unwrap_or("")) {
+            let axis_locked = match (&group_locks, name) {
+                (Some((x, _)), "Width") => *x,
+                (Some((_, y)), "Height") => *y,
+                _ => member_locked(doc, m, &chain, lock_for(name).unwrap_or("")),
+            };
+            if is_size && axis_locked {
                 continue;
             }
             // A real formula anywhere in the resolution chain marks the
@@ -745,24 +783,20 @@ fn scale_members_of(
                 Cell::value(format!("{:.6}", v * k)),
             )));
         }
-        if m.type_.as_deref() == Some("Group") {
-            // A child group's effectively locked axis cancels its
-            // factor for the subtree too (#475 S10): the frame's size
-            // cell kept, so scaled members would overflow the frame
-            // the lock held.
-            let (mkx, mky) = (
-                if member_locked(doc, m, &chain, "LockWidth") {
-                    1.0
-                } else {
-                    kx
-                },
-                if member_locked(doc, m, &chain, "LockHeight") {
-                    1.0
-                } else {
-                    ky
-                },
+        if let Some((x, y)) = group_locks {
+            // A child group's effectively (or virtually) locked axis
+            // cancels its factor for the subtree too (#475 S10): the
+            // frame's size cell kept, so scaled members would overflow
+            // the frame the lock held.
+            scale_members_of(
+                doc,
+                page,
+                m,
+                if x { 1.0 } else { kx },
+                if y { 1.0 } else { ky },
+                virtually,
+                cmds,
             );
-            scale_members_of(doc, page, m, mkx, mky, cmds);
         }
     }
 }

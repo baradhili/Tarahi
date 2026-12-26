@@ -366,9 +366,28 @@ impl App {
         };
         let (w, h) = (w.max(1e-6), h.max(1e-6)); // ratio guards
         let (tw, th) = target(w, h);
+        // #475 S10 (PR #652 review): the selected shape being a table
+        // whose MEMBER effectively locks an axis cancels that axis
+        // like a guarded one — the grid owns every cell's size, so the
+        // frame, the members and the lanes keep the axis together.
+        // Silent (no guard note): the lock is on a member, not the
+        // resized shape.
+        let (tx_lock, ty_lock) = if crate::table::is_table(sh) {
+            tables::table_member_axis_locked(&ed.doc, page_id, sh)
+        } else {
+            (false, false)
+        };
         // A guarded axis keeps its size; only the free axis changes.
-        let nw = if w_guard.is_some() { w } else { tw.max(0.05) };
-        let nh = if h_guard.is_some() { h } else { th.max(0.05) };
+        let nw = if w_guard.is_some() || tx_lock {
+            w
+        } else {
+            tw.max(0.05)
+        };
+        let nh = if h_guard.is_some() || ty_lock {
+            h
+        } else {
+            th.max(0.05)
+        };
         if (nw - w).abs() < 1e-9 && (nh - h).abs() < 1e-9 {
             self.status = crate::i18n::strs().msg_resize_refused_shape_is_protecte();
             return;
@@ -395,11 +414,11 @@ impl App {
         };
         let cell = |v: f64| vsdx::Cell::value(format!("{v:.6}"));
         let mut cmds: Vec<Box<dyn dc_core::Command>> = Vec::new();
-        if w_guard.is_none() {
+        if w_guard.is_none() && !tx_lock {
             cmds.push(Box::new(SetCell::new(scope.clone(), "Width", cell(nw))));
             cmds.push(Box::new(SetCell::new(scope.clone(), "LocPinX", cell(nlx))));
         }
-        if h_guard.is_none() {
+        if h_guard.is_none() && !ty_lock {
             cmds.push(Box::new(SetCell::new(scope.clone(), "Height", cell(nh))));
             cmds.push(Box::new(SetCell::new(scope.clone(), "LocPinY", cell(nly))));
         }
@@ -408,14 +427,26 @@ impl App {
         // A group resize scales its members (#69): literal Xform cells
         // (the common case — GroupShapes writes literals when grouping)
         // scale here; formula-driven cells stay with the cache refresh
-        // below (#15's per-shape rules).
+        // below (#15's per-shape rules). A NESTED table whose member
+        // locks an axis joins the walk as virtually locked (S10, PR
+        // #652 review) — the same cancellation its own frame's lock
+        // gets.
+        let table_axis_virtually_locked =
+            |doc: &vsdx::model::Document, s: &vsdx::model::Shape| -> (bool, bool) {
+                if crate::table::is_table(s) {
+                    tables::table_member_axis_locked(doc, page_id, s)
+                } else {
+                    (false, false)
+                }
+            };
         if sh.type_.as_deref() == Some("Group") {
-            cmds.extend(dc_core::scale_group_members(
+            cmds.extend(dc_core::scale_group_members_with(
                 &ed.doc,
                 page_id,
                 shape_id,
                 nw / w,
                 nh / h,
+                &table_axis_virtually_locked,
             ));
             // Tables (#475 S9): that scaling reached every table in the
             // resized subtree — the selected shape plus every table
@@ -430,13 +461,16 @@ impl App {
         // Refresh the flattened group's inherited caches (sub-shape
         // XForms, Txt block, row coordinates) to the new size — Visio's
         // save-time refresh; without it a real-file group renders stale
-        // inside the grown selection box (#59).
-        cmds.extend(crate::cmd::group_cache_refresh(
+        // inside the grown selection box (#59). The S10 cancellation
+        // rides here too (PR #652 review): a locked subtree's caches
+        // never scale out from under the geometry that stayed.
+        cmds.extend(crate::cmd::group_cache_refresh_with(
             &ed.doc,
             page_id,
             shape_id,
             nw / w,
             nh / h,
+            &table_axis_virtually_locked,
         ));
         if let Some(r) = self.reroute_cmd(page_id, &[shape_id]) {
             cmds.push(r);

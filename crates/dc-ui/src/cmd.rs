@@ -93,6 +93,25 @@ pub fn group_cache_refresh(
     kx: f64,
     ky: f64,
 ) -> Vec<Box<dyn dc_core::Command>> {
+    group_cache_refresh_with(doc, page, shape, kx, ky, &|_, _| (false, false))
+}
+
+/// [`group_cache_refresh`] with a VIRTUAL-lock predicate (#475 S10
+/// review): a child group's effectively OR virtually locked axis
+/// cancels its factor for the subtree — the same rule
+/// `scale_group_members_with` applies, so this refresh never scales a
+/// locked subtree's inherited caches (the `F='Inh'` snapshots with no
+/// master behind them included, whose no-source fallback would
+/// otherwise scale by the raw factor while the literal geometry the
+/// member walk kept stays put).
+pub fn group_cache_refresh_with(
+    doc: &Document,
+    page: i64,
+    shape: i64,
+    kx: f64,
+    ky: f64,
+    virtually: &dyn Fn(&Document, &vsdx::model::Shape) -> (bool, bool),
+) -> Vec<Box<dyn dc_core::Command>> {
     let Some(p) = doc.pages.iter().find(|p| p.id == page) else {
         return Vec::new();
     };
@@ -127,6 +146,7 @@ pub fn group_cache_refresh(
         env_old.as_ref(),
         env_new.as_ref(),
         (kx, ky),
+        virtually,
         &mut cmds,
     );
     cmds
@@ -201,12 +221,31 @@ fn walk(
     env_old: Option<&vsdx::formula::Env>,
     env_new: Option<&vsdx::formula::Env>,
     (kx, ky): (f64, f64),
+    virtually: &dyn Fn(&Document, &vsdx::model::Shape) -> (bool, bool),
     cmds: &mut Vec<Box<dyn dc_core::Command>>,
 ) {
     // The inheritance source for this shape's cells: the master's
     // corresponding shape (the root's master root, a sub's master sub).
     let chain: Vec<&Shape> = vec![root];
     let source = doc.instance_source(sh, &chain);
+
+    // #475 S10 review (PR #652): the shape's own effectively (or
+    // virtually) locked SIZE keeps its derived caches too — the
+    // member walk kept the literal, and the no-source fallback below
+    // must not scale the `F='Inh'` snapshot it left behind. Positions
+    // keep scaling (a lock keeps size, not place), and the
+    // authoritative master evaluation stays the #15 formula domain it
+    // always was.
+    let (self_x_lock, self_y_lock) = if is_root || sh.type_.as_deref() != Some("Group") {
+        (false, false)
+    } else {
+        let lchain = dc_core::scope::shape_chain(doc, page, sh.id).unwrap_or_default();
+        let (vx, vy) = virtually(doc, sh);
+        (
+            vx || dc_core::commands::member_locked(doc, sh, &lchain, "LockWidth"),
+            vy || dc_core::commands::member_locked(doc, sh, &lchain, "LockHeight"),
+        )
+    };
 
     // The environment this shape's source cells evaluate in, and the
     // per-axis size ratio for the fallback path. Root cells evaluate in
@@ -305,7 +344,17 @@ fn walk(
             if !proportional {
                 continue;
             }
-            let k = if axis == "Width" { ratio.0 } else { ratio.1 };
+            let mut k = if axis == "Width" { ratio.0 } else { ratio.1 };
+            // Size-derived caches keep under the shape's own size
+            // lock; only the PARENT-position caches (PinX/PinY) still
+            // scale — TxtPin* anchors the text block INSIDE the
+            // shape, so it follows the (kept) size (#475 S10 review,
+            // round 2).
+            if !matches!(*name, "PinX" | "PinY")
+                && ((axis == "Width" && self_x_lock) || (axis == "Height" && self_y_lock))
+            {
+                k = 1.0;
+            }
             cmds.push(Box::new(SetCell::new(scope, *name, cached(v * k))));
         }
     }
@@ -371,7 +420,18 @@ fn walk(
                         if !proportional {
                             continue;
                         }
-                        let k = if axis == "Width" { ratio.0 } else { ratio.1 };
+                        // Row coordinates follow the size — they keep
+                        // under the shape's own size lock too (#475
+                        // S10 review).
+                        let k = if (axis == "Width" && self_x_lock)
+                            || (axis == "Height" && self_y_lock)
+                        {
+                            1.0
+                        } else if axis == "Width" {
+                            ratio.0
+                        } else {
+                            ratio.1
+                        };
                         cmds.push(Box::new(dc_core::commands::SetRowCell::new(
                             scope,
                             &sec.name,
@@ -386,6 +446,10 @@ fn walk(
         }
     }
     for sub in &sh.sub_shapes {
+        // A locked shape cancels the axis for its WHOLE subtree (the
+        // frame the lock held is the members' entire world) — while
+        // its own POSITION caches scaled above with the parent
+        // factors (a lock keeps size, not place; #475 S10 review).
         walk(
             root,
             sub,
@@ -394,7 +458,11 @@ fn walk(
             doc,
             env_old,
             env_new,
-            (kx, ky),
+            (
+                if self_x_lock { 1.0 } else { kx },
+                if self_y_lock { 1.0 } else { ky },
+            ),
+            virtually,
             cmds,
         );
     }
@@ -7041,5 +7109,91 @@ mod reconcile_jump_tests {
             .apply(&mut ed.doc)
             .unwrap();
         }
+    }
+
+    /// PR #652 review finding, fixed: the refresh's walk carries the
+    /// SAME per-axis cancellation the member walk applies — a
+    /// width-locked child group's `F='Inh'` size snapshots (no master
+    /// behind them) keep, instead of the no-source fallback scaling
+    /// them out from under the literal geometry that stayed (the
+    /// locked group's own snapshot included).
+    #[test]
+    fn cache_refresh_keeps_a_locked_subtrees_inh_snapshots() {
+        let inh = |v: &str| {
+            let mut c = Cell::value(v);
+            c.f = Some("Inh".into());
+            c
+        };
+        // Member 3: literal position, Inh-cached Width — the parser
+        // accepts such master-less snapshots.
+        let mut member = Shape {
+            id: 3,
+            type_: Some("Shape".into()),
+            ..Shape::default()
+        };
+        member.sheet.set_cell("PinX", Cell::value("0.9"));
+        member.sheet.set_cell("Width", inh("0.9"));
+        // The width-locked child group 2, itself carrying Inh Width
+        // and PinX snapshots — the size keeps, the position scales.
+        let mut locked = Shape {
+            id: 2,
+            type_: Some("Group".into()),
+            ..Shape::default()
+        };
+        locked.sheet.set_cell("PinX", inh("0.5"));
+        locked.sheet.set_cell("Width", inh("2"));
+        locked.sheet.set_cell("TxtPinX", inh("1"));
+        locked.sheet.set_cell("LockWidth", Cell::value("1"));
+        locked.sub_shapes.push(member);
+        let mut root = Shape {
+            id: 10,
+            type_: Some("Group".into()),
+            ..Shape::default()
+        };
+        root.sheet.set_cell("Width", Cell::value("4"));
+        root.sheet.set_cell("Height", Cell::value("2"));
+        root.sub_shapes.push(locked);
+        let doc = vsdx::model::Document {
+            pages: vec![vsdx::model::Page {
+                id: 0,
+                name: "P1".into(),
+                shapes: vec![root],
+                ..vsdx::model::Page::default()
+            }],
+            ..vsdx::model::Document::default()
+        };
+
+        let cmds = group_cache_refresh(&doc, 0, 10, 2.0, 1.0);
+        let mut ed = dc_core::Editor::new(doc);
+        ed.apply(dc_core::Macro::new("resize group", cmds)).unwrap();
+
+        let num = |id: i64, k: &str| {
+            vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, id)
+                .unwrap()
+                .sheet
+                .cell(k)
+                .and_then(|c| c.numeric())
+                .unwrap()
+        };
+        assert_eq!(
+            num(3, "Width"),
+            0.9,
+            "the locked subtree's Inh width keeps — the fallback no longer scales it"
+        );
+        assert_eq!(
+            num(2, "Width"),
+            2.0,
+            "the locked group's OWN Inh width keeps too"
+        );
+        assert_eq!(
+            num(2, "PinX"),
+            1.0,
+            "the locked group's Inh POSITION scales (a lock keeps size, not place)"
+        );
+        assert_eq!(
+            num(2, "TxtPinX"),
+            1.0,
+            "the text block's anchor keeps — it follows the KEPT size, not the parent position"
+        );
     }
 }
