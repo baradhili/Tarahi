@@ -247,7 +247,12 @@ pub(super) fn table_member_axis_locked(
 /// the table's geometry under the lock kept, so its lanes keep. A
 /// table nested in an ordinary group rides the resize with its own
 /// frame; a table inside another table (an edge the builder never
-/// makes) resolves innermost like the ownership walk does.
+/// makes) resolves innermost like the ownership walk does. The
+/// virtual (member) lock cancels the axis for the DESCENDANT tables
+/// too (S12 closing round): member scaling treats a member-locked
+/// table as virtually locked for its whole subtree, so a nested
+/// table's lanes must not scale out from under the geometry that
+/// kept.
 fn subtree_tables_resync<'a>(
     doc: &vsdx::model::Document,
     page_id: i64,
@@ -260,13 +265,22 @@ fn subtree_tables_resync<'a>(
         let group = m.type_.as_deref() == Some("Group");
         let (mkx, mky) = if group {
             let chain = shape_chain(doc, page_id, m.id).unwrap_or_default();
+            // The same per-axis predicate the member walk resolves: a
+            // Protection lock, or the table's own member lock (the
+            // grid owns every cell's size — one locked cell makes the
+            // axis's uniform scale impossible).
+            let (vx, vy) = if crate::table::is_table(m) {
+                table_member_axis_locked(doc, page_id, m)
+            } else {
+                (false, false)
+            };
             (
-                if protection_flag(doc, m, &chain, "LockWidth") {
+                if vx || protection_flag(doc, m, &chain, "LockWidth") {
                     1.0
                 } else {
                     kx
                 },
-                if protection_flag(doc, m, &chain, "LockHeight") {
+                if vy || protection_flag(doc, m, &chain, "LockHeight") {
                     1.0
                 } else {
                     ky
@@ -1419,6 +1433,92 @@ mod tests {
         assert_eq!(cw1, cw0, "the member-locked axis keeps its lanes");
         for (v0, v1) in rh0.iter().zip(&rh1) {
             assert!((v1 - v0 * 1.5).abs() < 1e-9, "the free lanes scale");
+        }
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+    }
+
+    #[test]
+    fn resize_resync_cancels_a_nested_tables_axis_a_member_locks() {
+        // S12 closing round: the virtual (member) lock threads to the
+        // tables NESTED in the locked one — member scaling treats a
+        // member-locked table as virtually locked for its whole
+        // subtree, and the lane walk must agree: a nested table's
+        // lanes never scale out from under the geometry that kept.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        // A nested table U inside T (an edge the builder never makes —
+        // the ownership walk resolves innermost, and so does this one).
+        let u = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        let u_shape = crate::table::table_shape(
+            u,
+            2,
+            2,
+            (0.0, 0.0),
+            (
+                crate::table::DEFAULT_COL_W_IN,
+                crate::table::DEFAULT_ROW_H_IN,
+            ),
+            crate::table::CellDefaults::default(),
+        );
+        assert!(
+            app.apply(dc_core::AddShape {
+                page: page_id,
+                parent: Some(t),
+                shape: u_shape,
+            }),
+            "the nested table lands inside T"
+        );
+        // ONE locked grid cell on T: the whole x axis is virtually
+        // locked, T's subtree included.
+        app.set_protection_for_test(page_id, t + 1, "LockWidth", true);
+        // The resized root: an ordinary group around T and a free shape.
+        let other = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        app.apply(dc_core::AddShape {
+            page: page_id,
+            parent: None,
+            shape: vsdx::model::Shape {
+                id: other,
+                ..Default::default()
+            },
+        });
+        let wrapper = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        assert!(
+            app.apply(dc_core::commands::GroupShapes::new(page_id, vec![t, other])),
+            "the wrapper groups the table and the plain shape"
+        );
+        let (tw0, uw0) = (
+            num(&app, page_id, t, "Width"),
+            num(&app, page_id, u, "Width"),
+        );
+        let (_, t_cw0) = lanes(&app, page_id, t);
+        let (u_rh0, u_cw0) = lanes(&app, page_id, u);
+        let undo0 = app.debug_undo_len();
+
+        app.set_selection(Some((page_id, wrapper)));
+        app.resize_core(|w, h| (w * 2.0, h * 1.5), None);
+
+        // The nested table's whole horizontal geometry kept — frame
+        // AND lanes together (the member half kept T's own lanes; the
+        // ancestor half threads the virtual lock through to U).
+        assert_eq!(num(&app, page_id, t, "Width"), tw0, "T's frame keeps width");
+        assert_eq!(
+            num(&app, page_id, u, "Width"),
+            uw0,
+            "the nested table keeps width"
+        );
+        let (_, t_cw1) = lanes(&app, page_id, t);
+        assert_eq!(t_cw1, t_cw0, "T's own lanes keep (the member half)");
+        let (u_rh1, u_cw1) = lanes(&app, page_id, u);
+        assert_eq!(
+            u_cw1, u_cw0,
+            "the nested table's lanes keep — the walk cancels through the virtual lock"
+        );
+        for (v0, v1) in u_rh0.iter().zip(&u_rh1) {
+            assert!(
+                (v1 - v0 * 1.5).abs() < 1e-9,
+                "the nested table's free lanes scale"
+            );
         }
         assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
     }

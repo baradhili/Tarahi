@@ -498,6 +498,22 @@ fn apply_cell_defaults(sheet: &mut vsdx::model::Sheet, d: &CellDefaults) {
     }));
 }
 
+/// A six-decimal cell value, falling back to the shortest round-trip
+/// spelling when six decimals would round a POSITIVE value to zero
+/// (the S12 closing round's precision guard — the same rule the
+/// resize re-sync's lane writes apply to a tiny lane): a positive
+/// size the builder accepted must never serialize as the
+/// present-but-non-positive value the grid reader refuses —
+/// `0.0000001` stays readable instead of rounding to `0.000000`.
+fn in_cell(v: f64) -> String {
+    let fixed = format!("{v:.6}");
+    if v > 0.0 && fixed.parse::<f64>().is_ok_and(|p| p <= 0.0) {
+        format!("{v}")
+    } else {
+        fixed
+    }
+}
+
 /// Build a table group: `rows` × `cols` cells of `cell_size`
 /// (width, height) inches, with the group's bottom-left at `origin`
 /// (page inches). Members are stamped `id` + 1 .. `id` + rows × cols
@@ -522,10 +538,10 @@ pub fn table_shape(
         ..Shape::default()
     };
     let g = &mut group.sheet;
-    g.set_cell("PinX", Cell::value(format!("{:.6}", origin.0)));
-    g.set_cell("PinY", Cell::value(format!("{:.6}", origin.1)));
-    g.set_cell("Width", Cell::value(format!("{:.6}", total_w)));
-    g.set_cell("Height", Cell::value(format!("{:.6}", total_h)));
+    g.set_cell("PinX", Cell::value(in_cell(origin.0)));
+    g.set_cell("PinY", Cell::value(in_cell(origin.1)));
+    g.set_cell("Width", Cell::value(in_cell(total_w)));
+    g.set_cell("Height", Cell::value(in_cell(total_h)));
     g.set_cell("LocPinX", Cell::value("0"));
     g.set_cell("LocPinY", Cell::value("0"));
     g.set_cell("Angle", Cell::value("0"));
@@ -534,10 +550,10 @@ pub fn table_shape(
     user_row_value(g, "Rows", rows.to_string(), None);
     user_row_value(g, "Cols", cols.to_string(), None);
     for i in 0..rows {
-        user_row_value(g, &format!("RowH.{i}"), format!("{h:.6}"), None);
+        user_row_value(g, &format!("RowH.{i}"), in_cell(h), None);
     }
     for j in 0..cols {
-        user_row_value(g, &format!("ColW.{j}"), format!("{w:.6}"), None);
+        user_row_value(g, &format!("ColW.{j}"), in_cell(w), None);
     }
 
     let mut members = Vec::with_capacity(rows * cols);
@@ -554,10 +570,10 @@ pub fn table_shape(
                 ..Shape::default()
             };
             mid += 1;
-            m.sheet.set_cell("PinX", Cell::value(format!("{x:.6}")));
-            m.sheet.set_cell("PinY", Cell::value(format!("{y:.6}")));
-            m.sheet.set_cell("Width", Cell::value(format!("{w:.6}")));
-            m.sheet.set_cell("Height", Cell::value(format!("{h:.6}")));
+            m.sheet.set_cell("PinX", Cell::value(in_cell(x)));
+            m.sheet.set_cell("PinY", Cell::value(in_cell(y)));
+            m.sheet.set_cell("Width", Cell::value(in_cell(w)));
+            m.sheet.set_cell("Height", Cell::value(in_cell(h)));
             m.sheet.set_cell("LocPinX", Cell::value("0"));
             m.sheet.set_cell("LocPinY", Cell::value("0"));
             apply_cell_defaults(&mut m.sheet, &defaults);
@@ -655,6 +671,26 @@ mod tests {
             }
         }
         panic!("no User.{name} row to edit");
+    }
+
+    #[test]
+    fn tiny_positive_lanes_stay_readable() {
+        // S12 closing round's precision guard: a positive size below
+        // the six-decimal formatting floor must never serialize as the
+        // present-but-non-positive lane the grid reader refuses — the
+        // shortest round-trip spelling keeps the built table coherent.
+        let t = table_shape(10, 1, 1, (0.0, 0.0), (1e-7, 0.35), CellDefaults::default());
+        let g = grid(&t).expect("the built table reads back");
+        assert!(
+            (g.col_w[0] - 1e-7).abs() < 1e-12,
+            "the tiny lane stays positive: {}",
+            g.col_w[0]
+        );
+        assert!((g.row_h[0] - 0.35).abs() < 1e-9);
+        // Ordinary sizes keep their six-decimal spelling — the
+        // committed fixture's bytes do not churn.
+        let ordinary = table_shape(11, 1, 1, (0.0, 0.0), (0.9, 0.35), CellDefaults::default());
+        assert_eq!(user_value(&ordinary, "ColW.0"), "0.900000");
     }
 
     #[test]

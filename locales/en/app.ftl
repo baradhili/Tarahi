@@ -1393,7 +1393,7 @@ symbol = Symbol
 symbol-planned = Symbol — planned
 table-cell-delete-refused = cell delete refused: table cells are part of their grid
 table-cell-resize-refused = cell resize refused: table cell sizes are grid-owned — resizing rows or columns is not supported yet
-table-cell-move-refused = cell move refused: table cell positions are grid-owned — resize rows or columns instead
+table-cell-move-refused = cell move refused: table cell positions are grid-owned
 # $n (Number) - table cells the container move left in place
 table-cells-skipped-in-container-move = { $n ->
     [one] container move skipped the table cell — its position is grid-owned

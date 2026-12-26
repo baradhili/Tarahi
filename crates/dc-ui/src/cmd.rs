@@ -255,6 +255,13 @@ fn walk(
     // the child's own cell, `vsdx::model::qualified_env`).
     let mut cell_env: Option<vsdx::formula::Env> = None;
     let mut ratio = (kx, ky);
+    // #475 S12 (closing round): a locked axis's OWN growth — 1.0 when
+    // the lock keeps the size, the master formula's ratio when it
+    // drives it (a stretch formula grows even under the lock, and the
+    // authoritative path recomputes the size to match). Coordinates
+    // with dc-core's member walk, which applies the same rule to the
+    // subtree's literals.
+    let mut lock_growth = (1.0f64, 1.0f64);
     if is_root {
         cell_env = env_new.cloned();
     } else if let (Some(src), Some(eo), Some(en)) = (source, env_old, env_new) {
@@ -273,6 +280,14 @@ fn walk(
         let h_old = eff("Height", &qo, own("Height"));
         let w_new = eff("Width", &qn, w_old.map(|v| v * kx));
         let h_new = eff("Height", &qn, h_old.map(|v| v * ky));
+        let growth = |axis: &str| match (
+            eval_in(src.sheet.cell(axis), &qo).filter(|v| *v > 1e-9),
+            eval_in(src.sheet.cell(axis), &qn).filter(|v| *v > 1e-9),
+        ) {
+            (Some(a), Some(b)) => b / a,
+            _ => 1.0,
+        };
+        lock_growth = (growth("Width"), growth("Height"));
         ratio = (
             match (w_old, w_new) {
                 (Some(a), Some(b)) if a > 1e-9 => b / a,
@@ -345,15 +360,22 @@ fn walk(
                 continue;
             }
             let mut k = if axis == "Width" { ratio.0 } else { ratio.1 };
-            // Size-derived caches keep under the shape's own size
+            // Size-derived caches follow the shape's own size under a
             // lock; only the PARENT-position caches (PinX/PinY) still
             // scale — TxtPin* anchors the text block INSIDE the
-            // shape, so it follows the (kept) size (#475 S10 review,
-            // round 2).
+            // shape, so it follows the size (#475 S10 review, round
+            // 2; S12 closing round: the size's OWN growth, not a
+            // blanket keep — a stretch formula grows even under the
+            // lock, and the authoritative path above recomputed the
+            // size to match).
             if !matches!(*name, "PinX" | "PinY")
                 && ((axis == "Width" && self_x_lock) || (axis == "Height" && self_y_lock))
             {
-                k = 1.0;
+                k = if axis == "Width" {
+                    lock_growth.0
+                } else {
+                    lock_growth.1
+                };
             }
             cmds.push(Box::new(SetCell::new(scope, *name, cached(v * k))));
         }
@@ -420,13 +442,18 @@ fn walk(
                         if !proportional {
                             continue;
                         }
-                        // Row coordinates follow the size — they keep
-                        // under the shape's own size lock too (#475
-                        // S10 review).
+                        // Row coordinates follow the size — under the
+                        // shape's own size lock they follow the size's
+                        // OWN growth, like every size-derived cache
+                        // (#475 S10 review; S12 closing round).
                         let k = if (axis == "Width" && self_x_lock)
                             || (axis == "Height" && self_y_lock)
                         {
-                            1.0
+                            if axis == "Width" {
+                                lock_growth.0
+                            } else {
+                                lock_growth.1
+                            }
                         } else if axis == "Width" {
                             ratio.0
                         } else {
@@ -446,10 +473,12 @@ fn walk(
         }
     }
     for sub in &sh.sub_shapes {
-        // A locked shape cancels the axis for its WHOLE subtree (the
-        // frame the lock held is the members' entire world) — while
-        // its own POSITION caches scaled above with the parent
-        // factors (a lock keeps size, not place; #475 S10 review).
+        // A locked shape's axis scales its WHOLE subtree by the axis's
+        // OWN growth (kept → 1.0, a stretch formula's ratio — S12
+        // closing round; the frame the lock held — or grew by its own
+        // formula — is the members' entire world) — while its own
+        // POSITION caches scaled above with the parent factors (a
+        // lock keeps size, not place; #475 S10 review).
         walk(
             root,
             sub,
@@ -459,8 +488,8 @@ fn walk(
             env_old,
             env_new,
             (
-                if self_x_lock { 1.0 } else { kx },
-                if self_y_lock { 1.0 } else { ky },
+                if self_x_lock { lock_growth.0 } else { kx },
+                if self_y_lock { lock_growth.1 } else { ky },
             ),
             virtually,
             cmds,
@@ -7194,6 +7223,117 @@ mod reconcile_jump_tests {
             num(2, "TxtPinX"),
             1.0,
             "the text block's anchor keeps — it follows the KEPT size, not the parent position"
+        );
+    }
+
+    /// #475 S12 (closing round): a locked axis whose size is
+    /// FORMULA-driven still grows — the authoritative path recomputes
+    /// it (the test's premise is the refresh's own behavior) — so the
+    /// walk's locked factor is that growth, not a blanket keep: the
+    /// locked group's descendant caches scale with the frame the
+    /// formula produced, exactly as dc-core's member walk scales the
+    /// descendant literals. A kept literal still cancels (the test
+    /// above pins that half).
+    #[test]
+    fn cache_refresh_follows_a_locked_formula_driven_groups_growth() {
+        let inh = |v: &str| {
+            let mut c = Cell::value(v);
+            c.f = Some("Inh".into());
+            c
+        };
+        // Master 0: a 4×2 root group with a sub GROUP whose Width
+        // stretches with the master root (Sheet.1!Width*0.5).
+        let mut mroot = Shape {
+            id: 1,
+            type_: Some("Group".into()),
+            ..Shape::default()
+        };
+        mroot.sheet.set_cell("Width", Cell::value("4"));
+        mroot.sheet.set_cell("Height", Cell::value("2"));
+        let mut msub = Shape {
+            id: 2,
+            type_: Some("Group".into()),
+            ..Shape::default()
+        };
+        let mut stretch = Cell::value("2");
+        stretch.f = Some("Sheet.1!Width*0.5".into());
+        msub.sheet.set_cell("Width", stretch);
+        msub.sheet.set_cell("Height", Cell::value("1"));
+        mroot.sub_shapes.push(msub);
+
+        // Instance: the root carries master 0 at 2×1; the sub is
+        // pinned to master shape 2, carries the F='Inh' snapshots, and
+        // a LockWidth — the size is the master's formula's to recompute.
+        let mut iroot = Shape {
+            id: 10,
+            type_: Some("Group".into()),
+            master: Some(0),
+            ..Shape::default()
+        };
+        iroot.sheet.set_cell("Width", Cell::value("2"));
+        iroot.sheet.set_cell("Height", Cell::value("1"));
+        let mut isub = Shape {
+            id: 11,
+            type_: Some("Group".into()),
+            master: Some(0),
+            master_shape: Some(2),
+            ..Shape::default()
+        };
+        isub.sheet.set_cell("PinX", inh("0.5"));
+        isub.sheet.set_cell("Width", inh("1"));
+        isub.sheet.set_cell("LockWidth", Cell::value("1"));
+        // A member inside the locked group carrying its own Inh
+        // snapshot — the refresh must scale it with the growth the
+        // formula produces (a literal member's scaling is pinned on
+        // the dc-core side, `scale_follows_a_locked_...`).
+        let mut ileaf = Shape {
+            id: 12,
+            type_: Some("Shape".into()),
+            ..Shape::default()
+        };
+        ileaf.sheet.set_cell("PinX", Cell::value("0.5"));
+        ileaf.sheet.set_cell("Width", inh("0.5"));
+        isub.sub_shapes.push(ileaf);
+        iroot.sub_shapes.push(isub);
+        let doc = vsdx::model::Document {
+            pages: vec![vsdx::model::Page {
+                id: 0,
+                name: "P1".into(),
+                shapes: vec![iroot],
+                ..vsdx::model::Page::default()
+            }],
+            masters: vec![vsdx::model::Master {
+                id: 0,
+                name_u: Some("StretchG".into()),
+                shapes: vec![mroot],
+                ..vsdx::model::Master::default()
+            }],
+            ..vsdx::model::Document::default()
+        };
+
+        // Double the group's width (2 → 4): the master's stretch
+        // formula recomputes the locked sub's frame 1 → 2.
+        let cmds = group_cache_refresh(&doc, 0, 10, 2.0, 1.0);
+        let mut ed = dc_core::Editor::new(doc);
+        ed.apply(dc_core::Macro::new("resize group", cmds)).unwrap();
+
+        let num = |id: i64, k: &str| {
+            vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, id)
+                .unwrap()
+                .sheet
+                .cell(k)
+                .and_then(|c| c.numeric())
+                .unwrap()
+        };
+        assert_eq!(
+            num(11, "Width"),
+            2.0,
+            "the authoritative path grows the locked frame by its formula"
+        );
+        assert_eq!(
+            num(12, "Width"),
+            1.0,
+            "the descendant's Inh cache scales with the growth, not a blanket keep"
         );
     }
 }

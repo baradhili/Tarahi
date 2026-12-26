@@ -1219,7 +1219,7 @@ symbol = Símbolo
 symbol-planned = Símbolo — planejado
 table-cell-delete-refused = exclusão de célula recusada: as células de tabela pertencem à sua grade
 table-cell-resize-refused = redimensionamento de célula recusado: os tamanhos das células de tabela pertencem à grade — redimensionar linhas ou colunas ainda não é suportado
-table-cell-move-refused = movimento de célula recusado: as posições das células de tabela pertencem à grade — redimensione linhas ou colunas em vez disso
+table-cell-move-refused = movimento de célula recusado: as posições das células de tabela pertencem à grade
 # $n - células de tabela que a movimentação do contêiner deixa no lugar
 table-cells-skipped-in-container-move = { $n ->
     [one] a movimentação do contêiner ignorou a célula de tabela — a posição dela pertence à grade

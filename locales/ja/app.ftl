@@ -1189,7 +1189,7 @@ symbol = 記号
 symbol-planned = 記号 — 予定
 table-cell-delete-refused = セルの削除を拒否しました: 表セルはグリッドで管理されています
 table-cell-resize-refused = セルのサイズ変更を拒否しました: 表セルのサイズはグリッドで管理されています — 行または列のサイズ変更はまだサポートされていません
-table-cell-move-refused = セルの移動を拒否しました: 表セルの位置はグリッドで管理されています — 代わりに行または列のサイズを変更してください
+table-cell-move-refused = セルの移動を拒否しました: 表セルの位置はグリッドで管理されています
 # $n - コンテナー移動後にその場に残った表セルの数
 table-cells-skipped-in-container-move = { $n ->
    *[other] コンテナー移動は表セル { $n } 個をスキップしました — その位置はグリッドで管理されています

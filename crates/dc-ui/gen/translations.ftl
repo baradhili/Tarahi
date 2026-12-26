@@ -1274,7 +1274,7 @@ symbol = Symbol
 symbol-planned = Symbol — geplant
 table-cell-delete-refused = Zelllöschung abgelehnt: eine Tabellenzelle gehört zu ihrem Raster
 table-cell-resize-refused = Zellgrößenänderung abgelehnt: Zellgrößen sind an das Raster gebunden — das Ändern der Größe von Zeilen oder Spalten wird noch nicht unterstützt
-table-cell-move-refused = Zellverschiebung abgelehnt: Zellpositionen sind an das Raster gebunden — stattdessen Zeilen oder Spalten in der Größe ändern
+table-cell-move-refused = Zellverschiebung abgelehnt: Zellpositionen sind an das Raster gebunden
 # $n - Tabellenzellen, die die Containerverschiebung an ihrem Platz lässt
 table-cells-skipped-in-container-move = { $n ->
     [one] Containerverschiebung überspringt die Tabellenzelle — ihre Position ist an das Raster gebunden
@@ -2874,7 +2874,7 @@ symbol = Symbol
 symbol-planned = Symbol — planned
 table-cell-delete-refused = cell delete refused: table cells are part of their grid
 table-cell-resize-refused = cell resize refused: table cell sizes are grid-owned — resizing rows or columns is not supported yet
-table-cell-move-refused = cell move refused: table cell positions are grid-owned — resize rows or columns instead
+table-cell-move-refused = cell move refused: table cell positions are grid-owned
 # $n (Number) - table cells the container move left in place
 table-cells-skipped-in-container-move = { $n ->
     [one] container move skipped the table cell — its position is grid-owned
@@ -4427,7 +4427,7 @@ symbol = Símbolo
 symbol-planned = Símbolo — planeado
 table-cell-delete-refused = eliminación de celda rechazada: una celda de tabla pertenece a su cuadrícula
 table-cell-resize-refused = cambio de tamaño de celda rechazado: los tamaños de las celdas de tabla pertenecen a la cuadrícula — cambiar el tamaño de las filas o columnas aún no está disponible
-table-cell-move-refused = movimiento de celda rechazado: las posiciones de las celdas de tabla pertenecen a la cuadrícula — cambie el tamaño de las filas o columnas en su lugar
+table-cell-move-refused = movimiento de celda rechazado: las posiciones de las celdas de tabla pertenecen a la cuadrícula
 # $n - celdas de tabla que el movimiento del contenedor deja en su sitio
 table-cells-skipped-in-container-move = { $n ->
     [one] el movimiento del contenedor omitió la celda de tabla — su posición pertenece a la cuadrícula
@@ -5897,7 +5897,7 @@ symbol = نماد
 symbol-planned = نماد — برنامه‌ریزی شده
 table-cell-delete-refused = حذف سلول رد شد: سلول‌های جدول متعلق به شبکه هستند
 table-cell-resize-refused = تغییر اندازه سلول رد شد: اندازه سلول‌های جدول متعلق به شبکه است — تغییر اندازه سطرها یا ستون‌ها هنوز پشتیبانی نمی‌شود
-table-cell-move-refused = جابه‌جایی سلول رد شد: موقعیت سلول‌های جدول متعلق به شبکه است — به‌جای آن اندازه سطرها یا ستون‌ها را تغییر دهید
+table-cell-move-refused = جابه‌جایی سلول رد شد: موقعیت سلول‌های جدول متعلق به شبکه است
 # $n - سلول‌های جدولی که جابه‌جایی ظرف در جای خود باقی می‌گذارد
 table-cells-skipped-in-container-move = { $n ->
     [one] جابه‌جایی ظرف از سلول جدول صرف‌نظر کرد — موقعیت آن متعلق به شبکه است
@@ -7293,7 +7293,7 @@ symbol = 記号
 symbol-planned = 記号 — 予定
 table-cell-delete-refused = セルの削除を拒否しました: 表セルはグリッドで管理されています
 table-cell-resize-refused = セルのサイズ変更を拒否しました: 表セルのサイズはグリッドで管理されています — 行または列のサイズ変更はまだサポートされていません
-table-cell-move-refused = セルの移動を拒否しました: 表セルの位置はグリッドで管理されています — 代わりに行または列のサイズを変更してください
+table-cell-move-refused = セルの移動を拒否しました: 表セルの位置はグリッドで管理されています
 # $n - コンテナー移動後にその場に残った表セルの数
 table-cells-skipped-in-container-move = { $n ->
    *[other] コンテナー移動は表セル { $n } 個をスキップしました — その位置はグリッドで管理されています
@@ -8655,7 +8655,7 @@ symbol = 기호
 symbol-planned = 기호 — 예정
 table-cell-delete-refused = 셀 삭제가 거부되었습니다: 표 셀은 눈금선으로 관리됩니다
 table-cell-resize-refused = 셀 크기 조정이 거부되었습니다: 표 셀 크기는 눈금선으로 관리됩니다 — 행 또는 열 크기 조정은 아직 지원되지 않습니다
-table-cell-move-refused = 셀 이동이 거부되었습니다: 표 셀 위치는 눈금선으로 관리됩니다 — 대신 행 또는 열 크기를 조정하세요
+table-cell-move-refused = 셀 이동이 거부되었습니다: 표 셀 위치는 눈금선으로 관리됩니다
 # $n - 컨테이너 이동 후 제자리에 남은 표 셀 수
 table-cells-skipped-in-container-move = { $n ->
     [one] 컨테이너 이동에서 표 셀 1개를 건너뛰었습니다 — 그 위치는 눈금선으로 관리됩니다
@@ -10047,7 +10047,7 @@ symbol = Símbolo
 symbol-planned = Símbolo — planejado
 table-cell-delete-refused = exclusão de célula recusada: as células de tabela pertencem à sua grade
 table-cell-resize-refused = redimensionamento de célula recusado: os tamanhos das células de tabela pertencem à grade — redimensionar linhas ou colunas ainda não é suportado
-table-cell-move-refused = movimento de célula recusado: as posições das células de tabela pertencem à grade — redimensione linhas ou colunas em vez disso
+table-cell-move-refused = movimento de célula recusado: as posições das células de tabela pertencem à grade
 # $n - células de tabela que a movimentação do contêiner deixa no lugar
 table-cells-skipped-in-container-move = { $n ->
     [one] a movimentação do contêiner ignorou a célula de tabela — a posição dela pertence à grade
@@ -11444,7 +11444,7 @@ symbol = Símbolo
 symbol-planned = Símbolo — planeado
 table-cell-delete-refused = eliminação de célula recusada: as células de tabela pertencem à sua grelha
 table-cell-resize-refused = alteração de tamanho de célula recusada: os tamanhos das células da tabela pertencem à grelha — alterar o tamanho das linhas ou colunas ainda não é suportado
-table-cell-move-refused = movimento de célula recusado: as posições das células da tabela pertencem à grelha — redimensione linhas ou colunas em vez disso
+table-cell-move-refused = movimento de célula recusado: as posições das células da tabela pertencem à grelha
 # $n - células da tabela que a movimentação do contentor deixa no lugar
 table-cells-skipped-in-container-move = { $n ->
     [one] a movimentação do contentor ignorou a célula da tabela — a posição dela pertence à grelha
@@ -12864,7 +12864,7 @@ symbol = Символ
 symbol-planned = Символ — запланировано
 table-cell-delete-refused = удаление ячейки отклонено: ячейки таблицы принадлежат своей сетке
 table-cell-resize-refused = изменение размера ячейки отклонено: размеры ячеек таблицы принадлежат сетке — изменение размера строк или столбцов пока не поддерживается
-table-cell-move-refused = перемещение ячейки отклонено: позиции ячеек таблицы принадлежат сетке — вместо этого измените размер строк или столбцов
+table-cell-move-refused = перемещение ячейки отклонено: позиции ячеек таблицы принадлежат сетке
 # $n - ячейки таблицы, которые перемещение контейнера оставило на месте
 table-cells-skipped-in-container-move = { $n ->
     [one] перемещение контейнера пропустило { $n } ячейку таблицы — позиция каждой принадлежит сетке
@@ -14246,7 +14246,7 @@ symbol = 符号
 symbol-planned = 符号 — 计划中
 table-cell-delete-refused = 单元格删除被拒绝：表格单元格属于其网格
 table-cell-resize-refused = 单元格大小调整被拒绝：表格单元格大小由网格决定——调整行或列的大小尚不支持
-table-cell-move-refused = 单元格移动被拒绝：表格单元格位置由网格决定——请改为调整行或列的大小
+table-cell-move-refused = 单元格移动被拒绝：表格单元格位置由网格决定
 # $n - 容器移动后留在原处的表格单元格数量
 table-cells-skipped-in-container-move = { $n ->
    *[other] 容器移动已跳过 { $n } 个表格单元格——其位置由网格决定
