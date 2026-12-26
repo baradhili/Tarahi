@@ -1,13 +1,20 @@
 //! canonical_form (#522): the equality behind `dc roundtrip --verify`,
-//! the vsdx round-trip suites and the `canondiff` helper. A
-//! whitespace-only text node is dropped ONLY when it is adjacent to
-//! element markup (indentation); between two character-data events —
-//! text, a general reference, CDATA — it is character data itself and
-//! must survive. Dropping it unconditionally made different character
-//! data compare EQUAL (the false pass: `a&amp; &amp;b` vs
-//! `a&amp;&amp;b`) and the same character data compare UNEQUAL when
-//! its spelling moved the space out of a whitespace-only node (the
-//! false fail: the CDATA/escaped pair).
+//! the vsdx round-trip suites and the `canondiff` helper. Character
+//! data is classified by the WHOLE RUN between markup boundaries:
+//! text, decoded references and CDATA sections accumulate into one
+//! run — comments and PIs are transparent and split nothing — and the
+//! run drops only when it is XML-whitespace-only, the indentation
+//! the writer never reproduces. Any run with non-whitespace content
+//! is character data and keeps every space, edge spaces included.
+//! Both earlier cuts collided with the writer, which merges an
+//! element's text into ONE node: dropping every blank node made
+//! `a&amp; &amp;b` canonically EQUAL to `a&amp;&amp;b` (a false
+//! PASS), and dropping only markup-adjacent blanks made the same
+//! character data compare UNEQUAL across spellings (a false FAIL:
+//! `<Text>a&#32;</Text>` lost its trailing space while the
+//! re-serialized `<Text>a </Text>` kept it) — no rule with
+//! node-boundary sensitivity can be invariant to the
+//! re-serialization it judges.
 
 use vsdx::canonical_form;
 
@@ -43,15 +50,14 @@ fn cdata_and_escaped_spellings_of_one_text_agree() {
 }
 
 #[test]
-fn markup_flanked_whitespace_still_drops() {
-    // Indentation keeps dropping: a whitespace-ONLY node at an element
-    // edge — either edge — is not character data, while a MIXED node
-    // keeps its own spaces (the predicate is blank-only, never a trim
-    // of kept text). A pretty-printed part still canonicalizes to its
+fn whitespace_only_runs_still_drop() {
+    // Genuinely removed spaces: a run with NO non-whitespace content —
+    // at an element edge, or between elements — is not character
+    // data, and the writer never reproduces it. A MIXED node keeps
+    // its own spaces (the predicate is blank-only, never a trim of
+    // kept text). A pretty-printed part still canonicalizes to its
     // tight form.
-    assert_eq!(canonical_form(b"<T> &amp;</T>"), "<T>&amp;</T>");
-    assert_eq!(canonical_form(b"<T> a&amp;</T>"), "<T> a&amp;</T>");
-    assert_eq!(canonical_form(b"<T>a&amp; </T>"), "<T>a&amp;</T>");
+    assert_eq!(canonical_form(b"<T> </T>"), "<T></T>");
     assert_eq!(canonical_form(b"<T><![CDATA[ ]]></T>"), "<T></T>");
     assert_eq!(
         canonical_form(b"<R>\n  <T>a</T>\n  <U>b</U>\n</R>"),
@@ -61,28 +67,70 @@ fn markup_flanked_whitespace_still_drops() {
 }
 
 #[test]
-fn comments_and_pis_are_transparent_to_the_lookahead() {
-    // #522 review round: the canonical form drops comments and PIs, so
-    // a document that differs only in them must canonicalize
-    // IDENTICALLY — they neither settle a held node nor reset the
-    // left-neighbor flag, either side of the held space.
-    let plain = canonical_form(b"<T>a&amp; &amp;b</T>");
-    assert_eq!(canonical_form(b"<T>a&amp; <!--c-->&amp;b</T>"), plain);
-    assert_eq!(canonical_form(b"<T>a&amp; <?p x?>&amp;b</T>"), plain);
-    // At the markup edge the drop matches the comment-free spelling:
-    // the comment is not character data on either side.
-    assert_eq!(canonical_form(b"<T>a&amp; <!--c--></T>"), "<T>a&amp;</T>");
-    assert_eq!(canonical_form(b"<T><!--c--> a&amp;</T>"), "<T> a&amp;</T>");
-    assert_eq!(canonical_form(b"<T> <!--c--> &amp;</T>"), "<T>&amp;</T>");
-    // Trailing, either splitter (the PR review's false-fail case): the
-    // blank runs ACCUMULATE across the comment/PI — comments are not
-    // in the canonical stream, so they split nothing — and the closing
-    // tag drops the whole, exactly like the comment-free spelling
-    // `read_raw_inner` produces when it strips the comment.
-    let trailing = canonical_form(b"<T>a&amp;  </T>");
-    assert_eq!(trailing, "<T>a&amp;</T>");
-    assert_eq!(canonical_form(b"<T>a&amp; <!--c--> </T>"), trailing);
-    assert_eq!(canonical_form(b"<T>a&amp; <?p x?> </T>"), trailing);
+fn spaces_inside_nonblank_runs_keep_across_spellings() {
+    // The review-round finding, both directions: the writer merges an
+    // element's text into ONE node, so every spelling of the same
+    // character data must canonicalize alike — per-node adjudication
+    // dropped the trailing space of `<Text>a&#32;</Text>` while the
+    // re-serialized `<Text>a </Text>` kept it, rejecting a valid
+    // round trip; and it collapsed `<T> &amp;</T>` onto
+    // `<T>&amp;</T>`, passing different character data as equal.
+    // Within a run with non-whitespace content, spaces are character
+    // data — leading, internal and trailing alike, whatever event
+    // kind spells them.
+    let trailing = canonical_form(b"<T>a&#32;</T>");
+    assert_eq!(trailing, "<T>a </T>");
+    assert_eq!(canonical_form(b"<T>a </T>"), trailing);
+    assert_eq!(canonical_form(b"<T>a<![CDATA[ ]]></T>"), trailing);
+    assert_eq!(canonical_form(b"<T>a&amp; </T>"), "<T>a&amp; </T>");
+    // Leading, the same story.
+    assert_eq!(canonical_form(b"<T>&#32;a</T>"), "<T> a</T>");
+    assert_eq!(canonical_form(b"<T> a</T>"), "<T> a</T>");
+    assert_eq!(canonical_form(b"<T> &amp;</T>"), "<T> &amp;</T>");
+    // A kept space is data: these pairs stay different.
+    assert_ne!(trailing, canonical_form(b"<T>a</T>"));
+    assert_ne!(
+        canonical_form(b"<T> &amp;</T>"),
+        canonical_form(b"<T>&amp;</T>")
+    );
+}
+
+#[test]
+fn comments_and_pis_are_transparent_to_the_run() {
+    // The canonical form drops comments and PIs, so a document that
+    // differs only in them must canonicalize IDENTICALLY — they are
+    // not run boundaries; the character data they sit inside is one
+    // run, mid-content or at either edge.
+    let plain = canonical_form(b"<T>a &amp; b</T>");
+    assert_eq!(canonical_form(b"<T>a &amp;<!--c--> b</T>"), plain);
+    assert_eq!(canonical_form(b"<T>a &amp;<?p x?> b</T>"), plain);
+    assert_eq!(
+        canonical_form(b"<T>a&amp; <!--c-->&amp;b</T>"),
+        canonical_form(b"<T>a&amp; &amp;b</T>")
+    );
+    // Trailing, either splitter (the PR review's false-fail case):
+    // the comment is not in the canonical stream, so it splits
+    // nothing — one space on each side of it is ONE two-space run,
+    // kept exactly like the comment-free spelling `read_raw_inner`
+    // produces when it strips the comment, and like the
+    // re-serialization of either.
+    assert_eq!(
+        canonical_form(b"<T>a&amp; <!--c--> </T>"),
+        "<T>a&amp;  </T>"
+    );
+    assert_eq!(canonical_form(b"<T>a&amp; <?p x?> </T>"), "<T>a&amp;  </T>");
+    assert_eq!(canonical_form(b"<T>a&amp;  </T>"), "<T>a&amp;  </T>");
+    assert_eq!(canonical_form(b"<T>a&amp; </T>"), "<T>a&amp; </T>");
+    // A space before a closing comment is still in the run — the
+    // comment is not a boundary, so the pair matches the
+    // comment-free spelling of the same data.
+    assert_eq!(canonical_form(b"<T>a&amp; <!--c--></T>"), "<T>a&amp; </T>");
+    // A blank run split by a comment is still ONE blank run: the
+    // comment splits nothing here either — both drop as indentation.
+    assert_eq!(
+        canonical_form(b"<T> <!--c--> </T>"),
+        canonical_form(b"<T> </T>")
+    );
 }
 
 #[test]
