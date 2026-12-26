@@ -27,11 +27,11 @@ pub mod layers;
 pub mod scope;
 
 pub use commands::{
-    container_membership_cleanup, effective_formula, find_imported, next_master_id,
-    place_master_from_stencil, scale_group_members, AddConnect, AddLayer, AddMasterInstance,
-    AddPage, AddShape, ChangeShape, DuplicateShape, FieldInsert, ImportMaster, InsertField, Macro,
-    MovePage, RemoveConnect, RemoveLayer, RemovePage, RemoveShape, RenameLayer, RenamePage,
-    ReorderShape, ReplaceTextRange, SetCell, SetCellCache, SetGluedCell, SetRowCell,
+    container_membership_cleanup, effective_formula, find_imported, member_locked, next_master_id,
+    place_master_from_stencil, scale_group_members, scale_group_members_with, AddConnect, AddLayer,
+    AddMasterInstance, AddPage, AddShape, ChangeShape, DuplicateShape, FieldInsert, ImportMaster,
+    InsertField, Macro, MovePage, RemoveConnect, RemoveLayer, RemovePage, RemoveShape, RenameLayer,
+    RenamePage, ReorderShape, ReplaceTextRange, SetCell, SetCellCache, SetGluedCell, SetRowCell,
     SetSectionRows, SetText,
 };
 pub use connects::{Connect, Connects, ConnectsOwner};

@@ -1367,25 +1367,11 @@ fn collect_members<'a>(shapes: &'a [Shape], out: &mut Vec<&'a Shape>) {
 /// `LockBegin`, `LockEnd`, …) is effectively ON for a shape: its own
 /// sheet first, then the master's via the inheritance chain. Cells may
 /// sit at section level or in the section's single row, so both spots
-/// are checked (GitHub #59).
+/// are checked (GitHub #59). The one shared predicate — dc-core's
+/// `member_locked` — since #475 S10 threaded it through the member
+/// walks too.
 fn protection_flag(doc: &Document, sh: &Shape, chain: &[&Shape], name: &str) -> bool {
-    fn sheet_locked(sheet: &vsdx::model::Sheet, name: &str) -> bool {
-        let on = |c: Option<&vsdx::model::Cell>| {
-            c.and_then(|c| c.numeric())
-                .map(|v| v != 0.0)
-                .unwrap_or(false)
-        };
-        on(sheet.cell(name))
-            || sheet
-                .sections_named("Protection")
-                .iter()
-                .any(|sec| on(sec.cell(name)) || sec.rows.iter().any(|r| on(r.cell(name))))
-    }
-    sheet_locked(&sh.sheet, name)
-        || doc
-            .instance_source(sh, chain)
-            .map(|src| sheet_locked(&src.sheet, name))
-            .unwrap_or(false)
+    dc_core::commands::member_locked(doc, sh, chain, name)
 }
 
 /// Title of the stencil list entry: the open file's stem (a .vssx

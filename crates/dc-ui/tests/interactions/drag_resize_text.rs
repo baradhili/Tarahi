@@ -955,3 +955,130 @@ fn a_refused_text_commit_keeps_the_edit_session() {
         "the refused commit recorded nothing"
     );
 }
+
+/// #648, the legal half: Edit Text on a SECOND shape while a session
+/// is LIVE resolves the session first — the typed draft commits
+/// through the same `end_text_edit(true)` every other exit takes
+/// instead of being silently dropped, and the new edit opens on the
+/// second shape. Driven through the session-state hook (which routes
+/// through the real `begin_text_edit`): the canvas lock already
+/// swallows the right-click that would open the context menu over a
+/// live editor (`secondary_clicked() && !interaction_lock`), so no
+/// shipped gesture reaches the switch today — this pins the contract
+/// every route depends on (reachability noted on the issue).
+#[test]
+fn edit_text_on_a_second_shape_commits_the_live_draft() {
+    let mut h = dblclick_harness_with_blank();
+    h.run();
+    let (p, a) = place_master(&mut h, 2);
+    let (_, b) = place_master(&mut h, 2);
+    h.state_mut()
+        .debug_begin_text_edit_for_test(a, "typed on a");
+    h.run();
+    assert_eq!(
+        h.state().debug_text_edit(),
+        Some((p, a)),
+        "the live editor is open on shape A"
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    // The switch: begin an edit on B while A's session is live.
+    h.state_mut().debug_begin_text_edit_for_test(b, "");
+    h.run();
+
+    assert_eq!(
+        h.state().debug_shape_text(a).as_deref(),
+        Some("typed on a"),
+        "the live draft committed before the switch"
+    );
+    assert_eq!(
+        h.state().debug_text_edit(),
+        Some((p, b)),
+        "the new edit opened on shape B"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the commit is one undo step"
+    );
+}
+
+/// #648, the refused half: the same switch with a draft the XML door
+/// guards refuse (a pasted control character) declines instead — the
+/// commit's #616 refusal path restores the draft and caret on A, the
+/// refusal sits in the status bar, and nothing records.
+#[test]
+fn edit_text_on_a_second_shape_declines_the_switch_on_a_refusal() {
+    let mut h = dblclick_harness_with_blank();
+    h.run();
+    let (p, a) = place_master(&mut h, 2);
+    let (_, b) = place_master(&mut h, 2);
+    h.state_mut()
+        .debug_begin_text_edit_for_test(a, "bad \u{1} draft");
+    h.run();
+    assert_eq!(
+        h.state().debug_text_edit(),
+        Some((p, a)),
+        "the live editor is open on the illegal draft"
+    );
+    let undo0 = h.state().debug_undo_len();
+    let text_a0 = h.state().debug_shape_text(a);
+    let text_b0 = h.state().debug_shape_text(b);
+
+    // The switch attempt: begin an edit on B while A's refused-prone
+    // session is live.
+    h.state_mut().debug_begin_text_edit_for_test(b, "");
+    h.run();
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("U+0001"),
+        "the refusal is in the status bar: {status}"
+    );
+    assert_eq!(
+        h.state().debug_text_edit(),
+        Some((p, a)),
+        "the session survives on A — the switch is declined"
+    );
+    assert_eq!(h.state().debug_shape_text(a), text_a0, "shape A untouched");
+    assert_eq!(h.state().debug_shape_text(b), text_b0, "shape B untouched");
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the refused switch recorded nothing"
+    );
+}
+
+/// Round-3 review, #648: re-invoking Edit Text on the shape ALREADY
+/// under edit keeps the live session — its draft and caret are newer
+/// than the caller's seed (which `selected_text` read PRE-commit), so
+/// reopening would clobber the just-committed text with stale text.
+#[test]
+fn edit_text_on_the_shape_under_edit_keeps_the_live_session() {
+    let mut h = dblclick_harness_with_blank();
+    h.run();
+    let (p, a) = place_master(&mut h, 2);
+    h.state_mut().debug_begin_text_edit_for_test(a, "draft v2");
+    h.run();
+    assert_eq!(h.state().debug_text_edit(), Some((p, a)));
+
+    // The caller's seed is the shape's PRE-commit text (empty here);
+    // the re-invoke on the SAME shape must not reopen with it.
+    h.state_mut().debug_begin_text_edit_for_test(a, "");
+    h.run();
+    assert_eq!(
+        h.state().debug_text_edit(),
+        Some((p, a)),
+        "the session stays open on A"
+    );
+
+    // The kept session still holds ITS draft: committing lands the
+    // draft, not the stale seed.
+    h.state_mut().debug_end_text_edit_for_test(true);
+    h.run();
+    assert_eq!(
+        h.state().debug_shape_text(a).as_deref(),
+        Some("draft v2"),
+        "the live draft won over the stale seed"
+    );
+}

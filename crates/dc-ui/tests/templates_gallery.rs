@@ -703,8 +703,13 @@ fn a_live_draft_during_a_starter_flight_is_stashed_not_lost() {
     // Bootstrap the canvas overlay font on an empty draft first so a
     // non-empty draft does not hit the pre-existing mid-pass `add_font`
     // crash (#559); the test still keeps `dirty` false with a live
-    // non-empty draft on the canvas while the New-flight lands.
+    // non-empty draft on the canvas while the New-flight lands. The
+    // bootstrap session is ABANDONED before the real one opens (#648:
+    // a second begin commits the first — the bootstrap's empty draft
+    // must not commit over the starter's text).
     h.state_mut().debug_begin_text_edit_for_test(1, "");
+    h.run();
+    h.state_mut().debug_end_text_edit_for_test(false);
     h.run();
 
     let tx = h

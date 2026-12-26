@@ -559,10 +559,13 @@ impl App {
         match classify_dbl_click(formula.as_deref()) {
             DblClick::OpenText => {
                 // The F2 path reached by mouse: seed the draft and let
-                // the in-place editor run it.
+                // the in-place editor run it. #648: a refused
+                // live-session commit declines the switch — keep its
+                // refusal note, not this label.
                 let draft = self.selected_text(shape_id).unwrap_or_default();
-                self.begin_text_edit(shape_id, draft);
-                self.status = crate::i18n::strs().msg_editing_text_of_shape_shape_id(shape_id);
+                if self.begin_text_edit(shape_id, draft) {
+                    self.status = crate::i18n::strs().msg_editing_text_of_shape_shape_id(shape_id);
+                }
             }
             DblClick::Deferred(msg) => self.status = msg,
         }

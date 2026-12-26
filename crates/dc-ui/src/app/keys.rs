@@ -346,8 +346,11 @@ impl App {
                 if i.key_pressed(egui::Key::F2) {
                     if let Some((_, s)) = self.sel {
                         let draft = self.selected_text(s).unwrap_or_default();
-                        self.begin_text_edit(s, draft);
-                        self.status = format!("editing text of shape {s}");
+                        // #648: a refused live-session commit declines
+                        // the switch — keep its refusal note.
+                        if self.begin_text_edit(s, draft) {
+                            self.status = format!("editing text of shape {s}");
+                        }
                     }
                 }
             }

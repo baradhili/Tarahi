@@ -842,8 +842,11 @@ impl App {
             }
             Act::EditText => {
                 let draft = self.selected_text(shape_id).unwrap_or_default();
-                self.begin_text_edit(shape_id, draft);
-                self.status = crate::i18n::strs().msg_editing_text_of_shape_shape_id(shape_id);
+                // #648: a refused live-session commit declines the
+                // switch — keep its refusal note, not this label.
+                if self.begin_text_edit(shape_id, draft) {
+                    self.status = crate::i18n::strs().msg_editing_text_of_shape_shape_id(shape_id);
+                }
             }
             // #257 text-direction: prepend U+202B (RLE) to every
             // paragraph — or strip leading U+202A/U+202B back — through
@@ -986,10 +989,40 @@ impl App {
     /// session captures the view (restored on exit) and the central
     /// panel applies the entry zoom, lays the editor over the text
     /// block, and suppresses the shape's text in its canvas layer.
-    pub(super) fn begin_text_edit(&mut self, shape_id: i64, draft: String) {
+    ///
+    /// #648: a LIVE session resolves first — the same
+    /// `end_text_edit(true)` commit every other exit takes, so a
+    /// typed draft is never silently dropped by the switch (the
+    /// context-menu Edit Text over an open editor is the reachable
+    /// route: a right click does not end the session). A REFUSED
+    /// commit (the XML door guards, most commonly) restores the
+    /// draft and caret (the #616 review path) and the switch is
+    /// DECLINED — `false` returns with the refusal already in the
+    /// status bar, like the click-outside path behaves, so the
+    /// caller's own status note must wait for a `true`. Re-invoking
+    /// Edit Text on the shape ALREADY under edit keeps the live
+    /// session: its draft and caret are the newest state, while the
+    /// caller's seed was read PRE-commit (round-3 review) —
+    /// reopening would clobber the commit with stale text.
+    pub(super) fn begin_text_edit(&mut self, shape_id: i64, draft: String) -> bool {
         let Some(page_id) = self.page_id() else {
-            return;
+            return false;
         };
+        if self
+            .text_edit
+            .as_ref()
+            .is_some_and(|s| s.page == page_id && s.shape == shape_id)
+        {
+            return true;
+        }
+        if self.text_edit.is_some() {
+            self.end_text_edit(true);
+            if self.text_edit.is_some() {
+                // The commit was refused and the session came back —
+                // the switch is declined, the draft stays live.
+                return false;
+            }
+        }
         // The AutoAdd popup does not outlive the edit it overlaps: a
         // pick during an edit would autoadd against a draft-holding
         // selection (#186 review).
@@ -998,6 +1031,7 @@ impl App {
         self.text_edit = Some(crate::textedit::TextEditSession::new(
             page_id, shape_id, draft, &self.view,
         ));
+        true
     }
 
     /// End the in-place editor: restore the pre-edit view, and commit
