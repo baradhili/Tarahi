@@ -1491,6 +1491,15 @@ fn add_connect_refuses_endpoints_that_resolve_to_nothing() {
         "the master arm refuses its missing endpoint: {err}"
     );
 
+    // A missing OWNER is not this helper's refusal — `None`, as its
+    // documented contract says (the code used to match the first
+    // endpoint instead); `read_connects_editable` raises the owner's
+    // own `page {id} not found` first at the door, so apply keeps
+    // that message.
+    assert!(ConnectsOwner::Page(99)
+        .missing_connect_endpoint(&ed.doc, &Connect::new(1, "BeginX", 9, 2, "PinX", 0))
+        .is_none());
+
     // A member at ANY depth is a resolvable endpoint: grouping the
     // page's shapes nests 1 and 2, and glue to the nested shapes
     // still authors.

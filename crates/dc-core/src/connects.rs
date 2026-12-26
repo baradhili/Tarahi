@@ -341,6 +341,8 @@ impl ConnectsOwner {
         doc: &Document,
         c: &Connect,
     ) -> Option<(&'static str, i64)> {
+        // A missing owner propagates as `None` BEFORE the search — the
+        // documented contract — instead of matching the first endpoint.
         let shapes = match self {
             ConnectsOwner::Page(id) => doc
                 .pages
@@ -352,11 +354,9 @@ impl ConnectsOwner {
                 .iter()
                 .find(|m| m.id == *id)
                 .map(|m| m.shapes.as_slice()),
-        };
+        }?;
         [("FromSheet", c.from_sheet), ("ToSheet", c.to_sheet)]
             .into_iter()
-            .find(|&(_, id)| {
-                !shapes.is_some_and(|s| vsdx::model::find_shape_by_id(s, id).is_some())
-            })
+            .find(|&(_, id)| !vsdx::model::find_shape_by_id(shapes, id).is_some())
     }
 }
