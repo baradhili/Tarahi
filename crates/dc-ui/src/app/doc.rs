@@ -403,6 +403,13 @@ impl App {
                 // REFUSED commit refuses the OPEN the same way (#656):
                 // no editor lands, the draft stays with its document.
                 if self.text_edit.is_some() && !self.end_text_edit(true) {
+                    // A refused commit refuses the FLIGHT the same way
+                    // the no-pages and parse-error paths do: a restore
+                    // flight's landing left standing would rebind the
+                    // NEXT open to the recovery's original path — the
+                    // entry re-offers instead (#213's contract,
+                    // CodeRabbit round 2).
+                    self.abort_restore_landing();
                     return false;
                 }
                 self.status = crate::i18n::strs().msg_opened_path(path.display().to_string());

@@ -730,13 +730,16 @@ pub fn scale_group_members_with(
 
 /// #475 S12 (closing round): a locked group axis's EFFECTIVE growth —
 /// the ratio its size actually takes when the cache refresh's
-/// authoritative formula path recomputes it: the sub's master formula
-/// re-evaluated at the group's old and new dims (a `GUARD(…)` stays
-/// fixed → 1.0, a stretch formula keeps growing → its own ratio), 1.0
-/// when the lock keeps a literal (no master behind it, or no real
-/// formula on the axis). The blanket no-op the S10 cancellation used
-/// would freeze the members of a group whose formula-driven size
-/// still grows with the frame — the frame would grow without its
+/// authoritative formula path recomputes it: the member's OWN size
+/// cell first (a local literal never grows; an instance-authored
+/// formula keeps its own ratio — CodeRabbit round 2), then the sub's
+/// master formula re-evaluated at the group's old and new dims (a
+/// `GUARD(…)` stays fixed → 1.0, a stretch formula keeps growing →
+/// its own ratio), 1.0 when the lock keeps a literal (no master
+/// behind it, or no real formula on the axis). The blanket no-op the
+/// S10 cancellation used would freeze the members of a group whose
+/// formula-driven size still grows with the frame — the frame would
+/// grow without its
 /// contents.
 fn locked_axis_growth(
     doc: &Document,
@@ -746,6 +749,37 @@ fn locked_axis_growth(
     env_new: Option<&vsdx::formula::Env>,
     axis: &str,
 ) -> f64 {
+    // #475 S12 closing round, CodeRabbit round 2: the growth follows
+    // the member's OWN size ownership first — a local literal (the
+    // walk's lock keeps the size) never grows, an instance-authored
+    // formula keeps its own old/new ratio, and only an INHERITED
+    // size follows the master formula's growth. A locked literal
+    // frame over a growing master formula must not scale the
+    // subtree inside a frame that stayed fixed — the same rule the
+    // UI cache refresh's growth applies (cmd.rs).
+    if let Some(c) = m
+        .sheet
+        .cell(axis)
+        .filter(|c| c.f.as_deref() != Some("Inh") && (c.f.is_some() || c.v.is_some()))
+    {
+        let eval = |env: Option<&vsdx::formula::Env>| {
+            env.and_then(|e| {
+                let f = c
+                    .f
+                    .as_deref()
+                    .filter(|f| *f != "Inh" && *f != "No Formula")?;
+                vsdx::formula::eval(f, &vsdx::model::qualified_env(e))
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| v.is_finite() && *v > 1e-9)
+            })
+        };
+        return match (eval(env_old), eval(env_new)) {
+            (Some(a), Some(b)) => b / a,
+            // A literal has no formula to evaluate: the size stays.
+            _ => 1.0,
+        };
+    }
     let (Some(src), Some(eo), Some(en)) = (doc.instance_source(m, &[root]), env_old, env_new)
     else {
         return 1.0; // no master behind it: the lock keeps the literal

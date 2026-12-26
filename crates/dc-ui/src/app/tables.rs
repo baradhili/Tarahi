@@ -498,6 +498,128 @@ mod tests {
         assert_eq!(app.table_member_group(page_id, wrapper), None);
     }
 
+    /// #475 S12 closing round, CodeRabbit round 2 (the tables
+    /// question): can a member-locked table grow by a formula under
+    /// a wrapper resize while its lanes keep? A builder table's
+    /// frame is a LOCAL LITERAL and it carries no master of its own
+    /// — the growth derives from that ownership (1.0) even where the
+    /// wrapper's master tree ACCIDENTALLY resolves a source for the
+    /// table (the NameU-base fallback: a master sub named "Group"
+    /// collides with the builder's "Group.N" naming) — so the frame
+    /// and its lanes keep together.
+    #[test]
+    fn a_member_locked_table_keeps_its_lanes_under_a_master_backed_wrapper() {
+        // The wrapper's master: a sub GROUP named "Group" whose
+        // Width stretches with the master root — the formula the
+        // growth must NOT follow once the table's own literal frame
+        // owns the size.
+        let mut mroot = vsdx::model::Shape {
+            id: 1,
+            type_: Some("Group".into()),
+            ..vsdx::model::Shape::default()
+        };
+        mroot.sheet.set_cell("Width", vsdx::model::Cell::value("4"));
+        mroot.sheet.set_cell("Height", vsdx::model::Cell::value("2"));
+        let mut msub = vsdx::model::Shape {
+            id: 2,
+            type_: Some("Group".into()),
+            name_u: Some("Group".into()),
+            ..vsdx::model::Shape::default()
+        };
+        let mut stretch = vsdx::model::Cell::value("2");
+        stretch.f = Some("Sheet.1!Width*0.5".into());
+        msub.sheet.set_cell("Width", stretch);
+        mroot.sub_shapes.push(msub);
+
+        // The wrapper instance (master 0, 2×1) containing a builder
+        // table (1 row × 2 lanes of 0.9) whose first cell locks its
+        // Width — the member (virtual) lock.
+        let mut iroot = vsdx::model::Shape {
+            id: 10,
+            type_: Some("Group".into()),
+            master: Some(0),
+            ..vsdx::model::Shape::default()
+        };
+        iroot.sheet.set_cell("Width", vsdx::model::Cell::value("2"));
+        iroot.sheet.set_cell("Height", vsdx::model::Cell::value("1"));
+        let mut t = crate::table::table_shape(
+            20,
+            1,
+            2,
+            (0.0, 0.0),
+            (0.9, 0.35),
+            crate::table::CellDefaults::default(),
+        );
+        t.sub_shapes[0]
+            .sheet
+            .set_cell("LockWidth", vsdx::model::Cell::value("1"));
+        iroot.sub_shapes.push(t);
+        let doc = vsdx::model::Document {
+            pages: vec![vsdx::model::Page {
+                id: 0,
+                name: "P1".into(),
+                shapes: vec![iroot],
+                ..vsdx::model::Page::default()
+            }],
+            masters: vec![vsdx::model::Master {
+                id: 0,
+                name_u: Some("WrapperG".into()),
+                shapes: vec![mroot],
+                ..vsdx::model::Master::default()
+            }],
+            ..vsdx::model::Document::default()
+        };
+
+        // The wrapper's width doubles — the same virtual-lock
+        // predicate the resize rides.
+        let cmds = dc_core::scale_group_members_with(&doc, 0, 10, 2.0, 1.0, &|d, s| {
+            if crate::table::is_table(s) {
+                table_member_axis_locked(d, 0, s)
+            } else {
+                (false, false)
+            }
+        });
+        let mut ed = dc_core::Editor::new(doc);
+        ed.apply(dc_core::Macro::new("resize wrapper", cmds)).unwrap();
+        let num = |sid: i64, n: &str| {
+            vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)
+                .unwrap()
+                .sheet
+                .cell(n)
+                .and_then(|c| c.numeric())
+                .unwrap()
+        };
+        // The table's literal frame keeps: the walk never writes it.
+        assert_eq!(num(20, "Width"), 1.8, "the literal frame keeps");
+        // The lanes keep with it — every member's place and size on
+        // the locked axis, not the master formula's doubling.
+        assert_eq!(num(21, "PinX"), 0.0);
+        assert_eq!(num(21, "Width"), 0.9);
+        assert_eq!(
+            num(22, "PinX"),
+            0.9,
+            "the second lane keeps its offset — the frame's own growth, not the master's"
+        );
+        assert_eq!(num(22, "Width"), 0.9);
+        // The grid's lane rows are the walk's never-to-write surface
+        // either way — the re-sync owns them, and it cancels under
+        // the same lock.
+        let table = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, 20).unwrap();
+        let colw1 = table
+            .sheet
+            .children
+            .iter()
+            .filter_map(|c| match c {
+                vsdx::model::SheetChild::Section(s) if s.name == "User" => Some(s),
+                _ => None,
+            })
+            .flat_map(|s| s.rows.iter())
+            .find(|r| r.n.as_deref() == Some("ColW.1"))
+            .and_then(|r| r.cell("Value"))
+            .and_then(|c| c.numeric());
+        assert_eq!(colw1, Some(0.9), "the grid row keeps its lane");
+    }
+
     #[test]
     fn container_drag_partition_skips_grid_owned_members() {
         let (mut app, page_id) = blank_app();

@@ -980,6 +980,48 @@ fn a_refused_text_commit_stops_the_document_transitions() {
     assert_eq!(app.path, PathBuf::from("/tmp/second.vsdx"));
     assert!(app.text_edit.is_some(), "the open was refused");
 
+    // A RESTORE flight is refused the same way, and its landing must
+    // not survive the refusal (CodeRabbit round 2): a landing left
+    // standing would rebind the NEXT successful open to the
+    // recovery's original path — a Save there would overwrite the
+    // recovery's file. The entry re-offers instead (#213).
+    let dir = std::env::temp_dir().join(format!("dc-656-restore-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let snapshot = dir.join("doc.autorecover.vsdx");
+    std::fs::write(&snapshot, b"not-a-real-package").unwrap();
+    let original = dir.join("original.vsdx");
+    std::fs::write(
+        dir.join("doc.autorecover.json"),
+        format!(r#"{{"version":1,"original":"{}"}}"#, original.display()),
+    )
+    .unwrap();
+    let entries = crate::autorecover::scan(std::slice::from_ref(&dir));
+    assert_eq!(entries.len(), 1, "the synthetic snapshot scans in");
+    let entry = entries.into_iter().next().unwrap();
+    app.restore_landing = Some(crate::autorecover::RestoreLanding {
+        original: Some(original.clone()),
+        entry: entry.clone(),
+    });
+    assert!(!app.finish_load(
+        snapshot.clone(),
+        Ok(dc_core::Editor::new_blank().doc),
+        None
+    ));
+    assert!(
+        app.restore_landing.is_none(),
+        "the refused flight aborted its landing"
+    );
+    assert_eq!(
+        app.recoveries, vec![entry],
+        "the recovery entry is re-offered"
+    );
+    // The landing never poisons a later open: the draft still
+    // refuses, and the abort above is the only thing that stood
+    // between the recovery's original path and the next document.
+    assert!(!app.finish_load("/tmp/fourth.vsdx".into(), Ok(dc_core::Editor::new_blank().doc), None));
+    assert!(app.restore_landing.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+
     // The blank-New gate: declined.
     app.do_new();
     assert_eq!(app.path, PathBuf::from("/tmp/second.vsdx"));

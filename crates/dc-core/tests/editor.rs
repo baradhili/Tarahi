@@ -1326,6 +1326,144 @@ fn scale_follows_a_locked_formula_driven_groups_growth() {
     assert_eq!(cell(12, "Height"), 1.0);
 }
 
+/// #475 S12 closing round, CodeRabbit round 2: the same fixture with
+/// the child group's Width a LOCAL LITERAL (an instance override —
+/// the walk's lock keeps it) instead of the inherited snapshot. The
+/// subtree follows the frame's OWN growth — the literal never grows,
+/// so the members keep inside a frame that stayed — while the
+/// master's stretch formula stays live for genuinely inherited sizes
+/// (the sibling test above).
+#[test]
+fn scale_keeps_a_locked_literal_groups_subtree() {
+    let c = |v: &str, f: Option<&str>| Cell {
+        v: Some(v.to_string()),
+        f: f.map(|s| s.to_string()),
+        ..Cell::default()
+    };
+    // Master 0: a 4×2 root group with a sub GROUP whose Width
+    // stretches with the master root (Sheet.1!Width*0.5) — a formula
+    // the INSTANCE overrides with its own locked literal.
+    let mut mroot = Shape {
+        id: 1,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    mroot.sheet.set_cell("Width", Cell::value("4"));
+    mroot.sheet.set_cell("Height", Cell::value("2"));
+    let mut msub = Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    for (n, v, f) in [
+        ("PinX", "1", None),
+        ("PinY", "0.5", None),
+        ("Width", "2", Some("Sheet.1!Width*0.5")),
+        ("Height", "1", None),
+        ("LocPinX", "1", Some("Width*0.5")),
+        ("LocPinY", "0.5", None),
+    ] {
+        msub.sheet.set_cell(n, c(v, f));
+    }
+    mroot.sub_shapes.push(msub);
+
+    // Instance: the root carries master 0 at 2×1; the sub is pinned
+    // to master shape 2 and — the point — carries a LOCAL literal
+    // Width of 1 with a LockWidth: the walk keeps the literal, and
+    // the growth the subtree follows must derive from that literal,
+    // not from the master formula behind the inherited size.
+    let mut iroot = Shape {
+        id: 10,
+        type_: Some("Group".into()),
+        master: Some(0),
+        ..Shape::default()
+    };
+    iroot.sheet.set_cell("Width", Cell::value("2"));
+    iroot.sheet.set_cell("Height", Cell::value("1"));
+    let mut isub = Shape {
+        id: 11,
+        type_: Some("Group".into()),
+        master: Some(0),
+        master_shape: Some(2),
+        ..Shape::default()
+    };
+    for (n, v, f) in [
+        ("PinX", "0.5", Some("Inh")),
+        ("PinY", "0.5", Some("Inh")),
+        ("Width", "1", None),
+        ("Height", "1", Some("Inh")),
+        ("LocPinX", "0.5", Some("Inh")),
+        ("LocPinY", "0.5", Some("Inh")),
+    ] {
+        isub.sheet.set_cell(n, c(v, f));
+    }
+    isub.sheet.set_cell("LockWidth", Cell::value("1"));
+    let mut ileaf = Shape {
+        id: 12,
+        type_: Some("Shape".into()),
+        ..Shape::default()
+    };
+    for (n, v) in [
+        ("PinX", "0.5"),
+        ("PinY", "0.5"),
+        ("Width", "0.5"),
+        ("Height", "0.5"),
+    ] {
+        ileaf.sheet.set_cell(n, Cell::value(v));
+    }
+    isub.sub_shapes.push(ileaf);
+    iroot.sub_shapes.push(isub);
+
+    let doc = Document {
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "P1".into(),
+            shapes: vec![iroot],
+            ..vsdx::model::Page::default()
+        }],
+        masters: vec![vsdx::model::Master {
+            id: 0,
+            name_u: Some("StretchG".into()),
+            shapes: vec![mroot],
+            ..vsdx::model::Master::default()
+        }],
+        ..bare_doc()
+    };
+
+    // Double both axes of the resized root.
+    let cmds = dc_core::scale_group_members(&doc, 0, 10, 2.0, 2.0);
+    let mut ed = dc_core::Editor::new(doc);
+    ed.apply(dc_core::Macro::new("scale members", cmds))
+        .unwrap();
+    let cell = |sid: i64, n: &str| {
+        vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)
+            .unwrap()
+            .sheet
+            .cell(n)
+            .and_then(|c| c.numeric())
+            .unwrap()
+    };
+    // The locked literal frame stays 1: the walk never writes it.
+    assert_eq!(
+        cell(11, "Width"),
+        1.0,
+        "the lock keeps the instance's literal size"
+    );
+    // The literal member inside keeps its size and place — the frame
+    // that stayed is the members' whole world.
+    assert_eq!(
+        cell(12, "Width"),
+        0.5,
+        "the member keeps inside the literal frame the lock held"
+    );
+    assert_eq!(cell(12, "PinX"), 0.5);
+    // The free (unlocked) axis scales by the frame factor as always,
+    // and the locked group's POSITION keeps scaling too (a lock
+    // keeps size, not place).
+    assert_eq!(cell(12, "Height"), 1.0);
+    assert_eq!(cell(11, "PinX"), 1.0);
+}
+
 /// #68: a new page's PageSheet is seeded from its source — size
 /// always, the scale cells only when the source carries them — with
 /// the document's last page as the default source, an explicit page
