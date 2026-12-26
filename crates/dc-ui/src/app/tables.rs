@@ -331,4 +331,89 @@ mod tests {
             "no member survives"
         );
     }
+
+    #[test]
+    fn ungroup_selection_of_a_table_reports_the_one_way_note() {
+        // S8, the Arrange ▸ Ungroup arm of the break
+        // (`ungroup_selection` in containers.rs): a table in the
+        // selection flattens through the same `UngroupShape` — one
+        // Macro step — and the one-way note rides after the apply
+        // label. The context-menu arm has the kittest case in
+        // tests/tables.rs; kittest does not reach the ribbon button,
+        // so this arm's coverage lives here.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let Some((_, tid)) = app.sel else {
+            panic!("the plain insert selects the table");
+        };
+        let undo0 = app.debug_undo_len();
+
+        app.ungroup_selection();
+
+        let status = app.debug_status().to_string();
+        assert!(
+            status.contains("table ungrouped"),
+            "the one-way note reports the flatten: {status}"
+        );
+        let page = app
+            .ed
+            .as_ref()
+            .unwrap()
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == page_id)
+            .unwrap();
+        assert!(
+            page.shapes.iter().all(|s| s.id != tid),
+            "the table group is gone — its grid rows with it"
+        );
+        for c in tid + 1..=tid + 6 {
+            assert!(
+                page.shapes.iter().any(|s| s.id == c),
+                "cell {c} survives as a top-level rectangle"
+            );
+        }
+        assert_eq!(
+            app.debug_undo_len(),
+            undo0 + 1,
+            "the break is one undo step"
+        );
+
+        // Negative control: an ordinary group ungroups with the plain
+        // Macro label — no table note. The restored table sits on the
+        // same page, so the note's predicate is about the ungrouped
+        // shape, never about the page.
+        app.do_undo();
+        let r1 = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        assert!(app.apply(dc_core::AddShape {
+            page: page_id,
+            parent: None,
+            shape: vsdx::model::Shape {
+                id: r1,
+                ..Default::default()
+            },
+        }));
+        let r2 = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        assert!(app.apply(dc_core::AddShape {
+            page: page_id,
+            parent: None,
+            shape: vsdx::model::Shape {
+                id: r2,
+                ..Default::default()
+            },
+        }));
+        let gid = dc_core::commands::next_shape_id(&app.ed.as_ref().unwrap().doc, page_id);
+        assert!(
+            app.apply(dc_core::commands::GroupShapes::new(page_id, vec![r1, r2])),
+            "the ordinary group lands"
+        );
+        app.set_selection(Some((page_id, gid)));
+        app.ungroup_selection();
+        let status = app.debug_status().to_string();
+        assert!(
+            !status.contains("table ungrouped"),
+            "an ordinary group breaks with its plain label: {status}"
+        );
+    }
 }

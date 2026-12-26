@@ -1180,8 +1180,9 @@ fn is_ignorable(ev: &quick_xml::events::Event<'_>) -> bool {
 /// character data the containers' formatting rule discards. Deliberately
 /// NOT Rust's `trim` (U+00A0 and the other Unicode whitespace are
 /// character data to XML, and discarding them would drop them from a
-/// modeled save).
-fn is_xml_whitespace(bytes: &[u8]) -> bool {
+/// modeled save). The canonical form's indentation predicate is the
+/// same one (#522): whitespace-only means XML whitespace-only.
+pub(crate) fn is_xml_whitespace(bytes: &[u8]) -> bool {
     bytes
         .iter()
         .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))

@@ -7751,6 +7751,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "table-ungrouped-one-way",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "tarahi-v-cargo-pkg-version-clean",
         attribute: None,
         vars: &["version"],
@@ -8830,16 +8837,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65726,
-            Self::En => 65726..129949,
-            Self::Es => 129949..198760,
-            Self::Fa => 198760..281518,
-            Self::Ja => 281518..352259,
-            Self::Ko => 352259..417423,
-            Self::PtBR => 417423..481854,
-            Self::PtPT => 481854..546332,
-            Self::Ru => 546332..640889,
-            Self::ZhHans => 640889..696871,
+            Self::De => 0..65918,
+            Self::En => 65918..130283,
+            Self::Es => 130283..199259,
+            Self::Fa => 199259..282274,
+            Self::Ja => 282274..353211,
+            Self::Ko => 353211..418567,
+            Self::PtBR => 418567..483150,
+            Self::PtPT => 483150..547788,
+            Self::Ru => 547788..642607,
+            Self::ZhHans => 642607..698724,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -13146,6 +13153,9 @@ impl L10nLanguage {
     }
     pub fn msg_table_mixed_selection_refused(&self) -> String {
         self.0.msg("table-mixed-selection-refused", None).unwrap()
+    }
+    pub fn msg_table_ungrouped_one_way(&self) -> String {
+        self.0.msg("table-ungrouped-one-way", None).unwrap()
     }
     /// $version (String) - argument
     pub fn msg_tarahi_v_cargo_pkg_version_clean<F0: AsRef<str>>(&self, version: F0) -> String {

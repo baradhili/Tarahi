@@ -4371,7 +4371,9 @@ fn reconcile_master_parts(
 // ---------------------------------------------------------------------------
 
 /// Deterministic canonical form of an XML part for equality checks:
-/// - XML declaration, comments, PIs, whitespace-only text dropped;
+/// - XML declaration, comments, PIs dropped; character data judged
+///   by the WHOLE RUN between markup — an XML-whitespace-only run
+///   (indentation) drops, any other run keeps every space (#522);
 /// - attributes sorted by name, values unescaped then uniformly re-escaped;
 /// - empty elements normalized to the expanded `<n></n>` form;
 /// - CDATA and escaped text normalized to the same escaped form.
@@ -4383,21 +4385,44 @@ pub fn canonical_form(bytes: &[u8]) -> String {
     let mut r = quick_xml::Reader::from_str(s);
     let mut out = String::new();
     let mut buf = Vec::new();
+    // #522: character data is classified by the WHOLE RUN between
+    // markup boundaries, never node by node. Text, decoded
+    // references and CDATA sections accumulate into one run —
+    // comments, declarations and PIs are transparent and split
+    // nothing — and the run drops only when it is XML-whitespace-
+    // ONLY: that is the indentation the writer never reproduces. A
+    // run with any non-whitespace content is character data and
+    // keeps every space, edge spaces included. Both earlier cuts
+    // collided with the writer, which merges an element's text into
+    // ONE node: dropping every blank node made `a&amp; &amp;b`
+    // canonically EQUAL to `a&amp;&amp;b` (a false PASS), and
+    // dropping only markup-adjacent blanks made the same character
+    // data compare UNEQUAL across spellings (a false FAIL:
+    // `<Text>a&#32;</Text>` lost its trailing space while the
+    // re-serialized `<Text>a </Text>` kept it, and `<T> &amp;</T>`
+    // collapsed onto `<T>&amp;</T>`) — no rule with node-boundary
+    // sensitivity can be invariant to the re-serialization it
+    // judges.
+    let mut run = String::new();
     loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => canon_tag(&mut out, &e, false),
-            Ok(Event::Empty(e)) => canon_tag(&mut out, &e, true),
+            Ok(Event::Start(e)) => {
+                flush_run(&mut out, &mut run);
+                canon_tag(&mut out, &e, false);
+            }
+            Ok(Event::Empty(e)) => {
+                flush_run(&mut out, &mut run);
+                canon_tag(&mut out, &e, true);
+            }
             Ok(Event::End(e)) => {
+                flush_run(&mut out, &mut run);
                 out.push_str("</");
                 out.push_str(e.name().as_ref());
                 out.push('>');
             }
             Ok(Event::Text(t)) => {
-                let txt = t.as_ref().to_string();
-                if !txt.trim().is_empty() {
-                    out.push_str(&esc_text(&txt));
-                }
+                run.push_str(t.as_ref());
             }
             Ok(Event::GeneralRef(r)) => {
                 // Decoded completely — the crate's `unescape` stops a
@@ -4407,21 +4432,38 @@ pub fn canonical_form(bytes: &[u8]) -> String {
                     Ok(c) => c.to_string(),
                     Err(_) => format!("&{};", r.as_ref()),
                 };
-                if !txt.trim().is_empty() {
-                    out.push_str(&esc_text(&txt));
-                }
+                run.push_str(&txt);
             }
             Ok(Event::CData(t)) => {
-                let txt = t.as_ref().to_string();
-                if !txt.trim().is_empty() {
-                    out.push_str(&esc_text(&txt));
-                }
+                run.push_str(t.as_ref());
             }
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) | Err(_) => {
+                flush_run(&mut out, &mut run);
+                break;
+            }
+            // Comments, declarations and PIs (the DocType included):
+            // transparent — dropped from the output, and never a run
+            // boundary: the character data they sit inside is one run.
             _ => {}
         }
     }
     out
+}
+
+/// Emit the accumulated character-data run unless it is XML
+/// whitespace only — the #522 rule, judged on the whole run. A
+/// blank-only run is the indentation the writer never reproduces;
+/// any other run is character data and keeps every space, edge
+/// spaces included. One `esc_text` over the whole run is the same
+/// text a per-piece escape produced — escaping is per character, so
+/// it commutes with the concatenation. XML-whitespace-only means
+/// the four characters XML calls whitespace, never Rust's Unicode
+/// `trim` (U+00A0 and friends are character data to XML).
+fn flush_run(out: &mut String, run: &mut String) {
+    if !crate::parse::is_xml_whitespace(run.as_bytes()) {
+        out.push_str(&esc_text(run));
+    }
+    run.clear();
 }
 
 fn canon_tag(out: &mut String, e: &quick_xml::events::BytesStart<'_>, empty: bool) {

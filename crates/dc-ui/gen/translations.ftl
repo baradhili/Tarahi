@@ -1281,6 +1281,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] Containerverschiebung überspringt { $n } Tabellenzellen — ihre Positionen sind an das Raster gebunden
 }
 table-mixed-selection-refused = Verschiebung abgelehnt: die Auswahl enthält eine Tabellenzelle — heben Sie die Auswahl der Zelle auf, um den Rest zu verschieben
+table-ungrouped-one-way = Gruppierung der Tabelle aufgehoben: die Zellen sind jetzt einfache Rechtecke — das Raster ist entfernt, und erneutes Gruppieren stellt die Tabelle nicht wieder her
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — Visio-kompatibles Diagramming im Cleanroom-Verfahren
 task-panes = Aufgabenbereiche
 task-panes-tip = Aufgabenbereiche ein- oder ausblenden (Verschieben & Zoomen, Grösse und Position)
@@ -2880,6 +2881,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] container move skipped { $n } table cells — their positions are grid-owned
 }
 table-mixed-selection-refused = move refused: the selection holds a table cell — deselect the cell to move the rest
+table-ungrouped-one-way = table ungrouped: the cells are plain rectangles now — the grid is gone and re-grouping will not restore the table
 # $version (String) - argument
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — cleanroom Visio-compatible diagramming
 task-panes = Task Panes
@@ -4432,6 +4434,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] el movimiento del contenedor omitió { $n } celdas de tabla — sus posiciones pertenecen a la cuadrícula
 }
 table-mixed-selection-refused = movimiento rechazado: la selección contiene una celda de tabla — deseleccione la celda para mover el resto
+table-ungrouped-one-way = tabla desagrupada: las celdas son ahora rectángulos simples — la cuadrícula se ha eliminado y volver a agrupar no restaurará la tabla
 # $version - argumento
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramación compatible con Visio sin copias de Microsoft
 task-panes = Paneles de tareas
@@ -5901,6 +5904,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] جابه‌جایی ظرف از { $n } سلول جدول صرف‌نظر کرد — موقعیت آن‌ها متعلق به شبکه است
 }
 table-mixed-selection-refused = جابه‌جایی رد شد: انتخاب شامل یک سلول جدول است — برای جابه‌جایی بقیه، انتخاب سلول را لغو کنید
+table-ungrouped-one-way = واگروه‌سازی جدول انجام شد: سلول‌ها اکنون مستطیل‌های ساده هستند — شبکه از بین رفته و گروه‌بندی دوباره جدول را بازنمی‌گرداند
 tarahi-v-cargo-pkg-version-clean = طارحی نسخهٔ { $version } — نقاشیِ سازگار با Visio به روش Cleanroom
 task-panes = قاب‌های کاری
 task-panes-tip = نمایش یا پنهان‌سازی قاب‌های کاری (پان و بزرگ‌نمایی، اندازه و موقعیت)
@@ -7295,6 +7299,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] コンテナー移動は表セル { $n } 個をスキップしました — その位置はグリッドで管理されています
 }
 table-mixed-selection-refused = 移動を拒否しました: 選択に表セルが含まれています — 残りを移動するにはセルの選択を解除してください
+table-ungrouped-one-way = 表のグループを解除しました: セルは現在単純な長方形です — グリッドは失われ、再度グループ化しても表は復元されません
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — クリーンルーム実装の Visio 互換図面ツール
 task-panes = 作業ウィンドウ
 task-panes-tip = 作業ウィンドウの表示/非表示を切り替えます（パンとズーム、サイズと位置）
@@ -8657,6 +8662,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] 컨테이너 이동에서 표 셀 { $n }개를 건너뛰었습니다 — 그 위치는 눈금선으로 관리됩니다
 }
 table-mixed-selection-refused = 이동이 거부되었습니다: 선택 항목에 표 셀이 포함되어 있습니다 — 나머지를 이동하려면 셀 선택을 해제하세요
+table-ungrouped-one-way = 표의 그룹이 해제되었습니다: 셀은 이제 일반 사각형입니다 — 눈금선이 사라졌고 다시 그룹화해도 표가 복원되지 않습니다
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — 클린룸 Visio 호환 드로잉 도구
 task-panes = 작업 창
 task-panes-tip = 작업 창 표시 또는 숨기기(이동 및 확대/축소, 크기 및 위치)
@@ -10048,6 +10054,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] a movimentação do contêiner ignorou { $n } células de tabela — as posições delas pertencem à grade
 }
 table-mixed-selection-refused = movimentação recusada: a seleção contém uma célula de tabela — desmarque a célula para mover o restante
+table-ungrouped-one-way = tabela desagrupada: as células agora são retângulos simples — a grade foi removida e reagrupar não restaurará a tabela
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramas compatíveis com o Visio (cleanroom)
 task-panes = Painéis de Tarefas
 task-panes-tip = Mostra ou oculta painéis de tarefas (Panorâmica e Zoom, Tamanho e Posição)
@@ -11444,6 +11451,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] a movimentação do contentor ignorou { $n } células da tabela — as posições delas pertencem à grelha
 }
 table-mixed-selection-refused = movimentação recusada: a seleção contém uma célula da tabela — desmarque a célula para mover o restante
+table-ungrouped-one-way = tabela desagrupada: as células são agora retângulos simples — a grelha foi removida e voltar a agrupar não restaurará a tabela
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramas compatíveis com o Visio (cleanroom)
 task-panes = Painéis de Tarefas
 task-panes-tip = Mostra ou oculta painéis de tarefas (Panorâmica e Zoom, Tamanho e Posição)
@@ -12865,6 +12873,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] перемещение контейнера пропустило { $n } ячейки таблицы — их позиции принадлежат сетке
 }
 table-mixed-selection-refused = перемещение отклонено: выделение содержит ячейку таблицы — снимите выделение с ячейки, чтобы переместить остальное
+table-ungrouped-one-way = таблица разгруппирована: ячейки теперь обычные прямоугольники — сетка удалена, и повторная группировка не восстановит таблицу
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — средство построения диаграмм, совместимое с Visio (чистая реализация)
 task-panes = Области задач
 task-panes-tip = Показ или скрытие областей задач («Панорама и масштаб», «Размер и положение»)
@@ -14243,6 +14252,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] 容器移动已跳过 { $n } 个表格单元格——其位置由网格决定
 }
 table-mixed-selection-refused = 移动被拒绝：所选内容包含表格单元格——请先取消选择该单元格，再移动其余内容
+table-ungrouped-one-way = 表格已取消组合：单元格现在是普通矩形——网格已删除，重新组合不会恢复表格
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version }——净室开发的 Visio 兼容绘图工具
 task-panes = 任务窗格
 task-panes-tip = 显示或隐藏任务窗格（平移和缩放、大小和位置）

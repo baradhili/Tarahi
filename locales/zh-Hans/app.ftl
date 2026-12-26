@@ -1199,6 +1199,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] 容器移动已跳过 { $n } 个表格单元格——其位置由网格决定
 }
 table-mixed-selection-refused = 移动被拒绝：所选内容包含表格单元格——请先取消选择该单元格，再移动其余内容
+table-ungrouped-one-way = 表格已取消组合：单元格现在是普通矩形——网格已删除，重新组合不会恢复表格
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version }——净室开发的 Visio 兼容绘图工具
 task-panes = 任务窗格
 task-panes-tip = 显示或隐藏任务窗格（平移和缩放、大小和位置）

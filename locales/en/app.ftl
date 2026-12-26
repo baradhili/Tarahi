@@ -1400,6 +1400,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] container move skipped { $n } table cells — their positions are grid-owned
 }
 table-mixed-selection-refused = move refused: the selection holds a table cell — deselect the cell to move the rest
+table-ungrouped-one-way = table ungrouped: the cells are plain rectangles now — the grid is gone and re-grouping will not restore the table
 # $version (String) - argument
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — cleanroom Visio-compatible diagramming
 task-panes = Task Panes

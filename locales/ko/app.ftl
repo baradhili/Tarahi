@@ -1197,6 +1197,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] 컨테이너 이동에서 표 셀 { $n }개를 건너뛰었습니다 — 그 위치는 눈금선으로 관리됩니다
 }
 table-mixed-selection-refused = 이동이 거부되었습니다: 선택 항목에 표 셀이 포함되어 있습니다 — 나머지를 이동하려면 셀 선택을 해제하세요
+table-ungrouped-one-way = 표의 그룹이 해제되었습니다: 셀은 이제 일반 사각형입니다 — 눈금선이 사라졌고 다시 그룹화해도 표가 복원되지 않습니다
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — 클린룸 Visio 호환 드로잉 도구
 task-panes = 작업 창
 task-panes-tip = 작업 창 표시 또는 숨기기(이동 및 확대/축소, 크기 및 위치)

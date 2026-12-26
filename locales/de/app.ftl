@@ -1278,6 +1278,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] Containerverschiebung überspringt { $n } Tabellenzellen — ihre Positionen sind an das Raster gebunden
 }
 table-mixed-selection-refused = Verschiebung abgelehnt: die Auswahl enthält eine Tabellenzelle — heben Sie die Auswahl der Zelle auf, um den Rest zu verschieben
+table-ungrouped-one-way = Gruppierung der Tabelle aufgehoben: die Zellen sind jetzt einfache Rechtecke — das Raster ist entfernt, und erneutes Gruppieren stellt die Tabelle nicht wieder her
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — Visio-kompatibles Diagramming im Cleanroom-Verfahren
 task-panes = Aufgabenbereiche
 task-panes-tip = Aufgabenbereiche ein- oder ausblenden (Verschieben & Zoomen, Grösse und Position)

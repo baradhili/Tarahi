@@ -14,7 +14,9 @@
 //! note (a drag set holding a cell AND an outside shape gets the
 //! deselect-first note) and the container-carry partition: a table in
 //! a carry set moves whole with its members riding the frame, while
-//! grid-owned cells never ride a container move.
+//! grid-owned cells never ride a container move. S8 adds the one-way
+//! break: ungrouping a table flattens it into bare cell rectangles
+//! and reports it, while an ordinary group keeps the plain label.
 
 mod common;
 
@@ -125,8 +127,10 @@ fn drag_naturally(h: &mut Harness<'_, App>, from: egui::Pos2, by: egui::Vec2) {
 /// prefixes "  "), so queries match by containment. The Group ▸ flyout
 /// row is the topmost chevron row inside the menu; the submenu opens
 /// beside it, so an item is a matching node OUTSIDE the menu and below
-/// its top (the same shape `group_edit.rs` walks).
-fn open_group_edit(h: &mut Harness<'_, App>, tid: i64) {
+/// its top (the same shape `group_edit.rs` walks). The TOPMOST such
+/// node is the item: the flyout lists Group, Ungroup, Open — a
+/// needle like "Group" also matches the Open row below it.
+fn click_group_flyout_item(h: &mut Harness<'static, App>, tid: i64, needle: &str) {
     let center = shape_center(h, tid);
     click_at(h, center, egui::PointerButton::Secondary);
     let menu = h.state().debug_ctx_menu_rect().expect("context menu open");
@@ -137,15 +141,21 @@ fn open_group_edit(h: &mut Harness<'_, App>, tid: i64) {
         .expect("Group ▸ flyout row inside the menu");
     row.click();
     h.run();
-    let needle = format!("Group.{tid}");
-    let leaked: &'static str = Box::leak(needle.into_boxed_str());
-    let nodes: Vec<egui_kittest::Node<'_>> = h.get_all_by_label_contains(leaked).collect();
-    nodes
-        .into_iter()
-        .find(|n| !menu.expand(2.0).contains_rect(n.rect()) && n.rect().top() > menu.top())
-        .unwrap_or_else(|| panic!("Open {leaked} flyout item"))
+    let leaked: &'static str = Box::leak(needle.to_string().into_boxed_str());
+    h.get_all_by_label_contains(leaked)
+        .filter(|n| {
+            let r = n.rect();
+            !menu.expand(2.0).contains_rect(r) && r.min.y > menu.min.y - 5.0
+        })
+        .min_by_key(|n| n.rect().min.y as i64)
+        .unwrap_or_else(|| panic!("{needle} flyout item"))
         .click();
     h.run();
+}
+
+/// Enter group-edit mode on `tid` through the real menu gesture.
+fn open_group_edit(h: &mut Harness<'static, App>, tid: i64) {
+    click_group_flyout_item(h, tid, &format!("Group.{tid}"));
 }
 
 fn cell_of(h: &Harness<'_, App>, page_id: i64, sid: i64, name: &str) -> f64 {
@@ -644,5 +654,101 @@ fn container_move_carries_a_whole_table_without_touching_the_grid() {
     assert!(
         !status.contains("skipped"),
         "no cells in the carry set, no skip note: {status}"
+    );
+}
+
+#[test]
+fn ungrouping_a_table_flattens_it_with_the_one_way_note() {
+    // S8: the break is one-way — `UngroupShape` removes the group
+    // sheet, and the grid's `User` rows go with it, leaving bare cell
+    // rectangles; the note reports it, and only on success. The flatten
+    // itself is the plain group semantics (the negative control below
+    // keeps ordinary groups on the plain label).
+    let (mut h, _page_id, tid) = harness_with_table();
+    let members: Vec<i64> = (tid + 1..=tid + 6).collect();
+    let undo0 = h.state().debug_undo_len();
+
+    click_group_flyout_item(&mut h, tid, "Ungroup");
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("table ungrouped"),
+        "the one-way note reports the flatten: {status}"
+    );
+    assert!(
+        h.state().debug_shape_page_rect(tid).is_none(),
+        "the table group is gone — its grid rows with it"
+    );
+    for m in &members {
+        assert!(
+            h.state().debug_shape_page_rect(*m).is_some(),
+            "cell {m} survives as a bare rectangle"
+        );
+    }
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the break is one undo step"
+    );
+    // One-way forward only: the undo machinery is intact, and one
+    // Ctrl+Z restores the group verbatim (members re-nested).
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert!(
+        h.state().debug_shape_page_rect(tid).is_some(),
+        "undo restores the table whole"
+    );
+}
+
+#[test]
+fn ungrouping_an_ordinary_group_keeps_the_plain_label() {
+    // S8 negative control: the note keys on `is_table` — an ordinary
+    // group breaks with its plain label and no table note, while a
+    // table sits elsewhere on the page (the predicate is about the
+    // ungrouped shape, never about the page).
+    let (mut h, _page_id, _tid) = harness_with_table();
+    // Two plain rectangles clear of the centred table.
+    let r1 = h
+        .state_mut()
+        .debug_add_rect_for_test((1.0, 1.0), (0.5, 0.5));
+    h.run();
+    let r2 = h
+        .state_mut()
+        .debug_add_rect_for_test((2.0, 1.0), (0.5, 0.5));
+    h.run();
+    let (r1c, r2c) = (shape_center(&h, r1), shape_center(&h, r2));
+    click_at(&mut h, r1c, egui::PointerButton::Primary);
+    shift_click_at(&mut h, r2c);
+    assert_eq!(h.state().debug_sel_set_len(), 2, "both rects selected");
+
+    click_group_flyout_item(&mut h, r1, "Group");
+    let (_, gid) = h.state().debug_sel().expect("the group is selected");
+    assert!(
+        h.state().debug_shape_page_rect(gid).is_some(),
+        "the ordinary group landed"
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    click_group_flyout_item(&mut h, gid, "Ungroup");
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        !status.contains("table ungrouped"),
+        "an ordinary group breaks with no table note: {status}"
+    );
+    assert!(
+        h.state().debug_shape_page_rect(gid).is_none(),
+        "the ordinary group is gone"
+    );
+    for r in [r1, r2] {
+        assert!(
+            h.state().debug_shape_page_rect(r).is_some(),
+            "rect {r} is back top-level"
+        );
+    }
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the break is one undo step"
     );
 }

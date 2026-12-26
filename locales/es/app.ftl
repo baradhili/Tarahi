@@ -1349,6 +1349,7 @@ table-cells-skipped-in-container-move = { $n ->
    *[other] el movimiento del contenedor omitió { $n } celdas de tabla — sus posiciones pertenecen a la cuadrícula
 }
 table-mixed-selection-refused = movimiento rechazado: la selección contiene una celda de tabla — deseleccione la celda para mover el resto
+table-ungrouped-one-way = tabla desagrupada: las celdas son ahora rectángulos simples — la cuadrícula se ha eliminado y volver a agrupar no restaurará la tabla
 # $version - argumento
 tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — diagramación compatible con Visio sin copias de Microsoft
 task-panes = Paneles de tareas
