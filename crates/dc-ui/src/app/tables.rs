@@ -60,7 +60,9 @@ impl App {
     /// form falls back to the shortest round-trip spelling when it
     /// would round a tiny lane to zero — the reader refuses a
     /// present-but-non-positive lane, and the re-sync must never
-    /// write a grid it just synchronized into unreadability). The
+    /// write a grid it just synchronized into unreadability; a
+    /// product that UNDERFLOWS the multiply to zero is skipped
+    /// outright, its old value left readable). The
     /// writes ride the resize's own Macro — one undo step reverts
     /// frame, members and metadata together. A no-op axis (the
     /// frame's guarded axis, a same-size drag) writes nothing on
@@ -203,8 +205,10 @@ fn subtree_tables<'a>(sh: &'a Shape, out: &mut Vec<&'a Shape>) {
 
 /// The re-sync writes for ONE axis's lanes: every lane the reader
 /// sees, except a formula-owned row (never ours to overwrite) and a
-/// non-finite product (nothing resize_core's clamps can produce —
-/// leave the lane rather than write an unreadable one).
+/// product that is not a writable lane value — non-finite, or a
+/// positive lane that underflows the multiply to zero (nothing
+/// resize_core's clamps can produce for real lanes) — leaving the
+/// lane rather than writing one the reader would refuse.
 fn push_lanes(
     t: &Shape,
     page: i64,
@@ -218,8 +222,15 @@ fn push_lanes(
         if crate::table::lane_formula_owned(t, &name) {
             continue;
         }
+        // A writable product is positive AND finite: a non-finite
+        // product is nothing resize_core's clamps can produce, and a
+        // positive lane that UNDERFLOWS the multiply to zero (a
+        // subnormal scaled down — finite, so a finite-only guard
+        // would pass it and write "0", a present-but-non-positive
+        // lane the grid reader refuses) leaves the lane unwritten,
+        // its old value readable (round-2 review).
         let scaled = v * k;
-        if !scaled.is_finite() {
+        if !scaled.is_finite() || scaled <= 0.0 {
             continue;
         }
         out.push(lane_resync_cmd(page, t.id, &name, scaled));
@@ -891,6 +902,40 @@ mod tests {
         // The ordinary lanes keep positive six-decimal values.
         for v in &cw1[1..] {
             assert!(*v > 0.0, "an ordinary lane stays positive: {v}");
+        }
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+    }
+
+    #[test]
+    fn resize_resync_skips_a_lane_that_underflows_to_zero() {
+        // Round-2 review finding, fixed: a subnormal lane scaled by a
+        // shrink UNDERFLOWS the multiply to exactly zero — finite, so
+        // a finite-only guard would schedule the write and produce
+        // "0", a present-but-non-positive lane the grid reader
+        // refuses. The product must be positive: an underflowing lane
+        // is skipped and keeps its old, readable value.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        let tiny = f64::from_bits(1); // the smallest positive f64
+        set_lane_value(&mut app, page_id, t, "ColW.0", &format!("{tiny:e}"));
+        let (_, cw0) = lanes(&app, page_id, t);
+        assert_eq!(cw0[0], tiny, "the subnormal lane reads");
+        let undo0 = app.debug_undo_len();
+
+        // Halve the frame: 2.7 -> 1.35, kx = 0.5 exactly — tiny * 0.5
+        // sits on the round-to-even midpoint below the smallest
+        // subnormal and underflows to zero; the ordinary lanes scale
+        // exactly.
+        app.resize_core(|_w, h| (1.35, h), None);
+
+        let (_, cw1) = lanes(&app, page_id, t);
+        assert_eq!(
+            cw1[0], tiny,
+            "the underflowing lane keeps its old readable value"
+        );
+        for (v0, v1) in cw0[1..].iter().zip(&cw1[1..]) {
+            assert!((v1 - v0 * 0.5).abs() < 1e-9, "the ordinary lanes scale");
         }
         assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
     }
