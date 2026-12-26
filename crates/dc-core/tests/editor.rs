@@ -688,21 +688,44 @@ fn add_page_materializes_part_rels_and_content_type() {
     }
 }
 
+/// #618: the last page never removes — `RemovePage` refuses at the
+/// command door (the GUI contract, enforced where every consumer
+/// meets it), so no `Editor` consumer can save a zero-page package.
+#[test]
+fn remove_page_refuses_the_last_page() {
+    let (ed, _tmp) = open_fixture();
+    let mut ed = ed;
+    let err = ed.apply(RemovePage::new(0)).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("a document keeps at least one page"),
+        "unexpected error: {err:#}"
+    );
+    // The refusal landed nothing: the page is still there, and the
+    // failed apply left no history entry.
+    assert_eq!(ed.doc.pages.len(), 1);
+    assert!(ed.undo().unwrap().is_none());
+}
+
 #[test]
 fn remove_page_undo_restores_it() {
     let (ed, tmp) = open_fixture();
     let mut ed = ed;
+    // A second page first (#618): the last page refuses, so the
+    // remove/undo cycle runs on a two-page document.
+    ed.apply(AddPage::new("Page-2")).unwrap();
     ed.apply(RemovePage::new(0)).unwrap();
-    assert_eq!(ed.doc.pages.len(), 0);
-    let out = tmp.path().join("nopages.vsdx");
+    assert_eq!(ed.doc.pages.len(), 1);
+    let out = tmp.path().join("nopage1.vsdx");
     ed.save_as(&out).unwrap();
     let pkg = vsdx::Package::open(&out).unwrap();
     assert!(!pkg.part_names().contains(&"visio/pages/page1.xml"));
+    assert!(pkg.part_names().contains(&"visio/pages/page2.xml"));
     let ct = String::from_utf8(pkg.part("[Content_Types].xml").unwrap().to_vec()).unwrap();
     assert!(!ct.contains("page1.xml"));
 
     ed.undo().unwrap();
-    assert_eq!(ed.doc.pages.len(), 1);
+    assert_eq!(ed.doc.pages.len(), 2);
     assert_eq!(ed.doc.pages[0].name, "Page-1");
     assert_eq!(ed.doc.pages[0].part, "visio/pages/page1.xml");
 }

@@ -5793,6 +5793,13 @@ impl crate::Command for RemovePage {
             .iter()
             .position(|p| p.id == self.page)
             .ok_or_else(|| anyhow::anyhow!("page {} not found", self.page))?;
+        // #618: the last page never removes — the GUI already never
+        // issues the command there; the command layer now refuses it
+        // for every other consumer (the `dc edit` CLI included), so no
+        // zero-page package can be saved.
+        if doc.pages.len() == 1 {
+            bail!("a document keeps at least one page — Visio refuses to delete the last page");
+        }
         self.removed = Some((doc.pages.remove(pos), pos));
         Ok(())
     }

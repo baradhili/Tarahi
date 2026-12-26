@@ -575,6 +575,39 @@ fn edit_connect_refuses_missing_endpoints() {
     );
 }
 
+// #618: --remove-page refuses the document's last page — the GUI
+// contract ("delete (never the last page)", #54's page-tab menu)
+// enforced at the command door, so the CLI can no longer save a
+// zero-page package.
+#[test]
+fn edit_remove_page_refuses_the_last_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = blank_doc(tmp.path(), "blank.vsdx");
+    // The blank starter is a one-page document; its single page's ID
+    // is whatever the package carries (1 in the embedded template).
+    let page_id = dc_core::Editor::open(&doc).unwrap().doc.pages[0].id;
+    let out = run(
+        tmp.path(),
+        &[
+            "edit",
+            arg(&doc),
+            "-o",
+            "no-pages.vsdx",
+            "--remove-page",
+            &page_id.to_string(),
+        ],
+    );
+    let stderr = fails(&out);
+    assert!(
+        stderr.contains("a document keeps at least one page"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !tmp.path().join("no-pages.vsdx").exists(),
+        "the refused edit writes no output"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // info/inspect: the read-only subcommands succeed on a real package
 // and report missing files on stderr.
