@@ -4404,6 +4404,11 @@ pub fn canonical_form(bytes: &[u8]) -> String {
     // nor reset the left-neighbor flag.
     let mut prev_chardata = false;
     let mut held: Option<String> = None;
+    // A comment or PI has split the held whitespace run since it was
+    // held — comments are not in the canonical stream, so the split
+    // isn't either: the runs accumulate (`held` grows) until a real
+    // event settles the whole.
+    let mut comment_between = false;
     loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
@@ -4429,6 +4434,7 @@ pub fn canonical_form(bytes: &[u8]) -> String {
                     &mut out,
                     &mut held,
                     &mut prev_chardata,
+                    &mut comment_between,
                     t.as_ref().to_string(),
                 );
             }
@@ -4440,13 +4446,20 @@ pub fn canonical_form(bytes: &[u8]) -> String {
                     Ok(c) => c.to_string(),
                     Err(_) => format!("&{};", r.as_ref()),
                 };
-                push_chardata(&mut out, &mut held, &mut prev_chardata, txt);
+                push_chardata(
+                    &mut out,
+                    &mut held,
+                    &mut prev_chardata,
+                    &mut comment_between,
+                    txt,
+                );
             }
             Ok(Event::CData(t)) => {
                 push_chardata(
                     &mut out,
                     &mut held,
                     &mut prev_chardata,
+                    &mut comment_between,
                     t.as_ref().to_string(),
                 );
             }
@@ -4454,8 +4467,14 @@ pub fn canonical_form(bytes: &[u8]) -> String {
                 settle_held(&mut out, &mut held, false);
                 break;
             }
-            // Comments, declarations and PIs (the DocType included).
-            _ => {}
+            // Comments, declarations and PIs (the DocType included):
+            // transparent — dropped from the output, and a held
+            // whitespace run stays pending across them.
+            _ => {
+                if held.is_some() {
+                    comment_between = true;
+                }
+            }
         }
     }
     out
@@ -4476,29 +4495,38 @@ fn settle_held(out: &mut String, held: &mut Option<String>, next_chardata: bool)
 /// under the #522 adjacency rule, judged against the CANONICAL stream
 /// — the left neighbor is the last EMITTED or HELD run, so a blank
 /// node dropped as indentation is not in the stream and never flanks
-/// what follows it (a comment-split `<T> <!--c--> &amp;</T>` then
-/// drops both spaces like the comment-free `<T>  &amp;</T>`
-/// spelling). XML-whitespace-only content — the four characters XML
-/// calls whitespace, never Rust's Unicode `trim` (U+00A0 and friends
-/// are character data to XML, and the review round caught `trim`
-/// swallowing them) — with a character-data left neighbor is held for
-/// the next event to settle, settling any earlier held node first,
-/// since this run is the character data on its right; with a markup
-/// left neighbor it is indentation and drops outright. Any other
-/// content settles a held predecessor the same way and is emitted.
+/// what follows it, and comments are not in the stream either, so a
+/// run they split ACCUMULATES into the held one and the OUTER
+/// neighbors judge the whole (`a&amp; <!--c--> ` drops both spaces
+/// like `a&amp;  `; without the accumulate, the second run flushed
+/// the first and the pair rejected a valid round trip). XML-
+/// whitespace-only content — the four characters XML calls
+/// whitespace, never Rust's Unicode `trim` (U+00A0 and friends are
+/// character data to XML) — with a character-data left neighbor is
+/// held for the next event to settle; with a markup left neighbor it
+/// is indentation and drops outright. Any other content settles a
+/// held predecessor the same way and is emitted.
 fn push_chardata(
     out: &mut String,
     held: &mut Option<String>,
     prev_chardata: &mut bool,
+    comment_between: &mut bool,
     txt: String,
 ) {
     if crate::parse::is_xml_whitespace(txt.as_bytes()) {
         if *prev_chardata {
-            settle_held(out, held, true);
-            *held = Some(esc_text(&txt));
+            if *comment_between && held.is_some() {
+                if let Some(ws) = held.as_mut() {
+                    ws.push_str(&esc_text(&txt));
+                }
+            } else {
+                settle_held(out, held, true);
+                *held = Some(esc_text(&txt));
+                *comment_between = false;
+            }
         }
         // A markup-left blank node drops as indentation and leaves the
-        // flag alone — it is not in the canonical stream.
+        // flags alone — it is not in the canonical stream.
     } else {
         settle_held(out, held, true);
         out.push_str(&esc_text(&txt));

@@ -74,6 +74,15 @@ fn comments_and_pis_are_transparent_to_the_lookahead() {
     assert_eq!(canonical_form(b"<T>a&amp; <!--c--></T>"), "<T>a&amp;</T>");
     assert_eq!(canonical_form(b"<T><!--c--> a&amp;</T>"), "<T> a&amp;</T>");
     assert_eq!(canonical_form(b"<T> <!--c--> &amp;</T>"), "<T>&amp;</T>");
+    // Trailing, either splitter (the PR review's false-fail case): the
+    // blank runs ACCUMULATE across the comment/PI — comments are not
+    // in the canonical stream, so they split nothing — and the closing
+    // tag drops the whole, exactly like the comment-free spelling
+    // `read_raw_inner` produces when it strips the comment.
+    let trailing = canonical_form(b"<T>a&amp;  </T>");
+    assert_eq!(trailing, "<T>a&amp;</T>");
+    assert_eq!(canonical_form(b"<T>a&amp; <!--c--> </T>"), trailing);
+    assert_eq!(canonical_form(b"<T>a&amp; <?p x?> </T>"), trailing);
 }
 
 #[test]
