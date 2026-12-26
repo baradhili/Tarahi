@@ -392,8 +392,10 @@ fn edit_flags_roundtrip_every_mutation_family() {
         .iter()
         .any(|r| dc_core::layers::layer_name(r) == Some("Annotations")));
 
-    // connect (page owner, glue shape 1 Begin → shape 3 End; shape 3 is
-    // the placeholder added in the same invocation)
+    // connect (page owner, glue shape 1 Begin → shape 2 End; shape 2 is
+    // the placeholder added in the same invocation — shape_doc's page 1
+    // carries shape 1, so the placeholder takes the next id. The old
+    // ToSheet 3 never existed and #619's door now refuses it.)
     let out = run(
         tmp.path(),
         &[
@@ -408,7 +410,7 @@ fn edit_flags_roundtrip_every_mutation_family() {
             "1",
             "Begin",
             "3",
-            "3",
+            "2",
             "End",
             "3",
         ],
@@ -419,6 +421,7 @@ fn edit_flags_roundtrip_every_mutation_family() {
         .read_connects(&d)
         .unwrap();
     assert_eq!(conns.list.len(), 1, "the connect round-tripped");
+    assert_eq!(conns.list[0].to_sheet, 2, "glued to the placeholder");
 
     // undo: two edits, one --undo → only the first survives
     let out = run(
@@ -506,6 +509,70 @@ fn edit_rejects_malformed_input_on_stderr_with_a_nonzero_exit() {
     );
     let stderr = fails(&out);
     assert!(!stderr.is_empty());
+}
+
+// #619: --connect refuses endpoints that resolve to no shape on the
+// owner — the edit layer never saves a dangling <Connect> row (the
+// refusal rides AddConnect::apply, so every authoring surface gets
+// it, the CLI included).
+#[test]
+fn edit_connect_refuses_missing_endpoints() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = shape_doc(tmp.path(), "in.vsdx");
+    // The doc's page 1 carries exactly one shape (id 1); 999 and 888
+    // resolve to nothing. Each missing endpoint is refused BY NAME.
+    let out = run(
+        tmp.path(),
+        &[
+            "edit",
+            arg(&doc),
+            "-o",
+            "bad-from.vsdx",
+            "--connect",
+            "page:1",
+            "999",
+            "BeginX",
+            "9",
+            "1",
+            "PinX",
+            "0",
+        ],
+    );
+    let stderr = fails(&out);
+    assert!(
+        stderr.contains("FromSheet 999 not found on page:1"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !tmp.path().join("bad-from.vsdx").exists(),
+        "the refused edit writes no output"
+    );
+    let out = run(
+        tmp.path(),
+        &[
+            "edit",
+            arg(&doc),
+            "-o",
+            "bad-to.vsdx",
+            "--connect",
+            "page:1",
+            "1",
+            "BeginX",
+            "9",
+            "888",
+            "PinX",
+            "0",
+        ],
+    );
+    let stderr = fails(&out);
+    assert!(
+        stderr.contains("ToSheet 888 not found on page:1"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !tmp.path().join("bad-to.vsdx").exists(),
+        "the refused edit writes no output"
+    );
 }
 
 // ---------------------------------------------------------------------------

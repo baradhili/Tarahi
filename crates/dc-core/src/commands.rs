@@ -5911,6 +5911,14 @@ impl crate::Command for AddConnect {
     }
     fn apply(&mut self, doc: &mut Document) -> Result<()> {
         let mut list = self.owner.read_connects_editable(doc)?;
+        // #619: both endpoints must resolve against the owner's
+        // shapes — an unresolvable `<Connect>` row is refused where
+        // it is authored (the ref-master-missing stance), never saved
+        // for the validator to diagnose later (#497). The owner check
+        // above keeps this message from masking a missing owner.
+        if let Some((name, id)) = self.owner.missing_connect_endpoint(doc, &self.connect) {
+            bail!("{name} {id} not found on {}", self.owner);
+        }
         list.list.push(self.connect.clone());
         self.owner.host(doc)?.set_connects(&list);
         Ok(())

@@ -325,4 +325,38 @@ impl ConnectsOwner {
             }
         }
     }
+
+    /// The first of `c`'s endpoints that resolves to no shape on this
+    /// owner, as (attribute name, id) for the authoring refusal
+    /// (#619): `AddConnect` bails naming the missing endpoint instead
+    /// of storing a `<Connect>` row nothing can resolve — the
+    /// ref-master-missing stance, references get checked where they
+    /// are authored, not only diagnosed by the validator later
+    /// (#497). A member at ANY depth is a resolvable endpoint (glue
+    /// targets nest in groups). `None` when both endpoints resolve —
+    /// or when the owner itself is missing, whose refusal
+    /// `read_connects_editable` raises first at the call site.
+    pub fn missing_connect_endpoint(
+        &self,
+        doc: &Document,
+        c: &Connect,
+    ) -> Option<(&'static str, i64)> {
+        // A missing owner propagates as `None` BEFORE the search — the
+        // documented contract — instead of matching the first endpoint.
+        let shapes = match self {
+            ConnectsOwner::Page(id) => doc
+                .pages
+                .iter()
+                .find(|p| p.id == *id)
+                .map(|p| p.shapes.as_slice()),
+            ConnectsOwner::Master(id) => doc
+                .masters
+                .iter()
+                .find(|m| m.id == *id)
+                .map(|m| m.shapes.as_slice()),
+        }?;
+        [("FromSheet", c.from_sheet), ("ToSheet", c.to_sheet)]
+            .into_iter()
+            .find(|&(_, id)| !vsdx::model::find_shape_by_id(shapes, id).is_some())
+    }
 }
