@@ -584,7 +584,8 @@ pub fn table_shape(
             m.sheet.set_cell("PinX", Cell::value(axis_cell(x, tiny_x)));
             m.sheet.set_cell("PinY", Cell::value(axis_cell(y, tiny_y)));
             m.sheet.set_cell("Width", Cell::value(axis_cell(w, tiny_x)));
-            m.sheet.set_cell("Height", Cell::value(axis_cell(h, tiny_y)));
+            m.sheet
+                .set_cell("Height", Cell::value(axis_cell(h, tiny_y)));
             m.sheet.set_cell("LocPinX", Cell::value("0"));
             m.sheet.set_cell("LocPinY", Cell::value("0"));
             apply_cell_defaults(&mut m.sheet, &defaults);
@@ -742,8 +743,7 @@ mod tests {
         // axes (the fixture's bytes do not churn).
         let ordinary = table_shape(11, 1, 2, (0.0, 0.0), (0.9, 0.35), CellDefaults::default());
         assert_eq!(
-            ordinary
-                .sub_shapes[1]
+            ordinary.sub_shapes[1]
                 .sheet
                 .cell("PinX")
                 .and_then(|c| c.v.clone()),

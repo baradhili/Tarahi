@@ -823,9 +823,7 @@ fn a_quoted_isthemed_literal_stays_data() {
         "FillForegnd",
         Cell {
             v: Some("#00FF00".into()),
-            f: Some(
-                r#"IF("ISTHEMED()"="1",THEMEVAL("AccentColor"),RGB(0,255,0))"#.into(),
-            ),
+            f: Some(r#"IF("ISTHEMED()"="1",THEMEVAL("AccentColor"),RGB(0,255,0))"#.into()),
             ..Cell::default()
         },
     );
@@ -900,7 +898,11 @@ fn isthemed_follows_the_shapes_own_theme_row() {
     for (own_index, expect, note) in [
         (Some("0"), "#00FF00", "an own row of 0 opts the shape out"),
         (Some("33"), "#5B9BD5", "an own row of 33 opts the shape in"),
-        (None, "#5B9BD5", "no row of its own inherits the page's theming"),
+        (
+            None,
+            "#5B9BD5",
+            "no row of its own inherits the page's theming",
+        ),
     ] {
         let (doc, _pid, _sid) = witnessed_doc(Some("33"));
         let mut doc = doc;

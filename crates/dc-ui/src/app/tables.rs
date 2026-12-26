@@ -519,7 +519,9 @@ mod tests {
             ..vsdx::model::Shape::default()
         };
         mroot.sheet.set_cell("Width", vsdx::model::Cell::value("4"));
-        mroot.sheet.set_cell("Height", vsdx::model::Cell::value("2"));
+        mroot
+            .sheet
+            .set_cell("Height", vsdx::model::Cell::value("2"));
         let mut msub = vsdx::model::Shape {
             id: 2,
             type_: Some("Group".into()),
@@ -541,7 +543,9 @@ mod tests {
             ..vsdx::model::Shape::default()
         };
         iroot.sheet.set_cell("Width", vsdx::model::Cell::value("2"));
-        iroot.sheet.set_cell("Height", vsdx::model::Cell::value("1"));
+        iroot
+            .sheet
+            .set_cell("Height", vsdx::model::Cell::value("1"));
         let mut t = crate::table::table_shape(
             20,
             1,
@@ -580,7 +584,8 @@ mod tests {
             }
         });
         let mut ed = dc_core::Editor::new(doc);
-        ed.apply(dc_core::Macro::new("resize wrapper", cmds)).unwrap();
+        ed.apply(dc_core::Macro::new("resize wrapper", cmds))
+            .unwrap();
         let num = |sid: i64, n: &str| {
             vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)
                 .unwrap()

@@ -1002,23 +1002,24 @@ fn a_refused_text_commit_stops_the_document_transitions() {
         original: Some(original.clone()),
         entry: entry.clone(),
     });
-    assert!(!app.finish_load(
-        snapshot.clone(),
-        Ok(dc_core::Editor::new_blank().doc),
-        None
-    ));
+    assert!(!app.finish_load(snapshot.clone(), Ok(dc_core::Editor::new_blank().doc), None));
     assert!(
         app.restore_landing.is_none(),
         "the refused flight aborted its landing"
     );
     assert_eq!(
-        app.recoveries, vec![entry],
+        app.recoveries,
+        vec![entry],
         "the recovery entry is re-offered"
     );
     // The landing never poisons a later open: the draft still
     // refuses, and the abort above is the only thing that stood
     // between the recovery's original path and the next document.
-    assert!(!app.finish_load("/tmp/fourth.vsdx".into(), Ok(dc_core::Editor::new_blank().doc), None));
+    assert!(!app.finish_load(
+        "/tmp/fourth.vsdx".into(),
+        Ok(dc_core::Editor::new_blank().doc),
+        None
+    ));
     assert!(app.restore_landing.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 

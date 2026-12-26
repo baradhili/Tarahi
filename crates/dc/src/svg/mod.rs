@@ -349,8 +349,7 @@ fn substitute_theme_formula(
                 // x) but NOT removable: the parentheses are the
                 // expression's grouping inside the host (`*2` binds the
                 // whole argument, not its last term).
-                let inner =
-                    substitute_theme_formula(doc, &after[..close], cell, env, themed)?;
+                let inner = substitute_theme_formula(doc, &after[..close], cell, env, themed)?;
                 out.push('(');
                 out.push_str(&inner);
                 out.push(')');

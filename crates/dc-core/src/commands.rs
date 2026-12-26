@@ -764,10 +764,9 @@ fn locked_axis_growth(
     {
         let eval = |env: Option<&vsdx::formula::Env>| {
             env.and_then(|e| {
-                let f = c
-                    .f
-                    .as_deref()
-                    .filter(|f| *f != "Inh" && *f != "No Formula")?;
+                let f =
+                    c.f.as_deref()
+                        .filter(|f| *f != "Inh" && *f != "No Formula")?;
                 vsdx::formula::eval(f, &vsdx::model::qualified_env(e))
                     .ok()
                     .and_then(|v| v.as_f64())

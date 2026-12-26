@@ -3737,9 +3737,7 @@ fn duplicate_materializes_a_themed_master_cells_fill_winner() {
 
     // The clone group is the new top-level shape; its member 1 is the
     // detached target.
-    let clone_group = ed
-        .doc
-        .pages[0]
+    let clone_group = ed.doc.pages[0]
         .shapes
         .iter()
         .find(|s| s.id != 2 && s.type_.as_deref() == Some("Group"))
@@ -3798,7 +3796,9 @@ fn the_line_cascade_bake_honors_the_page_theme() {
             ..Default::default()
         },
     );
-    style3.attrs.push(("LineStyle".to_string(), "0".to_string()));
+    style3
+        .attrs
+        .push(("LineStyle".to_string(), "0".to_string()));
     doc.stylesheets.extend([no_style, style2, style3]);
     // Master 7's child 1 carries only the line-style link — the line
     // color lives on the STYLE cascade, which is what the bake exists
@@ -3860,21 +3860,25 @@ fn the_line_cascade_bake_honors_the_page_theme() {
     ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
         .unwrap();
 
-    let clone_group = ed
-        .doc
-        .pages[0]
+    let clone_group = ed.doc.pages[0]
         .shapes
         .iter()
         .find(|s| s.id != 2 && s.type_.as_deref() == Some("Group"))
         .expect("the duplicate lands a new top-level group");
     let clone_m1 = &clone_group.sub_shapes[0];
     assert_eq!(
-        clone_m1.sheet.cell("LineColor").and_then(|c| c.v.as_deref()),
+        clone_m1
+            .sheet
+            .cell("LineColor")
+            .and_then(|c| c.v.as_deref()),
         Some("Themed"),
         "the bake lands the Themed cell, not No Style's numeric"
     );
     assert_eq!(
-        clone_m1.sheet.cell("LineColor").and_then(|c| c.f.as_deref()),
+        clone_m1
+            .sheet
+            .cell("LineColor")
+            .and_then(|c| c.f.as_deref()),
         Some("THEMEVAL()"),
         "the theme value carrier keeps its formula"
     );
