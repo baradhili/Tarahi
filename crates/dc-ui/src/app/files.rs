@@ -330,9 +330,11 @@ impl App {
                                 // A live draft commits BEFORE the gate — same rule as the
                                 // template click and the flight landing: in-progress typing
                                 // must reach the dirty check, or the blank start would drop
-                                // it with the outgoing editor (greptile round).
-        if self.text_edit.is_some() {
-            self.end_text_edit(true);
+                                // it with the outgoing editor (greptile round). A REFUSED
+                                // commit stops the New (#656): the draft stays live with
+                                // its document — fix it (or abandon the edit) and retry.
+        if self.text_edit.is_some() && !self.end_text_edit(true) {
+            return;
         }
         if self.dirty && self.ed.is_some() {
             self.confirm_new = true;
@@ -406,9 +408,11 @@ impl App {
         // path — CodeRabbit round: the commit used to ride only the
         // dirty branch, but a draft over a CLEAN document leaves
         // `dirty` false until commit, so a starter/blank/template
-        // start let the draft cross the swap).
-        if self.text_edit.is_some() {
-            self.end_text_edit(true);
+        // start let the draft cross the swap). A REFUSED commit
+        // stops the landing (#656): the draft stays with the outgoing
+        // document, and the New retries once the user fixes it.
+        if self.text_edit.is_some() && !self.end_text_edit(true) {
+            return;
         }
         self.clear_document_scoped_sessions();
         // A newer New-decision just landed (this blank, template, or

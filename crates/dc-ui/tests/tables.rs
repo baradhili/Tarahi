@@ -223,6 +223,79 @@ fn dragging_a_table_cell_refuses_at_arm_time() {
 }
 
 #[test]
+fn undo_mid_drag_cannot_move_a_restored_tables_cell() {
+    // S12 closing round: the commit rechecks membership — undo runs
+    // MID-GESTURE (`do_undo` never cancels a live drag) and can
+    // restore a table around a shape whose press cleared it (an
+    // undone ungroup), so the release refuses exactly like the arm
+    // would have.
+    let (mut h, page_id, tid) = harness_with_table();
+    let cell = tid + 1;
+    let undo0 = h.state().debug_undo_len();
+    // Flatten the table first: the press must clear the arm check.
+    click_group_flyout_item(&mut h, tid, "Ungroup");
+    assert!(
+        h.state().debug_shape_page_rect(tid).is_none(),
+        "the table is flattened for the press to clear"
+    );
+
+    // Press a former cell (a free top-level shape now), move, and —
+    // with the pointer still held — undo the ungroup.
+    let from = shape_center(&h, cell);
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let by = egui::vec2(60.0, 40.0);
+    h.hover_at(from);
+    h.event(b(from, true));
+    h.run();
+    for t in [0.25, 0.5, 0.75] {
+        h.hover_at(from + by * t);
+        h.run();
+    }
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert!(
+        h.state().debug_shape_page_rect(tid).is_some(),
+        "the mid-drag undo restored the table around the dragged shape"
+    );
+    // The restored member's grid-owned (group-local) pin — the
+    // baseline the refusal must leave untouched (the flatten had
+    // rewritten it into the page frame, so the pre-ungroup value is
+    // not the comparison).
+    let (px1, py1) = (
+        cell_of(&h, page_id, cell, "PinX"),
+        cell_of(&h, page_id, cell, "PinY"),
+    );
+
+    // Release: the commit re-resolves membership and refuses.
+    h.event(b(from + by, false));
+    h.run();
+
+    let status = h.state().debug_status().to_string();
+    assert!(
+        status.contains("cell move refused"),
+        "the restored member's drag refuses at commit: {status}"
+    );
+    assert_eq!(
+        (
+            cell_of(&h, page_id, cell, "PinX"),
+            cell_of(&h, page_id, cell, "PinY")
+        ),
+        (px1, py1),
+        "nothing moved — the grid owns the restored cell's position"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0,
+        "the refusal commits nothing (the ungroup's undo already ran)"
+    );
+}
+
+#[test]
 fn multi_drag_containing_a_cell_never_arms() {
     let (mut h, page_id, tid) = harness_with_table();
     open_group_edit(&mut h, tid);

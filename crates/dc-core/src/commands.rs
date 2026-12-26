@@ -693,21 +693,132 @@ pub fn scale_group_members_with(
     let Some(root) = vsdx::model::find_shape_by_id(&p.shapes, group) else {
         return Vec::new();
     };
+    // #475 S12 (closing round): a locked group axis follows the
+    // group's EFFECTIVE size on that axis — the same authoritative
+    // evaluation the cache refresh (dc-ui `cmd.rs`) runs for its
+    // `F='Inh'` snapshots — so the instance environments are built
+    // exactly the refresh's way, at the old and new dims.
+    let master_root = doc.instance_source(root, &[]);
+    let dim = |n: &str| {
+        doc.resolve_cell(root, &[], n)
+            .and_then(|c| c.numeric())
+            .filter(|v| v.is_finite() && *v > 1e-9)
+    };
+    let (old_w, old_h) = (dim("Width").unwrap_or(1.0), dim("Height").unwrap_or(1.0));
+    let (env_old, env_new) = match &master_root {
+        Some(m) => (
+            Some(vsdx::model::instance_env(m, root, old_w, old_h)),
+            Some(vsdx::model::instance_env(m, root, old_w * kx, old_h * ky)),
+        ),
+        None => (None, None),
+    };
     let mut cmds = Vec::new();
-    scale_members_of(doc, page, root, kx, ky, virtually, &mut cmds);
+    scale_members_of(
+        doc,
+        page,
+        root,
+        root,
+        kx,
+        ky,
+        virtually,
+        env_old.as_ref(),
+        env_new.as_ref(),
+        &mut cmds,
+    );
     cmds
+}
+
+/// #475 S12 (closing round): a locked group axis's EFFECTIVE growth —
+/// the ratio its size actually takes when the cache refresh's
+/// authoritative formula path recomputes it: the member's OWN size
+/// cell first (a local literal never grows; an instance-authored
+/// formula keeps its own ratio — CodeRabbit round 2), then the sub's
+/// master formula re-evaluated at the group's old and new dims (a
+/// `GUARD(…)` stays fixed → 1.0, a stretch formula keeps growing →
+/// its own ratio), 1.0 when the lock keeps a literal (no master
+/// behind it, or no real formula on the axis). The blanket no-op the
+/// S10 cancellation used would freeze the members of a group whose
+/// formula-driven size still grows with the frame — the frame would
+/// grow without its
+/// contents.
+fn locked_axis_growth(
+    doc: &Document,
+    root: &vsdx::model::Shape,
+    m: &vsdx::model::Shape,
+    env_old: Option<&vsdx::formula::Env>,
+    env_new: Option<&vsdx::formula::Env>,
+    axis: &str,
+) -> f64 {
+    // #475 S12 closing round, CodeRabbit round 2: the growth follows
+    // the member's OWN size ownership first — a local literal (the
+    // walk's lock keeps the size) never grows, an instance-authored
+    // formula keeps its own old/new ratio, and only an INHERITED
+    // size follows the master formula's growth. A locked literal
+    // frame over a growing master formula must not scale the
+    // subtree inside a frame that stayed fixed — the same rule the
+    // UI cache refresh's growth applies (cmd.rs).
+    if let Some(c) = m
+        .sheet
+        .cell(axis)
+        .filter(|c| c.f.as_deref() != Some("Inh") && (c.f.is_some() || c.v.is_some()))
+    {
+        let eval = |env: Option<&vsdx::formula::Env>| {
+            env.and_then(|e| {
+                let f =
+                    c.f.as_deref()
+                        .filter(|f| *f != "Inh" && *f != "No Formula")?;
+                vsdx::formula::eval(f, &vsdx::model::qualified_env(e))
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| v.is_finite() && *v > 1e-9)
+            })
+        };
+        return match (eval(env_old), eval(env_new)) {
+            (Some(a), Some(b)) => b / a,
+            // A literal has no formula to evaluate: the size stays.
+            _ => 1.0,
+        };
+    }
+    let (Some(src), Some(eo), Some(en)) = (doc.instance_source(m, &[root]), env_old, env_new)
+    else {
+        return 1.0; // no master behind it: the lock keeps the literal
+    };
+    // The sub's own evaluation environment: qualified root entries
+    // only (a bare name in a child formula means the child's own
+    // cell) — the refresh's construction, `qualified_env`.
+    let eval = |env: &vsdx::formula::Env| {
+        src.sheet
+            .cell(axis)
+            .and_then(|c| c.f.as_deref())
+            .filter(|f| *f != "Inh" && *f != "No Formula")
+            .and_then(|f| vsdx::formula::eval(f, env).ok().and_then(|v| v.as_f64()))
+            .filter(|v| v.is_finite() && *v > 1e-9)
+    };
+    match (
+        eval(&vsdx::model::qualified_env(eo)),
+        eval(&vsdx::model::qualified_env(en)),
+    ) {
+        (Some(a), Some(b)) => b / a,
+        _ => 1.0,
+    }
 }
 
 /// One group's direct members; nested groups recurse after their own
 /// Xform scales. `virtually` carries the caller's virtual-lock
-/// predicate (see [`scale_group_members_with`]).
+/// predicate (see [`scale_group_members_with`]); `root` is the resized
+/// group (the instance environments' frame), `env_old`/`env_new` its
+/// master environments at the old/new dims.
+#[allow(clippy::too_many_arguments)]
 fn scale_members_of(
     doc: &Document,
     page: i64,
+    root: &vsdx::model::Shape,
     group: &vsdx::model::Shape,
     kx: f64,
     ky: f64,
     virtually: &dyn Fn(&Document, &vsdx::model::Shape) -> (bool, bool),
+    env_old: Option<&vsdx::formula::Env>,
+    env_new: Option<&vsdx::formula::Env>,
     cmds: &mut Vec<Box<dyn crate::Command>>,
 ) {
     for m in &group.sub_shapes {
@@ -723,11 +834,35 @@ fn scale_members_of(
                 vy || member_locked(doc, m, &chain, "LockHeight"),
             )
         });
+        // #475 S12 (closing round): a locked group axis's LOCAL factor
+        // is the axis's effective growth ([`locked_axis_growth`]) —
+        // 1.0 when the lock keeps the size (the S10 cancellation),
+        // the formula's own ratio when a master-backed stretch
+        // formula still grows under the lock. The group's own LocPin
+        // follows that factor — it is local to the geometry the lock
+        // kept (or that grew by its own formula), so scaling it by the
+        // frame factor would shift the contents off the pin — while
+        // its Pin (position in the parent) keeps the frame factor.
+        let (lx, ly) = match group_locks {
+            Some((x, y)) => (
+                if x {
+                    locked_axis_growth(doc, root, m, env_old, env_new, "Width")
+                } else {
+                    kx
+                },
+                if y {
+                    locked_axis_growth(doc, root, m, env_old, env_new, "Height")
+                } else {
+                    ky
+                },
+            ),
+            None => (kx, ky),
+        };
         for (name, k) in [
             ("PinX", kx),
             ("PinY", ky),
-            ("LocPinX", kx),
-            ("LocPinY", ky),
+            ("LocPinX", lx),
+            ("LocPinY", ly),
             ("Width", kx),
             ("Height", ky),
         ] {
@@ -785,16 +920,20 @@ fn scale_members_of(
         }
         if let Some((x, y)) = group_locks {
             // A child group's effectively (or virtually) locked axis
-            // cancels its factor for the subtree too (#475 S10): the
-            // frame's size cell kept, so scaled members would overflow
-            // the frame the lock held.
+            // scales its subtree by the axis's effective growth (#475
+            // S10 cancelled it wholesale; S12 coordinates with the
+            // cache refresh): the frame's size cell kept → 1.0, the
+            // members follow the frame that actually results.
             scale_members_of(
                 doc,
                 page,
+                root,
                 m,
-                if x { 1.0 } else { kx },
-                if y { 1.0 } else { ky },
+                if x { lx } else { kx },
+                if y { ly } else { ky },
                 virtually,
+                env_old,
+                env_new,
                 cmds,
             );
         }
@@ -5658,6 +5797,10 @@ impl crate::Command for AddPage {
 }
 
 /// Remove a page by ID, storing it (with its index position) for undo.
+/// Refuses on the last page (#618): a document keeps at least one
+/// page — the GUI contract (#54's page-tab menu) now enforced at the
+/// command door, where every `Editor` consumer meets it, instead of
+/// silently producing a zero-page package.
 #[derive(Debug, Clone)]
 pub struct RemovePage {
     pub page: i64,
@@ -5683,6 +5826,13 @@ impl crate::Command for RemovePage {
             .iter()
             .position(|p| p.id == self.page)
             .ok_or_else(|| anyhow::anyhow!("page {} not found", self.page))?;
+        // #618: the last page never removes — the GUI already never
+        // issues the command there; the command layer now refuses it
+        // for every other consumer (the `dc edit` CLI included), so no
+        // zero-page package can be saved.
+        if doc.pages.len() == 1 {
+            bail!("a document keeps at least one page — Visio refuses to delete the last page");
+        }
         self.removed = Some((doc.pages.remove(pos), pos));
         Ok(())
     }

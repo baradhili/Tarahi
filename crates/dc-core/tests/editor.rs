@@ -688,21 +688,44 @@ fn add_page_materializes_part_rels_and_content_type() {
     }
 }
 
+/// #618: the last page never removes — `RemovePage` refuses at the
+/// command door (the GUI contract, enforced where every consumer
+/// meets it), so no `Editor` consumer can save a zero-page package.
+#[test]
+fn remove_page_refuses_the_last_page() {
+    let (ed, _tmp) = open_fixture();
+    let mut ed = ed;
+    let err = ed.apply(RemovePage::new(0)).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("a document keeps at least one page"),
+        "unexpected error: {err:#}"
+    );
+    // The refusal landed nothing: the page is still there, and the
+    // failed apply left no history entry.
+    assert_eq!(ed.doc.pages.len(), 1);
+    assert!(ed.undo().unwrap().is_none());
+}
+
 #[test]
 fn remove_page_undo_restores_it() {
     let (ed, tmp) = open_fixture();
     let mut ed = ed;
+    // A second page first (#618): the last page refuses, so the
+    // remove/undo cycle runs on a two-page document.
+    ed.apply(AddPage::new("Page-2")).unwrap();
     ed.apply(RemovePage::new(0)).unwrap();
-    assert_eq!(ed.doc.pages.len(), 0);
-    let out = tmp.path().join("nopages.vsdx");
+    assert_eq!(ed.doc.pages.len(), 1);
+    let out = tmp.path().join("nopage1.vsdx");
     ed.save_as(&out).unwrap();
     let pkg = vsdx::Package::open(&out).unwrap();
     assert!(!pkg.part_names().contains(&"visio/pages/page1.xml"));
+    assert!(pkg.part_names().contains(&"visio/pages/page2.xml"));
     let ct = String::from_utf8(pkg.part("[Content_Types].xml").unwrap().to_vec()).unwrap();
     assert!(!ct.contains("page1.xml"));
 
     ed.undo().unwrap();
-    assert_eq!(ed.doc.pages.len(), 1);
+    assert_eq!(ed.doc.pages.len(), 2);
     assert_eq!(ed.doc.pages[0].name, "Page-1");
     assert_eq!(ed.doc.pages[0].part, "visio/pages/page1.xml");
 }
@@ -1090,6 +1113,355 @@ fn scale_group_members_scales_literals_guards_and_nesting() {
     };
     assert_eq!(cell(1, "PinX"), 1.0, "one undo restored the members");
     assert_eq!(cell(3, "Width"), 2.0);
+}
+
+/// #475 S12 (closing round): a width-locked child group keeps its
+/// size AND its local pin — `LocPin` is local to the geometry the
+/// lock held, so scaling it by the frame factor would shift the
+/// contents off the pin (only the POSITION cells scale; the locked
+/// axis's subtree factor is the kept size's own ratio, 1.0).
+#[test]
+fn scale_keeps_a_locked_child_groups_local_pin() {
+    let lit = |v: &str| Cell::value(v);
+    // The width-locked child group: literal size, pin local to it.
+    let mut locked = Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    locked.sheet.set_cell("LockWidth", lit("1"));
+    locked.sheet.set_cell("PinX", lit("3"));
+    locked.sheet.set_cell("PinY", lit("1"));
+    locked.sheet.set_cell("LocPinX", lit("1"));
+    locked.sheet.set_cell("LocPinY", lit("0.5"));
+    locked.sheet.set_cell("Width", lit("2"));
+    locked.sheet.set_cell("Height", lit("1"));
+    let mut leaf = Shape {
+        id: 3,
+        type_: Some("Shape".into()),
+        ..Shape::default()
+    };
+    leaf.sheet.set_cell("PinX", lit("1"));
+    leaf.sheet.set_cell("LocPinX", lit("0.5"));
+    leaf.sheet.set_cell("Width", lit("1"));
+    leaf.sheet.set_cell("Height", lit("0.5"));
+    locked.sub_shapes.push(leaf);
+    let mut outer = Shape {
+        id: 10,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    outer.sub_shapes.push(locked);
+    let doc = Document {
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "P1".into(),
+            shapes: vec![outer],
+            ..vsdx::model::Page::default()
+        }],
+        ..bare_doc()
+    };
+
+    let cmds = dc_core::scale_group_members(&doc, 0, 10, 2.0, 2.0);
+    let mut ed = dc_core::Editor::new(doc);
+    ed.apply(dc_core::Macro::new("scale members", cmds))
+        .unwrap();
+    let cell = |sid: i64, n: &str| {
+        vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)
+            .unwrap()
+            .sheet
+            .cell(n)
+            .and_then(|c| c.numeric())
+            .unwrap()
+    };
+    // The locked axis keeps size, local pin AND subtree together.
+    assert_eq!(cell(2, "Width"), 2.0, "the locked size keeps");
+    assert_eq!(
+        cell(2, "LocPinX"),
+        1.0,
+        "the local pin keeps with the size it is local to"
+    );
+    assert_eq!(cell(2, "PinX"), 6.0, "the position still scales");
+    assert_eq!(cell(2, "Height"), 2.0, "the free size axis scales");
+    assert_eq!(cell(2, "LocPinY"), 1.0, "the free axis's pin scales");
+    assert_eq!(
+        cell(3, "Width"),
+        1.0,
+        "the locked axis's subtree keeps (the S10 cancellation)"
+    );
+    assert_eq!(cell(3, "Height"), 1.0, "the free axis's subtree scales");
+}
+
+/// #475 S12 (closing round): a master-backed child group whose LOCKED
+/// size is formula-driven still grows with the frame — the cache
+/// refresh's authoritative path recomputes it — so the member walk
+/// scales its subtree by the formula's own growth ratio instead of a
+/// blanket no-op: the frame must not grow without its contents.
+#[test]
+fn scale_follows_a_locked_formula_driven_groups_growth() {
+    let c = |v: &str, f: Option<&str>| Cell {
+        v: Some(v.to_string()),
+        f: f.map(|s| s.to_string()),
+        ..Cell::default()
+    };
+    // Master 0: a 4×2 root group with a sub GROUP whose Width stretches
+    // with the master root (Sheet.1!Width*0.5) and a plain literal
+    // Height.
+    let mut mroot = Shape {
+        id: 1,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    mroot.sheet.set_cell("Width", Cell::value("4"));
+    mroot.sheet.set_cell("Height", Cell::value("2"));
+    let mut msub = Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    for (n, v, f) in [
+        ("PinX", "1", None),
+        ("PinY", "0.5", None),
+        ("Width", "2", Some("Sheet.1!Width*0.5")),
+        ("Height", "1", None),
+        ("LocPinX", "1", Some("Width*0.5")),
+        ("LocPinY", "0.5", None),
+    ] {
+        msub.sheet.set_cell(n, c(v, f));
+    }
+    mroot.sub_shapes.push(msub);
+
+    // Instance: the root carries master 0 at its own dims (2×1); the
+    // sub is pinned to master shape 2, carries the F='Inh' snapshots
+    // real instances ship, and — the point — a LockWidth: the size is
+    // the master's to recompute, and the walk must follow it.
+    let mut iroot = Shape {
+        id: 10,
+        type_: Some("Group".into()),
+        master: Some(0),
+        ..Shape::default()
+    };
+    iroot.sheet.set_cell("Width", Cell::value("2"));
+    iroot.sheet.set_cell("Height", Cell::value("1"));
+    let mut isub = Shape {
+        id: 11,
+        type_: Some("Group".into()),
+        master: Some(0),
+        master_shape: Some(2),
+        ..Shape::default()
+    };
+    for (n, v, f) in [
+        ("PinX", "0.5", Some("Inh")),
+        ("PinY", "0.5", Some("Inh")),
+        ("Width", "1", Some("Inh")),
+        ("Height", "1", Some("Inh")),
+        ("LocPinX", "0.5", Some("Inh")),
+        ("LocPinY", "0.5", Some("Inh")),
+    ] {
+        isub.sheet.set_cell(n, c(v, f));
+    }
+    isub.sheet.set_cell("LockWidth", Cell::value("1"));
+    // A literal member inside the locked group: its scaling is the
+    // assertion — the growth the formula produces, not a no-op.
+    let mut ileaf = Shape {
+        id: 12,
+        type_: Some("Shape".into()),
+        ..Shape::default()
+    };
+    for (n, v) in [
+        ("PinX", "0.5"),
+        ("PinY", "0.5"),
+        ("Width", "0.5"),
+        ("Height", "0.5"),
+    ] {
+        ileaf.sheet.set_cell(n, Cell::value(v));
+    }
+    isub.sub_shapes.push(ileaf);
+    iroot.sub_shapes.push(isub);
+
+    let doc = Document {
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "P1".into(),
+            shapes: vec![iroot],
+            ..vsdx::model::Page::default()
+        }],
+        masters: vec![vsdx::model::Master {
+            id: 0,
+            name_u: Some("StretchG".into()),
+            shapes: vec![mroot],
+            ..vsdx::model::Master::default()
+        }],
+        ..bare_doc()
+    };
+
+    // Double both axes of the resized root.
+    let cmds = dc_core::scale_group_members(&doc, 0, 10, 2.0, 2.0);
+    let mut ed = dc_core::Editor::new(doc);
+    ed.apply(dc_core::Macro::new("scale members", cmds))
+        .unwrap();
+    let cell = |sid: i64, n: &str| {
+        vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)
+            .unwrap()
+            .sheet
+            .cell(n)
+            .and_then(|c| c.numeric())
+            .unwrap()
+    };
+    // The stretch formula doubles with the frame (2 → 4 at the master
+    // root's new dims): the locked group's literal member follows the
+    // growth, exactly as its `F='Inh'` caches will once the refresh
+    // recomputes them.
+    assert_eq!(
+        cell(12, "Width"),
+        1.0,
+        "the literal member follows the locked group's formula growth"
+    );
+    assert_eq!(
+        cell(12, "PinX"),
+        1.0,
+        "the member's position follows the same subtree factor"
+    );
+    // The free (unlocked) axis scales by the frame factor as always.
+    assert_eq!(cell(12, "Height"), 1.0);
+}
+
+/// #475 S12 closing round, CodeRabbit round 2: the same fixture with
+/// the child group's Width a LOCAL LITERAL (an instance override —
+/// the walk's lock keeps it) instead of the inherited snapshot. The
+/// subtree follows the frame's OWN growth — the literal never grows,
+/// so the members keep inside a frame that stayed — while the
+/// master's stretch formula stays live for genuinely inherited sizes
+/// (the sibling test above).
+#[test]
+fn scale_keeps_a_locked_literal_groups_subtree() {
+    let c = |v: &str, f: Option<&str>| Cell {
+        v: Some(v.to_string()),
+        f: f.map(|s| s.to_string()),
+        ..Cell::default()
+    };
+    // Master 0: a 4×2 root group with a sub GROUP whose Width
+    // stretches with the master root (Sheet.1!Width*0.5) — a formula
+    // the INSTANCE overrides with its own locked literal.
+    let mut mroot = Shape {
+        id: 1,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    mroot.sheet.set_cell("Width", Cell::value("4"));
+    mroot.sheet.set_cell("Height", Cell::value("2"));
+    let mut msub = Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    for (n, v, f) in [
+        ("PinX", "1", None),
+        ("PinY", "0.5", None),
+        ("Width", "2", Some("Sheet.1!Width*0.5")),
+        ("Height", "1", None),
+        ("LocPinX", "1", Some("Width*0.5")),
+        ("LocPinY", "0.5", None),
+    ] {
+        msub.sheet.set_cell(n, c(v, f));
+    }
+    mroot.sub_shapes.push(msub);
+
+    // Instance: the root carries master 0 at 2×1; the sub is pinned
+    // to master shape 2 and — the point — carries a LOCAL literal
+    // Width of 1 with a LockWidth: the walk keeps the literal, and
+    // the growth the subtree follows must derive from that literal,
+    // not from the master formula behind the inherited size.
+    let mut iroot = Shape {
+        id: 10,
+        type_: Some("Group".into()),
+        master: Some(0),
+        ..Shape::default()
+    };
+    iroot.sheet.set_cell("Width", Cell::value("2"));
+    iroot.sheet.set_cell("Height", Cell::value("1"));
+    let mut isub = Shape {
+        id: 11,
+        type_: Some("Group".into()),
+        master: Some(0),
+        master_shape: Some(2),
+        ..Shape::default()
+    };
+    for (n, v, f) in [
+        ("PinX", "0.5", Some("Inh")),
+        ("PinY", "0.5", Some("Inh")),
+        ("Width", "1", None),
+        ("Height", "1", Some("Inh")),
+        ("LocPinX", "0.5", Some("Inh")),
+        ("LocPinY", "0.5", Some("Inh")),
+    ] {
+        isub.sheet.set_cell(n, c(v, f));
+    }
+    isub.sheet.set_cell("LockWidth", Cell::value("1"));
+    let mut ileaf = Shape {
+        id: 12,
+        type_: Some("Shape".into()),
+        ..Shape::default()
+    };
+    for (n, v) in [
+        ("PinX", "0.5"),
+        ("PinY", "0.5"),
+        ("Width", "0.5"),
+        ("Height", "0.5"),
+    ] {
+        ileaf.sheet.set_cell(n, Cell::value(v));
+    }
+    isub.sub_shapes.push(ileaf);
+    iroot.sub_shapes.push(isub);
+
+    let doc = Document {
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "P1".into(),
+            shapes: vec![iroot],
+            ..vsdx::model::Page::default()
+        }],
+        masters: vec![vsdx::model::Master {
+            id: 0,
+            name_u: Some("StretchG".into()),
+            shapes: vec![mroot],
+            ..vsdx::model::Master::default()
+        }],
+        ..bare_doc()
+    };
+
+    // Double both axes of the resized root.
+    let cmds = dc_core::scale_group_members(&doc, 0, 10, 2.0, 2.0);
+    let mut ed = dc_core::Editor::new(doc);
+    ed.apply(dc_core::Macro::new("scale members", cmds))
+        .unwrap();
+    let cell = |sid: i64, n: &str| {
+        vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)
+            .unwrap()
+            .sheet
+            .cell(n)
+            .and_then(|c| c.numeric())
+            .unwrap()
+    };
+    // The locked literal frame stays 1: the walk never writes it.
+    assert_eq!(
+        cell(11, "Width"),
+        1.0,
+        "the lock keeps the instance's literal size"
+    );
+    // The literal member inside keeps its size and place — the frame
+    // that stayed is the members' whole world.
+    assert_eq!(
+        cell(12, "Width"),
+        0.5,
+        "the member keeps inside the literal frame the lock held"
+    );
+    assert_eq!(cell(12, "PinX"), 0.5);
+    // The free (unlocked) axis scales by the frame factor as always,
+    // and the locked group's POSITION keeps scaling too (a lock
+    // keeps size, not place).
+    assert_eq!(cell(12, "Height"), 1.0);
+    assert_eq!(cell(11, "PinX"), 1.0);
 }
 
 /// #68: a new page's PageSheet is seeded from its source — size
@@ -3227,6 +3599,294 @@ fn duplicate_fills_missing_line_style_only_without_an_anchor_fill() {
     // The inherited cell values still arrive — the cell materialization
     // is unaffected by the style-field rule.
     assert_eq!(resolved(&ed, &shapes, page_id, 5, "Width"), Some(3.0));
+}
+
+/// #658's themed-document fixture: an inline package whose only extra
+/// part is the Office `<a:clrScheme>` (the same synthetic scheme the
+/// dc svg theme tests ship — accent1 `#5B9BD5`), plus a page whose
+/// `PageSheet` carries the Theme Properties row at 33, so
+/// `page_theme_resolves` answers true and the resolver's themed arms
+/// arm. Values are synthetic, never Microsoft content.
+fn themed_doc_with_page() -> Document {
+    use std::io::Write as _;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("[Content_Types].xml", opts).unwrap();
+        z.write_all(
+            br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#,
+        )
+        .unwrap();
+        z.start_file("visio/theme/theme1.xml", opts).unwrap();
+        z.write_all(
+            br#"<a:theme><a:themeElements><a:clrScheme name="Office">
+<a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FEFFFF"/></a:lt1>
+<a:accent1><a:srgbClr val="5B9BD5"/></a:accent1>
+</a:clrScheme></a:themeElements></a:theme>"#,
+        )
+        .unwrap();
+        z.finish().unwrap();
+    }
+    buf.set_position(0);
+    let mut doc = Document {
+        package: Some(vsdx::Package::from_reader(buf).unwrap()),
+        ..Document::default()
+    };
+    let mut sheet = vsdx::model::Sheet::default();
+    sheet.set_cell("ThemeIndex", Cell::value("33"));
+    sheet.set_cell("ColorSchemeIndex", Cell::value("33"));
+    doc.pages.push(vsdx::model::Page {
+        id: 1,
+        name: "Page-1".into(),
+        ..vsdx::model::Page::default()
+    });
+    doc.pages[0].children.push(IndexChild::Sheet {
+        tag: "PageSheet".to_string(),
+        sheet,
+    });
+    doc
+}
+
+/// #658: the materialization loop dropped themed master cells that
+/// WIN the master step. A master child's `FillForegnd V='Themed'
+/// F='Inh'` wins resolution on a themed page (the resolver's
+/// master-step themed arm) — the loop's blanket inherited-skip
+/// dropped it, and the detached clone fell back to its FillStyle
+/// value instead of the themed fill. The master-step acceptance rule
+/// now rides in the loop: a themed inherited cell lands (ordinary
+/// inherited caches stay skipped).
+#[test]
+fn duplicate_materializes_a_themed_master_cells_fill_winner() {
+    let mut doc = themed_doc_with_page();
+    let page_id = doc.pages[0].id;
+    // Style 2: the fill fallback the clone would wrongly resolve —
+    // No-Style-ish white.
+    let mut style2 = vsdx::model::StyleSheet {
+        id: 2,
+        ..Default::default()
+    };
+    style2.sheet.set_cell("FillForegnd", Cell::value("1"));
+    doc.stylesheets.push(style2);
+    // Master 7's child 1: the themed fill WINNER, inherited form.
+    let mut mchild1 = Shape {
+        id: 1,
+        fill_style: Some(2),
+        ..Default::default()
+    };
+    mchild1.sheet.set_cell(
+        "FillForegnd",
+        Cell {
+            v: Some("Themed".into()),
+            f: Some("Inh".into()),
+            ..Default::default()
+        },
+    );
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![mchild1],
+        ..Default::default()
+    });
+    // Page: master instance 2 → bare group 3 → bare member 1 (the
+    // fill-style anchor the clone keeps).
+    let mut m1 = Shape {
+        id: 1,
+        fill_style: Some(2),
+        attrs: vec![
+            ("ID".to_string(), "1".to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+            ("FillStyle".to_string(), "2".to_string()),
+        ],
+        ..Default::default()
+    };
+    m1.sheet.set_cell("Width", Cell::value("3"));
+    let group = Shape {
+        id: 3,
+        type_: Some("Group".into()),
+        sub_shapes: vec![m1],
+        attrs: vec![
+            ("ID".to_string(), "3".to_string()),
+            ("Type".to_string(), "Group".to_string()),
+        ],
+        ..Default::default()
+    };
+    doc.pages[0].shapes.push(Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![group],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    // Pre: the themed page makes the master's inherited Themed cell
+    // the resolution WINNER (the master-step themed arm).
+    let resolve_fill = |ed: &Editor, sid: i64| {
+        let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)?;
+        let chain = dc_core::scope::shape_chain(&ed.doc, page_id, sid).ok()?;
+        ed.doc
+            .resolve_cell_for_page(&ed.doc.pages[0], sh, &chain, "FillForegnd")
+    };
+    assert!(
+        resolve_fill(&ed, 1).is_some_and(|c| c.is_themed()),
+        "the inherited Themed master cell wins on the themed page"
+    );
+
+    ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+        .unwrap();
+
+    // The clone group is the new top-level shape; its member 1 is the
+    // detached target.
+    let clone_group = ed.doc.pages[0]
+        .shapes
+        .iter()
+        .find(|s| s.id != 2 && s.type_.as_deref() == Some("Group"))
+        .expect("the duplicate lands a new top-level group");
+    let clone_m1 = &clone_group.sub_shapes[0];
+    assert_eq!(
+        clone_m1
+            .sheet
+            .cell("FillForegnd")
+            .and_then(|c| c.v.as_deref()),
+        Some("Themed"),
+        "the themed master winner lands on the detached target"
+    );
+    // And the clone resolves themed — not its FillStyle's white.
+    let clone_id = clone_m1.id;
+    assert!(
+        resolve_fill(&ed, clone_id).is_some_and(|c| c.is_themed()),
+        "the detached clone keeps resolving the themed fill, not the style fallback"
+    );
+}
+
+/// #658: the mixed-style line-cascade bake ignored the page theme.
+/// The two-arg cascade walk is theme-less: a source line style whose
+/// `LineColor` is Themed walked PAST it to No Style's numeric, and
+/// that numeric snapshot overrode the themed color on the detached
+/// target. The bake now rides the page-aware walk — the Themed cell
+/// lands as the theme value carrier; theme-less pages keep the old
+/// walk's behavior (pinned by the sibling tests above).
+#[test]
+fn the_line_cascade_bake_honors_the_page_theme() {
+    let mut doc = themed_doc_with_page();
+    let page_id = doc.pages[0].id;
+    // No Style: the numeric the theme-less walk would bake.
+    let mut no_style = vsdx::model::StyleSheet {
+        id: 0,
+        ..Default::default()
+    };
+    no_style.sheet.set_cell("LineColor", Cell::value("0"));
+    // Style 2: the target's fill anchor (a distinct fill value).
+    let mut style2 = vsdx::model::StyleSheet {
+        id: 2,
+        ..Default::default()
+    };
+    style2.sheet.set_cell("FillForegnd", Cell::value("1"));
+    // Style 3: the source's line cascade — a Themed LineColor chained
+    // down to No Style.
+    let mut style3 = vsdx::model::StyleSheet {
+        id: 3,
+        ..Default::default()
+    };
+    style3.sheet.set_cell(
+        "LineColor",
+        Cell {
+            v: Some("Themed".into()),
+            f: Some("THEMEVAL()".into()),
+            ..Default::default()
+        },
+    );
+    style3
+        .attrs
+        .push(("LineStyle".to_string(), "0".to_string()));
+    doc.stylesheets.extend([no_style, style2, style3]);
+    // Master 7's child 1 carries only the line-style link — the line
+    // color lives on the STYLE cascade, which is what the bake exists
+    // to carry across the lost context.
+    let mchild1 = Shape {
+        id: 1,
+        line_style: Some(3),
+        ..Default::default()
+    };
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![mchild1],
+        ..Default::default()
+    });
+    // Page: instance 2 → group 3 → member 1 with a fill anchor and NO
+    // LineStyle field (the bake branch's condition).
+    let m1 = Shape {
+        id: 1,
+        fill_style: Some(2),
+        attrs: vec![
+            ("ID".to_string(), "1".to_string()),
+            ("Type".to_string(), "Shape".to_string()),
+            ("FillStyle".to_string(), "2".to_string()),
+        ],
+        ..Default::default()
+    };
+    let group = Shape {
+        id: 3,
+        type_: Some("Group".into()),
+        sub_shapes: vec![m1],
+        attrs: vec![
+            ("ID".to_string(), "3".to_string()),
+            ("Type".to_string(), "Group".to_string()),
+        ],
+        ..Default::default()
+    };
+    doc.pages[0].shapes.push(Shape {
+        id: 2,
+        type_: Some("Group".into()),
+        master: Some(7),
+        sub_shapes: vec![group],
+        ..Default::default()
+    });
+    let mut ed = Editor::new(doc);
+
+    // Pre: the themed cascade stops at the Themed cell — the line
+    // color the resolver has been winning.
+    let resolve_line = |ed: &Editor, sid: i64| {
+        let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)?;
+        let chain = dc_core::scope::shape_chain(&ed.doc, page_id, sid).ok()?;
+        ed.doc
+            .resolve_cell_for_page(&ed.doc.pages[0], sh, &chain, "LineColor")
+    };
+    assert!(
+        resolve_line(&ed, 1).is_some_and(|c| c.is_themed()),
+        "the source's line cascade answers Themed on the themed page"
+    );
+
+    ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
+        .unwrap();
+
+    let clone_group = ed.doc.pages[0]
+        .shapes
+        .iter()
+        .find(|s| s.id != 2 && s.type_.as_deref() == Some("Group"))
+        .expect("the duplicate lands a new top-level group");
+    let clone_m1 = &clone_group.sub_shapes[0];
+    assert_eq!(
+        clone_m1
+            .sheet
+            .cell("LineColor")
+            .and_then(|c| c.v.as_deref()),
+        Some("Themed"),
+        "the bake lands the Themed cell, not No Style's numeric"
+    );
+    assert_eq!(
+        clone_m1
+            .sheet
+            .cell("LineColor")
+            .and_then(|c| c.f.as_deref()),
+        Some("THEMEVAL()"),
+        "the theme value carrier keeps its formula"
+    );
+    let clone_id = clone_m1.id;
+    assert!(
+        resolve_line(&ed, clone_id).is_some_and(|c| c.is_themed()),
+        "the detached clone keeps resolving the themed line color"
+    );
 }
 
 /// #642 architecture review: a generic inheritance snapshot keeps

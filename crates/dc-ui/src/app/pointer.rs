@@ -34,6 +34,36 @@ impl App {
             self.snap_live.clear();
             if d.moved {
                 if let Some(page_id) = self.page_id() {
+                    // #475 S12 (closing round): the arm-time refusal is
+                    // not the whole story — undo runs MID-GESTURE
+                    // (`do_undo` never cancels a live drag) and can
+                    // restore a table around a shape whose press
+                    // cleared it (an undone ungroup), so the commit
+                    // re-resolves membership through the one predicate
+                    // and refuses wholesale, exactly like the arm: no
+                    // grid-incoherent move lands because ownership
+                    // changed under the pointer.
+                    let pressed_member = self.table_member_group(page_id, d.shape).is_some();
+                    let group_members = d
+                        .group
+                        .iter()
+                        .filter(|&&s| self.table_member_group(page_id, s).is_some())
+                        .count();
+                    if pressed_member || group_members > 0 {
+                        let outsiders = if pressed_member {
+                            d.group.len() - group_members
+                        } else {
+                            // The pressed shape itself rides along as
+                            // a non-member.
+                            d.group.len() - group_members + 1
+                        };
+                        self.status = if outsiders > 0 {
+                            crate::i18n::strs().msg_table_mixed_selection_refused()
+                        } else {
+                            crate::i18n::strs().msg_table_cell_move_refused()
+                        };
+                        return;
+                    }
                     // Moving a multi-selection moves every member by the
                     // same delta, as one undo step. The group was
                     // captured at press time (members of the selection
@@ -61,7 +91,12 @@ impl App {
                             page_id,
                             &self.container_member_ids(page_id, d.shape),
                         );
-                        if member_ids.is_empty() {
+                        // Both move arms report whether the move
+                        // actually applied (S12 closing round): a
+                        // failed apply's error is in `status` per the
+                        // `App::apply` contract, and the skip note
+                        // below must not overwrite it.
+                        let moved = if member_ids.is_empty() {
                             let label = crate::i18n::strs().msg_undo_move_shape(d.shape);
                             let cmd = self.move_cmd_for(page_id, d.shape, d.last_pin);
                             // #108: glued connectors re-attach and
@@ -148,13 +183,13 @@ impl App {
                                     if let Some(r) = reroute {
                                         glue_cmds.push(r);
                                     }
-                                    self.apply(Macro::new(label, glue_cmds));
+                                    self.apply(Macro::new(label, glue_cmds))
                                 }
                                 None => match reroute {
                                     Some(r) => {
                                         let mut all = vec![cmd];
                                         all.push(r);
-                                        self.apply(Macro::new(label, all));
+                                        self.apply(Macro::new(label, all))
                                     }
                                     None => self.apply_boxed(&label, cmd),
                                 },
@@ -213,13 +248,16 @@ impl App {
                             self.apply(Macro::new(
                                 crate::i18n::strs().msg_move_container_and_members(),
                                 cmds,
-                            ));
-                        }
+                            ))
+                        };
                         // #475 S7: set AFTER the apply, so the skip
                         // note survives the move's own apply label —
                         // the last thing the status bar shows is why
-                        // cells were left behind.
-                        if skipped_cells > 0 {
+                        // cells were left behind. (S12 closing round:
+                        // only after a SUCCESSFUL move — a failed
+                        // apply's error stays, per the `App::apply`
+                        // contract.)
+                        if moved && skipped_cells > 0 {
                             self.status = crate::i18n::strs()
                                 .msg_table_cells_skipped_in_container_move(skipped_cells);
                         }
