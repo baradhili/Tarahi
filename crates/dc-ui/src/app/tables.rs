@@ -52,7 +52,11 @@ impl App {
     /// page. Every lane value is the GRID READER's — an absent lane
     /// row's documented default included: `SetRowCell` materializes
     /// the row on first edit, so the reader pins the scaled value
-    /// instead of re-deriving the unscaled default — but a
+    /// instead of re-deriving the unscaled default — and each write
+    /// addresses THE ROW THE READER RESOLVES, its actual name in its
+    /// actual section (a `RowH.00` spelling or a document-first
+    /// section with a nonzero IX is written where it is read, never
+    /// shadowed by a canonical append beside it) — but a
     /// FORMULA-owned lane is skipped (`lane_formula_owned`): the
     /// author pinned the value and it is never ours to overwrite, so
     /// the row keeps evaluating while the other lanes scale, and a
@@ -103,10 +107,10 @@ impl App {
                 continue;
             };
             if scale_y {
-                push_lanes(t, page_id, "RowH", &g.row_h, ky, &mut cmds);
+                push_lanes(t, page_id, "RowH.", &g.row_h, ky, &mut cmds);
             }
             if scale_x {
-                push_lanes(t, page_id, "ColW", &g.col_w, kx, &mut cmds);
+                push_lanes(t, page_id, "ColW.", &g.col_w, kx, &mut cmds);
             }
         }
         cmds
@@ -203,12 +207,19 @@ fn subtree_tables<'a>(sh: &'a Shape, out: &mut Vec<&'a Shape>) {
     }
 }
 
-/// The re-sync writes for ONE axis's lanes: every lane the reader
-/// sees, except a formula-owned row (never ours to overwrite) and a
-/// product that is not a writable lane value — non-finite, or a
-/// positive lane that underflows the multiply to zero (nothing
-/// resize_core's clamps can produce for real lanes) — leaving the
-/// lane rather than writing one the reader would refuse.
+/// The re-sync writes for ONE axis's lanes (`prefix` carries its
+/// dot — `"RowH."` / `"ColW."`): every lane the reader sees, each
+/// written to THE ROW THE READER RESOLVES (`lane_row_address` — its
+/// actual name in its actual section, so a `RowH.00` spelling or a
+/// document-first section with a nonzero IX is written where the
+/// reader reads it, never shadowed by a canonical append), except a
+/// formula-owned row (never ours to overwrite) and a product that
+/// is not a writable lane value — non-finite, or a positive lane
+/// that underflows the multiply to zero (nothing resize_core's
+/// clamps can produce for real lanes) — leaving the lane rather
+/// than writing one the reader would refuse. An ABSENT lane
+/// materializes the canonical name in the document-first section,
+/// where a first-occurrence reader takes it.
 fn push_lanes(
     t: &Shape,
     page: i64,
@@ -218,7 +229,17 @@ fn push_lanes(
     out: &mut Vec<Box<dyn dc_core::Command>>,
 ) {
     for (i, v) in values.iter().enumerate() {
-        let name = format!("{prefix}.{i}");
+        // The reader's first-occurrence rule is the write's
+        // addressing rule too (PR review): resolve the row the grid
+        // read its value from — or the canonical materialization
+        // when the lane is absent.
+        let (name, section_ix) = match crate::table::lane_row_address(t, prefix, i) {
+            Some((ix, name)) => (name, ix),
+            None => (
+                format!("{prefix}{i}"),
+                crate::table::user_section_ix(t).unwrap_or(0),
+            ),
+        };
         if crate::table::lane_formula_owned(t, &name) {
             continue;
         }
@@ -233,20 +254,27 @@ fn push_lanes(
         if !scaled.is_finite() || scaled <= 0.0 {
             continue;
         }
-        out.push(lane_resync_cmd(page, t.id, &name, scaled));
+        out.push(lane_resync_cmd(page, t.id, section_ix, &name, scaled));
     }
 }
 
 /// One lane-row write for the re-sync: `SetRowCell` on the table
-/// group's `User` section (ix 0 — the builder's single section),
-/// addressed by row NAME so a missing or locally deleted lane row
+/// group's `User` section, addressed by the RESOLVED row's section IX
+/// and its ACTUAL name (the reader's first-occurrence rule — see
+/// `push_lanes`), so a missing or locally deleted lane row
 /// materializes on first edit carrying the scaled value (#293's
 /// un-delete semantics included).
-fn lane_resync_cmd(page: i64, shape: i64, name: &str, v: f64) -> Box<dyn dc_core::Command> {
+fn lane_resync_cmd(
+    page: i64,
+    shape: i64,
+    section_ix: i64,
+    name: &str,
+    v: f64,
+) -> Box<dyn dc_core::Command> {
     Box::new(dc_core::SetRowCell::new(
         dc_core::Scope::Shape { page, shape },
         "User",
-        0,
+        section_ix,
         dc_core::commands::RowSel::Named(name.to_string()),
         "Value",
         vsdx::model::Cell::value(lane_value_string(v)),
@@ -747,6 +775,17 @@ mod tests {
         // The width axis is a no-op: the column lanes keep reading the
         // default — nothing was materialized on that axis.
         assert_eq!(cw1, cw0);
+        // PR review nitpick: the value-only assert above cannot tell
+        // a materialized default from a truly untouched row — pin
+        // that the deleted ColW.0 row is STILL locally deleted, so
+        // the reader's absent-lane default stays live for it.
+        assert!(
+            user_rows(&app, page_id, t)
+                .into_iter()
+                .find(|(_, n, _)| n.as_deref() == Some("ColW.0"))
+                .is_some_and(|(_, _, del)| del),
+            "ColW.0 stays locally deleted — the unchanged axis writes nothing"
+        );
         assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
 
         // Undo restores the PRE-resize view: the materialized lane row
@@ -937,6 +976,166 @@ mod tests {
         for (v0, v1) in cw0[1..].iter().zip(&cw1[1..]) {
             assert!((v1 - v0 * 0.5).abs() < 1e-9, "the ordinary lanes scale");
         }
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+    }
+
+    /// Every User row as (section IX, row name, locally deleted), in
+    /// document order — the addressing assertions' reader.
+    fn user_rows(app: &App, page_id: i64, sid: i64) -> Vec<(i64, Option<String>, bool)> {
+        shape_at(app, page_id, sid)
+            .sheet
+            .children
+            .iter()
+            .filter_map(|c| match c {
+                vsdx::model::SheetChild::Section(s) if s.name == "User" => Some(
+                    s.rows
+                        .iter()
+                        .map(|r| (s.ix, r.n.clone(), r.is_deleted()))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// Rename a User row — the reader's lenient lane spelling lever
+    /// (`RowH.00` parses as lane zero).
+    fn rename_user_row(app: &mut App, page_id: i64, sid: i64, from: &str, to: &str) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(from) && !r.is_deleted() {
+                            r.n = Some(to.to_string());
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{from} row on shape {sid}");
+    }
+
+    /// The S2 multi-section shape as a lever: the document-FIRST User
+    /// section takes a NONZERO IX, and an EMPTY User section takes
+    /// IX 0 after it. The reader resolves from the document-first
+    /// section whatever its IX.
+    fn demote_user_section_ix(app: &mut App, page_id: i64, sid: i64) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    sec.ix = 1;
+                    break;
+                }
+            }
+        }
+        sh.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "User".into(),
+                ix: 0,
+                ..vsdx::model::Section::default()
+            }));
+    }
+
+    #[test]
+    fn resize_resync_writes_the_row_the_reader_resolves() {
+        // PR review finding, fixed: the reader's suffix parse is
+        // lenient — `RowH.00` is lane zero — so the write must target
+        // the row under its OWN spelling. The first cut wrote the
+        // canonical `RowH.0` name: SetRowCell would append a second
+        // row the reader never takes (first occurrence wins), and the
+        // metadata would silently fail to follow the resize.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        rename_user_row(&mut app, page_id, t, "RowH.0", "RowH.00");
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w, h * 2.0), None);
+
+        // The write took effect on the RENAMED row — the reader now
+        // sees the scaled value (with the shadow-append bug it would
+        // still read 0.35).
+        let (rh1, _) = lanes(&app, page_id, t);
+        assert_eq!(rh1, vec![0.7, 0.7], "the reader's row carries the scale");
+        // And nothing was appended under the canonical spelling.
+        assert!(
+            !user_rows(&app, page_id, t)
+                .iter()
+                .any(|(_, n, _)| n.as_deref() == Some("RowH.0")),
+            "no canonical RowH.0 shadow row beside RowH.00"
+        );
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+    }
+
+    #[test]
+    fn resize_resync_writes_the_section_the_reader_resolves() {
+        // PR review finding (its "unverified" half confirmed against
+        // the S2 suite's own multi-section shape): the reader takes
+        // the document-FIRST User section whatever its IX — the first
+        // cut hardcoded IX 0, so with the real rows in a doc-first
+        // IX=1 section the write landed in the empty IX=0 section (a
+        // row the reader never takes), and the formula check
+        // inspected a different row than the write hit.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        demote_user_section_ix(&mut app, page_id, t);
+        // A formula on the doc-first section's RowH.1: the ownership
+        // check must inspect THAT row and skip it, whatever IX the
+        // write would target.
+        set_lane_formula(&mut app, page_id, t, "RowH.1", "GUARD(0.35 in)");
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w, h * 2.0), None);
+
+        // Lane 0 scaled through the doc-first section; the
+        // formula-owned lane 1 keeps its pinned value.
+        let (rh1, _) = lanes(&app, page_id, t);
+        assert_eq!(
+            rh1,
+            vec![0.7, 0.35],
+            "the free lane scaled in the reader's section, the guarded one untouched"
+        );
+        // The empty IX=0 section gained nothing — no shadow row, no
+        // materialized anything.
+        assert!(
+            user_rows(&app, page_id, t)
+                .iter()
+                .all(|(ix, _, _)| *ix == 1),
+            "every User row still lives in the doc-first IX=1 section"
+        );
+        // The formula survived on the row the reader takes.
+        assert!(crate::table::lane_formula_owned(
+            shape_at(&app, page_id, t),
+            "RowH.1"
+        ));
         assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
     }
 }

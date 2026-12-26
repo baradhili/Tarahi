@@ -150,6 +150,55 @@ pub fn lane_formula_owned(shape: &Shape, name: &str) -> bool {
         })
 }
 
+/// The lane row the READER resolves for lane `i` of one family
+/// (`"RowH."` / `"ColW."` — the prefix with its dot): the first row,
+/// across the `User` sections in document order and skipping
+/// locally deleted rows, whose name parses to that lane index —
+/// returned as (its section's IX, its ACTUAL name). The reader's
+/// suffix parse is lenient (`RowH.00` is lane zero), so a write must
+/// target THAT row under its own spelling: a canonical `RowH.0`
+/// appended beside it would be a second occurrence the reader never
+/// takes, and the section must be the one the row actually lives in
+/// (document order decides, not IX). `None` when no row resolves —
+/// the caller materializes the canonical name in the
+/// document-first section.
+pub fn lane_row_address(s: &Shape, prefix: &str, i: usize) -> Option<(i64, String)> {
+    for c in &s.sheet.children {
+        let SheetChild::Section(sec) = c else {
+            continue;
+        };
+        if sec.name != "User" {
+            continue;
+        }
+        for r in &sec.rows {
+            if r.is_deleted() {
+                continue;
+            }
+            let Some(name) = r.n.as_deref() else { continue };
+            if name
+                .strip_prefix(prefix)
+                .and_then(|sfx| sfx.trim().parse::<usize>().ok())
+                == Some(i)
+            {
+                return Some((sec.ix, name.to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// The document-first `User` section's IX — where a materialized
+/// lane row lands (`user_row_value`'s own targeting rule, so a
+/// first-occurrence reader takes it). `None` only for a sheet with
+/// no `User` section at all — never a readable table, whose
+/// `is_table` markers live in one.
+pub fn user_section_ix(s: &Shape) -> Option<i64> {
+    s.sheet.children.iter().find_map(|c| match c {
+        SheetChild::Section(sec) if sec.name == "User" => Some(sec.ix),
+        _ => None,
+    })
+}
+
 /// The parsed grid: counts materialized as lane-size vectors (top
 /// row / leftmost column first), inches throughout, plus the merged
 /// regions.
