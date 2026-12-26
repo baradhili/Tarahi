@@ -578,8 +578,7 @@ fn lock_for(cell: &str) -> Option<&'static str> {
 }
 
 /// A Protection flag is on when its cell (sheet-level or a Protection
-/// section cell/row) resolves non-zero — on the instance or its master
-/// source.
+/// section cell/row) resolves non-zero — on one sheet.
 fn sheet_locked(sheet: &vsdx::model::Sheet, name: &str) -> bool {
     let on = |c: Option<&Cell>| {
         c.and_then(|c| c.numeric())
@@ -591,6 +590,23 @@ fn sheet_locked(sheet: &vsdx::model::Sheet, name: &str) -> bool {
             .sections_named("Protection")
             .iter()
             .any(|sec| on(sec.cell(name)) || sec.rows.iter().any(|r| on(r.cell(name))))
+}
+
+/// A Protection flag resolved through the member's inheritance chain:
+/// its own sheet first, then the master source's (`instance_source`) —
+/// the EFFECTIVE lock the size skip and the subtree factor
+/// cancellation key on (#475 S10, matching the resize guard).
+fn member_locked(
+    doc: &Document,
+    m: &vsdx::model::Shape,
+    chain: &[&vsdx::model::Shape],
+    name: &str,
+) -> bool {
+    sheet_locked(&m.sheet, name)
+        || doc
+            .instance_source(m, chain)
+            .map(|src| sheet_locked(&src.sheet, name))
+            .unwrap_or(false)
 }
 
 /// The effective formula for `name` on `sh`: the instance cell's own
@@ -630,12 +646,17 @@ pub fn effective_formula(
 ///   guarded sizes keep their dimensions, and formula-driven cells
 ///   belong to the #97 cache-refresh walk that runs alongside the
 ///   resize macro;
-/// - a Protection lock (`LockWidth`/`LockHeight`) keeps the size;
-///   the position still scales;
-/// - nested groups recurse with the SAME factors: each level's
-///   members scale exactly once (the child group's own Xform scales
-///   as a member, and the no-scale convention means its members need
-///   the same factor applied directly).
+/// - an EFFECTIVE Protection lock (`LockWidth`/`LockHeight` — the
+///   member's own sheet, or its master source's) keeps the size; the
+///   position still scales (#475 S10: the lock resolves through the
+///   chain, matching the resize guard's effective semantics);
+/// - nested groups recurse with the SAME factors — except a child
+///   group's effectively locked axis, which cancels its factor for
+///   the subtree too (#475 S10: the frame's size cell kept, so
+///   scaled members would overflow the frame the lock held); each
+///   level's members scale exactly once (the child group's own Xform
+///   scales as a member, and the no-scale convention means its
+///   members need the same factor applied directly).
 pub fn scale_group_members(
     doc: &Document,
     page: i64,
@@ -681,7 +702,7 @@ fn scale_members_of(
                 continue; // a guarded group axis: nothing to scale
             }
             let is_size = matches!(name, "Width" | "Height");
-            if is_size && sheet_locked(&m.sheet, lock_for(name).unwrap_or("")) {
+            if is_size && member_locked(doc, m, &chain, lock_for(name).unwrap_or("")) {
                 continue;
             }
             // A real formula anywhere in the resolution chain marks the
@@ -725,7 +746,23 @@ fn scale_members_of(
             )));
         }
         if m.type_.as_deref() == Some("Group") {
-            scale_members_of(doc, page, m, kx, ky, cmds);
+            // A child group's effectively locked axis cancels its
+            // factor for the subtree too (#475 S10): the frame's size
+            // cell kept, so scaled members would overflow the frame
+            // the lock held.
+            let (mkx, mky) = (
+                if member_locked(doc, m, &chain, "LockWidth") {
+                    1.0
+                } else {
+                    kx
+                },
+                if member_locked(doc, m, &chain, "LockHeight") {
+                    1.0
+                } else {
+                    ky
+                },
+            );
+            scale_members_of(doc, page, m, mkx, mky, cmds);
         }
     }
 }

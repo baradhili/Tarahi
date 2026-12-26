@@ -16,9 +16,11 @@
 //!   itself (S9, `table_resize_resync` in `app/tables.rs`: every
 //!   table in the resized subtree gets `RowH.*` × ky / `ColW.*` × kx
 //!   as `SetRowCell` writes riding the resize's Macro, absent lanes
-//!   included). S10 adds the effective-lock cancellation — a locked
-//!   axis cancels its scale for the frame, the members and the
-//!   metadata alike.
+//!   included). An axis with an EFFECTIVE lock (S10 —
+//!   `LockWidth`/`LockHeight`, local or inherited through the shape
+//!   chain) cancels its scale for the frame, the members and the
+//!   metadata alike: member scaling already keeps a locked shape's
+//!   size, and the locked axis's lanes stay verbatim with it.
 //! - **Duplicate**: `DuplicateShape` renumbers the cloned subtree and
 //!   rewrites the copy's in-tree `Sheet.<id>!` formulas (#637), so a
 //!   duplicated table carries unique member IDs. The `User.Pos`

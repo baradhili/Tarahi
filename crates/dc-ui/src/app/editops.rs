@@ -326,8 +326,8 @@ impl App {
         // through this same commit, so one guard covers both arms;
         // the table group is not its own member, so the whole-table
         // resize keeps its ordinary group semantics (the lane
-        // metadata re-syncs below — S9; S10 adds the lock
-        // cancellation).
+        // metadata re-syncs below — S9, an effectively locked axis
+        // cancelling its scale — S10).
         if self.table_member_group(page_id, shape_id).is_some() {
             self.status = crate::i18n::strs().msg_table_cell_resize_refused();
             return;
@@ -422,8 +422,9 @@ impl App {
             // nested in it, never the page's other tables — so the
             // grid's lane rows follow the geometry they describe,
             // riding the same Macro: one undo reverts frame, members
-            // and metadata together. S10 adds the effective-lock
-            // cancellation.
+            // and metadata together. An axis with an EFFECTIVE lock
+            // cancels its scale there (S10): the lanes the lock held
+            // stay verbatim.
             cmds.extend(self.table_resize_resync(page_id, shape_id, nw / w, nh / h));
         }
         // Refresh the flattened group's inherited caches (sub-shape

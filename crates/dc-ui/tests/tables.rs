@@ -20,7 +20,11 @@
 //! S9 adds the corner-resize re-sync: the whole-table resize — and a
 //! resize of any ordinary group holding a table — scales the members
 //! AND recomputes the grid's lane rows to the same factors, one undo
-//! step reverting frame, members and metadata together.
+//! step reverting frame, members and metadata together. S10 adds the
+//! effective-lock cancellation: an axis an EFFECTIVE `LockWidth` /
+//! `LockHeight` guards (on the table or any member, local or
+//! inherited) keeps its lanes verbatim — scaled metadata would
+//! describe a grid the locked geometry cannot match.
 
 mod common;
 
@@ -942,6 +946,134 @@ fn corner_resizing_an_ordinary_group_resyncs_the_nested_table() {
     );
 
     // One Ctrl+Z restores the nested table's lane rows verbatim.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(lane_row(&h, page_id, tid, "RowH.0"), rh0s);
+    assert_eq!(lane_row(&h, page_id, tid, "ColW.0"), cw0s);
+}
+
+#[test]
+fn a_locked_axis_cancels_its_resync_scale() {
+    // S10: the table rides the wrapper's resize with `LockWidth` on
+    // its own sheet — member scaling keeps the locked frame's Width,
+    // so scaled ColW lanes would describe a grid the geometry cannot
+    // match. The locked axis keeps its lanes verbatim (still summing
+    // to the width the lock held) while the free axis re-syncs to
+    // the wrapper's ky.
+    let (mut h, page_id, tid) = harness_with_table();
+    let tc = shape_center(&h, tid);
+
+    // The wrapper: {ordinary group, table}, as in the S9 nested case.
+    let r1 = h
+        .state_mut()
+        .debug_add_rect_for_test((4.0, 4.0), (0.5, 0.5));
+    h.run();
+    let r2 = h
+        .state_mut()
+        .debug_add_rect_for_test((5.0, 4.5), (0.5, 0.5));
+    h.run();
+    let (r1c, r2c) = (shape_center(&h, r1), shape_center(&h, r2));
+    click_at(&mut h, r1c, egui::PointerButton::Primary);
+    shift_click_at(&mut h, r2c);
+    click_group_flyout_item(&mut h, r1, "Group");
+    let (_, g) = h
+        .state()
+        .debug_sel()
+        .expect("the ordinary group is selected");
+    let gc = shape_center(&h, g);
+    click_at(&mut h, gc, egui::PointerButton::Primary);
+    shift_click_at(&mut h, tc);
+    click_group_flyout_item(&mut h, tid, "Group");
+    let (_, gid) = h.state().debug_sel().expect("the wrapper is selected");
+
+    // The S10 lever: an EFFECTIVE LockWidth on the nested table.
+    h.state_mut()
+        .set_protection_for_test(page_id, tid, "LockWidth", true);
+    h.run();
+    let (tw0, th0) = (
+        cell_of(&h, page_id, tid, "Width"),
+        cell_of(&h, page_id, tid, "Height"),
+    );
+    let member = tid + 1;
+    let (mw0, mh0) = (
+        cell_of(&h, page_id, member, "Width"),
+        cell_of(&h, page_id, member, "Height"),
+    );
+    let (w0, h0) = (
+        cell_of(&h, page_id, gid, "Width"),
+        cell_of(&h, page_id, gid, "Height"),
+    );
+    let rh0s = lane_row(&h, page_id, tid, "RowH.0");
+    let cw0s = lane_row(&h, page_id, tid, "ColW.0");
+    let undo0 = h.state().debug_undo_len();
+
+    let br = h
+        .state()
+        .debug_sel_br_corner()
+        .expect("the wrapper has resize handles");
+    drag_naturally(&mut h, br, egui::vec2(60.0, 45.0));
+
+    let (w1, h1) = (
+        cell_of(&h, page_id, gid, "Width"),
+        cell_of(&h, page_id, gid, "Height"),
+    );
+    let ky = h1 / h0;
+    assert!(
+        w1 > w0 * 1.1 && h1 > h0 * 1.1,
+        "the wrapper grew: {w0:.3}x{h0:.3} -> {w1:.3}x{h1:.3}"
+    );
+    // Member scaling kept the locked frame's Width; the free axis
+    // scaled — the premise the cancellation keys on.
+    assert_eq!(
+        cell_of(&h, page_id, tid, "Width"),
+        tw0,
+        "the locked frame keeps its width"
+    );
+    assert!(
+        (cell_of(&h, page_id, tid, "Height") / th0 - ky).abs() < 1e-3,
+        "the free axis still scales with the wrapper (ky {ky:.3})"
+    );
+    // The axis cancels for the members too: the locked frame's cells
+    // keep their widths while their heights scale with the free axis
+    // — frame, members and lanes all agree the axis never scaled.
+    assert_eq!(
+        cell_of(&h, page_id, member, "Width"),
+        mw0,
+        "a cell of the locked frame keeps its width"
+    );
+    assert!(
+        (cell_of(&h, page_id, member, "Height") / mh0 - ky).abs() < 1e-3,
+        "the cell's height still scales with the free axis"
+    );
+    // The locked axis's lanes stay verbatim — still summing to the
+    // width the lock held; the free axis re-syncs.
+    assert_eq!(lane_row(&h, page_id, tid, "ColW.0"), cw0s);
+    let rh1 = lane_row(&h, page_id, tid, "RowH.0").parse::<f64>().unwrap();
+    let rh0 = rh0s.parse::<f64>().unwrap();
+    assert!(
+        (rh1 / rh0 - ky).abs() < 1e-3,
+        "RowH still follows the free ky: {rh0} -> {rh1}"
+    );
+    let cw_sum: f64 = (0..3)
+        .map(|j| {
+            lane_row(&h, page_id, tid, &format!("ColW.{j}"))
+                .parse::<f64>()
+                .unwrap()
+        })
+        .sum();
+    assert!(
+        (cw_sum - cell_of(&h, page_id, tid, "Width")).abs() < 1e-6,
+        "the kept lanes still sum to the locked frame's width: {cw_sum} vs {}",
+        cell_of(&h, page_id, tid, "Width")
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the wrapper resize with its re-sync is one undo step"
+    );
+
+    // One Ctrl+Z restores the scaled free axis verbatim (the locked
+    // axis was never written).
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
     h.run();
     assert_eq!(lane_row(&h, page_id, tid, "RowH.0"), rh0s);
