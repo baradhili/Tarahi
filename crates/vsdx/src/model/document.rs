@@ -435,13 +435,18 @@ impl Document {
             Some(c)
         };
         // Cells: the source's non-inherited cells (the master step's
-        // winners — `F='Inh'` cells never won it), skipping names the
-        // target owns outright.
+        // winners), plus the master step's THEMED winner — under a
+        // resolving page theme a `V='Themed' F='Inh'` cell WINS the
+        // master step (`resolve_cell_opt`'s themed arm, #658) and
+        // must land on the detached target or it falls back to its
+        // FillStyle value; theme-less the inherited cell never won
+        // and ordinary inherited caches never won either way — both
+        // stay skipped. Names the target owns outright are skipped.
         for child in &source.sheet.children {
             let SheetChild::Cell(name, cell) = child else {
                 continue;
             };
-            if cell.is_inherited() {
+            if cell.is_inherited() && !(themed && cell.is_themed()) {
                 continue;
             }
             let Some(snapshot) = materialized(cell) else {
@@ -544,7 +549,14 @@ impl Document {
                 {
                     continue;
                 }
-                if let Some(c) = self.stylesheet_cascade_cell(style_id, &name) {
+                // The page-aware walk (#658): armed with `themed`, a
+                // style chain whose LineColor is Themed stops at the
+                // Themed cell instead of walking past it to No Style —
+                // the theme-less walk would bake that numeric No
+                // Style snapshot over the themed color the resolver
+                // had been winning. Theme-less pages keep the
+                // two-arg walk's behavior exactly.
+                if let Some(c) = self.stylesheet_cascade_cell_opt(style_id, &name, themed) {
                     if let Some(snapshot) = materialized(&c) {
                         target.sheet.set_cell(&name, snapshot);
                     }
