@@ -15,6 +15,16 @@
 //! re-serialized `<Text>a </Text>` kept it) — no rule with
 //! node-boundary sensitivity can be invariant to the
 //! re-serialization it judges.
+//!
+//! #649 pins the xml:space stance: the mode is DELIBERATELY never
+//! consulted. The stamp rides the ROOT of every shipped part, so
+//! honoring it would keep the original's pretty-printed blanks while
+//! the tight re-serialization carries none — content equality would
+//! become formatting equality against Visio's own pretty-printing,
+//! and the corpus fails wholesale. Preserved formatting is the
+//! byte-equality leg's job (untouched parts compare byte-for-byte),
+//! and the run rule already keeps a blank wherever it is
+//! content-anchored, mode or no mode.
 
 use vsdx::canonical_form;
 
@@ -152,5 +162,57 @@ fn nbsp_is_character_data_not_xml_whitespace() {
         canonical_form(format!("<T><![CDATA[{nbsp}]]></T>").as_bytes()),
         canonical_form(b"<T></T>"),
         "a non-breaking space never drops as indentation"
+    );
+}
+
+#[test]
+fn xml_space_preserve_does_not_rescue_a_blank_run() {
+    // #649, the stance pinned as deliberate: the canonical walk
+    // never consults xml:space. The stamp rides the ROOT of every
+    // shipped part, so honoring it would keep the original's
+    // pretty-printed blanks while the tight re-serialization carries
+    // none — content equality would become formatting equality
+    // against Visio's own pretty-printing, and the corpus fails
+    // wholesale. Preserved formatting is the byte-equality leg's
+    // job (untouched parts compare byte-for-byte).
+    //
+    // The issue's symptom pair, pinned as the DECISION: a preserve
+    // scope does not rescue a whitespace-only run at markup edges.
+    assert_eq!(
+        canonical_form(b"<T xml:space=\"preserve\"><![CDATA[ ]]></T>"),
+        "<T xml:space=\"preserve\"></T>"
+    );
+    assert_eq!(
+        canonical_form(b"<T xml:space=\"preserve\"> </T>"),
+        "<T xml:space=\"preserve\"></T>"
+    );
+    // The corpus reality: preserve on the ROOT, pretty-printed
+    // children — the whole part is nominally one preserve scope,
+    // and its indentation still drops (the tight form is what the
+    // writer re-serializes).
+    assert_eq!(
+        canonical_form(
+            b"<VisioDocument xml:space=\"preserve\">\n  <T>a</T>\n  <U>b</U>\n</VisioDocument>"
+        ),
+        canonical_form(b"<VisioDocument xml:space=\"preserve\"><T>a</T><U>b</U></VisioDocument>"),
+        "root-stamped preserve keeps the comparison content-only"
+    );
+    // An inner override is equally out of scope — no mode tracking
+    // exists, on either value.
+    assert_eq!(
+        canonical_form(b"<R xml:space=\"preserve\"><T xml:space=\"default\"> </T></R>"),
+        "<R xml:space=\"preserve\"><T xml:space=\"default\"></T></R>"
+    );
+    // The contrast: the #522 content anchor operates mode or no
+    // mode — a blank flanked by character data is real data inside
+    // a preserve scope too.
+    assert_ne!(
+        canonical_form(b"<T xml:space=\"preserve\">a&amp; &amp;b</T>"),
+        canonical_form(b"<T xml:space=\"preserve\">a&amp;&amp;b</T>"),
+        "the run rule, not the mode, keeps content-anchored blanks"
+    );
+    assert_eq!(
+        canonical_form(b"<T xml:space=\"preserve\">a&amp; &amp;b</T>"),
+        "<T xml:space=\"preserve\">a&amp; &amp;b</T>"
     );
 }

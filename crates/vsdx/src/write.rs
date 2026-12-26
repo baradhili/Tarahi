@@ -4374,6 +4374,17 @@ fn reconcile_master_parts(
 /// - XML declaration, comments, PIs dropped; character data judged
 ///   by the WHOLE RUN between markup — an XML-whitespace-only run
 ///   (indentation) drops, any other run keeps every space (#522);
+/// - `xml:space` is DELIBERATELY not consulted (#649): the stamp
+///   rides the ROOT of every shipped part, so honoring the mode
+///   would keep every inter-element blank on the original side
+///   while the re-serialized side (tight, the writer never
+///   pretty-prints) carries none — content equality would become
+///   formatting equality against Visio's pretty-printing, and the
+///   corpus fails wholesale. The canonical leg proves CONTENT
+///   equality; a producer's preserved formatting rides the
+///   byte-equality leg when the part is untouched — and the run
+///   rule already keeps a blank wherever it is content-anchored
+///   (flanked by character data), mode or no mode;
 /// - attributes sorted by name, values unescaped then uniformly re-escaped;
 /// - empty elements normalized to the expanded `<n></n>` form;
 /// - CDATA and escaped text normalized to the same escaped form.
