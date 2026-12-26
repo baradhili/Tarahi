@@ -11,12 +11,14 @@
 //! metadata's owner stays unambiguous:
 //!
 //! - **Resize**: a group resize scales the members' literal XForm
-//!   cells only (`scale_group_members`); it does not rewrite these
-//!   `User` rows. The re-sync owner is THIS wave's steps S9/S10 —
-//!   detect the scaled table and append `SetRowCell` writes
-//!   recomputing `RowH.*` / `ColW.*` — not derivation from the
-//!   members. Until those steps land, lane metadata is
-//!   builder-written and update-free.
+//!   cells only (`scale_group_members`); the lane rows are NOT
+//!   derived from the members — the resize commit re-syncs them
+//!   itself (S9, `table_resize_resync` in `app/tables.rs`: every
+//!   table in the resized subtree gets `RowH.*` × ky / `ColW.*` × kx
+//!   as `SetRowCell` writes riding the resize's Macro, absent lanes
+//!   included). S10 adds the effective-lock cancellation — a locked
+//!   axis cancels its scale for the frame, the members and the
+//!   metadata alike.
 //! - **Duplicate**: `DuplicateShape` renumbers the cloned subtree and
 //!   rewrites the copy's in-tree `Sheet.<id>!` formulas (#637), so a
 //!   duplicated table carries unique member IDs. The `User.Pos`
@@ -125,6 +127,76 @@ fn user_prompt(shape: &Shape, name: &str) -> Option<String> {
     user_row(shape, name)
         .and_then(|r| r.cell("Prompt"))
         .and_then(|c| c.v.clone())
+}
+
+/// Does the named lane row's `Value` cell carry a real formula (an
+/// `F` that is neither `Inh` nor `No Formula`)? A formula-owned lane
+/// is never the resize re-sync's to write (#475 S9): the author
+/// pinned the value (a `GUARD`, a function), and overwriting the
+/// cell would destroy the formula silently — the same
+/// never-ours-to-write rule `scale_group_members` applies to a
+/// member's formula-driven Xform cells. The row keeps evaluating to
+/// what its author pinned; the re-sync leaves it and scales the
+/// other lanes. The reader still reads the row's cached `V`
+/// (`Cell::numeric` does not consult `F`), so such a lane stays a
+/// valid grid lane — readable, not writable. A locally deleted row
+/// is the reader's absent-lane case and remains materializable.
+pub fn lane_formula_owned(shape: &Shape, name: &str) -> bool {
+    user_row(shape, name)
+        .and_then(|r| r.cell("Value"))
+        .is_some_and(|c| {
+            c.f.as_deref()
+                .is_some_and(|f| f != "Inh" && f != "No Formula")
+        })
+}
+
+/// The lane row the READER resolves for lane `i` of one family
+/// (`"RowH."` / `"ColW."` — the prefix with its dot): the first row,
+/// across the `User` sections in document order and skipping
+/// locally deleted rows, whose name parses to that lane index —
+/// returned as (its section's IX, its ACTUAL name). The reader's
+/// suffix parse is lenient (`RowH.00` is lane zero), so a write must
+/// target THAT row under its own spelling: a canonical `RowH.0`
+/// appended beside it would be a second occurrence the reader never
+/// takes, and the section must be the one the row actually lives in
+/// (document order decides, not IX). `None` when no row resolves —
+/// the caller materializes the canonical name in the
+/// document-first section.
+pub fn lane_row_address(s: &Shape, prefix: &str, i: usize) -> Option<(i64, String)> {
+    for c in &s.sheet.children {
+        let SheetChild::Section(sec) = c else {
+            continue;
+        };
+        if sec.name != "User" {
+            continue;
+        }
+        for r in &sec.rows {
+            if r.is_deleted() {
+                continue;
+            }
+            let Some(name) = r.n.as_deref() else { continue };
+            if name
+                .strip_prefix(prefix)
+                .and_then(|sfx| sfx.trim().parse::<usize>().ok())
+                == Some(i)
+            {
+                return Some((sec.ix, name.to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// The document-first `User` section's IX — where a materialized
+/// lane row lands (`user_row_value`'s own targeting rule, so a
+/// first-occurrence reader takes it). `None` only for a sheet with
+/// no `User` section at all — never a readable table, whose
+/// `is_table` markers live in one.
+pub fn user_section_ix(s: &Shape) -> Option<i64> {
+    s.sheet.children.iter().find_map(|c| match c {
+        SheetChild::Section(sec) if sec.name == "User" => Some(sec.ix),
+        _ => None,
+    })
 }
 
 /// The parsed grid: counts materialized as lane-size vectors (top
@@ -559,6 +631,54 @@ mod tests {
             }
         }
         panic!("no User.{name} row to delete");
+    }
+
+    /// Set (or clear, `None`) a named User row's Value-cell formula —
+    /// the formula-owned-lane tests' lever.
+    fn set_user_formula(s: &mut Shape, name: &str, f: Option<&str>) {
+        for c in s.sheet.children.iter_mut() {
+            if let SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) && !r.is_deleted() {
+                            for (n, cell) in r.cells.iter_mut() {
+                                if n == "Value" {
+                                    cell.f = f.map(|f| f.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row to edit");
+    }
+
+    #[test]
+    fn lane_formula_owned_marks_only_real_formulas() {
+        let mut t = table_shape(10, 2, 2, (0.0, 0.0), (0.5, 0.25), CellDefaults::default());
+        assert!(
+            !lane_formula_owned(&t, "RowH.0"),
+            "a literal lane is writable"
+        );
+        set_user_formula(&mut t, "RowH.0", Some("GUARD(0.35 in)"));
+        assert!(
+            lane_formula_owned(&t, "RowH.0"),
+            "a real formula pins the lane"
+        );
+        // `Inh` and `No Formula` are not authored formulas — the row
+        // stays writable (a first edit materializes the literal, the
+        // #196 seeding semantics).
+        set_user_formula(&mut t, "RowH.1", Some("Inh"));
+        assert!(!lane_formula_owned(&t, "RowH.1"));
+        set_user_formula(&mut t, "ColW.0", Some("No Formula"));
+        assert!(!lane_formula_owned(&t, "ColW.0"));
+        // An absent or unknown row is the materializable absent-lane
+        // case, not a formula.
+        del_user_row(&mut t, "ColW.1");
+        assert!(!lane_formula_owned(&t, "ColW.1"));
+        assert!(!lane_formula_owned(&t, "RowH.9"));
     }
 
     /// Rewrite a member's `User.Pos` Prompt — the position codec

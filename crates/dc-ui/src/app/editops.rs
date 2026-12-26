@@ -325,8 +325,9 @@ impl App {
         // edit is #438, wave 5). The Size & Position panel routes
         // through this same commit, so one guard covers both arms;
         // the table group is not its own member, so the whole-table
-        // resize keeps its ordinary group semantics (S9/S10 re-sync
-        // the metadata after it).
+        // resize keeps its ordinary group semantics (the lane
+        // metadata re-syncs below — S9; S10 adds the lock
+        // cancellation).
         if self.table_member_group(page_id, shape_id).is_some() {
             self.status = crate::i18n::strs().msg_table_cell_resize_refused();
             return;
@@ -416,6 +417,14 @@ impl App {
                 nw / w,
                 nh / h,
             ));
+            // Tables (#475 S9): that scaling reached every table in the
+            // resized subtree — the selected shape plus every table
+            // nested in it, never the page's other tables — so the
+            // grid's lane rows follow the geometry they describe,
+            // riding the same Macro: one undo reverts frame, members
+            // and metadata together. S10 adds the effective-lock
+            // cancellation.
+            cmds.extend(self.table_resize_resync(page_id, shape_id, nw / w, nh / h));
         }
         // Refresh the flattened group's inherited caches (sub-shape
         // XForms, Txt block, row coordinates) to the new size — Visio's

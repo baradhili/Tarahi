@@ -1,8 +1,10 @@
 //! Tables (GitHub #475, #135 wave 1): the app-side substrate with no
 //! UI of its own — the ownership lookup every guard and later wave
-//! resolves through, and the plain insert the wave's tests commit
-//! through (the Insert ▸ Table dialog is wave 2; the plain insert is
-//! the commit half, with no Macro needed for one `AddShape`).
+//! resolves through, the plain insert the wave's tests commit through
+//! (the Insert ▸ Table dialog is wave 2; the plain insert is the
+//! commit half, with no Macro needed for one `AddShape`), and the
+//! resize re-sync that keeps a scaled table's lane metadata in step
+//! with its members (S9).
 //!
 //! `table_member_group` is THE membership predicate: it walks every
 //! group tree on the page, so a table nested inside an ordinary group
@@ -38,6 +40,80 @@ impl App {
             }
         }
         (movers, skipped)
+    }
+
+    /// #475 S9: the corner-resize metadata re-sync. A group resize
+    /// scales every member's literal Xform — a table's cells included —
+    /// and the grid's lane rows must follow that scaling or the
+    /// metadata describes a grid the drawing cannot match. The walk
+    /// covers the resized shape itself and every table NESTED in its
+    /// subtree (a table inside a resized ordinary group included),
+    /// starting from that subtree only — never every table on the
+    /// page. Every lane value is the GRID READER's — an absent lane
+    /// row's documented default included: `SetRowCell` materializes
+    /// the row on first edit, so the reader pins the scaled value
+    /// instead of re-deriving the unscaled default — and each write
+    /// addresses THE ROW THE READER RESOLVES, its actual name in its
+    /// actual section (a `RowH.00` spelling or a document-first
+    /// section with a nonzero IX is written where it is read, never
+    /// shadowed by a canonical append beside it) — but a
+    /// FORMULA-owned lane is skipped (`lane_formula_owned`): the
+    /// author pinned the value and it is never ours to overwrite, so
+    /// the row keeps evaluating while the other lanes scale, and a
+    /// written lane always parses back POSITIVE (the six-decimal house
+    /// form falls back to the shortest round-trip spelling when it
+    /// would round a tiny lane to zero — the reader refuses a
+    /// present-but-non-positive lane, and the re-sync must never
+    /// write a grid it just synchronized into unreadability; a
+    /// product that UNDERFLOWS the multiply to zero is skipped
+    /// outright, its old value left readable). The
+    /// writes ride the resize's own Macro — one undo step reverts
+    /// frame, members and metadata together. A no-op axis (the
+    /// frame's guarded axis, a same-size drag) writes nothing on
+    /// that axis, the same per-axis gate `scale_group_members`
+    /// applies; an unreadable grid has no lane values to recompute
+    /// and is left as it is. S10 adds the effective-lock
+    /// cancellation.
+    pub(super) fn table_resize_resync(
+        &self,
+        page_id: i64,
+        root_id: i64,
+        kx: f64,
+        ky: f64,
+    ) -> Vec<Box<dyn dc_core::Command>> {
+        const NO_SCALE: f64 = 1e-9;
+        let (scale_x, scale_y) = ((kx - 1.0).abs() >= NO_SCALE, (ky - 1.0).abs() >= NO_SCALE);
+        if !scale_x && !scale_y {
+            return Vec::new();
+        }
+        let Some(page) = self
+            .ed
+            .as_ref()
+            .and_then(|ed| ed.doc.pages.iter().find(|p| p.id == page_id))
+        else {
+            return Vec::new();
+        };
+        let Some(root) = vsdx::model::find_shape_by_id(&page.shapes, root_id) else {
+            return Vec::new();
+        };
+        let mut tables = Vec::new();
+        subtree_tables(root, &mut tables);
+        let mut cmds = Vec::new();
+        for t in tables {
+            let Some(g) = crate::table::grid(t) else {
+                // An unreadable grid (a present-but-invalid lane, a
+                // bad count) has no lane values to recompute — nothing
+                // to write, nothing to guess.
+                continue;
+            };
+            if scale_y {
+                push_lanes(t, page_id, "RowH.", &g.row_h, ky, &mut cmds);
+            }
+            if scale_x {
+                push_lanes(t, page_id, "ColW.", &g.col_w, kx, &mut cmds);
+            }
+        }
+        cmds
     }
 
     /// The owning table of shape `sid` at ANY depth: the nearest
@@ -114,6 +190,110 @@ impl App {
         });
         self.set_selection(Some((page_id, id)));
         self.sel_set = vec![(page_id, id)];
+    }
+}
+
+/// The tables in `sh`'s subtree, `sh` inclusive, in document order —
+/// the re-sync's walk (S9): a table nested in an ordinary group rides
+/// the resize with its own frame; a table inside another table (an
+/// edge the builder never makes) resolves innermost like the
+/// ownership walk does.
+fn subtree_tables<'a>(sh: &'a Shape, out: &mut Vec<&'a Shape>) {
+    if crate::table::is_table(sh) {
+        out.push(sh);
+    }
+    for s in &sh.sub_shapes {
+        subtree_tables(s, out);
+    }
+}
+
+/// The re-sync writes for ONE axis's lanes (`prefix` carries its
+/// dot — `"RowH."` / `"ColW."`): every lane the reader sees, each
+/// written to THE ROW THE READER RESOLVES (`lane_row_address` — its
+/// actual name in its actual section, so a `RowH.00` spelling or a
+/// document-first section with a nonzero IX is written where the
+/// reader reads it, never shadowed by a canonical append), except a
+/// formula-owned row (never ours to overwrite) and a product that
+/// is not a writable lane value — non-finite, or a positive lane
+/// that underflows the multiply to zero (nothing resize_core's
+/// clamps can produce for real lanes) — leaving the lane rather
+/// than writing one the reader would refuse. An ABSENT lane
+/// materializes the canonical name in the document-first section,
+/// where a first-occurrence reader takes it.
+fn push_lanes(
+    t: &Shape,
+    page: i64,
+    prefix: &str,
+    values: &[f64],
+    k: f64,
+    out: &mut Vec<Box<dyn dc_core::Command>>,
+) {
+    for (i, v) in values.iter().enumerate() {
+        // The reader's first-occurrence rule is the write's
+        // addressing rule too (PR review): resolve the row the grid
+        // read its value from — or the canonical materialization
+        // when the lane is absent.
+        let (name, section_ix) = match crate::table::lane_row_address(t, prefix, i) {
+            Some((ix, name)) => (name, ix),
+            None => (
+                format!("{prefix}{i}"),
+                crate::table::user_section_ix(t).unwrap_or(0),
+            ),
+        };
+        if crate::table::lane_formula_owned(t, &name) {
+            continue;
+        }
+        // A writable product is positive AND finite: a non-finite
+        // product is nothing resize_core's clamps can produce, and a
+        // positive lane that UNDERFLOWS the multiply to zero (a
+        // subnormal scaled down — finite, so a finite-only guard
+        // would pass it and write "0", a present-but-non-positive
+        // lane the grid reader refuses) leaves the lane unwritten,
+        // its old value readable (round-2 review).
+        let scaled = v * k;
+        if !scaled.is_finite() || scaled <= 0.0 {
+            continue;
+        }
+        out.push(lane_resync_cmd(page, t.id, section_ix, &name, scaled));
+    }
+}
+
+/// One lane-row write for the re-sync: `SetRowCell` on the table
+/// group's `User` section, addressed by the RESOLVED row's section IX
+/// and its ACTUAL name (the reader's first-occurrence rule — see
+/// `push_lanes`), so a missing or locally deleted lane row
+/// materializes on first edit carrying the scaled value (#293's
+/// un-delete semantics included).
+fn lane_resync_cmd(
+    page: i64,
+    shape: i64,
+    section_ix: i64,
+    name: &str,
+    v: f64,
+) -> Box<dyn dc_core::Command> {
+    Box::new(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape { page, shape },
+        "User",
+        section_ix,
+        dc_core::commands::RowSel::Named(name.to_string()),
+        "Value",
+        vsdx::model::Cell::value(lane_value_string(v)),
+    ))
+}
+
+/// The lane write's value string: the house six-decimal form, falling
+/// back to the shortest round-trip form when six decimals would
+/// round a positive lane to zero — a present-but-non-positive lane
+/// is exactly the grid reader's refusal case, and the re-sync must
+/// never write a grid the reader would reject (round-1 review).
+fn lane_value_string(v: f64) -> String {
+    let fixed = format!("{v:.6}");
+    if fixed.parse::<f64>().is_ok_and(|p| p > 0.0) {
+        fixed
+    } else {
+        // Only a positive lane rounding to zero lands here; Display
+        // round-trips the value exactly (no exponent form).
+        format!("{v}")
     }
 }
 
@@ -415,5 +595,547 @@ mod tests {
             !status.contains("table ungrouped"),
             "an ordinary group breaks with its plain label: {status}"
         );
+    }
+
+    // ---- S9: corner-resize metadata re-sync ----
+
+    /// One shape by id, at any depth (the resize reads nested members).
+    fn shape_at(app: &App, page_id: i64, sid: i64) -> &Shape {
+        let page = app
+            .ed
+            .as_ref()
+            .unwrap()
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == page_id)
+            .unwrap();
+        vsdx::model::find_shape_by_id(&page.shapes, sid)
+            .unwrap_or_else(|| panic!("shape {sid} on page {page_id}"))
+    }
+
+    fn num(app: &App, page_id: i64, sid: i64, name: &str) -> f64 {
+        shape_at(app, page_id, sid)
+            .sheet
+            .cell(name)
+            .and_then(|c| c.numeric())
+            .unwrap_or_else(|| panic!("cell {name} on shape {sid}"))
+    }
+
+    /// A table's grid lanes: (row heights, column widths).
+    fn lanes(app: &App, page_id: i64, sid: i64) -> (Vec<f64>, Vec<f64>) {
+        let g = crate::table::grid(shape_at(app, page_id, sid)).expect("the grid reads");
+        (g.row_h, g.col_w)
+    }
+
+    /// Mark one of a TOP-LEVEL table's `User` rows locally deleted
+    /// (#293) — the absent-lane lever, straight on the model (test
+    /// setup, not a command under test).
+    fn del_user_row(app: &mut App, page_id: i64, sid: i64, name: &str) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) {
+                            r.attrs.push(("Del".into(), "1".into()));
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row on shape {sid}");
+    }
+
+    #[test]
+    fn resize_resync_scales_lanes_in_the_resized_subtree_only() {
+        // S9 core: the resize commit re-syncs every table in the
+        // RESIZED subtree and nothing else — a second table on the
+        // same page keeps its lanes verbatim (the spec's "never every
+        // table on the page"), and one undo reverts frame, members
+        // and metadata together.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, a) = app.sel.expect("the insert selects table A");
+        app.insert_table(4, 2);
+        let (_, b) = app.sel.expect("the insert selects table B");
+        let member = a + 1;
+        let (aw0, ah0, mw0, mh0) = (
+            num(&app, page_id, a, "Width"),
+            num(&app, page_id, a, "Height"),
+            num(&app, page_id, member, "Width"),
+            num(&app, page_id, member, "Height"),
+        );
+        let (bw0, bh0) = (
+            num(&app, page_id, b, "Width"),
+            num(&app, page_id, b, "Height"),
+        );
+        let (arh0, acw0) = lanes(&app, page_id, a);
+        let (brh0, bcw0) = lanes(&app, page_id, b);
+        let undo0 = app.debug_undo_len();
+
+        app.set_selection(Some((page_id, a)));
+        app.resize_core(|w, h| (w * 2.0, h * 1.5), None);
+
+        assert!((num(&app, page_id, a, "Width") - aw0 * 2.0).abs() < 1e-9);
+        assert!((num(&app, page_id, a, "Height") - ah0 * 1.5).abs() < 1e-9);
+        assert!(
+            (num(&app, page_id, member, "Width") - mw0 * 2.0).abs() < 1e-9
+                && (num(&app, page_id, member, "Height") - mh0 * 1.5).abs() < 1e-9,
+            "the members scaled with the frame"
+        );
+        let (arh1, acw1) = lanes(&app, page_id, a);
+        for (v0, v1) in arh0.iter().zip(&arh1) {
+            assert!(
+                (v1 - v0 * 1.5).abs() < 1e-9,
+                "RowH follows ky: {v0} -> {v1}"
+            );
+        }
+        for (v0, v1) in acw0.iter().zip(&acw1) {
+            assert!(
+                (v1 - v0 * 2.0).abs() < 1e-9,
+                "ColW follows kx: {v0} -> {v1}"
+            );
+        }
+        // The page's other table is OUTSIDE the resized subtree —
+        // frame and lanes verbatim.
+        assert_eq!(
+            (
+                num(&app, page_id, b, "Width"),
+                num(&app, page_id, b, "Height")
+            ),
+            (bw0, bh0)
+        );
+        assert_eq!(lanes(&app, page_id, b), (brh0, bcw0));
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+
+        // One undo reverts frame, members AND metadata together.
+        app.do_undo();
+        assert!((num(&app, page_id, a, "Width") - aw0).abs() < 1e-9);
+        assert!((num(&app, page_id, member, "Width") - mw0).abs() < 1e-9);
+        assert_eq!(lanes(&app, page_id, a), (arh0, acw0));
+    }
+
+    #[test]
+    fn resize_resync_pins_absent_lanes_and_skips_a_noop_axis() {
+        // The lane values are the GRID READER's: an absent lane (a
+        // locally deleted row — the reader substitutes the documented
+        // default) materializes at the SCALED value, so the grid
+        // stays in step with the scaled members instead of re-deriving
+        // the unscaled default. A no-op axis (the width kept) writes
+        // nothing on that axis — an absent ColW row stays absent.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        del_user_row(&mut app, page_id, t, "RowH.0");
+        del_user_row(&mut app, page_id, t, "ColW.0");
+        let (rh0, cw0) = lanes(&app, page_id, t);
+        assert_eq!(
+            rh0,
+            vec![
+                crate::table::DEFAULT_ROW_H_IN,
+                crate::table::DEFAULT_ROW_H_IN
+            ]
+        );
+        assert_eq!(
+            cw0,
+            vec![
+                crate::table::DEFAULT_COL_W_IN,
+                crate::table::DEFAULT_COL_W_IN,
+                crate::table::DEFAULT_COL_W_IN
+            ]
+        );
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w, h * 2.0), None);
+
+        // The height axis scaled: the absent lane materialized at the
+        // scaled default, the present one at its scaled value.
+        let (rh1, cw1) = lanes(&app, page_id, t);
+        assert_eq!(
+            rh1,
+            vec![
+                crate::table::DEFAULT_ROW_H_IN * 2.0,
+                crate::table::DEFAULT_ROW_H_IN * 2.0
+            ],
+            "both row lanes read the scaled height"
+        );
+        // The width axis is a no-op: the column lanes keep reading the
+        // default — nothing was materialized on that axis.
+        assert_eq!(cw1, cw0);
+        // PR review nitpick: the value-only assert above cannot tell
+        // a materialized default from a truly untouched row — pin
+        // that the deleted ColW.0 row is STILL locally deleted, so
+        // the reader's absent-lane default stays live for it.
+        assert!(
+            user_rows(&app, page_id, t)
+                .into_iter()
+                .find(|(_, n, _)| n.as_deref() == Some("ColW.0"))
+                .is_some_and(|(_, _, del)| del),
+            "ColW.0 stays locally deleted — the unchanged axis writes nothing"
+        );
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+
+        // Undo restores the PRE-resize view: the materialized lane row
+        // goes back to locally deleted, the frame to its old height.
+        app.do_undo();
+        assert_eq!(lanes(&app, page_id, t), (rh0, cw0));
+    }
+
+    /// Pin a lane row's Value cell with a formula (its cached V stays
+    /// — the reader keeps reading it) — the formula-owned-lane lever,
+    /// straight on the model (test setup, not a command under test).
+    fn set_lane_formula(app: &mut App, page_id: i64, sid: i64, name: &str, f: &str) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) && !r.is_deleted() {
+                            for (n, cell) in r.cells.iter_mut() {
+                                if n == "Value" {
+                                    cell.f = Some(f.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row on shape {sid}");
+    }
+
+    #[test]
+    fn resize_resync_leaves_formula_owned_lanes_alone() {
+        // Round-1 review finding, fixed: a lane row whose Value cell
+        // carries a real formula (readable through its cached V) is
+        // never the re-sync's to overwrite — `set_row_cell` replaces
+        // the slot wholesale, so a write would destroy the formula
+        // silently. The guarded lane keeps its pinned value; the
+        // other lanes scale; the resize itself commits (the lane is
+        // SKIPPED, not written — a refused macro child would abort
+        // the whole resize, #172).
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        set_lane_formula(&mut app, page_id, t, "RowH.0", "GUARD(0.35 in)");
+        let h0 = num(&app, page_id, t, "Height");
+        let (_, cw0) = lanes(&app, page_id, t);
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w * 1.5, h * 2.0), None);
+
+        assert!(
+            (num(&app, page_id, t, "Height") - h0 * 2.0).abs() < 1e-9,
+            "the resize itself commits — nothing is refused"
+        );
+        let (rh1, cw1) = lanes(&app, page_id, t);
+        assert_eq!(
+            rh1[0], 0.35,
+            "the formula-owned lane keeps its pinned value"
+        );
+        assert!(
+            (rh1[1] - 0.35 * 2.0).abs() < 1e-9,
+            "the free lane scales: {} -> {}",
+            0.35,
+            rh1[1]
+        );
+        for (v0, v1) in cw0.iter().zip(&cw1) {
+            assert!((v1 - v0 * 1.5).abs() < 1e-9, "the column lanes scale");
+        }
+        assert!(
+            crate::table::lane_formula_owned(shape_at(&app, page_id, t), "RowH.0"),
+            "the formula survives verbatim"
+        );
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+        // Undo restores the free lane; the guarded lane was never
+        // written.
+        app.do_undo();
+        assert_eq!(lanes(&app, page_id, t).0, vec![0.35, 0.35]);
+    }
+
+    /// Overwrite a lane row's Value cell text — the tiny-lane lever,
+    /// straight on the model (test setup, not a command under test).
+    fn set_lane_value(app: &mut App, page_id: i64, sid: i64, name: &str, v: &str) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) && !r.is_deleted() {
+                            for (n, cell) in r.cells.iter_mut() {
+                                if n == "Value" {
+                                    cell.v = Some(v.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row on shape {sid}");
+    }
+
+    #[test]
+    fn resize_resync_never_rounds_a_lane_to_zero() {
+        // Round-1b review finding, fixed: a tiny positive lane scaled
+        // by a deep shrink would have formatted to "0.000000" — a
+        // present-but-non-positive lane, the grid reader's refusal
+        // case, poisoning the very grid the re-sync exists to keep
+        // readable. The write falls back to a precision that keeps
+        // the lane positive.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        set_lane_value(&mut app, page_id, t, "ColW.0", "0.000001");
+        let w0 = num(&app, page_id, t, "Width");
+        let undo0 = app.debug_undo_len();
+
+        // Shrink to the resize's floor: kx = 0.05 / w0.
+        app.resize_core(|_w, h| (0.05, h), None);
+
+        // The grid still reads — without the fix, the ColW.0 write
+        // rounded the scaled tiny lane to zero and refused the grid.
+        let (_, cw1) = lanes(&app, page_id, t);
+        assert!(
+            cw1[0] > 0.0 && (cw1[0] / 1e-6 - 0.05 / w0).abs() < 1e-3,
+            "the tiny lane stays positive and scaled: {}",
+            cw1[0]
+        );
+        // The ordinary lanes keep positive six-decimal values.
+        for v in &cw1[1..] {
+            assert!(*v > 0.0, "an ordinary lane stays positive: {v}");
+        }
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+    }
+
+    #[test]
+    fn resize_resync_skips_a_lane_that_underflows_to_zero() {
+        // Round-2 review finding, fixed: a subnormal lane scaled by a
+        // shrink UNDERFLOWS the multiply to exactly zero — finite, so
+        // a finite-only guard would schedule the write and produce
+        // "0", a present-but-non-positive lane the grid reader
+        // refuses. The product must be positive: an underflowing lane
+        // is skipped and keeps its old, readable value.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        let tiny = f64::from_bits(1); // the smallest positive f64
+        set_lane_value(&mut app, page_id, t, "ColW.0", &format!("{tiny:e}"));
+        let (_, cw0) = lanes(&app, page_id, t);
+        assert_eq!(cw0[0], tiny, "the subnormal lane reads");
+        let undo0 = app.debug_undo_len();
+
+        // Halve the frame: 2.7 -> 1.35, kx = 0.5 exactly — tiny * 0.5
+        // sits on the round-to-even midpoint below the smallest
+        // subnormal and underflows to zero; the ordinary lanes scale
+        // exactly.
+        app.resize_core(|_w, h| (1.35, h), None);
+
+        let (_, cw1) = lanes(&app, page_id, t);
+        assert_eq!(
+            cw1[0], tiny,
+            "the underflowing lane keeps its old readable value"
+        );
+        for (v0, v1) in cw0[1..].iter().zip(&cw1[1..]) {
+            assert!((v1 - v0 * 0.5).abs() < 1e-9, "the ordinary lanes scale");
+        }
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+    }
+
+    /// Every User row as (section IX, row name, locally deleted), in
+    /// document order — the addressing assertions' reader.
+    fn user_rows(app: &App, page_id: i64, sid: i64) -> Vec<(i64, Option<String>, bool)> {
+        shape_at(app, page_id, sid)
+            .sheet
+            .children
+            .iter()
+            .filter_map(|c| match c {
+                vsdx::model::SheetChild::Section(s) if s.name == "User" => Some(
+                    s.rows
+                        .iter()
+                        .map(|r| (s.ix, r.n.clone(), r.is_deleted()))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// Rename a User row — the reader's lenient lane spelling lever
+    /// (`RowH.00` parses as lane zero).
+    fn rename_user_row(app: &mut App, page_id: i64, sid: i64, from: &str, to: &str) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(from) && !r.is_deleted() {
+                            r.n = Some(to.to_string());
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{from} row on shape {sid}");
+    }
+
+    /// The S2 multi-section shape as a lever: the document-FIRST User
+    /// section takes a NONZERO IX, and an EMPTY User section takes
+    /// IX 0 after it. The reader resolves from the document-first
+    /// section whatever its IX.
+    fn demote_user_section_ix(app: &mut App, page_id: i64, sid: i64) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    sec.ix = 1;
+                    break;
+                }
+            }
+        }
+        sh.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(vsdx::model::Section {
+                name: "User".into(),
+                ix: 0,
+                ..vsdx::model::Section::default()
+            }));
+    }
+
+    #[test]
+    fn resize_resync_writes_the_row_the_reader_resolves() {
+        // PR review finding, fixed: the reader's suffix parse is
+        // lenient — `RowH.00` is lane zero — so the write must target
+        // the row under its OWN spelling. The first cut wrote the
+        // canonical `RowH.0` name: SetRowCell would append a second
+        // row the reader never takes (first occurrence wins), and the
+        // metadata would silently fail to follow the resize.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        rename_user_row(&mut app, page_id, t, "RowH.0", "RowH.00");
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w, h * 2.0), None);
+
+        // The write took effect on the RENAMED row — the reader now
+        // sees the scaled value (with the shadow-append bug it would
+        // still read 0.35).
+        let (rh1, _) = lanes(&app, page_id, t);
+        assert_eq!(rh1, vec![0.7, 0.7], "the reader's row carries the scale");
+        // And nothing was appended under the canonical spelling.
+        assert!(
+            !user_rows(&app, page_id, t)
+                .iter()
+                .any(|(_, n, _)| n.as_deref() == Some("RowH.0")),
+            "no canonical RowH.0 shadow row beside RowH.00"
+        );
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+    }
+
+    #[test]
+    fn resize_resync_writes_the_section_the_reader_resolves() {
+        // PR review finding (its "unverified" half confirmed against
+        // the S2 suite's own multi-section shape): the reader takes
+        // the document-FIRST User section whatever its IX — the first
+        // cut hardcoded IX 0, so with the real rows in a doc-first
+        // IX=1 section the write landed in the empty IX=0 section (a
+        // row the reader never takes), and the formula check
+        // inspected a different row than the write hit.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        demote_user_section_ix(&mut app, page_id, t);
+        // A formula on the doc-first section's RowH.1: the ownership
+        // check must inspect THAT row and skip it, whatever IX the
+        // write would target.
+        set_lane_formula(&mut app, page_id, t, "RowH.1", "GUARD(0.35 in)");
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w, h * 2.0), None);
+
+        // Lane 0 scaled through the doc-first section; the
+        // formula-owned lane 1 keeps its pinned value.
+        let (rh1, _) = lanes(&app, page_id, t);
+        assert_eq!(
+            rh1,
+            vec![0.7, 0.35],
+            "the free lane scaled in the reader's section, the guarded one untouched"
+        );
+        // The empty IX=0 section gained nothing — no shadow row, no
+        // materialized anything.
+        assert!(
+            user_rows(&app, page_id, t)
+                .iter()
+                .all(|(ix, _, _)| *ix == 1),
+            "every User row still lives in the doc-first IX=1 section"
+        );
+        // The formula survived on the row the reader takes.
+        assert!(crate::table::lane_formula_owned(
+            shape_at(&app, page_id, t),
+            "RowH.1"
+        ));
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
     }
 }
