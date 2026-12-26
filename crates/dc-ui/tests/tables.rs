@@ -1079,3 +1079,44 @@ fn a_locked_axis_cancels_its_resync_scale() {
     assert_eq!(lane_row(&h, page_id, tid, "RowH.0"), rh0s);
     assert_eq!(lane_row(&h, page_id, tid, "ColW.0"), cw0s);
 }
+
+/// S11's round-trip fixture, built on disk: the committed generator
+/// for `corpus/synthetic/table_nondefault_lanes.vsdx`. The
+/// representation is dc-ui's (`table_shape`), so the generator lives
+/// with the wave's suite — `insert_table`'s build without the App
+/// plumbing (the page's next free id block, one `AddShape`, saved
+/// through the v0.2 write path). The lanes are deliberately
+/// NON-default — 1.25 in columns × 0.5 in rows against the reader's
+/// 0.9 / 0.35 — so a lane row dropped anywhere on the write path
+/// re-derives a visibly different grid instead of the default
+/// invisibly; `crates/dc/tests/table_roundtrip.rs` verifies the
+/// round-trip against it. Regenerate with
+/// `UPDATE_SNAPSHOTS=1 cargo test -p dc-ui --test tables` after
+/// changing the builder, then commit the result — a file in
+/// synthetic/ is never hand-edited (corpus/README.md).
+#[test]
+fn regenerates_corpus_table_fixture_when_asked() {
+    if std::env::var("UPDATE_SNAPSHOTS").is_err() {
+        return; // the committed fixture serves every ordinary run
+    }
+    let mut ed = dc_core::Editor::new_blank();
+    let page = ed.doc.pages[0].id;
+    let id = dc_core::commands::next_shape_id(&ed.doc, page);
+    let shape = dc_ui::table::table_shape(
+        id,
+        3,
+        3,
+        (2.0, 6.0),
+        (1.25, 0.5),
+        dc_ui::table::CellDefaults::default(),
+    );
+    ed.apply(dc_core::AddShape {
+        page,
+        parent: None,
+        shape,
+    })
+    .unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/table_nondefault_lanes.vsdx");
+    ed.save_as(&out).unwrap();
+}
