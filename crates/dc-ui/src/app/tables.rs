@@ -1,8 +1,10 @@
 //! Tables (GitHub #475, #135 wave 1): the app-side substrate with no
 //! UI of its own — the ownership lookup every guard and later wave
-//! resolves through, and the plain insert the wave's tests commit
-//! through (the Insert ▸ Table dialog is wave 2; the plain insert is
-//! the commit half, with no Macro needed for one `AddShape`).
+//! resolves through, the plain insert the wave's tests commit through
+//! (the Insert ▸ Table dialog is wave 2; the plain insert is the
+//! commit half, with no Macro needed for one `AddShape`), and the
+//! resize re-sync that keeps a scaled table's lane metadata in step
+//! with its members (S9).
 //!
 //! `table_member_group` is THE membership predicate: it walks every
 //! group tree on the page, so a table nested inside an ordinary group
@@ -38,6 +40,69 @@ impl App {
             }
         }
         (movers, skipped)
+    }
+
+    /// #475 S9: the corner-resize metadata re-sync. A group resize
+    /// scales every member's literal Xform — a table's cells included —
+    /// and the grid's lane rows must follow that scaling or the
+    /// metadata describes a grid the drawing cannot match. The walk
+    /// covers the resized shape itself and every table NESTED in its
+    /// subtree (a table inside a resized ordinary group included),
+    /// starting from that subtree only — never every table on the
+    /// page. Every lane value is the GRID READER's — an absent lane
+    /// row's documented default included: `SetRowCell` materializes
+    /// the row on first edit, so the reader pins the scaled value
+    /// instead of re-deriving the unscaled default. The writes ride
+    /// the resize's own Macro — one undo step reverts frame, members
+    /// and metadata together. A no-op axis (the frame's guarded axis,
+    /// a same-size drag) writes nothing on that axis, the same
+    /// per-axis gate `scale_group_members` applies; an unreadable
+    /// grid has no lane values to recompute and is left as it is. S10
+    /// adds the effective-lock cancellation.
+    pub(super) fn table_resize_resync(
+        &self,
+        page_id: i64,
+        root_id: i64,
+        kx: f64,
+        ky: f64,
+    ) -> Vec<Box<dyn dc_core::Command>> {
+        const NO_SCALE: f64 = 1e-9;
+        let (scale_x, scale_y) = ((kx - 1.0).abs() >= NO_SCALE, (ky - 1.0).abs() >= NO_SCALE);
+        if !scale_x && !scale_y {
+            return Vec::new();
+        }
+        let Some(page) = self
+            .ed
+            .as_ref()
+            .and_then(|ed| ed.doc.pages.iter().find(|p| p.id == page_id))
+        else {
+            return Vec::new();
+        };
+        let Some(root) = vsdx::model::find_shape_by_id(&page.shapes, root_id) else {
+            return Vec::new();
+        };
+        let mut tables = Vec::new();
+        subtree_tables(root, &mut tables);
+        let mut cmds = Vec::new();
+        for t in tables {
+            let Some(g) = crate::table::grid(t) else {
+                // An unreadable grid (a present-but-invalid lane, a
+                // bad count) has no lane values to recompute — nothing
+                // to write, nothing to guess.
+                continue;
+            };
+            if scale_y {
+                for (i, h) in g.row_h.iter().enumerate() {
+                    cmds.push(lane_resync_cmd(page_id, t.id, &format!("RowH.{i}"), h * ky));
+                }
+            }
+            if scale_x {
+                for (j, w) in g.col_w.iter().enumerate() {
+                    cmds.push(lane_resync_cmd(page_id, t.id, &format!("ColW.{j}"), w * kx));
+                }
+            }
+        }
+        cmds
     }
 
     /// The owning table of shape `sid` at ANY depth: the nearest
@@ -115,6 +180,36 @@ impl App {
         self.set_selection(Some((page_id, id)));
         self.sel_set = vec![(page_id, id)];
     }
+}
+
+/// The tables in `sh`'s subtree, `sh` inclusive, in document order —
+/// the re-sync's walk (S9): a table nested in an ordinary group rides
+/// the resize with its own frame; a table inside another table (an
+/// edge the builder never makes) resolves innermost like the
+/// ownership walk does.
+fn subtree_tables<'a>(sh: &'a Shape, out: &mut Vec<&'a Shape>) {
+    if crate::table::is_table(sh) {
+        out.push(sh);
+    }
+    for s in &sh.sub_shapes {
+        subtree_tables(s, out);
+    }
+}
+
+/// One lane-row write for the re-sync: `SetRowCell` on the table
+/// group's `User` section (ix 0 — the builder's single section),
+/// addressed by row NAME so a missing or locally deleted lane row
+/// materializes on first edit carrying the scaled value (#293's
+/// un-delete semantics included).
+fn lane_resync_cmd(page: i64, shape: i64, name: &str, v: f64) -> Box<dyn dc_core::Command> {
+    Box::new(dc_core::SetRowCell::new(
+        dc_core::Scope::Shape { page, shape },
+        "User",
+        0,
+        dc_core::commands::RowSel::Named(name.to_string()),
+        "Value",
+        vsdx::model::Cell::value(format!("{v:.6}")),
+    ))
 }
 
 #[cfg(test)]
@@ -415,5 +510,191 @@ mod tests {
             !status.contains("table ungrouped"),
             "an ordinary group breaks with its plain label: {status}"
         );
+    }
+
+    // ---- S9: corner-resize metadata re-sync ----
+
+    /// One shape by id, at any depth (the resize reads nested members).
+    fn shape_at(app: &App, page_id: i64, sid: i64) -> &Shape {
+        let page = app
+            .ed
+            .as_ref()
+            .unwrap()
+            .doc
+            .pages
+            .iter()
+            .find(|p| p.id == page_id)
+            .unwrap();
+        vsdx::model::find_shape_by_id(&page.shapes, sid)
+            .unwrap_or_else(|| panic!("shape {sid} on page {page_id}"))
+    }
+
+    fn num(app: &App, page_id: i64, sid: i64, name: &str) -> f64 {
+        shape_at(app, page_id, sid)
+            .sheet
+            .cell(name)
+            .and_then(|c| c.numeric())
+            .unwrap_or_else(|| panic!("cell {name} on shape {sid}"))
+    }
+
+    /// A table's grid lanes: (row heights, column widths).
+    fn lanes(app: &App, page_id: i64, sid: i64) -> (Vec<f64>, Vec<f64>) {
+        let g = crate::table::grid(shape_at(app, page_id, sid)).expect("the grid reads");
+        (g.row_h, g.col_w)
+    }
+
+    /// Mark one of a TOP-LEVEL table's `User` rows locally deleted
+    /// (#293) — the absent-lane lever, straight on the model (test
+    /// setup, not a command under test).
+    fn del_user_row(app: &mut App, page_id: i64, sid: i64, name: &str) {
+        let ed = app.ed.as_mut().expect("editor");
+        let page = ed
+            .doc
+            .pages
+            .iter_mut()
+            .find(|p| p.id == page_id)
+            .expect("page");
+        let sh = page
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .expect("the top-level table");
+        for c in sh.sheet.children.iter_mut() {
+            if let vsdx::model::SheetChild::Section(sec) = c {
+                if sec.name == "User" {
+                    for r in sec.rows.iter_mut() {
+                        if r.n.as_deref() == Some(name) {
+                            r.attrs.push(("Del".into(), "1".into()));
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no User.{name} row on shape {sid}");
+    }
+
+    #[test]
+    fn resize_resync_scales_lanes_in_the_resized_subtree_only() {
+        // S9 core: the resize commit re-syncs every table in the
+        // RESIZED subtree and nothing else — a second table on the
+        // same page keeps its lanes verbatim (the spec's "never every
+        // table on the page"), and one undo reverts frame, members
+        // and metadata together.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, a) = app.sel.expect("the insert selects table A");
+        app.insert_table(4, 2);
+        let (_, b) = app.sel.expect("the insert selects table B");
+        let member = a + 1;
+        let (aw0, ah0, mw0, mh0) = (
+            num(&app, page_id, a, "Width"),
+            num(&app, page_id, a, "Height"),
+            num(&app, page_id, member, "Width"),
+            num(&app, page_id, member, "Height"),
+        );
+        let (bw0, bh0) = (
+            num(&app, page_id, b, "Width"),
+            num(&app, page_id, b, "Height"),
+        );
+        let (arh0, acw0) = lanes(&app, page_id, a);
+        let (brh0, bcw0) = lanes(&app, page_id, b);
+        let undo0 = app.debug_undo_len();
+
+        app.set_selection(Some((page_id, a)));
+        app.resize_core(|w, h| (w * 2.0, h * 1.5), None);
+
+        assert!((num(&app, page_id, a, "Width") - aw0 * 2.0).abs() < 1e-9);
+        assert!((num(&app, page_id, a, "Height") - ah0 * 1.5).abs() < 1e-9);
+        assert!(
+            (num(&app, page_id, member, "Width") - mw0 * 2.0).abs() < 1e-9
+                && (num(&app, page_id, member, "Height") - mh0 * 1.5).abs() < 1e-9,
+            "the members scaled with the frame"
+        );
+        let (arh1, acw1) = lanes(&app, page_id, a);
+        for (v0, v1) in arh0.iter().zip(&arh1) {
+            assert!(
+                (v1 - v0 * 1.5).abs() < 1e-9,
+                "RowH follows ky: {v0} -> {v1}"
+            );
+        }
+        for (v0, v1) in acw0.iter().zip(&acw1) {
+            assert!(
+                (v1 - v0 * 2.0).abs() < 1e-9,
+                "ColW follows kx: {v0} -> {v1}"
+            );
+        }
+        // The page's other table is OUTSIDE the resized subtree —
+        // frame and lanes verbatim.
+        assert_eq!(
+            (
+                num(&app, page_id, b, "Width"),
+                num(&app, page_id, b, "Height")
+            ),
+            (bw0, bh0)
+        );
+        assert_eq!(lanes(&app, page_id, b), (brh0, bcw0));
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+
+        // One undo reverts frame, members AND metadata together.
+        app.do_undo();
+        assert!((num(&app, page_id, a, "Width") - aw0).abs() < 1e-9);
+        assert!((num(&app, page_id, member, "Width") - mw0).abs() < 1e-9);
+        assert_eq!(lanes(&app, page_id, a), (arh0, acw0));
+    }
+
+    #[test]
+    fn resize_resync_pins_absent_lanes_and_skips_a_noop_axis() {
+        // The lane values are the GRID READER's: an absent lane (a
+        // locally deleted row — the reader substitutes the documented
+        // default) materializes at the SCALED value, so the grid
+        // stays in step with the scaled members instead of re-deriving
+        // the unscaled default. A no-op axis (the width kept) writes
+        // nothing on that axis — an absent ColW row stays absent.
+        let (mut app, page_id) = blank_app();
+        app.insert_table(2, 3);
+        let (_, t) = app.sel.expect("the insert selects the table");
+        del_user_row(&mut app, page_id, t, "RowH.0");
+        del_user_row(&mut app, page_id, t, "ColW.0");
+        let (rh0, cw0) = lanes(&app, page_id, t);
+        assert_eq!(
+            rh0,
+            vec![
+                crate::table::DEFAULT_ROW_H_IN,
+                crate::table::DEFAULT_ROW_H_IN
+            ]
+        );
+        assert_eq!(
+            cw0,
+            vec![
+                crate::table::DEFAULT_COL_W_IN,
+                crate::table::DEFAULT_COL_W_IN,
+                crate::table::DEFAULT_COL_W_IN
+            ]
+        );
+        let undo0 = app.debug_undo_len();
+
+        app.resize_core(|w, h| (w, h * 2.0), None);
+
+        // The height axis scaled: the absent lane materialized at the
+        // scaled default, the present one at its scaled value.
+        let (rh1, cw1) = lanes(&app, page_id, t);
+        assert_eq!(
+            rh1,
+            vec![
+                crate::table::DEFAULT_ROW_H_IN * 2.0,
+                crate::table::DEFAULT_ROW_H_IN * 2.0
+            ],
+            "both row lanes read the scaled height"
+        );
+        // The width axis is a no-op: the column lanes keep reading the
+        // default — nothing was materialized on that axis.
+        assert_eq!(cw1, cw0);
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+
+        // Undo restores the PRE-resize view: the materialized lane row
+        // goes back to locally deleted, the frame to its old height.
+        app.do_undo();
+        assert_eq!(lanes(&app, page_id, t), (rh0, cw0));
     }
 }

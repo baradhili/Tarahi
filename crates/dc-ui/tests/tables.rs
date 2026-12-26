@@ -17,6 +17,10 @@
 //! grid-owned cells never ride a container move. S8 adds the one-way
 //! break: ungrouping a table flattens it into bare cell rectangles
 //! and reports it, while an ordinary group keeps the plain label.
+//! S9 adds the corner-resize re-sync: the whole-table resize — and a
+//! resize of any ordinary group holding a table — scales the members
+//! AND recomputes the grid's lane rows to the same factors, one undo
+//! step reverting frame, members and metadata together.
 
 mod common;
 
@@ -163,6 +167,14 @@ fn cell_of(h: &Harness<'_, App>, page_id: i64, sid: i64, name: &str) -> f64 {
         .debug_cell(page_id, sid, name)
         .and_then(|(v, _)| v.parse::<f64>().ok())
         .unwrap_or_else(|| panic!("{name} resolves on shape {sid}"))
+}
+
+/// A table group's lane row Value by name (`RowH.<i>` / `ColW.<j>`),
+/// as its written string (S9's undo assertions compare it verbatim).
+fn lane_row(h: &Harness<'_, App>, page_id: i64, sid: i64, row: &str) -> String {
+    h.state()
+        .debug_user_row(page_id, sid, row)
+        .unwrap_or_else(|| panic!("lane row {row} reads on shape {sid}"))
 }
 
 #[test]
@@ -465,7 +477,7 @@ fn the_whole_table_still_resizes_as_a_group() {
     // Negative control for the guard's predicate: the table group is
     // not its own member, so a page-level corner drag on it stays an
     // ordinary group resize — the frame grows and the members scale
-    // with it (S9/S10 own the metadata re-sync afterwards).
+    // with it (the lane re-sync S9's own cases below assert).
     let (mut h, page_id, tid) = harness_with_table();
     let member = tid + 1;
     let table_center = shape_center(&h, tid);
@@ -751,4 +763,187 @@ fn ungrouping_an_ordinary_group_keeps_the_plain_label() {
         undo0 + 1,
         "the break is one undo step"
     );
+}
+
+#[test]
+fn corner_resizing_the_whole_table_scales_lanes_with_the_frame() {
+    // S9: the whole-table resize re-syncs the grid metadata — the
+    // members' literal Xform scaled by the frame's factors, and the
+    // lane rows follow (`RowH.*` × ky, `ColW.*` × kx) in the same
+    // Macro, so one undo reverts frame, members and metadata together.
+    let (mut h, page_id, tid) = harness_with_table();
+    let member = tid + 1;
+    let table_center = shape_center(&h, tid);
+    click_at(&mut h, table_center, egui::PointerButton::Primary);
+    let (w0, h0, mw0, mh0) = (
+        cell_of(&h, page_id, tid, "Width"),
+        cell_of(&h, page_id, tid, "Height"),
+        cell_of(&h, page_id, member, "Width"),
+        cell_of(&h, page_id, member, "Height"),
+    );
+    let (rh0s, cw0s) = (
+        lane_row(&h, page_id, tid, "RowH.0"),
+        lane_row(&h, page_id, tid, "ColW.0"),
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    let br = h
+        .state()
+        .debug_sel_br_corner()
+        .expect("the table has resize handles");
+    drag_naturally(&mut h, br, egui::vec2(60.0, 45.0));
+
+    let (w1, h1, mw1, mh1) = (
+        cell_of(&h, page_id, tid, "Width"),
+        cell_of(&h, page_id, tid, "Height"),
+        cell_of(&h, page_id, member, "Width"),
+        cell_of(&h, page_id, member, "Height"),
+    );
+    let (kx, ky) = (w1 / w0, h1 / h0);
+    assert!(
+        w1 > w0 * 1.1 && h1 > h0 * 1.1,
+        "the frame grew: {w0:.3}x{h0:.3} -> {w1:.3}x{h1:.3}"
+    );
+    assert!(
+        (mw1 / mw0 - kx).abs() < 1e-3 && (mh1 / mh0 - ky).abs() < 1e-3,
+        "the members scale by the frame's factors: kx {kx:.3}, ky {ky:.3}"
+    );
+    let (rh1, cw1) = (
+        lane_row(&h, page_id, tid, "RowH.0").parse::<f64>().unwrap(),
+        lane_row(&h, page_id, tid, "ColW.0").parse::<f64>().unwrap(),
+    );
+    let (rh0, cw0) = (rh0s.parse::<f64>().unwrap(), cw0s.parse::<f64>().unwrap());
+    assert!(
+        (rh1 / rh0 - ky).abs() < 1e-3,
+        "RowH follows ky: {rh0} -> {rh1} (ky {ky:.3})"
+    );
+    assert!(
+        (cw1 / cw0 - kx).abs() < 1e-3,
+        "ColW follows kx: {cw0} -> {cw1} (kx {kx:.3})"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "geometry and metadata commit as one undo step"
+    );
+
+    // One Ctrl+Z reverts frame, members AND lane rows together.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(
+        lane_row(&h, page_id, tid, "RowH.0"),
+        rh0s,
+        "undo restores the row lane verbatim"
+    );
+    assert_eq!(lane_row(&h, page_id, tid, "ColW.0"), cw0s);
+    assert_eq!(cell_of(&h, page_id, tid, "Width"), w0);
+}
+
+#[test]
+fn corner_resizing_an_ordinary_group_resyncs_the_nested_table() {
+    // S9, the nested half: the re-sync walks the RESIZED SUBTREE — a
+    // table inside an ordinary group rides the group's resize, so its
+    // members scale and its lane rows re-sync to the wrapper's own
+    // factors. Building the wrapper takes two real gestures: grouping
+    // a set that CONTAINS the table nests INTO it (the #95 arm needs
+    // exactly one group in the set), so the ordinary group is made
+    // first and the wrapper groups {ordinary group, table} — two
+    // groups, the top-level arm.
+    let (mut h, page_id, tid) = harness_with_table();
+    let tc = shape_center(&h, tid);
+
+    // The ordinary group: two plain rects, clear of the table.
+    let r1 = h
+        .state_mut()
+        .debug_add_rect_for_test((4.0, 4.0), (0.5, 0.5));
+    h.run();
+    let r2 = h
+        .state_mut()
+        .debug_add_rect_for_test((5.0, 4.5), (0.5, 0.5));
+    h.run();
+    let (r1c, r2c) = (shape_center(&h, r1), shape_center(&h, r2));
+    click_at(&mut h, r1c, egui::PointerButton::Primary);
+    shift_click_at(&mut h, r2c);
+    assert_eq!(h.state().debug_sel_set_len(), 2, "both rects selected");
+    click_group_flyout_item(&mut h, r1, "Group");
+    let (_, g) = h
+        .state()
+        .debug_sel()
+        .expect("the ordinary group is selected");
+
+    // The wrapper: {ordinary group, table} — two groups in the set,
+    // so the Group command takes its top-level arm.
+    let gc = shape_center(&h, g);
+    click_at(&mut h, gc, egui::PointerButton::Primary);
+    shift_click_at(&mut h, tc);
+    assert_eq!(h.state().debug_sel_set_len(), 2, "group and table selected");
+    click_group_flyout_item(&mut h, tid, "Group");
+    let (_, gid) = h.state().debug_sel().expect("the wrapper is selected");
+    assert!(
+        h.state().debug_shape_page_rect(tid).is_some(),
+        "the table survives as a wrapper member"
+    );
+
+    let member = tid + 1;
+    let (w0, h0) = (
+        cell_of(&h, page_id, gid, "Width"),
+        cell_of(&h, page_id, gid, "Height"),
+    );
+    let (mw0, mh0) = (
+        cell_of(&h, page_id, member, "Width"),
+        cell_of(&h, page_id, member, "Height"),
+    );
+    let (rh0s, cw0s) = (
+        lane_row(&h, page_id, tid, "RowH.0"),
+        lane_row(&h, page_id, tid, "ColW.0"),
+    );
+    let undo0 = h.state().debug_undo_len();
+
+    let br = h
+        .state()
+        .debug_sel_br_corner()
+        .expect("the wrapper has resize handles");
+    drag_naturally(&mut h, br, egui::vec2(60.0, 45.0));
+
+    let (w1, h1) = (
+        cell_of(&h, page_id, gid, "Width"),
+        cell_of(&h, page_id, gid, "Height"),
+    );
+    let (kx, ky) = (w1 / w0, h1 / h0);
+    assert!(
+        w1 > w0 * 1.1 && h1 > h0 * 1.1,
+        "the wrapper grew: {w0:.3}x{h0:.3} -> {w1:.3}x{h1:.3}"
+    );
+    let (mw1, mh1) = (
+        cell_of(&h, page_id, member, "Width"),
+        cell_of(&h, page_id, member, "Height"),
+    );
+    assert!(
+        (mw1 / mw0 - kx).abs() < 1e-3 && (mh1 / mh0 - ky).abs() < 1e-3,
+        "the nested members scale through the wrapper: kx {kx:.3}, ky {ky:.3}"
+    );
+    let (rh1, cw1) = (
+        lane_row(&h, page_id, tid, "RowH.0").parse::<f64>().unwrap(),
+        lane_row(&h, page_id, tid, "ColW.0").parse::<f64>().unwrap(),
+    );
+    let (rh0, cw0) = (rh0s.parse::<f64>().unwrap(), cw0s.parse::<f64>().unwrap());
+    assert!(
+        (rh1 / rh0 - ky).abs() < 1e-3,
+        "the NESTED table's RowH re-syncs to the wrapper's ky: {rh0} -> {rh1}"
+    );
+    assert!(
+        (cw1 / cw0 - kx).abs() < 1e-3,
+        "the NESTED table's ColW re-syncs to the wrapper's kx: {cw0} -> {cw1}"
+    );
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 1,
+        "the wrapper resize with its re-sync is one undo step"
+    );
+
+    // One Ctrl+Z restores the nested table's lane rows verbatim.
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(lane_row(&h, page_id, tid, "RowH.0"), rh0s);
+    assert_eq!(lane_row(&h, page_id, tid, "ColW.0"), cw0s);
 }

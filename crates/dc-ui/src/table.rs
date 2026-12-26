@@ -11,12 +11,14 @@
 //! metadata's owner stays unambiguous:
 //!
 //! - **Resize**: a group resize scales the members' literal XForm
-//!   cells only (`scale_group_members`); it does not rewrite these
-//!   `User` rows. The re-sync owner is THIS wave's steps S9/S10 —
-//!   detect the scaled table and append `SetRowCell` writes
-//!   recomputing `RowH.*` / `ColW.*` — not derivation from the
-//!   members. Until those steps land, lane metadata is
-//!   builder-written and update-free.
+//!   cells only (`scale_group_members`); the lane rows are NOT
+//!   derived from the members — the resize commit re-syncs them
+//!   itself (S9, `table_resize_resync` in `app/tables.rs`: every
+//!   table in the resized subtree gets `RowH.*` × ky / `ColW.*` × kx
+//!   as `SetRowCell` writes riding the resize's Macro, absent lanes
+//!   included). S10 adds the effective-lock cancellation — a locked
+//!   axis cancels its scale for the frame, the members and the
+//!   metadata alike.
 //! - **Duplicate**: `DuplicateShape` renumbers the cloned subtree and
 //!   rewrites the copy's in-tree `Sheet.<id>!` formulas (#637), so a
 //!   duplicated table carries unique member IDs. The `User.Pos`
