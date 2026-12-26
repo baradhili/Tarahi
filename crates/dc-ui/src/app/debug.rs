@@ -193,6 +193,15 @@ impl App {
     pub fn debug_begin_text_edit_for_test(&mut self, shape: i64, draft: &str) {
         self.begin_text_edit(shape, draft.to_string());
     }
+    /// kittest (#648): end the in-place editor through the real exit
+    /// path — a planted session is abandoned (`false`) or committed
+    /// (`true`) exactly as the gestures route it, so a test never
+    /// leans on two consecutive begins (the second now commits the
+    /// first — the #648 contract).
+    #[doc(hidden)]
+    pub fn debug_end_text_edit_for_test(&mut self, commit: bool) {
+        self.end_text_edit(commit);
+    }
     /// kittest: the screen rect the editor overlay covers — the
     /// shape's text block mapped through the live view (#22).
     #[doc(hidden)]
