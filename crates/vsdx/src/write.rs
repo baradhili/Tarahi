@@ -4385,19 +4385,23 @@ pub fn canonical_form(bytes: &[u8]) -> String {
     let mut r = quick_xml::Reader::from_str(s);
     let mut out = String::new();
     let mut buf = Vec::new();
-    // #522: a whitespace-only text node is indentation only when it
-    // is adjacent to element markup — the previous event was
+    // #522: an XML-whitespace-only text node is indentation only when
+    // it is adjacent to element markup — the previous event was
     // Start/Empty/End (or the document start) or the next one is (or
     // it is the end of input). Between two character-data events —
     // text, a general reference, CDATA — it is character data itself
     // and must survive: dropping it made `a&amp; &amp;b` canonically
     // EQUAL to `a&amp;&amp;b` (a false PASS) and a re-spelled
     // CDATA/escaped pair canonically UNEQUAL (a false FAIL). The left
-    // neighbor is the running `prev_chardata`; the right needs one
-    // event of lookahead, so a whitespace-only node with a
-    // character-data left neighbor is held back for the next event to
-    // settle. Comments, declarations and PIs are not character data —
-    // they settle a held node like markup does.
+    // neighbor is the running `prev_chardata` over the CANONICAL
+    // stream (a dropped node leaves it untouched — it is not in the
+    // stream); the right needs one event of lookahead, so a
+    // whitespace-only node with a character-data left neighbor is
+    // held back for the next event to
+    // settle. Comments, declarations and PIs are TRANSPARENT: dropped
+    // from the output, but a document that differs only in them must
+    // canonicalize identically, so they neither settle a held node
+    // nor reset the left-neighbor flag.
     let mut prev_chardata = false;
     let mut held: Option<String> = None;
     loop {
@@ -4450,10 +4454,8 @@ pub fn canonical_form(bytes: &[u8]) -> String {
                 settle_held(&mut out, &mut held, false);
                 break;
             }
-            _ => {
-                settle_held(&mut out, &mut held, false);
-                prev_chardata = false;
-            }
+            // Comments, declarations and PIs (the DocType included).
+            _ => {}
         }
     }
     out
@@ -4471,29 +4473,37 @@ fn settle_held(out: &mut String, held: &mut Option<String>, next_chardata: bool)
 }
 
 /// One character-data run (text, a decoded reference, CDATA content)
-/// under the #522 adjacency rule. Blank-only content with a
-/// character-data LEFT neighbor is held for the next event to settle
-/// (it is character data, not indentation) — settling any earlier
-/// held node first, since this run is the character data on its
-/// right; with a markup left neighbor it is indentation and drops
-/// outright. Non-blank content settles a held predecessor the same
-/// way and is emitted.
+/// under the #522 adjacency rule, judged against the CANONICAL stream
+/// — the left neighbor is the last EMITTED or HELD run, so a blank
+/// node dropped as indentation is not in the stream and never flanks
+/// what follows it (a comment-split `<T> <!--c--> &amp;</T>` then
+/// drops both spaces like the comment-free `<T>  &amp;</T>`
+/// spelling). XML-whitespace-only content — the four characters XML
+/// calls whitespace, never Rust's Unicode `trim` (U+00A0 and friends
+/// are character data to XML, and the review round caught `trim`
+/// swallowing them) — with a character-data left neighbor is held for
+/// the next event to settle, settling any earlier held node first,
+/// since this run is the character data on its right; with a markup
+/// left neighbor it is indentation and drops outright. Any other
+/// content settles a held predecessor the same way and is emitted.
 fn push_chardata(
     out: &mut String,
     held: &mut Option<String>,
     prev_chardata: &mut bool,
     txt: String,
 ) {
-    if txt.trim().is_empty() {
+    if crate::parse::is_xml_whitespace(txt.as_bytes()) {
         if *prev_chardata {
             settle_held(out, held, true);
             *held = Some(esc_text(&txt));
         }
+        // A markup-left blank node drops as indentation and leaves the
+        // flag alone — it is not in the canonical stream.
     } else {
         settle_held(out, held, true);
         out.push_str(&esc_text(&txt));
+        *prev_chardata = true;
     }
-    *prev_chardata = true;
 }
 
 fn canon_tag(out: &mut String, e: &quick_xml::events::BytesStart<'_>, empty: bool) {

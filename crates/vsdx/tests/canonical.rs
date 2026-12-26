@@ -59,3 +59,41 @@ fn markup_flanked_whitespace_still_drops() {
         "indentation between elements is still ignored"
     );
 }
+
+#[test]
+fn comments_and_pis_are_transparent_to_the_lookahead() {
+    // #522 review round: the canonical form drops comments and PIs, so
+    // a document that differs only in them must canonicalize
+    // IDENTICALLY — they neither settle a held node nor reset the
+    // left-neighbor flag, either side of the held space.
+    let plain = canonical_form(b"<T>a&amp; &amp;b</T>");
+    assert_eq!(canonical_form(b"<T>a&amp; <!--c-->&amp;b</T>"), plain);
+    assert_eq!(canonical_form(b"<T>a&amp; <?p x?>&amp;b</T>"), plain);
+    // At the markup edge the drop matches the comment-free spelling:
+    // the comment is not character data on either side.
+    assert_eq!(canonical_form(b"<T>a&amp; <!--c--></T>"), "<T>a&amp;</T>");
+    assert_eq!(canonical_form(b"<T><!--c--> a&amp;</T>"), "<T> a&amp;</T>");
+    assert_eq!(canonical_form(b"<T> <!--c--> &amp;</T>"), "<T>&amp;</T>");
+}
+
+#[test]
+fn nbsp_is_character_data_not_xml_whitespace() {
+    // #522 review round: the blank-only predicate is XML 1.0
+    // whitespace (space, tab, CR, LF), never Rust's Unicode trim —
+    // U+00A0 is character data to XML and survives anywhere,
+    // including alone at an element edge.
+    let nbsp = "\u{a0}";
+    assert_eq!(
+        canonical_form(format!("<T><![CDATA[{nbsp}]]></T>").as_bytes()),
+        format!("<T>{nbsp}</T>")
+    );
+    assert_eq!(
+        canonical_form(format!("<T>{nbsp}</T>").as_bytes()),
+        format!("<T>{nbsp}</T>")
+    );
+    assert_ne!(
+        canonical_form(format!("<T><![CDATA[{nbsp}]]></T>").as_bytes()),
+        canonical_form(b"<T></T>"),
+        "a non-breaking space never drops as indentation"
+    );
+}
