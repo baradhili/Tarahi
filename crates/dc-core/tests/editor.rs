@@ -1433,6 +1433,84 @@ fn connects_edit_survives_save_and_reparse() {
     assert_eq!(conns.list[1].from_part, 12);
 }
 
+// #619: the AddConnect door refuses endpoints that resolve to no
+// shape on the owner — a dangling <Connect> row is never authored
+// (and #497's validator-side rule then never fires on a
+// Tarahi-authored package).
+#[test]
+fn add_connect_refuses_endpoints_that_resolve_to_nothing() {
+    let (ed, _tmp) = open_fixture();
+    let mut ed = ed;
+
+    // Page 0 carries shapes 1 and 2; 999 and 888 are on no sheet.
+    // Each missing endpoint is refused BY NAME, mirroring the owner's
+    // own `page {id} not found`, and nothing is authored — the list
+    // keeps its one fixture record (a failed apply never reaches the
+    // history push, so no undo step exists either).
+    for (name, id, connect) in [
+        (
+            "FromSheet",
+            999,
+            Connect::new(999, "BeginX", 9, 1, "PinX", 0),
+        ),
+        ("ToSheet", 888, Connect::new(2, "EndX", 12, 888, "PinX", 0)),
+    ] {
+        let err = ed
+            .apply(AddConnect {
+                owner: ConnectsOwner::Page(0),
+                connect,
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(&format!("{name} {id} not found on page:0")),
+            "the refusal names the missing endpoint: {err}"
+        );
+        assert_eq!(
+            ConnectsOwner::Page(0)
+                .read_connects(&ed.doc)
+                .unwrap()
+                .list
+                .len(),
+            1,
+            "the refused connect is not stored"
+        );
+    }
+
+    // Master owners resolve against the master's own shapes — the
+    // fixture's master 7 carries shape 1 only.
+    let err = ed
+        .apply(AddConnect {
+            owner: ConnectsOwner::Master(7),
+            connect: Connect::new(1, "BeginX", 9, 999, "PinX", 0),
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("ToSheet 999 not found on master:7"),
+        "the master arm refuses its missing endpoint: {err}"
+    );
+
+    // A member at ANY depth is a resolvable endpoint: grouping the
+    // page's shapes nests 1 and 2, and glue to the nested shapes
+    // still authors.
+    ed.apply(GroupShapes::new(0, vec![1, 2])).unwrap();
+    ed.apply(AddConnect {
+        owner: ConnectsOwner::Page(0),
+        connect: Connect::new(2, "EndX", 12, 1, "PinX", 0),
+    })
+    .unwrap();
+    assert_eq!(
+        ConnectsOwner::Page(0)
+            .read_connects(&ed.doc)
+            .unwrap()
+            .list
+            .len(),
+        2,
+        "the nested members resolve as endpoints"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Layers
 // ---------------------------------------------------------------------------
