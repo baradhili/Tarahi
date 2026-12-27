@@ -26,6 +26,10 @@ rusqlite = { version = "0.44", features = ["bundled", "limits"] }
 # writer beside it.
 calamine = { version = "0.41", default-features = false }
 rust_xlsxwriter = { version = "0.107", default-features = false }
+# #492: the validate --repair staging access rules on Windows (an
+# existing OUT's DACL onto the staging file, a private default for a
+# new one) — target-gated in dc, never built on Linux or wasm.
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
 
 # #539: the vendored font consts' bytes materialize once per codegen
 # unit that references them (consts carry no stable symbol), so a

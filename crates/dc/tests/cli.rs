@@ -761,6 +761,129 @@ fn validate_repair_publishes_owner_bits_only() {
     }
 }
 
+#[test]
+#[cfg(windows)]
+fn validate_repair_publishes_the_restricted_dacl_and_stages_private() {
+    // #492, the Windows twin of the owner-bits test above: the staging
+    // file opens under the staging directory's inherited access, so a
+    // repair used to publish whatever the directory granted — an
+    // explicit restriction on an existing OUT was lost across the
+    // rename, and the staging file itself was readable while the bytes
+    // landed. A restricted OUT (current user only) publishes exactly
+    // that restriction, and a fresh OUT (no predecessor) publishes the
+    // private default — also current user only.
+    let tmp = tempfile::tempdir().unwrap();
+    let broken = uncovered_part_package(tmp.path(), "windows-broken.vsdx");
+    // Case 1: an existing OUT keeps its own (explicit, restricted)
+    // access rules across the repair.
+    let restricted = tmp.path().join("restricted-out.vsdx");
+    std::fs::write(&restricted, b"previous drawing bytes").unwrap();
+    restrict_dacl_to_current_user(&restricted);
+    ok(&run(
+        tmp.path(),
+        &["validate", arg(&broken), "--repair", arg(&restricted)],
+    ));
+    assert_dacl_is_current_user_only(&restricted);
+    // Case 2: a fresh OUT publishes the private default — nothing the
+    // staging directory inherited survives the rename.
+    let fresh = tmp.path().join("fresh-out.vsdx");
+    ok(&run(
+        tmp.path(),
+        &["validate", arg(&broken), "--repair", arg(&fresh)],
+    ));
+    assert_dacl_is_current_user_only(&fresh);
+}
+
+/// The test's own restriction (the shipped helper lives in the
+/// binary): `icacls /inheritance:r /grant:r <user>:F` cuts the
+/// directory inheritance and leaves exactly one rule — the current
+/// user, full control.
+#[cfg(windows)]
+fn restrict_dacl_to_current_user(path: &Path) {
+    let user = std::env::var("USERNAME").expect("USERNAME on Windows");
+    let status = Command::new("icacls")
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r", &format!("{user}:F")])
+        .output()
+        .expect("spawn icacls");
+    assert!(
+        status.status.success(),
+        "icacls restrict failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+}
+
+/// The published file carries exactly one access rule — an allow for
+/// the current user — whatever the staging directory inherited is
+/// gone.
+#[cfg(windows)]
+fn assert_dacl_is_current_user_only(path: &Path) {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL};
+    use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows::Win32::Security::{
+        EqualSid, GetAce, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+        .expect("OpenProcessToken");
+    let sid = unsafe {
+        let mut len = 0u32;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+        let mut buffer = vec![0u8; len as usize];
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr().cast()),
+            len,
+            &mut len,
+        )
+        .expect("GetTokenInformation");
+        (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid
+    };
+    unsafe { CloseHandle(token).expect("CloseHandle") };
+
+    let name: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            windows::core::PCWSTR(name.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&mut dacl),
+            None,
+            &mut descriptor,
+        )
+    };
+    assert_eq!(
+        status, ERROR_SUCCESS,
+        "GetNamedSecurityInfoW reads the published file"
+    );
+    let (ace_count, ace_sid) = unsafe {
+        let acl = dacl.read();
+        let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+        GetAce(dacl, 0, &mut ace).expect("GetAce");
+        // ACCESS_ALLOWED_ACE: the 4-byte header and the 4-byte mask
+        // precede the SID's own bytes.
+        let ace_sid = PSID((ace as *const u8).add(8) as *mut core::ffi::c_void);
+        (acl.AceCount, ace_sid)
+    };
+    let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    assert_eq!(ace_count, 1, "exactly one access rule survives the repair");
+    unsafe { EqualSid(ace_sid, sid).expect("the one rule is the current user's") };
+}
+
 // ---------------------------------------------------------------------------
 // perf (#221): the wall-clock harness's observable contract — the
 // scenario report, baseline recording, the one-document JSON mode,

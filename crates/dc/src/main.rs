@@ -614,6 +614,19 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
             let staging = dir.join(format!(".dc-repair-{}.tmp", std::process::id()));
             let publish = (|| -> std::io::Result<()> {
                 let mut file = create_private(&staging)?;
+                // Access rules land BEFORE the bytes on Windows
+                // (#492): the staging file opens under the staging
+                // directory's inherited access, which a shared
+                // directory can widen past an existing OUT's own
+                // rules — on the staging file while it is written and
+                // on the published file after the rename. An existing
+                // OUT's own rules go on first, so publishing keeps
+                // them; a new OUT gets the private default
+                // (stage_windows_access). Unix needs nothing here —
+                // create_private opens 0600 — and narrows to OUT's
+                // owner bits after the write, below.
+                #[cfg(windows)]
+                stage_windows_access(out, &file);
                 // Exclusively created — ours from here (CodeRabbit
                 // round 5): cleanup is armed only NOW, so a create
                 // failure (a concurrent invocation's staging file)
@@ -800,6 +813,161 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     #[cfg(not(unix))]
     {
         std::fs::File::create_new(path)
+    }
+}
+
+/// Windows staging access (#492): `create_private`'s non-Unix arm
+/// opens the staging file under the staging directory's inherited
+/// access rules, so on NTFS a shared directory leaves it readable by
+/// users an existing OUT excluded — both on the staging file while
+/// the bytes land and, after the rename, on the published file. Give
+/// the staging file rules that make publishing safe BEFORE any bytes
+/// are written: an existing OUT's own DACL, protected from the
+/// staging directory's inheritance, so the published file keeps
+/// exactly the access rules OUT had; anything else — OUT missing, or
+/// its DACL unreadable — falls back to the private default, the
+/// current user only, so a repaired file comes out no wider than its
+/// predecessor (the same safe direction the Unix branch takes: group
+/// and other are never carried onto a file the repair created).
+/// Best effort, like the Unix branch: on a volume that carries no
+/// access rules (FAT/exFAT) the default does not apply and the file
+/// ships with whatever the volume supports.
+#[cfg(windows)]
+fn stage_windows_access(out: &Path, file: &std::fs::File) {
+    use std::iter::once;
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL};
+    use windows::Win32::Security::Authorization::{
+        GetNamedSecurityInfoW, SetSecurityInfo, SE_FILE_OBJECT,
+    };
+    use windows::Win32::Security::ACL;
+    use windows::Win32::Security::{
+        DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    };
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain(once(0)).collect()
+    }
+
+    let handle = HANDLE(file.as_raw_handle());
+    // PROTECTED everywhere: the rules applied here are the WHOLE rule
+    // set — the staging directory's inherited grants must never
+    // re-arm on top of them (the widening this fix removes).
+    let protected = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+
+    let mut secured = false;
+    if std::fs::metadata(out).is_ok() {
+        let name = wide(out);
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // Read OUT's own DACL, apply it to the staging file, then
+        // free the descriptor the read allocated. OWNER and GROUP are
+        // deliberately left out — the defect here is access rules,
+        // and setting a foreign owner would fail the whole copy for
+        // no access-rule gain.
+        unsafe {
+            let read = GetNamedSecurityInfoW(
+                PCWSTR(name.as_ptr()),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                Some(&mut dacl),
+                None,
+                &mut descriptor,
+            );
+            if read == ERROR_SUCCESS && !dacl.is_null() {
+                secured = SetSecurityInfo(
+                    handle,
+                    SE_FILE_OBJECT,
+                    protected,
+                    None,
+                    None,
+                    Some(dacl),
+                    None,
+                ) == ERROR_SUCCESS;
+            }
+            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        }
+    }
+    if !secured {
+        // No predecessor to preserve (or its rules would not read):
+        // the private default, the current user only.
+        if let Some(dacl) = private_dacl_for_current_user() {
+            unsafe {
+                SetSecurityInfo(
+                    handle,
+                    SE_FILE_OBJECT,
+                    protected,
+                    None,
+                    None,
+                    Some(dacl.as_ptr().cast()),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+/// The private-by-default DACL: one allow ACE — full control for the
+/// current user — the Windows direction of the Unix branch's 0600
+/// (Administrators retain recovery through ownership, like root on
+/// Unix). Sized to the on-disk ACL layout: the 4-byte ACE header and
+/// the 4-byte mask precede the SID's own bytes, so the ACE occupies
+/// `size_of::<ACCESS_ALLOWED_ACE>()` minus its `SidStart` member plus
+/// the SID length. `None` when the process token would not read
+/// (nothing to restrict by).
+#[cfg(windows)]
+fn private_dacl_for_current_user() -> Option<Vec<u32>> {
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE};
+    use windows::Win32::Security::{
+        AddAccessAllowedAce, GetLengthSid, GetTokenInformation, InitializeAcl, TokenUser,
+        ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let read_user = || -> Option<Vec<u32>> {
+            // Two-call GetTokenInformation: query, size, then read the
+            // TOKEN_USER (the SID rides behind it in the same buffer).
+            let mut len = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+            if len == 0 {
+                return None;
+            }
+            let mut buffer = vec![0u8; len as usize];
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast()),
+                len,
+                &mut len,
+            )
+            .ok()?;
+            let sid = (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+            if sid.0.is_null() {
+                return None;
+            }
+            let ace_size = std::mem::size_of::<ACCESS_ALLOWED_ACE>() as u32
+                - std::mem::size_of::<u32>() as u32
+                + GetLengthSid(sid);
+            let acl_size = std::mem::size_of::<ACL>() as u32 + ace_size;
+            // The u32 backing keeps the DWORD alignment the ACL layout
+            // requires.
+            let mut acl = vec![0u32; acl_size.div_ceil(4) as usize];
+            let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
+            InitializeAcl(acl_ptr, acl_size, ACL_REVISION).ok()?;
+            AddAccessAllowedAce(acl_ptr, ACL_REVISION, GENERIC_ALL.0, sid).ok()?;
+            Some(acl)
+        };
+        let result = read_user();
+        let _ = CloseHandle(token);
+        result
     }
 }
 
