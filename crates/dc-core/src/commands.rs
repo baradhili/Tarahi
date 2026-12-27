@@ -5525,7 +5525,11 @@ fn numbered_part(name: &str, stem: &str) -> Option<usize> {
 /// One past the highest `{dir}/{stem}{N}.xml` among the modeled parts
 /// and the parts already present in the retained package — names
 /// comparing under OPC equivalence, so a stored `PAGE2.XML` reserves
-/// `page2.xml` whether anything models it or not.
+/// `page2.xml` whether anything models it or not. Checked: a hand-made
+/// part whose number is `usize::MAX` leaves no room above the
+/// maximum, so the allocator falls back to the first free number
+/// under the same stem (scanning from 1, where this numbering
+/// starts) instead of wrapping.
 fn next_numbered_part<'a>(
     doc: &Document,
     dir: &str,
@@ -5533,9 +5537,11 @@ fn next_numbered_part<'a>(
     modeled: impl Iterator<Item = &'a str>,
 ) -> usize {
     let mut max = 0usize;
+    let mut numbers = Vec::new();
     for part in modeled {
         if let Some(n) = numbered_part(part, stem) {
             max = max.max(n);
+            numbers.push(n);
         }
     }
     if let Some(pkg) = &doc.package {
@@ -5544,9 +5550,20 @@ fn next_numbered_part<'a>(
             if lower.starts_with(dir) && lower.ends_with(".xml") && !lower.contains("_rels") {
                 if let Some(n) = numbered_part(name, stem) {
                     max = max.max(n);
+                    numbers.push(n);
                 }
             }
         }
+    }
+    if max == usize::MAX {
+        // Exhausted: every number this allocator could hand out above
+        // the maximum is gone, so hand out the first free one — the
+        // taken set is bounded by the part count, so the scan
+        // terminates.
+        let taken: std::collections::HashSet<usize> = numbers.into_iter().collect();
+        return (1..)
+            .find(|n| !taken.contains(n))
+            .expect("the taken set is finite, so a free number exists");
     }
     max + 1
 }
