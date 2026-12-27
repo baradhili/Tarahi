@@ -853,10 +853,9 @@ impl StagingCleanup {
         use windows::Win32::Foundation::HANDLE;
         use windows::Win32::Storage::FileSystem::{
             FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
-            FILE_INFO_BY_HANDLE_CLASS,
         };
 
-        let mut info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+        let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
         unsafe {
             let _ = SetFileInformationByHandle(
                 HANDLE(self.handle.as_raw_handle()),
@@ -1055,7 +1054,9 @@ fn stage_windows_access(out: &Path, file: &std::fs::File) {
             &mut descriptor,
         );
         if read == ERROR_SUCCESS && !dacl.is_null() {
-            SetSecurityInfo(
+            // Best effort (the doc comment): the outcome on failure is
+            // the creation default — tighter, never wider.
+            let _ = SetSecurityInfo(
                 handle,
                 SE_FILE_OBJECT,
                 protected,

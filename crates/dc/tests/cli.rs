@@ -773,7 +773,7 @@ fn validate_repair_publishes_the_restricted_dacl_and_stages_private() {
     // private default — also current user only.
     let tmp = tempfile::tempdir().unwrap();
     let broken = uncovered_part_package(tmp.path(), "windows-broken.vsdx");
-    use windows::Win32::Foundation::GENERIC_ALL;
+    use windows::Win32::Foundation::{GENERIC_ALL, GENERIC_READ};
     // Case 1: an existing OUT keeps its own (explicit, restricted)
     // access rules across the repair.
     let restricted = tmp.path().join("restricted-out.vsdx");
