@@ -878,3 +878,32 @@ fn cell_references_cover_qualifier_and_grammar_shapes() {
         ]
     );
 }
+
+#[test]
+fn parse_check_covers_the_pr_670_review_shapes() {
+    // Malformed numeric literals report; documented space-separated
+    // units parse; unrelated adjacency stays invalid; pathological
+    // nesting aborts to an error instead of the stack.
+    assert!(parse_check(".").is_err(), "a bare dot is not a number");
+    assert!(parse_check("1..2").is_err(), "two decimal points");
+    assert!(parse_check("..5").is_err(), "two decimal points");
+    assert!(parse_check("1.5 in * 6 + 1 ft").is_ok(), "space units");
+    assert!(
+        parse_check("Width*1 IN+Height").is_ok(),
+        "space units mid-formula"
+    );
+    assert!(parse_check("2 Height").is_err(), "unrelated adjacency");
+    assert!(parse_check("Height 2 MI").is_err(), "trailing after fold");
+    let deep_parens = format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000));
+    let err = parse_check(&deep_parens).expect_err("nesting must abort");
+    assert!(err.contains("too deep"), "got: {err}");
+    let deep_signs = format!("{}1", "-".repeat(100_000));
+    let err = parse_check(&deep_signs).expect_err("sign chains abort too");
+    assert!(err.contains("too deep"), "got: {err}");
+    let deep_carets = format!("1{}", "^1".repeat(100_000));
+    let err = parse_check(&deep_carets).expect_err("exponent chains abort too");
+    assert!(err.contains("too deep"), "got: {err}");
+    // A nesting depth within the bound parses normally.
+    let ok_parens = format!("{}1{}", "(".repeat(50), ")".repeat(50));
+    assert!(parse_check(&ok_parens).is_ok(), "bounded nesting parses");
+}

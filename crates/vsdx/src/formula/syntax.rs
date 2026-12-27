@@ -235,8 +235,18 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                 toks.push(Tok::Guid);
             }
             '0'..='9' | '.' => {
+                let start = i;
                 while i < b.len() && ((b[i] as char).is_ascii_digit() || b[i] as char == '.') {
                     i += 1;
+                }
+                // A numeric literal needs a digit and at most one
+                // decimal point — `.` alone and `1..2` are malformed
+                // numbers, not exotic units.
+                let mantissa = &s[start..i];
+                if mantissa.chars().filter(|c| *c == '.').count() > 1
+                    || !mantissa.chars().any(|c| c.is_ascii_digit())
+                {
+                    return Err(format!("bad number '{mantissa}'"));
                 }
                 // An exponent is part of the number; a trailing
                 // ASCII-alphabetic run or a `%` is the unit suffix
@@ -253,8 +263,30 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                         i = j;
                     }
                 }
+                let after_digits = i;
                 while i < b.len() && (b[i] as char).is_ascii_alphabetic() {
                     i += 1;
+                }
+                // Visio also writes the unit after a SPACE (`1.5 in *
+                // 6 + 1 ft`, the SETF example): a bare number followed
+                // by whitespace and a KNOWN unit word folds into the
+                // same literal. An unknown word stays a separate
+                // ident, so unrelated adjacency (`2 Height`) still
+                // fails as trailing tokens.
+                if i == after_digits {
+                    let mut j = i;
+                    while j < b.len() && (b[j] as char == ' ' || b[j] as char == '\t') {
+                        j += 1;
+                    }
+                    if j > i && j < b.len() && (b[j] as char).is_ascii_alphabetic() {
+                        let u_start = j;
+                        while j < b.len() && (b[j] as char).is_ascii_alphabetic() {
+                            j += 1;
+                        }
+                        if is_unit_word(&s[u_start..j]) {
+                            i = j;
+                        }
+                    }
                 }
                 // A feet-inches compound literal (`8FT 4IN`, the
                 // bldcor stair masters): the FT-suffixed number may be
@@ -318,6 +350,31 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
     Ok(toks)
 }
 
+/// The unit words a numeric literal may carry after a space — the
+/// evaluator's own `unit_factor` vocabulary, spelled
+/// case-insensitively (`1.5 in * 6 + 1 ft`).
+fn is_unit_word(word: &str) -> bool {
+    matches!(
+        word.to_ascii_uppercase().as_str(),
+        "DL" | "DP"
+            | "IN"
+            | "PZ"
+            | "FT"
+            | "YD"
+            | "MI"
+            | "MM"
+            | "CM"
+            | "M"
+            | "KM"
+            | "HI"
+            | "PT"
+            | "PICA"
+            | "DEG"
+            | "RAD"
+            | "PER"
+    )
+}
+
 /// Classify one ident atom into qualifier + path. An ident that
 /// carries a qualifier keeps its full text when the qualifier itself
 /// is malformed (`Sheet.X!Width` has no numeric sheet ID — the
@@ -357,10 +414,18 @@ fn classify(ident: &str) -> CellRef {
 /// references the atoms carry. The precedence ladder mirrors
 /// [`super::parser`]'s exactly — comparisons, `&` concatenation,
 /// `+ -`, `* /`, `^`, unary sign, atoms — minus every evaluation.
+/// The grammar walk's recursion ceiling. Visio formulas nest a
+/// handful of parentheses deep; anything past this is pathological
+/// input, not a formula — a 100,000-`(` string must come back as a
+/// recoverable syntax error, not a stack overflow (the walk's
+/// recursive cycles all funnel through `expr`, `unary`, and `power`).
+const MAX_NESTING: usize = 200;
+
 fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
     struct Walk<'a> {
         toks: &'a [Tok],
         pos: usize,
+        depth: usize,
         refs: &'a mut Vec<CellRef>,
     }
     impl Walk<'_> {
@@ -374,8 +439,22 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
             }
             t
         }
+        /// Recursion guard for every cycle the ladder closes —
+        /// parenthesized and call-argument expressions through `expr`,
+        /// sign chains through `unary`, exponent chains through
+        /// `power`.
+        fn enter(&mut self) -> Result<(), String> {
+            self.depth += 1;
+            if self.depth > MAX_NESTING {
+                return Err("formula nesting too deep".into());
+            }
+            Ok(())
+        }
         fn expr(&mut self) -> Result<(), String> {
-            self.comparison()
+            self.enter()?;
+            let r = self.comparison();
+            self.depth -= 1;
+            r
         }
         fn comparison(&mut self) -> Result<(), String> {
             self.concat()?;
@@ -413,6 +492,12 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
             Ok(())
         }
         fn power(&mut self) -> Result<(), String> {
+            self.enter()?;
+            let r = self.power_inner();
+            self.depth -= 1;
+            r
+        }
+        fn power_inner(&mut self) -> Result<(), String> {
             self.unary()?;
             if matches!(self.peek(), Some(Tok::Caret)) {
                 self.bump();
@@ -421,6 +506,12 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
             Ok(())
         }
         fn unary(&mut self) -> Result<(), String> {
+            self.enter()?;
+            let r = self.unary_inner();
+            self.depth -= 1;
+            r
+        }
+        fn unary_inner(&mut self) -> Result<(), String> {
             match self.peek() {
                 Some(Tok::Minus | Tok::Plus) => {
                     self.bump();
@@ -517,7 +608,12 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
             }
         }
     }
-    let mut w = Walk { toks, pos: 0, refs };
+    let mut w = Walk {
+        toks,
+        pos: 0,
+        depth: 0,
+        refs,
+    };
     w.expr()?;
     if w.pos != toks.len() {
         return Err(format!("trailing tokens at {}", w.pos));
