@@ -291,21 +291,35 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                 // A feet-inches compound literal (`8FT 4IN`, the
                 // bldcor stair masters): the FT-suffixed number may be
                 // followed by a space and an inches term — one value,
-                // folded into the same token.
+                // folded into the same token. The inches term carries
+                // the same numeric validation as the first mantissa
+                // (`8FT 1..2IN` is malformed) and must be IN-suffixed;
+                // anything else stays separate tokens and fails as
+                // trailing input.
                 if s[i.saturating_sub(2)..i].eq_ignore_ascii_case("FT") {
                     let mut j = i;
                     while j < b.len() && (b[j] as char == ' ' || b[j] as char == '\t') {
                         j += 1;
                     }
                     if j < b.len() && ((b[j] as char).is_ascii_digit() || b[j] as char == '.') {
-                        i = j;
-                        while i < b.len()
-                            && ((b[i] as char).is_ascii_digit() || b[i] as char == '.')
+                        let in_start = j;
+                        while j < b.len()
+                            && ((b[j] as char).is_ascii_digit() || b[j] as char == '.')
                         {
-                            i += 1;
+                            j += 1;
                         }
-                        while i < b.len() && (b[i] as char).is_ascii_alphabetic() {
-                            i += 1;
+                        let inches = &s[in_start..j];
+                        if inches.chars().filter(|c| *c == '.').count() > 1
+                            || !inches.chars().any(|c| c.is_ascii_digit())
+                        {
+                            return Err(format!("bad number '{inches}'"));
+                        }
+                        let in_suffix_start = j;
+                        while j < b.len() && (b[j] as char).is_ascii_alphabetic() {
+                            j += 1;
+                        }
+                        if s[in_suffix_start..j].eq_ignore_ascii_case("IN") {
+                            i = j;
                         }
                     }
                 }

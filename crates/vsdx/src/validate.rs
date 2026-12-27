@@ -2653,13 +2653,26 @@ fn tail_two(
             if (named || by_ix)
                 && !tomb_names.contains(b)
                 && (r.n.is_some() || !tomb_ixs.get(&s.name).is_some_and(|set| set.contains(&r.ix)))
-                && r.cell(c).is_some()
+                && (r.cell(c).is_some() || named_row_default_cell(&s.name, c))
             {
                 return true;
             }
         }
     }
     false
+}
+
+/// The cells a NAMED row carries by SCHEMA even when the file omits
+/// them — a User/Prop row's `Prompt` defaults empty beside its `Value`,
+/// a Control row's four position cells (Visio supplies the omitted
+/// cells' defaults, so `LEN(User.X.Prompt)` on a Value-only row is
+/// valid, not a dangling reference).
+fn named_row_default_cell(section: &str, cell: &str) -> bool {
+    match section {
+        "User" | "Property" | "Prop" => matches!(cell, "Value" | "Prompt"),
+        "Control" => matches!(cell, "X" | "Y" | "XDyn" | "YDyn"),
+        _ => false,
+    }
 }
 
 /// The shape with `id` anywhere in the tree, with the ancestor chain
