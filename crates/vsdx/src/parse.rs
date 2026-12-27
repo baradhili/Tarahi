@@ -1516,7 +1516,9 @@ pub(crate) fn decode_reference(name: &str) -> Result<char> {
 
 /// Whether a character is in XML 1.0's `Char` production: no control
 /// characters but tab, line feed, and carriage return; no surrogates.
-fn is_xml_char(c: char) -> bool {
+/// The validator's raw-character scan (#617) judges text and
+/// attribute values against this same word the entity decoder uses.
+pub(crate) fn is_xml_char(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n'

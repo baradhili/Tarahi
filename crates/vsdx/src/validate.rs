@@ -153,11 +153,19 @@ pub fn validate_bytes(bytes: &[u8]) -> Vec<Diagnostic> {
     // package defect that does not block parsing (an uncovered
     // unreferenced part) must not hide the reference warnings. A
     // parse FAILURE adds its own error only when no earlier error
-    // already explains it (CodeRabbit round 3).
+    // already explains it (CodeRabbit round 3). `xml-illegal-char`
+    // cannot explain one (#617): the opener reads those parts
+    // leniently — the raw characters never blocked opening — so a
+    // package whose document root is ALSO damaged must still say why
+    // it cannot open, not point at page text alone (CodeRabbit on
+    // #661).
     match crate::parse::parse_bytes(bytes) {
         Ok(doc) => validate_document_into(&doc, &mut out),
         Err(e) => {
-            if !out.iter().any(|d| d.severity == Severity::Error) {
+            let explained = out
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.rule_id != "xml-illegal-char");
+            if !explained {
                 out.push(Diagnostic {
                     rule_id: "parse-failed",
                     severity: Severity::Error,
@@ -1024,7 +1032,11 @@ fn rel_from(
     })
 }
 
-/// XML well-formedness per XML part (quick-xml scan) — `part_is_xml`
+/// XML well-formedness per XML part (quick-xml scan), plus the two
+/// content findings a structure-clean scan carries: undeclared entity
+/// references (#493, warnings) and raw characters XML 1.0 forbids
+/// (#617, errors) — neither a repair-drop criterion (see the arms
+/// below). `part_is_xml`
 /// decides membership: the rels sidecars and the manifest by role,
 /// plus anything whose own declaration types it an XML media type
 /// (CodeRabbit round 5). A part nothing declares is not scanned by
@@ -1050,18 +1062,40 @@ fn xml_rules(parts: &BTreeMap<String, Vec<u8>>, manifest: &Manifest, out: &mut V
                     message,
                 }),
                 // The Ok payload is the part's undeclared-entity
-                // references (#493): the opener keeps them verbatim (the
-                // part opens here) while Visio refuses it, so they WARN
-                // — never a drop criterion, or repair would delete
-                // readable content. They ride the Ok payload because a
-                // part that reports itself malformed does not also carry
-                // an arbitrary partial list from the aborted scan.
-                Ok(entity_refs) => out.extend(entity_refs.into_iter().map(|message| Diagnostic {
-                    rule_id: "xml-entity-undeclared",
-                    severity: Severity::Warning,
-                    part: name.clone(),
-                    message,
-                })),
+                // references (#493) and its raw forbidden characters
+                // (#617). Both ride Ok because a part that reports
+                // itself malformed does not also carry an arbitrary
+                // partial list from the aborted scan — and neither is
+                // a drop criterion: the opener reads these parts
+                // leniently by design (the references verbatim, the
+                // characters as ordinary text), so repair must leave
+                // them for the source, not delete readable content.
+                // They differ in severity: an undeclared reference at
+                // least has a legal spelling once declared, so it
+                // WARNS; a character outside XML 1.0's `Char`
+                // production has no conforming reading at all — every
+                // conforming processor refuses the file — so it is an
+                // ERROR, the class of defect the errors section exists
+                // to name.
+                Ok(findings) => {
+                    out.extend(findings.undeclared.into_iter().map(|message| Diagnostic {
+                        rule_id: "xml-entity-undeclared",
+                        severity: Severity::Warning,
+                        part: name.clone(),
+                        message,
+                    }));
+                    out.extend(
+                        findings
+                            .illegal_chars
+                            .into_iter()
+                            .map(|message| Diagnostic {
+                                rule_id: "xml-illegal-char",
+                                severity: Severity::Error,
+                                part: name.clone(),
+                                message,
+                            }),
+                    );
+                }
             },
             Err(why) => out.push(Diagnostic {
                 rule_id: "xml-encoding-unsupported",
@@ -1099,33 +1133,46 @@ fn decode_xml(data: &[u8]) -> Result<String, String> {
 /// surfaces forbidden markup (a DUPLICATED attribute, an unquoted
 /// value) only through this iterator, and callers that `flatten()ed`
 /// it away never saw the error (CodeRabbit round 6). While iterating,
-/// collect the undeclared entity references in the RAW values (#493)
-/// as `(attribute key, reference name)` pairs: quick-xml leaves
-/// attribute references unexpanded, so only this scan sees them. The
-/// [`MAX_UNDECLARED_REFS_NAMED`] cap applies BEFORE the key copy
-/// (CodeRabbit on #631): only pairs the bounded report can still name
-/// are retained — a pathological element (a huge attribute key beside
-/// thousands of references) must not amplify a small part into
-/// unbounded retained pairs. The rest are counted into `seen`, and
-/// iteration always continues so a malformed attribute still errors.
+/// collect two scans of the RAW values: the undeclared entity
+/// references (#493) as `(attribute key, reference name)` pairs —
+/// quick-xml leaves attribute references unexpanded, so only this
+/// scan sees them — and the raw characters XML 1.0's `Char`
+/// production forbids (#617) as `(attribute key, char)` pairs, the
+/// character-data analogue that no later unescape would surface
+/// faithfully. The [`MAX_FINDINGS_NAMED`] cap applies BEFORE the key
+/// copy (CodeRabbit on #631) in both lists: only pairs the bounded
+/// report can still name are retained — a pathological element (a
+/// huge attribute key beside thousands of references) must not
+/// amplify a small part into unbounded retained pairs. The rest are
+/// counted into the `seen` counters, and iteration always continues
+/// so a malformed attribute still errors.
 fn check_attributes(
     e: &quick_xml::events::BytesStart,
     undeclared: &mut Vec<(String, String)>,
     named_so_far: usize,
     seen: &mut usize,
+    illegal: &mut Vec<(String, char)>,
+    illegal_named_so_far: usize,
+    illegal_seen: &mut usize,
 ) -> Result<(), quick_xml::events::attributes::AttrError> {
     let mut attributes = e.attributes();
     loop {
         match attributes.next() {
             Some(Ok(a)) => {
                 scan_undeclared_refs(a.value.as_ref(), |name| {
-                    if named_so_far + undeclared.len() < MAX_UNDECLARED_REFS_NAMED {
+                    if named_so_far + undeclared.len() < MAX_FINDINGS_NAMED {
                         undeclared.push((
                             abbreviate(a.key.as_ref()).to_string(),
                             abbreviate(name).to_string(),
                         ));
                     }
                     *seen += 1;
+                });
+                scan_illegal_chars(a.value.as_ref(), |_, c| {
+                    if illegal_named_so_far + illegal.len() < MAX_FINDINGS_NAMED {
+                        illegal.push((abbreviate(a.key.as_ref()).to_string(), c));
+                    }
+                    *illegal_seen += 1;
                 });
                 continue;
             }
@@ -1135,12 +1182,14 @@ fn check_attributes(
     }
 }
 
-/// How many undeclared references one part's warning list names (#493):
-/// the list is diagnostic, not an inventory — a crafted part of repeated
-/// references must not grow the report (and its allocations) without
-/// bound the way the part-read limits bound the parts themselves. Past
-/// the cap the scan keeps counting and reports the remainder once.
-const MAX_UNDECLARED_REFS_NAMED: usize = 100;
+/// How many findings of each bounded list one part's report names —
+/// the undeclared references (#493) and the forbidden raw characters
+/// (#617): each list is diagnostic, not an inventory — a crafted part
+/// of repeated references or control characters must not grow the
+/// report (and its allocations) without bound the way the part-read
+/// limits bound the parts themselves. Past the cap the scan keeps
+/// counting and reports the remainder once.
+const MAX_FINDINGS_NAMED: usize = 100;
 
 /// Diagnostic context abbreviates the part's own names: element and
 /// attribute names are attacker-sized bytes, and 100 capped warnings
@@ -1200,7 +1249,8 @@ fn is_undeclared(name: &str) -> bool {
 /// tab/LF/CR. quick-xml emits `&#1;` unchecked, and a form-only check
 /// let it — with `&#xFFFE;` — pass silently while Visio refuses the
 /// file: the reference must be VALID, not merely shaped (CodeRabbit
-/// on #631).
+/// on #631). The validity word is the same [`crate::parse::is_xml_char`]
+/// the raw-character scan (#617) judges character data with.
 fn is_char_ref_name(name: &str) -> bool {
     let (digits, radix) = match name.strip_prefix("#x") {
         Some(hex) => (hex, 16),
@@ -1214,30 +1264,68 @@ fn is_char_ref_name(name: &str) -> bool {
         && u32::from_str_radix(digits, radix)
             .ok()
             .and_then(char::from_u32)
-            .is_some_and(|c| {
-                matches!(
-                    c,
-                    '\t' | '\n' | '\r'
-                        | '\u{20}'..='\u{D7FF}'
-                        | '\u{E000}'..='\u{FFFD}'
-                        | '\u{10000}'..='\u{10FFFF}'
-                )
-            })
+            .is_some_and(crate::parse::is_xml_char)
+}
+
+/// The raw characters of one character-data run — a text or CDATA
+/// event, an attribute value — that XML 1.0's `Char` production
+/// forbids (#617), reported left-to-right with each character's BYTE
+/// offset within the run, so every occurrence carries its own
+/// position rather than the event's end (CodeRabbit on #661).
+/// quick-xml is not a validating parser: it emits a raw U+0001 or
+/// U+FFFE as an ordinary text event, so a structure-only checker
+/// reported a file clean that every conforming processor refuses to
+/// open. Escaped spellings never appear here (`&#1;` surfaces as a
+/// reference event, already warned by #493's validity check): this
+/// scan sees exactly the raw occurrences, and the predicate is the
+/// opener's own ([`crate::parse::is_xml_char`]). The caller bounds
+/// the named occurrences ([`MAX_FINDINGS_NAMED`]) and counts the
+/// rest.
+fn scan_illegal_chars(value: &str, mut found: impl FnMut(usize, char)) {
+    for (i, c) in value.char_indices() {
+        if !crate::parse::is_xml_char(c) {
+            found(i, c);
+        }
+    }
+}
+
+/// What a WELL-FORMED part's scan found beyond structure — both ride
+/// the Ok payload (a part reporting itself malformed does not carry
+/// an arbitrary partial list from the aborted scan, #493's
+/// precedent), and neither is a repair-drop criterion: the opener
+/// reads these parts leniently, so repair must leave them for the
+/// source.
+struct WfFindings {
+    /// The undeclared entity references, formatted messages (#493) —
+    /// warnings.
+    undeclared: Vec<String>,
+    /// The raw characters outside XML 1.0's `Char` production,
+    /// formatted messages (#617) — errors.
+    illegal_chars: Vec<String>,
 }
 
 /// A full pull-parse of the document — well-formedness plus the ONE
 /// document element XML requires (quick-xml is not a validating
 /// parser: `<a/><b/>` pulls clean, and a checker that only balances
-/// tags would pass it). The Ok payload carries the undeclared-entity
-/// references the scan met inside the document element (#493) — a
-/// WARNING the caller reports, never a well-formedness error, because
-/// the opener reads these parts and an `xml-malformed` verdict would
-/// make repair DROP readable content.
-fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
+/// tags would pass it). The Ok payload carries what a structure-clean
+/// scan met that structure alone never judges: the undeclared-entity
+/// references (#493) — WARNINGs, the opener keeps them verbatim and
+/// an `xml-malformed` verdict would make repair DROP readable
+/// content — and the raw characters XML 1.0 forbids (#617) — ERRORs,
+/// for the same reason: no conforming processor opens the file, but
+/// the part still parses HERE, and dropping it would destroy
+/// recoverable content.
+fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
     use quick_xml::events::Event;
     // A UTF-8 BOM is legal before the document; strip it so the
-    // outside-root text rule does not flag it.
-    let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
+    // outside-root text rule does not flag it. Its length rides with
+    // every reported offset: the reader sees the STRIPPED string, and
+    // the report's positions must stay byte offsets into the part as
+    // stored (CodeRabbit on #661).
+    let (bom_len, xml) = match xml.strip_prefix('\u{feff}') {
+        Some(stripped) => ('\u{feff}'.len_utf8(), stripped),
+        None => (0, xml),
+    };
     let mut r = quick_xml::Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut stack: Vec<String> = Vec::new();
@@ -1247,8 +1335,16 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
     let mut undeclared: Vec<String> = Vec::new();
     let mut undeclared_seen = 0usize;
     let mut attr_refs: Vec<(String, String)> = Vec::new();
+    let mut illegal: Vec<String> = Vec::new();
+    let mut illegal_seen = 0usize;
+    let mut attr_illegal: Vec<(String, char)> = Vec::new();
     let mut saw_doctype = false;
     loop {
+        // Where this event starts — the reader's position has moved
+        // PAST the event by the time its arm runs, and the exact
+        // per-character offsets are built from here (CodeRabbit on
+        // #661).
+        let event_start = r.buffer_position() as usize;
         match r.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 if stack.is_empty() {
@@ -1263,13 +1359,19 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                 // so a checker that never looked let a
                 // `Target="a" Target="b"` relationship pass (CodeRabbit
                 // round 6).
-                if let Err(ae) =
-                    check_attributes(&e, &mut attr_refs, undeclared.len(), &mut undeclared_seen)
-                {
+                if let Err(ae) = check_attributes(
+                    &e,
+                    &mut attr_refs,
+                    undeclared.len(),
+                    &mut undeclared_seen,
+                    &mut attr_illegal,
+                    illegal.len(),
+                    &mut illegal_seen,
+                ) {
                     return Err(format!(
                         "{ae} in <{}> at offset {}",
                         e.name().as_ref(),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 // The pairs arrive already capped (see check_attributes),
@@ -1278,7 +1380,15 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                     undeclared.push(format!(
                         "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
                         abbreviate(e.name().as_ref()),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
+                    ));
+                }
+                for (key, c) in attr_illegal.drain(..) {
+                    illegal.push(format!(
+                        "illegal character U+{:04X} in attribute {key} of <{}> at offset {}",
+                        c as u32,
+                        abbreviate(e.name().as_ref()),
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 saw_element = true;
@@ -1291,20 +1401,34 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                     }
                     roots += 1;
                 }
-                if let Err(ae) =
-                    check_attributes(&e, &mut attr_refs, undeclared.len(), &mut undeclared_seen)
-                {
+                if let Err(ae) = check_attributes(
+                    &e,
+                    &mut attr_refs,
+                    undeclared.len(),
+                    &mut undeclared_seen,
+                    &mut attr_illegal,
+                    illegal.len(),
+                    &mut illegal_seen,
+                ) {
                     return Err(format!(
                         "{ae} in <{}> at offset {}",
                         e.name().as_ref(),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 for (key, name) in attr_refs.drain(..) {
                     undeclared.push(format!(
                         "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
                         abbreviate(e.name().as_ref()),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
+                    ));
+                }
+                for (key, c) in attr_illegal.drain(..) {
+                    illegal.push(format!(
+                        "illegal character U+{:04X} in attribute {key} of <{}> at offset {}",
+                        c as u32,
+                        abbreviate(e.name().as_ref()),
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 saw_element = true;
@@ -1314,7 +1438,7 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
                 if stack.pop().as_deref() != Some(name.as_str()) {
                     return Err(format!(
                         "mismatched end tag </{name}> at offset {}",
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 if stack.is_empty() {
@@ -1352,12 +1476,53 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
             {
                 return Err("non-whitespace text outside the document element".into());
             }
+            // Character data inside the root — the run is judged for
+            // the raw characters XML 1.0's `Char` production forbids
+            // (#617): quick-xml emits a raw control character as an
+            // ordinary text event, and without this arm the file
+            // validated clean while every conforming processor
+            // refused it. Whitespace outside the root lands here too;
+            // it is always legal, so the scan reports nothing.
+            Ok(Event::Text(t)) => {
+                scan_illegal_chars(t.as_ref(), |i, c| {
+                    if illegal.len() < MAX_FINDINGS_NAMED {
+                        illegal.push(format!(
+                            "illegal character U+{:04X} in text content at offset {}",
+                            c as u32,
+                            // The event's content is its source slice
+                            // verbatim, so the character's index within
+                            // the run places it in the part.
+                            bom_len + event_start + i
+                        ));
+                    }
+                    illegal_seen += 1;
+                });
+            }
             // CDATA after the root is markup, never legal trailing
             // content (CodeRabbit round 5: the event used to fall
             // through unjudged, so `</Relationships><![CDATA[tail]]>`
             // passed and a rebuild discarded the tail).
             Ok(Event::CData(_)) if stack.is_empty() => {
                 return Err("CDATA outside the document element".into());
+            }
+            // CDATA is character data as much as a Text event is — a
+            // raw forbidden character inside one is the same #617
+            // defect no conforming processor reads, and skipping this
+            // event would let `<![CDATA[…U+0001…]]>` validate clean.
+            Ok(Event::CData(t)) => {
+                scan_illegal_chars(t.as_ref(), |i, c| {
+                    if illegal.len() < MAX_FINDINGS_NAMED {
+                        illegal.push(format!(
+                            "illegal character U+{:04X} in CDATA content at offset {}",
+                            c as u32,
+                            // The event starts at `<![CDATA[` — nine
+                            // bytes the content sits behind, exactly as
+                            // it is stored.
+                            bom_len + event_start + "<![CDATA[".len() + i
+                        ));
+                    }
+                    illegal_seen += 1;
+                });
             }
             // A general reference — `&#65;`, `&amp;` — outside the root
             // is character data as much as raw text is. quick-xml
@@ -1375,17 +1540,22 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
             Ok(Event::GeneralRef(reference)) => {
                 let name: &str = reference.as_ref();
                 if is_undeclared(name) {
-                    if undeclared.len() < MAX_UNDECLARED_REFS_NAMED {
+                    if undeclared.len() < MAX_FINDINGS_NAMED {
                         undeclared.push(format!(
                             "undeclared entity reference &{}; in text content at offset {}",
                             abbreviate(name),
-                            r.buffer_position()
+                            bom_len + r.buffer_position() as usize
                         ));
                     }
                     undeclared_seen += 1;
                 }
             }
-            Err(e) => return Err(format!("{e} at offset {}", r.buffer_position())),
+            Err(e) => {
+                return Err(format!(
+                    "{e} at offset {}",
+                    bom_len + r.buffer_position() as usize
+                ))
+            }
             _ => {}
         }
         buf.clear();
@@ -1404,11 +1574,20 @@ fn check_well_formed(xml: &str) -> Result<Vec<String>, String> {
         undeclared.clear();
     } else if undeclared_seen > undeclared.len() {
         undeclared.push(format!(
-            "...and {} more undeclared entity references in this part (list truncated at {MAX_UNDECLARED_REFS_NAMED})",
+            "...and {} more undeclared entity references in this part (list truncated at {MAX_FINDINGS_NAMED})",
             undeclared_seen - undeclared.len()
         ));
     }
-    Ok(undeclared)
+    if illegal_seen > illegal.len() {
+        illegal.push(format!(
+            "...and {} more illegal characters in this part (list truncated at {MAX_FINDINGS_NAMED})",
+            illegal_seen - illegal.len()
+        ));
+    }
+    Ok(WfFindings {
+        undeclared,
+        illegal_chars: illegal,
+    })
 }
 
 /// The content-types read — the ONE shared grouped shape (#481 step
