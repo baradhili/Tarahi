@@ -5920,6 +5920,41 @@ fn a_page_spelled_under_another_case_reserves_its_own_name() {
 }
 
 #[test]
+fn an_exhausted_part_number_falls_back_to_the_first_free_one() {
+    // `next_numbered_part` added one to the highest taken number: a
+    // hand-made `page18446744073709551615.xml` makes that add
+    // overflow — a panic in a debug build, a wrap to `page0.xml` in a
+    // release one. With no room above the maximum, the allocator
+    // hands out the first free number under the stem instead.
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fixture_with(
+        tmp.path(),
+        &[("visio/pages/page18446744073709551615.xml", PAGE1)],
+    );
+    let mut ed = Editor::open(&path).unwrap();
+    assert_eq!(
+        dc_core::commands::next_page_part(&ed.doc),
+        "visio/pages/page2.xml",
+        "the exhausted maximum falls back to the first free number"
+    );
+    ed.apply(AddPage::new("Page-2")).unwrap();
+    assert_eq!(ed.doc.pages[1].part, "visio/pages/page2.xml");
+    let out = tmp.path().join("exhausted.vsdx");
+    ed.save_as(&out).unwrap();
+    let pkg = vsdx::Package::open(&out).unwrap();
+    assert!(
+        pkg.part_names().contains(&"visio/pages/page2.xml"),
+        "the new page gets a part of its own: {:?}",
+        pkg.part_names()
+    );
+    assert_eq!(
+        pkg.part("visio/pages/page18446744073709551615.xml"),
+        Some(PAGE1.as_bytes()),
+        "the stored part keeps its bytes"
+    );
+}
+
+#[test]
 fn an_imported_master_takes_no_name_a_stored_part_holds() {
     // The master allocator read the MODEL alone: a stored master part
     // nothing indexes was invisible to it, under any spelling, and
