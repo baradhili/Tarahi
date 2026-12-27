@@ -814,16 +814,19 @@ fn restrict_dacl_to_current_user(path: &Path) {
 }
 
 /// The published file carries exactly one access rule — an allow for
-/// the current user — whatever the staging directory inherited is
-/// gone. Both SID pointers stay backed by live buffers through the
-/// comparison: the token SID by `buffer` (held to the end of the
-/// function), the ACE SID by the security descriptor, freed only by
-/// `DescriptorGuard`'s Drop — after the assertions, panics included.
+/// the current user that grants reading — whatever the staging
+/// directory inherited is gone. Both SID pointers stay backed by live
+/// buffers through the comparison: the token SID by `buffer` (held to
+/// the end of the function), the ACE SID by the security descriptor,
+/// freed only by `DescriptorGuard`'s Drop — after the assertions,
+/// panics included.
 #[cfg(windows)]
 fn assert_dacl_is_current_user_only(path: &Path) {
     use std::os::windows::ffi::OsStrExt as _;
 
-    use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL};
+    use windows::Win32::Foundation::{
+        CloseHandle, LocalFree, ERROR_SUCCESS, GENERIC_READ, HANDLE, HLOCAL,
+    };
     use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
     use windows::Win32::Security::{
         EqualSid, GetAce, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION,
@@ -887,19 +890,40 @@ fn assert_dacl_is_current_user_only(path: &Path) {
         status, ERROR_SUCCESS,
         "GetNamedSecurityInfoW reads the published file"
     );
-    let (ace_count, ace_sid) = unsafe {
+    let (ace_count, ace_type, ace_mask, ace_sid) = unsafe {
         let acl = dacl.read();
         let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
         GetAce(dacl, 0, &mut ace).expect("GetAce");
-        // ACCESS_ALLOWED_ACE: the 4-byte header and the 4-byte mask
-        // precede the SID's own bytes.
-        let ace_sid = PSID((ace as *const u8).add(8) as *mut core::ffi::c_void);
-        (acl.AceCount, ace_sid)
+        // ACCESS_ALLOWED_ACE layout: the 4-byte header (its first byte
+        // is the ACE type), then the 4-byte access mask, then the
+        // SID's own bytes.
+        let base = ace as *const u8;
+        let ace_type = base.read();
+        let ace_mask = (base.add(4) as *const u32).read();
+        let ace_sid = PSID(base.add(8) as *mut core::ffi::c_void);
+        (acl.AceCount, ace_type, ace_mask, ace_sid)
     };
     // The descriptor is still alive here — `ace_sid` points into it.
     assert_eq!(ace_count, 1, "exactly one access rule survives the repair");
+    // The one rule is an ALLOW (a deny or audit ACE carries the same
+    // SID offset), and it grants reading — the two grant styles are
+    // generic rights (the shipped private default's GENERIC_ALL) and
+    // specific rights (icacls's F writes FILE_ALL_ACCESS).
+    const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+    const FILE_READ_DATA: u32 = 0x0001;
+    assert_eq!(
+        ace_type, ACCESS_ALLOWED_ACE_TYPE,
+        "the one rule is an allow ACE"
+    );
+    assert!(
+        ace_mask & GENERIC_READ.0 != 0 || ace_mask & FILE_READ_DATA != 0,
+        "the rule grants reading (mask {ace_mask:#010x})"
+    );
     unsafe { EqualSid(ace_sid, sid).expect("the one rule is the current user's") };
     drop(descriptor);
+    // Behavioral backstop: the current user can actually read the
+    // published bytes through the restricted DACL.
+    std::fs::read(path).expect("the published file reads through its DACL");
 }
 
 // ---------------------------------------------------------------------------
