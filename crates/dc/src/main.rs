@@ -613,32 +613,29 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
                 .unwrap_or(Path::new("."));
             let staging = dir.join(format!(".dc-repair-{}.tmp", std::process::id()));
             let publish = (|| -> std::io::Result<()> {
-                let mut file = create_private(&staging)?;
+                let mut staged = create_private(&staging)?;
                 // Exclusively created — ours from here (CodeRabbit
                 // round 5): cleanup is armed only NOW, so a create
                 // failure (a concurrent invocation's staging file)
                 // never removes a file this invocation did not
                 // create.
                 let written = (|| -> std::io::Result<()> {
-                    // Access rules land BEFORE the bytes on Windows
-                    // (#492): the staging file opens under the staging
-                    // directory's inherited access, which a shared
-                    // directory can widen past an existing OUT's own
-                    // rules — on the staging file while it is written
-                    // and on the published file after the rename. An
-                    // existing OUT's own rules go on first, so
-                    // publishing keeps them; a new OUT gets the
-                    // private default (stage_windows_access). An
-                    // application that fails on a rules-serving volume
-                    // fails the write HERE — the cleanup below removes
-                    // the staging file and the output-write diagnostic
-                    // reports it; the rename never widens. Unix needs
-                    // nothing here — create_private opens 0600 — and
-                    // narrows to OUT's owner bits after the write,
-                    // below.
+                    // Access rules on Windows (#492): the staging
+                    // file is created user-only FROM CREATION
+                    // (create_private) — nothing is ever wider than
+                    // that, and the bytes below land behind those
+                    // rules. An existing OUT's own rules are copied
+                    // ON here, before the bytes, so publishing keeps
+                    // exactly them (stage_windows_access, best effort
+                    // Unix-style). Unix needs nothing — create_private
+                    // opens 0600 — and narrows to OUT's owner bits
+                    // after the write, below.
                     #[cfg(windows)]
-                    stage_windows_access(out, &staging, &file)?;
-                    std::io::Write::write_all(&mut file, &fixed)?;
+                    stage_windows_access(out, staged.file.as_ref().expect("the staging handle"));
+                    std::io::Write::write_all(
+                        staged.file.as_mut().expect("the staging handle"),
+                        &fixed,
+                    )?;
                     // Access controls land AFTER the successful write
                     // (round 8; round 9 narrowed what is copied):
                     // staging stays 0600 while the bytes land, and the
@@ -655,12 +652,34 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
                     if let Ok(out_meta) = std::fs::metadata(out) {
                         use std::os::unix::fs::PermissionsExt;
                         let owner = out_meta.permissions().mode() & 0o700;
-                        file.set_permissions(std::fs::Permissions::from_mode(owner))?;
+                        staged
+                            .file
+                            .as_ref()
+                            .expect("the staging handle")
+                            .set_permissions(std::fs::Permissions::from_mode(owner))?;
                     }
-                    drop(file);
+                    // Both platforms close the write handle before the
+                    // rename: the Windows creation handle is exclusive,
+                    // and the rename opens the source itself. The
+                    // Windows cleanup handle stays open — its sharing
+                    // modes include FILE_SHARE_DELETE, which is exactly
+                    // what that open asks for.
+                    staged.file.take();
                     std::fs::rename(&staging, out)
                 })();
                 if written.is_err() {
+                    // The copied rules can deny DELETE (a restrictive
+                    // OUT), and Windows then refuses BOTH the rename
+                    // and any later path-based removal — the cleanup
+                    // goes through the retained cleanup handle instead
+                    // (opened with DELETE before any rule change), so
+                    // OUT is still never left beside a stray or partial
+                    // copy (CodeRabbit round on #662).
+                    drop(staged.file.take());
+                    #[cfg(windows)]
+                    if let Some(cleanup) = staged.cleanup.take() {
+                        cleanup.delete_now();
+                    }
                     let _ = std::fs::remove_file(&staging);
                 }
                 written
@@ -802,36 +821,171 @@ fn validate_diag_line(d: &vsdx::validate::Diagnostic) -> String {
     )
 }
 
+/// The staging write: the file handle (`None` once closed for the
+/// rename) and, on Windows, the cleanup handle that keeps the DELETE
+/// right across rule changes (see `create_private`).
+struct Staging {
+    file: Option<std::fs::File>,
+    #[cfg(windows)]
+    cleanup: Option<StagingCleanup>,
+}
+
+/// The cleanup-capable handle, opened with DELETE right after
+/// creation — the creation default grants it — so the DELETE right
+/// survives any later rule change; its sharing modes include
+/// FILE_SHARE_DELETE, so the publication rename can still open the
+/// file while it is held. `delete_now` marks the delete disposition
+/// and drops the handle: the kernel removes the file at close,
+/// without a path-based permission check (CodeRabbit round on #662:
+/// OUT's copied rules can deny DELETE, and then the rename fails AND
+/// `remove_file` fails, leaving the staging file — a stray repaired
+/// copy — behind).
+#[cfg(windows)]
+struct StagingCleanup {
+    handle: std::fs::File,
+}
+
+#[cfg(windows)]
+impl StagingCleanup {
+    fn delete_now(self) {
+        use std::os::windows::io::AsRawHandle as _;
+
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+            FILE_INFO_BY_HANDLE_CLASS,
+        };
+
+        let mut info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+        unsafe {
+            let _ = SetFileInformationByHandle(
+                HANDLE(self.handle.as_raw_handle()),
+                FileDispositionInfo,
+                std::ptr::addr_of!(info).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            );
+        }
+        // `self` drops here: the handle closes and the kernel removes
+        // the marked file.
+    }
+}
+
 /// Exclusive-create a staging file — 0600 on Unix (round 7): a
 /// default-mode staging file replacing a restrictive OUT would
-/// WIDEN who can read the repaired drawing. On Windows the standard
-/// read-write access rides with WRITE_DAC (#492): stage_windows_access
-/// applies the access rules through this handle, and SetSecurityInfo
-/// refuses a DACL change on a handle without that right — with the
-/// default mask both applications would fail and the fix would be a
-/// no-op.
-fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+/// WIDEN who can read the repaired drawing. On Windows the private
+/// default (the current user only) rides the CreateFileW security
+/// attributes — the file is user-only FROM CREATION (CodeRabbit round
+/// on #662): opening it std-style first left a window under the
+/// staging directory's inherited access where excluded users could
+/// open the file, and the repaired bytes then reach that handle.
+/// Nothing is ever published wider than the creation default: an
+/// existing OUT's own rules are copied ON afterwards by
+/// stage_windows_access. The write handle carries WRITE_DAC so that
+/// copy can change the DACL, and the cleanup handle carries DELETE so
+/// a failed publication can still remove the file once OUT's rules
+/// deny it.
+fn create_private(path: &Path) -> std::io::Result<Staging> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        std::fs::OpenOptions::new()
+        let file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(path)
+            .open(path)?;
+        Ok(Staging { file: Some(file) })
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt as _;
+        use std::iter::once;
+        use std::os::windows::ffi::OsStrExt as _;
+        use std::os::windows::io::FromRawHandle as _;
+
+        use windows::core::PCWSTR;
+        use windows::Win32::Security::{
+            InitializeSecurityDescriptor, SetSecurityDescriptorDacl, PSECURITY_DESCRIPTOR,
+            SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+        };
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, CREATE_NEW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE,
+            FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+
+        // Access: the standard read-write mask rides WRITE_DAC (#492)
+        // — the DACL copy of stage_windows_access goes through this
+        // handle, and SetSecurityInfo refuses a DACL change on a
+        // handle without that right.
         const GENERIC_READ: u32 = 0x8000_0000;
         const GENERIC_WRITE: u32 = 0x4000_0000;
         const WRITE_DAC: u32 = 0x0004_0000;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC)
-            .open(path)
+        // SECURITY_DESCRIPTOR_REVISION is fixed at 1 (it lives in
+        // SystemServices; named here to spare the extra feature gate).
+        const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+
+        fn wide(path: &Path) -> Vec<u16> {
+            path.as_os_str().encode_wide().chain(once(0)).collect()
+        }
+
+        let dacl = private_dacl_for_current_user()?;
+        let mut descriptor = SECURITY_DESCRIPTOR::default();
+        unsafe {
+            InitializeSecurityDescriptor(
+                PSECURITY_DESCRIPTOR(std::ptr::addr_of_mut!(descriptor).cast()),
+                SECURITY_DESCRIPTOR_REVISION,
+            )
+            .map_err(|_| std::io::Error::last_os_error())?;
+            SetSecurityDescriptorDacl(
+                PSECURITY_DESCRIPTOR(std::ptr::addr_of_mut!(descriptor).cast()),
+                true,
+                Some(dacl.as_ptr().cast()),
+                false,
+            )
+            .map_err(|_| std::io::Error::last_os_error())?;
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: std::ptr::addr_of_mut!(descriptor).cast(),
+            bInheritHandle: false.into(),
+        };
+        let name = wide(path);
+        let handle = unsafe {
+            CreateFileW(
+                PCWSTR(name.as_ptr()),
+                GENERIC_READ | GENERIC_WRITE | WRITE_DAC,
+                FILE_SHARE_MODE(0),
+                Some(&attributes),
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+        }
+        .map_err(|_| std::io::Error::last_os_error())?;
+        // The write handle is ours exclusively (CREATE_NEW, no
+        // sharing) — the File owns it and closes it on drop.
+        let file = unsafe { std::fs::File::from_raw_handle(handle.0 as _) };
+        // The cleanup handle retains DELETE through any rule change;
+        // its sharing modes let the publication rename open the file.
+        // The creation default grants DELETE to the current user, so
+        // this open succeeds wherever the creation did.
+        let cleanup = unsafe {
+            CreateFileW(
+                PCWSTR(name.as_ptr()),
+                DELETE.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+        }
+        .map_err(|_| std::io::Error::last_os_error())?;
+        let cleanup = StagingCleanup {
+            handle: unsafe { std::fs::File::from_raw_handle(cleanup.0 as _) },
+        };
+        Ok(Staging {
+            file: Some(file),
+            cleanup: Some(cleanup),
+        })
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -839,31 +993,24 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     }
 }
 
-/// Windows staging access (#492): `create_private`'s Windows arm
-/// opens the staging file under the staging directory's inherited
-/// access rules, so on NTFS a shared directory leaves it readable by
-/// users an existing OUT excluded — both on the staging file while
-/// the bytes land and, after the rename, on the published file. Give
-/// the staging file rules that make publishing safe BEFORE any bytes
-/// are written: an existing OUT's own DACL, protected from the
-/// staging directory's inheritance, so the published file keeps
-/// exactly the access rules OUT had; anything else — OUT missing, or
-/// its DACL unreadable — falls back to the private default, the
-/// current user only, so a repaired file comes out no wider than its
-/// predecessor (the same safe direction the Unix branch takes: group
-/// and other are never carried onto a file the repair created).
+/// Windows staging access (#492): `create_private` has already made
+/// the staging file current-user-only FROM CREATION, so the bytes
+/// land behind the rules they were always meant to have. An existing
+/// OUT's own DACL is copied ONTO the file here, before any bytes are
+/// written, so the published file keeps exactly the access rules OUT
+/// had — PROTECTED, so the staging directory's inherited grants never
+/// re-arm on top of OUT's restrictions (the widening the issue
+/// reports). OWNER and GROUP are deliberately left out — the defect
+/// here is access rules, and setting a foreign owner would fail the
+/// whole copy for no access-rule gain.
 ///
-/// An application that fails on a volume demonstrably serving access
-/// rules (the staging directory's own DACL reads back) is an ERROR —
-/// publishing a staging file that kept the directory's inherited
-/// access would be exactly the widening this fix removes, so the
-/// caller refuses it through the existing output-write diagnostic
-/// and never renames. On a volume that carries no access rules at
-/// all (FAT/exFAT) the read fails and the application stays best
-/// effort: there is nothing to preserve and nothing to restrict
-/// with.
+/// Best effort, exactly like the Unix branch's owner-bits copy: when
+/// OUT's rules would not read, or the copy fails, the file keeps the
+/// private default from creation — never wider than OUT, tighter when
+/// the copy fails; sharing can be re-granted deliberately (round 9's
+/// direction).
 #[cfg(windows)]
-fn stage_windows_access(out: &Path, staging: &Path, file: &std::fs::File) -> std::io::Result<()> {
+fn stage_windows_access(out: &Path, file: &std::fs::File) {
     use std::iter::once;
     use std::os::windows::ffi::OsStrExt as _;
     use std::os::windows::io::AsRawHandle as _;
@@ -882,115 +1029,44 @@ fn stage_windows_access(out: &Path, staging: &Path, file: &std::fs::File) -> std
         path.as_os_str().encode_wide().chain(once(0)).collect()
     }
 
+    if std::fs::metadata(out).is_err() {
+        return; // a new OUT keeps the creation default
+    }
     let handle = HANDLE(file.as_raw_handle());
-    // PROTECTED everywhere: the rules applied here are the WHOLE rule
-    // set — the staging directory's inherited grants must never
-    // re-arm on top of them (the widening this fix removes).
+    // PROTECTED: the copied rules are the WHOLE rule set — the
+    // staging directory's inherited grants must never re-arm on top
+    // of OUT's restrictions (the widening this fix removes).
     let protected = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
-
-    let mut secured = false;
-    // The failing operation's own error, captured at the point of
-    // failure — later calls (the capability probe, LocalFree) would
-    // otherwise leave `last_os_error` reporting something unrelated.
-    let mut captured: Option<std::io::Error> = None;
-    if std::fs::metadata(out).is_ok() {
-        let name = wide(out);
-        let mut dacl: *mut ACL = std::ptr::null_mut();
-        let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        // Read OUT's own DACL, apply it to the staging file, then
-        // free the descriptor the read allocated. OWNER and GROUP are
-        // deliberately left out — the defect here is access rules,
-        // and setting a foreign owner would fail the whole copy for
-        // no access-rule gain.
-        unsafe {
-            let read = GetNamedSecurityInfoW(
-                PCWSTR(name.as_ptr()),
+    // GetNamedSecurityInfoW opens the name itself — feed it an
+    // absolute path rather than trusting the process CWD.
+    let target = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
+    let name = wide(&target);
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        let read = GetNamedSecurityInfoW(
+            PCWSTR(name.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&mut dacl),
+            None,
+            &mut descriptor,
+        );
+        if read == ERROR_SUCCESS && !dacl.is_null() {
+            SetSecurityInfo(
+                handle,
                 SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
+                protected,
                 None,
                 None,
-                Some(&mut dacl),
+                Some(dacl),
                 None,
-                &mut descriptor,
             );
-            if read == ERROR_SUCCESS && !dacl.is_null() {
-                let code = SetSecurityInfo(
-                    handle,
-                    SE_FILE_OBJECT,
-                    protected,
-                    None,
-                    None,
-                    Some(dacl),
-                    None,
-                );
-                if code == ERROR_SUCCESS {
-                    secured = true;
-                } else {
-                    captured = Some(std::io::Error::from_raw_os_error(code.0 as i32));
-                }
-            }
-            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
         }
+        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
     }
-    if !secured {
-        // No predecessor to preserve (or its rules would not read):
-        // the private default, the current user only.
-        match private_dacl_for_current_user() {
-            Ok(dacl) => {
-                let code = unsafe {
-                    SetSecurityInfo(
-                        handle,
-                        SE_FILE_OBJECT,
-                        protected,
-                        None,
-                        None,
-                        Some(dacl.as_ptr().cast()),
-                        None,
-                    )
-                };
-                if code == ERROR_SUCCESS {
-                    secured = true;
-                } else {
-                    captured = Some(std::io::Error::from_raw_os_error(code.0 as i32));
-                }
-            }
-            Err(e) => captured = Some(e),
-        }
-    }
-    if !secured {
-        // The default did not apply. Fatal only where the volume
-        // demonstrably serves access rules — the staging directory's
-        // own DACL reading back is that proof; a rules-free volume
-        // (FAT/exFAT) fails the probe and keeps its best effort.
-        let dir = staging
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let name = wide(dir);
-        let mut probe = PSECURITY_DESCRIPTOR::default();
-        let serves_rules = unsafe {
-            let read = GetNamedSecurityInfoW(
-                PCWSTR(name.as_ptr()),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                None,
-                None,
-                None,
-                None,
-                &mut probe,
-            );
-            let _ = LocalFree(Some(HLOCAL(probe.0)));
-            read == ERROR_SUCCESS
-        };
-        if serves_rules {
-            let detail = captured
-                .unwrap_or_else(|| std::io::Error::other("no private default was available"));
-            return Err(std::io::Error::other(format!(
-                "cannot restrict the staging file's access rules: {detail}"
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// The private-by-default DACL: one allow ACE — full control for the
@@ -1059,6 +1135,114 @@ fn private_dacl_for_current_user() -> std::io::Result<Vec<u32>> {
         let result = read_user();
         let _ = CloseHandle(token);
         result
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_staging {
+    use super::*;
+
+    /// The staging-privacy guarantee AT CREATION (CodeRabbit round on
+    /// #662): create_private's file is current-user-only BEFORE any
+    /// bytes are written — the private DACL rides CreateFileW's
+    /// security attributes, so no later application is load-bearing
+    /// for privacy. One allow ACE for the current user, inheritance
+    /// cut; the published-file contract has its own CLI-level test
+    /// (validate_repair_publishes_the_restricted_dacl_and_stages_
+    /// private).
+    #[test]
+    fn create_private_is_user_only_before_any_bytes() {
+        use std::os::windows::ffi::OsStrExt as _;
+
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{
+            CloseHandle, LocalFree, ERROR_SUCCESS, GENERIC_READ, HANDLE, HLOCAL,
+        };
+        use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+        use windows::Win32::Security::{
+            EqualSid, GetAce, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+            PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
+        };
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(".dc-repair-test.tmp");
+        let staged = create_private(&path).unwrap();
+        assert!(
+            staged.file.as_ref().unwrap().metadata().unwrap().len() == 0,
+            "the observation is pre-write"
+        );
+
+        let mut token = HANDLE::default();
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+            .expect("OpenProcessToken");
+        // The buffer backs the token SID and outlives the comparison.
+        let mut buffer: Vec<u64> = Vec::new();
+        let sid = unsafe {
+            let mut len = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+            buffer.resize(len.div_ceil(8) as usize, 0);
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast()),
+                len,
+                &mut len,
+            )
+            .expect("GetTokenInformation");
+            (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid
+        };
+        unsafe { CloseHandle(token).expect("CloseHandle") };
+
+        let name: Vec<u16> = std::path::absolute(&path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                PCWSTR(name.as_ptr()),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                Some(&mut dacl),
+                None,
+                &mut descriptor,
+            )
+        };
+        assert_eq!(
+            status, ERROR_SUCCESS,
+            "GetNamedSecurityInfoW reads the staging file"
+        );
+        let (ace_count, ace_type, ace_mask, ace_sid) = unsafe {
+            let acl = dacl.read();
+            let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+            GetAce(dacl, 0, &mut ace).expect("GetAce");
+            // ACCESS_ALLOWED_ACE layout: the 4-byte header (first byte
+            // is the type), then the 4-byte mask, then the SID.
+            let base = ace as *const u8;
+            let ace_type = base.read();
+            let ace_mask = (base.add(4) as *const u32).read();
+            let ace_sid = PSID(base.add(8) as *mut core::ffi::c_void);
+            (acl.AceCount, ace_type, ace_mask, ace_sid)
+        };
+        assert_eq!(ace_count, 1, "exactly the one private rule at creation");
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+        const FILE_READ_DATA: u32 = 0x0001;
+        assert_eq!(
+            ace_type, ACCESS_ALLOWED_ACE_TYPE,
+            "the rule is an allow ACE"
+        );
+        assert!(
+            ace_mask & GENERIC_READ.0 != 0 || ace_mask & FILE_READ_DATA != 0,
+            "the rule grants reading (mask {ace_mask:#010x})"
+        );
+        unsafe { EqualSid(ace_sid, sid).expect("the rule is the current user's") };
+        let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
     }
 }
 
