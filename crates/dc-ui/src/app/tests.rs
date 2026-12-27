@@ -1028,10 +1028,36 @@ fn a_refused_text_commit_stops_the_document_transitions() {
     assert_eq!(app.path, PathBuf::from("/tmp/second.vsdx"));
     assert!(app.text_edit.is_some(), "the New stopped too");
 
-    // The page switch: declined (a second page exists to switch to).
+    // The page switch: declined (a second page exists to switch to)
+    // — and the switch now SAYS so (#656, PR #659 round).
     assert!(app.apply(dc_core::commands::AddPage::new("Page-2")));
-    app.switch_page(1);
+    assert!(!app.switch_page(1), "the switch reports its refusal");
     assert_eq!(app.page_idx, 0, "the page switch stopped");
+    assert!(app.text_edit.is_some());
+
+    // The slide-show entry: refused the same way (PR #659 round) —
+    // the show's canvas is gone, the same editor-replacement class;
+    // the show never starts behind a refused draft.
+    app.enter_slideshow(crate::ribbon::ShowFrom::First);
+    assert!(app.slideshow.is_none(), "the show entry was refused");
+    assert!(app.text_edit.is_some(), "the draft survives it");
+
+    // The find navigation: a match on the second page is DECLINED —
+    // no page switch, no selection, no zoom ride the refusal.
+    let page2 = app.ed.as_ref().unwrap().doc.pages[1].id;
+    let sel_before = app.sel;
+    let zoom_before = app.zoom_selection_pending;
+    app.tellme_goto_match(&dc_core::FindMatch {
+        page: page2,
+        shape: 42,
+        target: dc_core::FindTarget::Text { start: 0, len: 1 },
+    });
+    assert_eq!(app.page_idx, 0, "the find navigation stopped");
+    assert_eq!(app.sel, sel_before, "no selection rode the refusal");
+    assert_eq!(
+        app.zoom_selection_pending, zoom_before,
+        "no zoom rode the refusal"
+    );
     assert!(app.text_edit.is_some());
 
     // Fixing the draft lets everything through: the commit lands, the

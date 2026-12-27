@@ -813,7 +813,14 @@ impl App {
     /// under the outgoing page's ID and restore when it comes back;
     /// chrome (rulers/grid/units) is app-level and follows the live
     /// view, like Visio.
-    pub(super) fn switch_page(&mut self, to: usize) {
+    /// Returns whether the target page is the ACTIVE one on return —
+    /// `false` only for a REFUSED commit (#656): the caller that
+    /// follows the switch with page-dependent state (the find
+    /// navigation, a hyperlink's status note) must stop there (PR
+    /// #659 round). The nothing-to-switch exits (the target is the
+    /// current page, or absent) return `true`: the target page is
+    /// active either way for the callers' purposes.
+    pub(super) fn switch_page(&mut self, to: usize) -> bool {
         let Some((cur_id, new_id)) = self.ed().and_then(|ed| {
             let n = ed.doc.pages.len();
             (to < n && to != self.page_idx)
@@ -821,7 +828,7 @@ impl App {
                 .flatten()
                 .zip(ed.doc.pages.get(to).map(|p| p.id))
         }) else {
-            return;
+            return true;
         };
         // An in-place text edit ends on the page switch (Visio commits
         // on the focus change; #22 review) — before the view parks, so
@@ -829,7 +836,7 @@ impl App {
         // the switch (#656): the draft stays with its page, and the
         // refusal note is in the status bar.
         if self.text_edit.is_some() && !self.end_text_edit(true) {
-            return;
+            return false;
         }
         // The Insert Field dialog closes too (#267, CodeRabbit round
         // 1): it is bound to a SHAPE ID, and ids collide across pages
@@ -875,6 +882,7 @@ impl App {
                 self.view.fit_pending = true;
             }
         }
+        true
     }
 
     /// Next sequential Visio page name for a new/duplicated tab.

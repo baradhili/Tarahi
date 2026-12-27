@@ -92,17 +92,18 @@ fn color_value(doc: &Document, v: &str, f: Option<&str>) -> String {
 /// `None` (master contact sheets carry no page) means theme-less, as
 /// does an unresolving page theme or a formula that cannot be
 /// substituted/evaluated: the output is exactly [`color_value`]'s then.
-/// `shape` is the cell's owner — its own Theme Properties row decides
-/// `ISTHEMED()` (#657).
+/// `shape` is the cell's owner and `chain` its ancestors — together
+/// they decide `ISTHEMED()` (#657).
 pub(crate) fn color_value_themed(
     doc: &Document,
     page: Option<&vsdx::Page>,
-    shape: Option<&vsdx::model::Shape>,
+    shape: &vsdx::model::Shape,
+    chain: &[&vsdx::model::Shape],
     cell: &str,
     v: &str,
     f: Option<&str>,
 ) -> String {
-    themed_color_opt(doc, page, shape, cell, v, f).unwrap_or_else(|| color_value(doc, v, f))
+    themed_color_opt(doc, page, shape, chain, cell, v, f).unwrap_or_else(|| color_value(doc, v, f))
 }
 
 /// The theme evaluation behind [`color_value_themed`], as an Option:
@@ -115,7 +116,8 @@ pub(crate) fn color_value_themed(
 pub(crate) fn themed_color_opt(
     doc: &Document,
     page: Option<&vsdx::Page>,
-    shape: Option<&vsdx::model::Shape>,
+    shape: &vsdx::model::Shape,
+    chain: &[&vsdx::model::Shape],
     cell: &str,
     v: &str,
     f: Option<&str>,
@@ -123,17 +125,21 @@ pub(crate) fn themed_color_opt(
     if !page.is_some_and(|p| doc.page_theme_resolves(p)) {
         return None;
     }
-    // #657: `ISTHEMED()` resolves from the SHAPE's effective theme
-    // state, not the page's bare "a theme exists". A shape CAN carry
-    // its own Theme Properties row (the timeline corpus sample's shape
-    // carries the full set at 33) — its index 0 is the explicit
-    // opt-OUT; a shape with no row of its own inherits the page's,
-    // which the gate above already proved themed.
-    let themed = match shape.and_then(|s| {
-        ["ColorSchemeIndex", "ThemeIndex"]
-            .into_iter()
-            .find_map(|n| s.sheet.cell(n).and_then(|c| c.numeric()))
-    }) {
+    // #657 (PR #659 round): `ISTHEMED()` resolves from the SHAPE's
+    // effective theme state, not the page's bare "a theme exists" —
+    // and the index rides the SAME chain-aware resolver the color
+    // cell did. A shape CAN carry its own Theme Properties row (the
+    // timeline corpus sample's shape carries the full set at 33); an
+    // instance's own `F='Inh'` row is a CACHE, not a value — the
+    // resolver skips it in favor of the master's row, so a stale `0`
+    // snapshot cached from a different master state no longer opts
+    // the shape out of its theme. An explicit local 0 still does; a
+    // shape with no row of its own falls to the page's, which the
+    // gate above already proved themed.
+    let themed = match ["ColorSchemeIndex", "ThemeIndex"]
+        .into_iter()
+        .find_map(|n| doc.resolve_cell(shape, chain, n).and_then(|c| c.numeric()))
+    {
         Some(v) => v > 0.0,
         None => true,
     };

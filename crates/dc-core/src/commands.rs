@@ -698,20 +698,7 @@ pub fn scale_group_members_with(
     // evaluation the cache refresh (dc-ui `cmd.rs`) runs for its
     // `F='Inh'` snapshots — so the instance environments are built
     // exactly the refresh's way, at the old and new dims.
-    let master_root = doc.instance_source(root, &[]);
-    let dim = |n: &str| {
-        doc.resolve_cell(root, &[], n)
-            .and_then(|c| c.numeric())
-            .filter(|v| v.is_finite() && *v > 1e-9)
-    };
-    let (old_w, old_h) = (dim("Width").unwrap_or(1.0), dim("Height").unwrap_or(1.0));
-    let (env_old, env_new) = match &master_root {
-        Some(m) => (
-            Some(vsdx::model::instance_env(m, root, old_w, old_h)),
-            Some(vsdx::model::instance_env(m, root, old_w * kx, old_h * ky)),
-        ),
-        None => (None, None),
-    };
+    let (env_old, env_new) = scale_envs(doc, root, kx, ky);
     let mut cmds = Vec::new();
     scale_members_of(
         doc,
@@ -728,6 +715,33 @@ pub fn scale_group_members_with(
     cmds
 }
 
+/// #475 S12: the resized root's instance environments at its old and
+/// new dims — the pair every growth-aware consumer builds the same
+/// way (this walk, the dc-ui cache refresh, the tables lane resync),
+/// so a locked axis's growth means the same thing wherever it is
+/// asked. `(None, None)` when the root has no master behind it.
+pub fn scale_envs(
+    doc: &Document,
+    root: &vsdx::model::Shape,
+    kx: f64,
+    ky: f64,
+) -> (Option<vsdx::formula::Env>, Option<vsdx::formula::Env>) {
+    let master_root = doc.instance_source(root, &[]);
+    let dim = |n: &str| {
+        doc.resolve_cell(root, &[], n)
+            .and_then(|c| c.numeric())
+            .filter(|v| v.is_finite() && *v > 1e-9)
+    };
+    let (old_w, old_h) = (dim("Width").unwrap_or(1.0), dim("Height").unwrap_or(1.0));
+    match &master_root {
+        Some(m) => (
+            Some(vsdx::model::instance_env(m, root, old_w, old_h)),
+            Some(vsdx::model::instance_env(m, root, old_w * kx, old_h * ky)),
+        ),
+        None => (None, None),
+    }
+}
+
 /// #475 S12 (closing round): a locked group axis's EFFECTIVE growth —
 /// the ratio its size actually takes when the cache refresh's
 /// authoritative formula path recomputes it: the member's OWN size
@@ -741,7 +755,7 @@ pub fn scale_group_members_with(
 /// formula-driven size still grows with the frame — the frame would
 /// grow without its
 /// contents.
-fn locked_axis_growth(
+pub fn locked_axis_growth(
     doc: &Document,
     root: &vsdx::model::Shape,
     m: &vsdx::model::Shape,
@@ -876,6 +890,35 @@ fn scale_members_of(
                 _ => member_locked(doc, m, &chain, lock_for(name).unwrap_or("")),
             };
             if is_size && axis_locked {
+                // #475 S12 closing round, PR #659: an OWNED formula's
+                // numeric V cache goes stale when the cells it reads
+                // grow — this skip left the cell entirely alone, and
+                // nothing else refreshes an owned formula's cache (the
+                // dc-ui refresh owns only `F='Inh'` snapshots).
+                // `SetCellCache` re-lands the formula's NEW answer as
+                // the V — formula untouched, protection-refusal-free
+                // (the machinery is the formula's maintainer). A
+                // locked LITERAL has no formula to refresh: the lock
+                // keeps it unchanged.
+                if let (Some(f), Some(en)) = (
+                    m.sheet
+                        .cell(name)
+                        .and_then(|c| c.f.as_deref())
+                        .filter(|f| *f != "Inh" && *f != "No Formula"),
+                    env_new,
+                ) {
+                    if let Some(nv) = vsdx::formula::eval(f, &vsdx::model::qualified_env(en))
+                        .ok()
+                        .and_then(|v| v.as_f64())
+                        .filter(|v| v.is_finite() && *v > 1e-9)
+                    {
+                        cmds.push(Box::new(crate::SetCellCache::new(
+                            crate::Scope::Shape { page, shape: m.id },
+                            name,
+                            nv,
+                        )));
+                    }
+                }
                 continue;
             }
             // A real formula anywhere in the resolution chain marks the

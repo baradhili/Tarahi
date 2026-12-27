@@ -346,7 +346,8 @@ pub(crate) fn resolve_text_block_for_page(
             color_value_themed(
                 doc,
                 page,
-                Some(s),
+                s,
+                chain,
                 "Color",
                 c.v.as_deref().unwrap_or(""),
                 c.f.as_deref(),
@@ -2308,7 +2309,8 @@ pub(crate) fn text_runs_for_page(
                     color_value_themed(
                         doc,
                         page,
-                        Some(s),
+                        s,
+                        chain,
                         "Color",
                         c.v.as_deref().unwrap_or(""),
                         c.f.as_deref(),

@@ -170,7 +170,9 @@ impl App {
     /// (Replace's gate). A live canvas text edit commits first so
     /// the search sees the current text (the spell dialog's rule).
     /// Returns the found location's display names, or `None` when
-    /// the search ran dry.
+    /// the search ran dry — or when the navigation was DECLINED by a
+    /// refused commit (#656): the caller's status shows NotFound and
+    /// the session stays unstepped.
     fn step_session(
         &mut self,
         sess: &mut crate::find_dlg::FindSession,
@@ -200,7 +202,10 @@ impl App {
             sess.cursor
         };
         let m = sess.matches.get(cursor).cloned()?;
-        let names = self.navigate_match(&m);
+        // A declined navigation (a REFUSED commit, #656) leaves the
+        // session UNSTEPPED — no current match, no cursor advance —
+        // so the same match is next-up once the draft is resolved.
+        let names = self.navigate_match(&m)?;
         sess.current = Some(m);
         sess.nav_sel = Some(self.sel_set.clone());
         sess.cursor = cursor + 1;
@@ -223,11 +228,12 @@ impl App {
     /// its id; group-edit resets — a bare `page_idx` write lost both,
     /// CodeRabbit round on phase 2), select the owning shape, and
     /// zoom it into view (#237). Returns the location's display
-    /// names.
-    fn navigate_match(&mut self, m: &dc_core::FindMatch) -> (String, String) {
-        let Some(ed) = self.ed.as_ref() else {
-            return (String::new(), String::new());
-        };
+    /// names, or `None` when a live edit's REFUSED commit kept the
+    /// editing page active (#656, PR #659 round): the selection and
+    /// zoom would land on the WRONG page's coordinates, so the whole
+    /// navigation is declined, not misdirected.
+    fn navigate_match(&mut self, m: &dc_core::FindMatch) -> Option<(String, String)> {
+        let ed = self.ed.as_ref()?;
         let page = ed.doc.pages.iter().find(|p| p.id == m.page);
         let page_name = page.map(|p| p.name.clone());
         let idx = ed.doc.pages.iter().position(|p| p.id == m.page);
@@ -236,11 +242,13 @@ impl App {
             .and_then(|sh| sh.name_u.clone())
             .unwrap_or_else(|| crate::i18n::strs().msg_shape_id_fallback(m.shape));
         if let Some(idx) = idx {
-            self.switch_page(idx);
+            if !self.switch_page(idx) {
+                return None;
+            }
         }
         self.set_selection(Some((m.page, m.shape)));
         self.zoom_selection_pending = true;
-        (page_name.unwrap_or_default(), shape_label)
+        Some((page_name.unwrap_or_default(), shape_label))
     }
 
     /// Find Next in the Find window (spec 2's default action): step

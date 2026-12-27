@@ -1464,6 +1464,130 @@ fn scale_keeps_a_locked_literal_groups_subtree() {
     assert_eq!(cell(11, "PinX"), 1.0);
 }
 
+/// PR #659 round: the OWNED-formula arm between the two siblings — a
+/// locked child group whose Width carries a real formula of its own
+/// (`V="1" F="Sheet.1!Width*0.5"`) grows with the frame (the growth
+/// rule's own-ownership branch), but the walk's lock skip left the
+/// formula's numeric V cache at 1 — the renderer reads the cache
+/// first, so the child drew 1 wide while its contents doubled.
+/// `SetCellCache` now re-lands the formula's new answer as the V,
+/// formula preserved; a locked literal still stays untouched (the
+/// sibling test above pins that arm).
+#[test]
+fn scale_refreshes_a_locked_formula_owned_sizes_cache() {
+    let c = |v: &str, f: Option<&str>| Cell {
+        v: Some(v.to_string()),
+        f: f.map(|s| s.to_string()),
+        ..Cell::default()
+    };
+    // Master 0: just the 4×2 root — the child's formula is its OWN,
+    // so the master needs no sub at all (the env's `Sheet.1!Width`
+    // comes from the master root's id).
+    let mut mroot = Shape {
+        id: 1,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    mroot.sheet.set_cell("Width", Cell::value("4"));
+    mroot.sheet.set_cell("Height", Cell::value("2"));
+
+    // Instance root at 2×1; the locked child group carries the OWNED
+    // stretch formula and a LockWidth, with a literal member inside.
+    let mut iroot = Shape {
+        id: 10,
+        type_: Some("Group".into()),
+        master: Some(0),
+        ..Shape::default()
+    };
+    iroot.sheet.set_cell("Width", Cell::value("2"));
+    iroot.sheet.set_cell("Height", Cell::value("1"));
+    let mut isub = Shape {
+        id: 11,
+        type_: Some("Group".into()),
+        ..Shape::default()
+    };
+    for (n, v, f) in [
+        ("PinX", "0.5", None),
+        ("PinY", "0.5", None),
+        ("Width", "1", Some("Sheet.1!Width*0.5")),
+        ("Height", "1", None),
+        ("LocPinX", "0.5", None),
+        ("LocPinY", "0.5", None),
+    ] {
+        isub.sheet.set_cell(n, c(v, f));
+    }
+    isub.sheet.set_cell("LockWidth", Cell::value("1"));
+    let mut ileaf = Shape {
+        id: 12,
+        type_: Some("Shape".into()),
+        ..Shape::default()
+    };
+    for (n, v) in [
+        ("PinX", "0.5"),
+        ("PinY", "0.5"),
+        ("Width", "0.5"),
+        ("Height", "0.5"),
+    ] {
+        ileaf.sheet.set_cell(n, Cell::value(v));
+    }
+    isub.sub_shapes.push(ileaf);
+    iroot.sub_shapes.push(isub);
+
+    let doc = Document {
+        pages: vec![vsdx::model::Page {
+            id: 0,
+            name: "P1".into(),
+            shapes: vec![iroot],
+            ..vsdx::model::Page::default()
+        }],
+        masters: vec![vsdx::model::Master {
+            id: 0,
+            name_u: Some("OwnStretchG".into()),
+            shapes: vec![mroot],
+            ..vsdx::model::Master::default()
+        }],
+        ..bare_doc()
+    };
+
+    // Double both axes of the resized root.
+    let cmds = dc_core::scale_group_members(&doc, 0, 10, 2.0, 2.0);
+    let mut ed = dc_core::Editor::new(doc);
+    ed.apply(dc_core::Macro::new("scale members", cmds))
+        .unwrap();
+    let sh = |sid: i64| vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid).unwrap();
+    let cell = |sid: i64, n: &str| sh(sid).sheet.cell(n).and_then(|c| c.numeric()).unwrap();
+    // The regression: the owned formula's numeric cache follows its
+    // own growth (1 → 2 at the root's new dims) — the frame no
+    // longer draws a width its contents outgrew.
+    assert_eq!(
+        cell(11, "Width"),
+        2.0,
+        "the owned formula's V cache refreshes to its new answer"
+    );
+    // The formula is preserved — it stays the value's source.
+    assert_eq!(
+        sh(11).sheet.cell("Width").and_then(|c| c.f.as_deref()),
+        Some("Sheet.1!Width*0.5"),
+        "the cache refresh never touches the formula"
+    );
+    // The subtree follows the same growth, as the walk always made it.
+    assert_eq!(
+        cell(12, "Width"),
+        1.0,
+        "the literal member follows the growth"
+    );
+    assert_eq!(
+        cell(12, "PinX"),
+        1.0,
+        "the member's position follows it too"
+    );
+    assert_eq!(
+        cell(12, "Height"),
+        1.0,
+        "the free axis scales by the frame factor"
+    );
+}
+
 /// #68: a new page's PageSheet is seeded from its source — size
 /// always, the scale cells only when the source carries them — with
 /// the document's last page as the default source, an explicit page
@@ -3766,6 +3890,11 @@ fn duplicate_materializes_a_themed_master_cells_fill_winner() {
 /// target. The bake now rides the page-aware walk — the Themed cell
 /// lands as the theme value carrier; theme-less pages keep the old
 /// walk's behavior (pinned by the sibling tests above).
+/// PR #659 round: only LineColor takes the themed walk — the one
+/// Line* name the renderer resolves page-aware. A Themed LinePattern
+/// mid-chain pins the split: the bake lands the PLAIN cascade's
+/// answer for it (the renderer's plain walk would skip a baked
+/// Themed cell and No Style would show through).
 #[test]
 fn the_line_cascade_bake_honors_the_page_theme() {
     let mut doc = themed_doc_with_page();
@@ -3776,14 +3905,25 @@ fn the_line_cascade_bake_honors_the_page_theme() {
         ..Default::default()
     };
     no_style.sheet.set_cell("LineColor", Cell::value("0"));
+    no_style.sheet.set_cell("LinePattern", Cell::value("1"));
     // Style 2: the target's fill anchor (a distinct fill value).
     let mut style2 = vsdx::model::StyleSheet {
         id: 2,
         ..Default::default()
     };
     style2.sheet.set_cell("FillForegnd", Cell::value("1"));
-    // Style 3: the source's line cascade — a Themed LineColor chained
-    // down to No Style.
+    // Style 4: mid-chain plain answer — the LinePattern the plain walk
+    // stops at after walking past style 3's Themed cell.
+    let mut style4 = vsdx::model::StyleSheet {
+        id: 4,
+        ..Default::default()
+    };
+    style4.sheet.set_cell("LinePattern", Cell::value("0"));
+    style4
+        .attrs
+        .push(("LineStyle".to_string(), "0".to_string()));
+    // Style 3: the source's line cascade — a Themed LineColor AND a
+    // Themed LinePattern chained down through style 4 to No Style.
     let mut style3 = vsdx::model::StyleSheet {
         id: 3,
         ..Default::default()
@@ -3796,10 +3936,18 @@ fn the_line_cascade_bake_honors_the_page_theme() {
             ..Default::default()
         },
     );
+    style3.sheet.set_cell(
+        "LinePattern",
+        Cell {
+            v: Some("Themed".into()),
+            f: Some("Inh".into()),
+            ..Default::default()
+        },
+    );
     style3
         .attrs
-        .push(("LineStyle".to_string(), "0".to_string()));
-    doc.stylesheets.extend([no_style, style2, style3]);
+        .push(("LineStyle".to_string(), "4".to_string()));
+    doc.stylesheets.extend([no_style, style2, style3, style4]);
     // Master 7's child 1 carries only the line-style link — the line
     // color lives on the STYLE cascade, which is what the bake exists
     // to carry across the lost context.
@@ -3856,6 +4004,21 @@ fn the_line_cascade_bake_honors_the_page_theme() {
         resolve_line(&ed, 1).is_some_and(|c| c.is_themed()),
         "the source's line cascade answers Themed on the themed page"
     );
+    // Pre: the PLAIN resolver — the one the renderer uses for every
+    // non-color Line* name — never stops at a Themed cell: it walks
+    // past style 3's to style 4's "0".
+    let resolve_plain = |ed: &Editor, sid: i64, name: &str| {
+        let sh = vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, sid)?;
+        let chain = dc_core::scope::shape_chain(&ed.doc, page_id, sid).ok()?;
+        ed.doc.resolve_cell(sh, &chain, name)
+    };
+    assert_eq!(
+        resolve_plain(&ed, 1, "LinePattern")
+            .and_then(|c| c.numeric())
+            .map(|v| v as i64),
+        Some(0),
+        "the plain walk answers style 4's LinePattern, not the Themed cell"
+    );
 
     ed.apply(dc_core::DuplicateShape::new(page_id, 3, (0.25, 0.0)))
         .unwrap();
@@ -3881,6 +4044,15 @@ fn the_line_cascade_bake_honors_the_page_theme() {
             .and_then(|c| c.f.as_deref()),
         Some("THEMEVAL()"),
         "the theme value carrier keeps its formula"
+    );
+    assert_eq!(
+        clone_m1
+            .sheet
+            .cell("LinePattern")
+            .and_then(|c| c.numeric())
+            .map(|v| v as i64),
+        Some(0),
+        "LinePattern bakes the PLAIN cascade answer — a baked Themed cell is one the renderer's plain walk would skip, and No Style would show through"
     );
     let clone_id = clone_m1.id;
     assert!(

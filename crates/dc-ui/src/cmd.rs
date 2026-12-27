@@ -264,22 +264,9 @@ fn walk(
     let mut lock_growth = (1.0f64, 1.0f64);
     if is_root {
         cell_env = env_new.cloned();
-    } else if let (Some(src), Some(eo), Some(en)) = (source, env_old, env_new) {
+    } else if let (Some(eo), Some(en)) = (env_old, env_new) {
         let qo = vsdx::model::qualified_env(eo);
         let mut qn = vsdx::model::qualified_env(en);
-        // The sub's effective size at the old/new dims: its master
-        // formulas re-evaluated (`GUARD(4MM)` stays fixed, a
-        // `Sheet.N!Width*1` container stretches with the group).
-        let eff = |name: &str, env: &vsdx::formula::Env, own: Option<f64>| {
-            eval_in(src.sheet.cell(name), env)
-                .filter(|v| *v > 1e-9)
-                .or(own)
-        };
-        let own = |n: &str| sh.sheet.cell(n).and_then(|c| c.numeric());
-        let w_old = eff("Width", &qo, own("Width"));
-        let h_old = eff("Height", &qo, own("Height"));
-        let w_new = eff("Width", &qn, w_old.map(|v| v * kx));
-        let h_new = eff("Height", &qn, h_old.map(|v| v * ky));
         // #475 S12 closing round, CodeRabbit round 2: the growth
         // follows the instance's OWN size ownership first — a local
         // literal (the member walk's lock keeps it) never grows, and
@@ -288,6 +275,12 @@ fn walk(
         // growth. A locked literal frame over a growing master
         // formula must not double the subtree's caches inside a
         // frame that stayed fixed.
+        // PR #659 round: the OWN arm evaluates source-FREE — a child
+        // with no master sub behind it (an unmatched instance) can
+        // still author its own stretch formula, and its growth is
+        // exactly that formula's old/new ratio; `source` is required
+        // only by the inherited arm and the effective-size machinery
+        // below.
         let growth = |axis: &str| {
             if let Some(own) = sh
                 .sheet
@@ -302,6 +295,11 @@ fn walk(
                     _ => 1.0,
                 };
             }
+            let src = match source {
+                Some(s) => s,
+                // no master behind it: the lock keeps the literal
+                None => return 1.0,
+            };
             match (
                 eval_in(src.sheet.cell(axis), &qo).filter(|v| *v > 1e-9),
                 eval_in(src.sheet.cell(axis), &qn).filter(|v| *v > 1e-9),
@@ -311,21 +309,38 @@ fn walk(
             }
         };
         lock_growth = (growth("Width"), growth("Height"));
-        ratio = (
-            match (w_old, w_new) {
-                (Some(a), Some(b)) if a > 1e-9 => b / a,
-                _ => kx,
-            },
-            match (h_old, h_new) {
-                (Some(a), Some(b)) if a > 1e-9 => b / a,
-                _ => ky,
-            },
-        );
-        if let (Some(w), Some(h)) = (w_new, h_new) {
-            qn.insert("Width".into(), w);
-            qn.insert("Height".into(), h);
+        // The sub's effective size at the old/new dims: its master
+        // formulas re-evaluated (`GUARD(4MM)` stays fixed, a
+        // `Sheet.N!Width*1` container stretches with the group) — a
+        // master-less shape has none of this and keeps the frame
+        // factors.
+        if let Some(src) = source {
+            let eff = |name: &str, env: &vsdx::formula::Env, own: Option<f64>| {
+                eval_in(src.sheet.cell(name), env)
+                    .filter(|v| *v > 1e-9)
+                    .or(own)
+            };
+            let own = |n: &str| sh.sheet.cell(n).and_then(|c| c.numeric());
+            let w_old = eff("Width", &qo, own("Width"));
+            let h_old = eff("Height", &qo, own("Height"));
+            let w_new = eff("Width", &qn, w_old.map(|v| v * kx));
+            let h_new = eff("Height", &qn, h_old.map(|v| v * ky));
+            ratio = (
+                match (w_old, w_new) {
+                    (Some(a), Some(b)) if a > 1e-9 => b / a,
+                    _ => kx,
+                },
+                match (h_old, h_new) {
+                    (Some(a), Some(b)) if a > 1e-9 => b / a,
+                    _ => ky,
+                },
+            );
+            if let (Some(w), Some(h)) = (w_new, h_new) {
+                qn.insert("Width".into(), w);
+                qn.insert("Height".into(), h);
+            }
+            cell_env = Some(qn);
         }
-        cell_env = Some(qn);
     }
 
     for (names, axis) in [(X_CELLS, "Width"), (Y_CELLS, "Height")] {
@@ -7465,6 +7480,104 @@ mod reconcile_jump_tests {
             num(12, "Width"),
             0.5,
             "the descendant's cache follows the literal frame's own growth — a keep"
+        );
+    }
+
+    /// PR #659 round: the OWNED-formula arm without a master source —
+    /// an UNMATCHED locked child (no master sub behind it) whose
+    /// Width carries its own stretch formula. The growth used to sit
+    /// inside the `Some(src)` branch and stay 1.0 here, so a
+    /// descendant's `Inh` width cache was re-written at its ORIGINAL
+    /// value while the member walk doubled the subtree's literals —
+    /// equivalent sizes, different results. The own arm now
+    /// evaluates source-free: the descendant's cache follows the
+    /// formula's own ratio, matching the member walk exactly.
+    #[test]
+    fn cache_refresh_follows_an_owned_formula_growth_without_a_master_source() {
+        let inh = |v: &str| {
+            let mut c = Cell::value(v);
+            c.f = Some("Inh".into());
+            c
+        };
+        // Master 0: the root ONLY — the locked child below has no
+        // master sub, so `instance_source` resolves nothing for it
+        // (the env's `Sheet.1!Width` comes from the master root's id).
+        let mut mroot = Shape {
+            id: 1,
+            type_: Some("Group".into()),
+            ..Shape::default()
+        };
+        mroot.sheet.set_cell("Width", Cell::value("4"));
+        mroot.sheet.set_cell("Height", Cell::value("2"));
+
+        // Instance: the root carries master 0 at 2×1; the locked
+        // child group is UNMATCHED and authors its own stretch
+        // formula on its own sheet.
+        let mut iroot = Shape {
+            id: 10,
+            type_: Some("Group".into()),
+            master: Some(0),
+            ..Shape::default()
+        };
+        iroot.sheet.set_cell("Width", Cell::value("2"));
+        iroot.sheet.set_cell("Height", Cell::value("1"));
+        let mut isub = Shape {
+            id: 11,
+            type_: Some("Group".into()),
+            ..Shape::default()
+        };
+        let mut stretch = Cell::value("1");
+        stretch.f = Some("Sheet.1!Width*0.5".into());
+        isub.sheet.set_cell("Width", stretch);
+        isub.sheet.set_cell("Height", Cell::value("1"));
+        isub.sheet.set_cell("PinX", Cell::value("0.5"));
+        isub.sheet.set_cell("LockWidth", Cell::value("1"));
+        // A member inside the locked group carrying a master-less
+        // `Inh` width cache — the growth decision lands in this cache.
+        let mut ileaf = Shape {
+            id: 12,
+            type_: Some("Shape".into()),
+            ..Shape::default()
+        };
+        ileaf.sheet.set_cell("PinX", Cell::value("0.5"));
+        ileaf.sheet.set_cell("Width", inh("0.5"));
+        isub.sub_shapes.push(ileaf);
+        iroot.sub_shapes.push(isub);
+        let doc = vsdx::model::Document {
+            pages: vec![vsdx::model::Page {
+                id: 0,
+                name: "P1".into(),
+                shapes: vec![iroot],
+                ..vsdx::model::Page::default()
+            }],
+            masters: vec![vsdx::model::Master {
+                id: 0,
+                name_u: Some("OwnStretchG".into()),
+                shapes: vec![mroot],
+                ..vsdx::model::Master::default()
+            }],
+            ..vsdx::model::Document::default()
+        };
+
+        // Double the group's width (2 → 4): the unmatched child's own
+        // formula recomputes its frame 1 → 2, and the descendant's
+        // cache follows that growth.
+        let cmds = group_cache_refresh(&doc, 0, 10, 2.0, 1.0);
+        let mut ed = dc_core::Editor::new(doc);
+        ed.apply(dc_core::Macro::new("resize group", cmds)).unwrap();
+
+        let num = |id: i64, k: &str| {
+            vsdx::model::find_shape_by_id(&ed.doc.pages[0].shapes, id)
+                .unwrap()
+                .sheet
+                .cell(k)
+                .and_then(|c| c.numeric())
+                .unwrap()
+        };
+        assert_eq!(
+            num(12, "Width"),
+            1.0,
+            "the descendant's cache follows the OWNED formula's growth — no master source required"
         );
     }
 }

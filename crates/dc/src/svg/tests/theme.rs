@@ -931,3 +931,61 @@ fn isthemed_follows_the_shapes_own_theme_row() {
         );
     }
 }
+
+#[test]
+fn isthemed_skips_a_stale_inherited_index_cache_for_the_master_row() {
+    // PR #659 round: the index read was LOCAL-ONLY — an instance
+    // whose sheet carries the stale `V='0' F='Inh'` cache (the file's
+    // theme-less fallback, snapshotted from a different master
+    // state) opted the shape out of a theme its own master carries
+    // (the root's ColorSchemeIndex 33). The index now rides the same
+    // chain-aware resolver the color cell did: the inherited cache
+    // is skipped in favor of the master's row, and the ISTHEMED arm
+    // draws the accent. An explicit local 0 still opts out — the
+    // sibling test above pins that arm.
+    let formula = r#"IF(ISTHEMED(),THEMEVAL("AccentColor"),RGB(0,255,0))"#;
+    let (doc, _pid, _sid) = witnessed_doc(Some("33"));
+    let mut doc = doc;
+    // Master 7's root: the theme row the INSTANCE should resolve.
+    let mut root = Shape {
+        id: 70,
+        ..Shape::default()
+    };
+    root.sheet.set_cell("ColorSchemeIndex", Cell::value("33"));
+    doc.masters.push(vsdx::model::Master {
+        id: 7,
+        shapes: vec![root],
+        ..vsdx::model::Master::default()
+    });
+    // The instance: a stale opt-out CACHE under `F='Inh'`, plus the
+    // ISTHEMED fill formula.
+    let mut inst = Shape {
+        id: 43,
+        master: Some(7),
+        ..Shape::default()
+    };
+    inst.sheet.set_cell(
+        "ColorSchemeIndex",
+        Cell {
+            v: Some("0".into()),
+            f: Some("Inh".into()),
+            ..Cell::default()
+        },
+    );
+    inst.sheet.set_cell(
+        "FillForegnd",
+        Cell {
+            v: Some("#00FF00".into()),
+            f: Some(formula.into()),
+            ..Cell::default()
+        },
+    );
+    doc.pages[0].shapes.push(inst);
+    let last = doc.pages[0].shapes.len() - 1;
+    let chain = [&doc.pages[0].shapes[last]];
+    assert_eq!(
+        themed_color_string(&doc, Some(&doc.pages[0]), chain[0], &chain, "FillForegnd"),
+        "#5B9BD5",
+        "the stale inherited cache loses to the master's theme row"
+    );
+}

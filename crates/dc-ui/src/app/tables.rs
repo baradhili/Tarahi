@@ -76,11 +76,13 @@ impl App {
     /// and is left as it is. An axis with an EFFECTIVE lock (S10 —
     /// `LockWidth` / `LockHeight` on the table, any of its members,
     /// or any group between the resized root and the table, local or
-    /// inherited through the shape chain) cancels its scale: member
-    /// scaling already keeps a locked shape's size (and a locked
-    /// group's subtree with it), so scaled lanes would describe a
-    /// grid the geometry cannot match — the locked axis keeps its
-    /// lanes verbatim, still summing to the size the lock held.
+    /// inherited through the shape chain) applies the SAME
+    /// ownership-aware growth member scaling applied to the geometry
+    /// (S12 closing round, PR #659): a locked literal kept its size
+    /// (1.0 — the lanes stay, summing to the size the lock held),
+    /// and a locked formula-driven frame grew by its own ratio — the
+    /// lanes total the size the geometry actually took, never a
+    /// uniform scale the lock prevented.
     pub(super) fn table_resize_resync(
         &self,
         page_id: i64,
@@ -101,6 +103,11 @@ impl App {
         let Some(root) = vsdx::model::find_shape_by_id(&page.shapes, root_id) else {
             return Vec::new();
         };
+        // The resized root's instance environments (#475 S12): the
+        // same pair the member walk builds, so a locked group's
+        // growth below means exactly what the walk applied to the
+        // geometry (PR #659 round).
+        let (env_old, env_new) = dc_core::commands::scale_envs(&ed.doc, root, kx, ky);
         let mut tables = Vec::new();
         if crate::table::is_table(root) {
             // The resized root itself (the selected table): its own
@@ -108,7 +115,17 @@ impl App {
             // resize's per-axis guard cancelled them upstream.
             tables.push((root, kx, ky));
         }
-        subtree_tables_resync(&ed.doc, page_id, root, kx, ky, &mut tables);
+        subtree_tables_resync(
+            &ed.doc,
+            page_id,
+            root,
+            root,
+            kx,
+            ky,
+            env_old.as_ref(),
+            env_new.as_ref(),
+            &mut tables,
+        );
         let mut cmds = Vec::new();
         for (t, tkx, tky) in tables {
             let Some(g) = crate::table::grid(t) else {
@@ -243,22 +260,29 @@ pub(super) fn table_member_axis_locked(
 /// each with the PER-AXIS factors member scaling actually applies to
 /// it — the SAME recursion `scale_members_of` runs, so an effective
 /// lock on ANY group between the resized root and the table (the
-/// table itself, an ordinary wrapper) cancels that axis here too:
-/// the table's geometry under the lock kept, so its lanes keep. A
-/// table nested in an ordinary group rides the resize with its own
-/// frame; a table inside another table (an edge the builder never
-/// makes) resolves innermost like the ownership walk does. The
-/// virtual (member) lock cancels the axis for the DESCENDANT tables
-/// too (S12 closing round): member scaling treats a member-locked
-/// table as virtually locked for its whole subtree, so a nested
-/// table's lanes must not scale out from under the geometry that
-/// kept.
+/// table itself, an ordinary wrapper) applies the SAME ownership-aware
+/// growth here: a locked literal frame kept its geometry (1.0), and
+/// a locked formula-driven frame grew by its own ratio — the lanes
+/// must total the size the geometry actually took, not the size the
+/// lock would have preferred (PR #659 round; before the S12 closing
+/// round every lock froze the lanes wholesale). A table nested in an
+/// ordinary group rides the resize with its own frame; a table
+/// inside another table (an edge the builder never makes) resolves
+/// innermost like the ownership walk does. The virtual (member) lock
+/// rides the same growth rule for its DESCENDANT tables (S12 closing
+/// round): member scaling treats a member-locked table as virtually
+/// locked and grows its subtree by the same rule, so a nested table's
+/// lanes follow the geometry that resulted.
+#[allow(clippy::too_many_arguments)]
 fn subtree_tables_resync<'a>(
     doc: &vsdx::model::Document,
     page_id: i64,
+    root: &Shape,
     sh: &'a Shape,
     kx: f64,
     ky: f64,
+    env_old: Option<&vsdx::formula::Env>,
+    env_new: Option<&vsdx::formula::Env>,
     out: &mut Vec<(&'a Shape, f64, f64)>,
 ) {
     for m in &sh.sub_shapes {
@@ -268,7 +292,9 @@ fn subtree_tables_resync<'a>(
             // The same per-axis predicate the member walk resolves: a
             // Protection lock, or the table's own member lock (the
             // grid owns every cell's size — one locked cell makes the
-            // axis's uniform scale impossible).
+            // axis's uniform scale impossible) — and, under it, the
+            // same ownership-aware growth the member walk applied to
+            // the geometry (a literal stays 1.0 by the rule itself).
             let (vx, vy) = if crate::table::is_table(m) {
                 table_member_axis_locked(doc, page_id, m)
             } else {
@@ -276,12 +302,12 @@ fn subtree_tables_resync<'a>(
             };
             (
                 if vx || protection_flag(doc, m, &chain, "LockWidth") {
-                    1.0
+                    dc_core::commands::locked_axis_growth(doc, root, m, env_old, env_new, "Width")
                 } else {
                     kx
                 },
                 if vy || protection_flag(doc, m, &chain, "LockHeight") {
-                    1.0
+                    dc_core::commands::locked_axis_growth(doc, root, m, env_old, env_new, "Height")
                 } else {
                     ky
                 },
@@ -293,7 +319,7 @@ fn subtree_tables_resync<'a>(
             out.push((m, mkx, mky));
         }
         if group {
-            subtree_tables_resync(doc, page_id, m, mkx, mky, out);
+            subtree_tables_resync(doc, page_id, root, m, mkx, mky, env_old, env_new, out);
         }
     }
 }
@@ -623,6 +649,140 @@ mod tests {
             .and_then(|r| r.cell("Value"))
             .and_then(|c| c.numeric());
         assert_eq!(colw1, Some(0.9), "the grid row keeps its lane");
+    }
+
+    /// PR #659 round: the growth twin of the test above — the locked
+    /// group's size is the master's INHERITED stretch formula (not the
+    /// table's own literal), so the wrapper's doubling grows the
+    /// locked frame by its formula's ratio (S12), and the lanes must
+    /// total the size the geometry actually took: frame 3.6, lanes
+    /// 1.8+1.8. The pre-#659 walk froze every locked axis's lanes at
+    /// 1.0 — a 3.6 frame over lanes summing 1.8.
+    #[test]
+    fn resync_follows_a_locked_formula_groups_growth_into_the_lanes() {
+        // The wrapper's master: a sub GROUP whose Width stretches with
+        // the master root (Sheet.1!Width*0.5) — the locked group below
+        // inherits it as its size.
+        let mut mroot = vsdx::model::Shape {
+            id: 1,
+            type_: Some("Group".into()),
+            ..vsdx::model::Shape::default()
+        };
+        mroot.sheet.set_cell("Width", vsdx::model::Cell::value("4"));
+        mroot
+            .sheet
+            .set_cell("Height", vsdx::model::Cell::value("2"));
+        let mut msub = vsdx::model::Shape {
+            id: 2,
+            type_: Some("Group".into()),
+            ..vsdx::model::Shape::default()
+        };
+        let mut stretch = vsdx::model::Cell::value("2");
+        stretch.f = Some("Sheet.1!Width*0.5".into());
+        msub.sheet.set_cell("Width", stretch);
+        msub.sheet.set_cell("Height", vsdx::model::Cell::value("1"));
+        mroot.sub_shapes.push(msub);
+
+        // The wrapper instance (master 0, 2×1) containing the LOCKED
+        // group — inherited `F='Inh'` snapshots and a LockWidth, the
+        // S12 case where the master's formula still grows the size —
+        // and, inside it, a plain builder table (1 row × 2 lanes of
+        // 0.9, no member lock of its own).
+        let mut iroot = vsdx::model::Shape {
+            id: 10,
+            type_: Some("Group".into()),
+            master: Some(0),
+            ..vsdx::model::Shape::default()
+        };
+        iroot.sheet.set_cell("Width", vsdx::model::Cell::value("2"));
+        iroot
+            .sheet
+            .set_cell("Height", vsdx::model::Cell::value("1"));
+        let mut ilocked = vsdx::model::Shape {
+            id: 15,
+            type_: Some("Group".into()),
+            master: Some(0),
+            master_shape: Some(2),
+            ..vsdx::model::Shape::default()
+        };
+        for n in ["PinX", "PinY", "Width", "Height", "LocPinX", "LocPinY"] {
+            let mut c = vsdx::model::Cell::value("1");
+            c.f = Some("Inh".into());
+            ilocked.sheet.set_cell(n, c);
+        }
+        ilocked
+            .sheet
+            .set_cell("LockWidth", vsdx::model::Cell::value("1"));
+        let t = crate::table::table_shape(
+            20,
+            1,
+            2,
+            (0.0, 0.0),
+            (0.9, 0.35),
+            crate::table::CellDefaults::default(),
+        );
+        ilocked.sub_shapes.push(t);
+        iroot.sub_shapes.push(ilocked);
+        let doc = vsdx::model::Document {
+            pages: vec![vsdx::model::Page {
+                id: 0,
+                name: "P1".into(),
+                shapes: vec![iroot],
+                ..vsdx::model::Page::default()
+            }],
+            masters: vec![vsdx::model::Master {
+                id: 0,
+                name_u: Some("WrapperG".into()),
+                shapes: vec![mroot],
+                ..vsdx::model::Master::default()
+            }],
+            ..vsdx::model::Document::default()
+        };
+        let ed = dc_core::Editor::new(doc);
+        let page_id = ed.doc.pages[0].id;
+        let mut app = App::with_doc_opt(None);
+        app.ed = Some(ed);
+        app.page_idx = 0;
+
+        // The wrapper's width doubles — the same pair of command sets
+        // the resize commit rides in one Macro: member scaling first,
+        // then the lane re-sync.
+        let virtually = |d: &vsdx::model::Document, s: &vsdx::model::Shape| {
+            if crate::table::is_table(s) {
+                table_member_axis_locked(d, 0, s)
+            } else {
+                (false, false)
+            }
+        };
+        let mut cmds = dc_core::scale_group_members_with(
+            &app.ed.as_ref().unwrap().doc,
+            0,
+            10,
+            2.0,
+            1.0,
+            &virtually,
+        );
+        cmds.extend(app.table_resize_resync(page_id, 10, 2.0, 1.0));
+        app.ed
+            .as_mut()
+            .unwrap()
+            .apply(dc_core::Macro::new("resize wrapper", cmds))
+            .unwrap();
+
+        // The locked frame doubled by its inherited formula (1 → 2),
+        // and the member walk scaled the table's literal frame with
+        // it: 1.8 → 3.6.
+        assert!((num(&app, page_id, 20, "Width") - 3.6).abs() < 1e-9);
+        assert!((num(&app, page_id, 22, "PinX") - 1.8).abs() < 1e-9);
+        // The regression: the lanes total the frame the growth
+        // produced — 1.8 + 1.8 = 3.6 — not the 0.9 + 0.9 the frozen
+        // pre-#659 walk left behind.
+        let (_, colw) = lanes(&app, page_id, 20);
+        assert_eq!(colw.len(), 2);
+        assert!(
+            (colw[0] - 1.8).abs() < 1e-9 && (colw[1] - 1.8).abs() < 1e-9,
+            "the lanes follow the locked group's growth: {colw:?}"
+        );
     }
 
     #[test]

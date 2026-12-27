@@ -24,6 +24,14 @@ impl App {
         if self.ed.is_none() {
             return;
         }
+        // #656 (PR #659 round): the show's canvas is gone — the same
+        // editor-replacement class the document transitions gate. A
+        // refused commit refuses the ENTRY (the draft stays visible
+        // on the editing page; the shell never hides it behind the
+        // show).
+        if self.text_edit.is_some() && !self.end_text_edit(true) {
+            return;
+        }
         // Chrome closes with the show — everything a frame could
         // leave open that the windowed shell owns. The dialogs
         // `close_front_dialog` covers run first; the surfaces that
@@ -52,9 +60,6 @@ impl App {
         self.fields_open = None;
         self.fields_caret = None;
         self.fields_draft = None;
-        if self.text_edit.is_some() {
-            self.end_text_edit(true);
-        }
         self.slideshow = Some(SlideShow {
             resume: self.page_idx,
         });

@@ -556,7 +556,20 @@ impl Document {
                 // Style snapshot over the themed color the resolver
                 // had been winning. Theme-less pages keep the
                 // two-arg walk's behavior exactly.
-                if let Some(c) = self.stylesheet_cascade_cell_opt(style_id, &name, themed) {
+                // Per-name (PR #659 round): only LineColor takes the
+                // themed walk — it is the one Line* name the renderer
+                // resolves page-aware (the themed/plain intersection
+                // of #658's color cells). Every other Line* name
+                // resolves PLAIN post-detach, so a baked Themed
+                // LinePattern/LineWeight would be skipped by that
+                // plain resolver and No Style's value would show
+                // through; the plain walk bakes the plain answer.
+                let c = if name == "LineColor" {
+                    self.stylesheet_cascade_cell_opt(style_id, &name, themed)
+                } else {
+                    self.stylesheet_cascade_cell(style_id, &name)
+                };
+                if let Some(c) = c {
                     if let Some(snapshot) = materialized(&c) {
                         target.sheet.set_cell(&name, snapshot);
                     }
