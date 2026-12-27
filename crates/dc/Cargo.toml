@@ -73,6 +73,17 @@ tempfile = "3"
 # (`--save-baseline`). Native-only with the perf module.
 serde_json = "1"
 
+# The validate --repair staging access rules on Windows (#492): an
+# existing OUT's DACL rides onto the staging file before the bytes
+# land, a new OUT gets a private default (current user only). Same
+# CI-legs rule as dc-data — Windows-only, never in the Linux or wasm
+# build.
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows.workspace = true
+
 [dev-dependencies]
 serde_json = "1"
 tempfile = "3"
