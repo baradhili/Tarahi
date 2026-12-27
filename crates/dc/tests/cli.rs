@@ -815,7 +815,10 @@ fn restrict_dacl_to_current_user(path: &Path) {
 
 /// The published file carries exactly one access rule — an allow for
 /// the current user — whatever the staging directory inherited is
-/// gone.
+/// gone. Both SID pointers stay backed by live buffers through the
+/// comparison: the token SID by `buffer` (held to the end of the
+/// function), the ACE SID by the security descriptor, freed only by
+/// `DescriptorGuard`'s Drop — after the assertions, panics included.
 #[cfg(windows)]
 fn assert_dacl_is_current_user_only(path: &Path) {
     use std::os::windows::ffi::OsStrExt as _;
@@ -828,13 +831,27 @@ fn assert_dacl_is_current_user_only(path: &Path) {
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+    struct DescriptorGuard(PSECURITY_DESCRIPTOR);
+    impl Drop for DescriptorGuard {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                let _ = unsafe { LocalFree(Some(HLOCAL(self.0 .0))) };
+            }
+        }
+    }
+
     let mut token = HANDLE::default();
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
         .expect("OpenProcessToken");
+    // The buffer backs the token SID and must outlive every
+    // comparison below — held to the end of the function. The u64
+    // backing keeps the 8-byte alignment TOKEN_USER's pointer member
+    // requires.
+    let mut buffer: Vec<u64> = Vec::new();
     let sid = unsafe {
         let mut len = 0u32;
         let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        let mut buffer = vec![0u8; len as usize];
+        buffer.resize(len.div_ceil(8) as usize, 0);
         GetTokenInformation(
             token,
             TokenUser,
@@ -853,7 +870,7 @@ fn assert_dacl_is_current_user_only(path: &Path) {
         .chain(std::iter::once(0))
         .collect();
     let mut dacl: *mut ACL = std::ptr::null_mut();
-    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    let mut descriptor = DescriptorGuard(PSECURITY_DESCRIPTOR::default());
     let status = unsafe {
         GetNamedSecurityInfoW(
             windows::core::PCWSTR(name.as_ptr()),
@@ -863,7 +880,7 @@ fn assert_dacl_is_current_user_only(path: &Path) {
             None,
             Some(&mut dacl),
             None,
-            &mut descriptor,
+            &mut descriptor.0,
         )
     };
     assert_eq!(
@@ -879,9 +896,10 @@ fn assert_dacl_is_current_user_only(path: &Path) {
         let ace_sid = PSID((ace as *const u8).add(8) as *mut core::ffi::c_void);
         (acl.AceCount, ace_sid)
     };
-    let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    // The descriptor is still alive here — `ace_sid` points into it.
     assert_eq!(ace_count, 1, "exactly one access rule survives the repair");
     unsafe { EqualSid(ace_sid, sid).expect("the one rule is the current user's") };
+    drop(descriptor);
 }
 
 // ---------------------------------------------------------------------------

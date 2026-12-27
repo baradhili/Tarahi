@@ -622,11 +622,15 @@ fn validate_cmd(path: &Path, json: bool, repair: Option<&Path>) -> Result<()> {
                 // on the published file after the rename. An existing
                 // OUT's own rules go on first, so publishing keeps
                 // them; a new OUT gets the private default
-                // (stage_windows_access). Unix needs nothing here —
-                // create_private opens 0600 — and narrows to OUT's
-                // owner bits after the write, below.
+                // (stage_windows_access). An application that fails on
+                // a rules-serving volume fails the publish HERE — the
+                // staging file is removed below and the output-write
+                // diagnostic reports it; the rename never widens.
+                // Unix needs nothing here — create_private opens 0600
+                // — and narrows to OUT's owner bits after the write,
+                // below.
                 #[cfg(windows)]
-                stage_windows_access(out, &file);
+                stage_windows_access(out, &staging, &file)?;
                 // Exclusively created — ours from here (CodeRabbit
                 // round 5): cleanup is armed only NOW, so a create
                 // failure (a concurrent invocation's staging file)
@@ -799,7 +803,12 @@ fn validate_diag_line(d: &vsdx::validate::Diagnostic) -> String {
 
 /// Exclusive-create a staging file — 0600 on Unix (round 7): a
 /// default-mode staging file replacing a restrictive OUT would
-/// WIDEN who can read the repaired drawing.
+/// WIDEN who can read the repaired drawing. On Windows the standard
+/// read-write access rides with WRITE_DAC (#492): stage_windows_access
+/// applies the access rules through this handle, and SetSecurityInfo
+/// refuses a DACL change on a handle without that right — with the
+/// default mask both applications would fail and the fix would be a
+/// no-op.
 fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
@@ -810,13 +819,26 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
             .mode(0o600)
             .open(path)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const GENERIC_READ: u32 = 0x8000_0000;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        const WRITE_DAC: u32 = 0x0004_0000;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC)
+            .open(path)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         std::fs::File::create_new(path)
     }
 }
 
-/// Windows staging access (#492): `create_private`'s non-Unix arm
+/// Windows staging access (#492): `create_private`'s Windows arm
 /// opens the staging file under the staging directory's inherited
 /// access rules, so on NTFS a shared directory leaves it readable by
 /// users an existing OUT excluded — both on the staging file while
@@ -829,11 +851,18 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 /// current user only, so a repaired file comes out no wider than its
 /// predecessor (the same safe direction the Unix branch takes: group
 /// and other are never carried onto a file the repair created).
-/// Best effort, like the Unix branch: on a volume that carries no
-/// access rules (FAT/exFAT) the default does not apply and the file
-/// ships with whatever the volume supports.
+///
+/// An application that fails on a volume demonstrably serving access
+/// rules (the staging directory's own DACL reads back) is an ERROR —
+/// publishing a staging file that kept the directory's inherited
+/// access would be exactly the widening this fix removes, so the
+/// caller refuses it through the existing output-write diagnostic
+/// and never renames. On a volume that carries no access rules at
+/// all (FAT/exFAT) the read fails and the application stays best
+/// effort: there is nothing to preserve and nothing to restrict
+/// with.
 #[cfg(windows)]
-fn stage_windows_access(out: &Path, file: &std::fs::File) {
+fn stage_windows_access(out: &Path, staging: &Path, file: &std::fs::File) -> std::io::Result<()> {
     use std::iter::once;
     use std::os::windows::ffi::OsStrExt as _;
     use std::os::windows::io::AsRawHandle as _;
@@ -897,7 +926,7 @@ fn stage_windows_access(out: &Path, file: &std::fs::File) {
         // No predecessor to preserve (or its rules would not read):
         // the private default, the current user only.
         if let Some(dacl) = private_dacl_for_current_user() {
-            unsafe {
+            secured = unsafe {
                 SetSecurityInfo(
                     handle,
                     SE_FILE_OBJECT,
@@ -906,10 +935,43 @@ fn stage_windows_access(out: &Path, file: &std::fs::File) {
                     None,
                     Some(dacl.as_ptr().cast()),
                     None,
-                );
-            }
+                ) == ERROR_SUCCESS
+            };
         }
     }
+    if !secured {
+        // The default did not apply. Fatal only where the volume
+        // demonstrably serves access rules — the staging directory's
+        // own DACL reading back is that proof; a rules-free volume
+        // (FAT/exFAT) fails the probe and keeps its best effort.
+        let dir = staging
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let name = wide(dir);
+        let mut probe = PSECURITY_DESCRIPTOR::default();
+        let serves_rules = unsafe {
+            let read = GetNamedSecurityInfoW(
+                PCWSTR(name.as_ptr()),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                None,
+                None,
+                &mut probe,
+            );
+            let _ = LocalFree(Some(HLOCAL(probe.0)));
+            read == ERROR_SUCCESS
+        };
+        if serves_rules {
+            return Err(std::io::Error::other(format!(
+                "cannot restrict the staging file's access rules: {}",
+                std::io::Error::last_os_error()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The private-by-default DACL: one allow ACE — full control for the
@@ -940,7 +1002,9 @@ fn private_dacl_for_current_user() -> Option<Vec<u32>> {
             if len == 0 {
                 return None;
             }
-            let mut buffer = vec![0u8; len as usize];
+            // The u64 backing keeps the 8-byte alignment TOKEN_USER's
+            // pointer member requires.
+            let mut buffer = vec![0u64; len.div_ceil(8) as usize];
             GetTokenInformation(
                 token,
                 TokenUser,
