@@ -2585,9 +2585,12 @@ fn tail_one(
     if let Some(n) = b.strip_prefix("Row_").and_then(|d| d.parse::<i64>().ok()) {
         if secs.iter().any(|s| {
             s.name == "Control"
-                && s.rows
-                    .iter()
-                    .any(|r| row_live(s, r) && r.n.is_none() && r.ix == n && r.cell("X").is_some())
+                && s.rows.iter().any(|r| {
+                    row_live(s, r)
+                        && r.n.is_none()
+                        && r.ix == n
+                        && (r.cell("X").is_some() || named_row_default_cell("Control", "X"))
+                })
         }) {
             return true;
         }
