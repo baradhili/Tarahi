@@ -981,8 +981,22 @@ fn create_private(path: &Path) -> std::io::Result<Staging> {
                 FILE_ATTRIBUTE_NORMAL,
                 None,
             )
-        }
-        .map_err(|_| std::io::Error::last_os_error())?;
+        };
+        let cleanup = match cleanup {
+            Ok(handle) => handle,
+            Err(_) => {
+                // The cleanup open failed — the created file would
+                // outlive this call with no cleanup capability left,
+                // so remove it now (the creation default grants the
+                // current user DELETE; the write handle's sharing
+                // allows the removal while it is open) before
+                // reporting the error. last_os_error is still the
+                // failed open's code — nothing ran in between.
+                drop(file);
+                let _ = std::fs::remove_file(path);
+                return Err(std::io::Error::last_os_error());
+            }
+        };
         let cleanup = StagingCleanup {
             handle: unsafe { std::fs::File::from_raw_handle(cleanup.0 as _) },
         };
@@ -1249,6 +1263,111 @@ mod windows_staging {
         );
         unsafe { EqualSid(ace_sid, sid).expect("the rule is the current user's") };
         let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    }
+
+    /// The retained-DELETE mechanism (CodeRabbit round on #662): the
+    /// OUT-copy can strip DELETE from the staging file, and the
+    /// cleanup handle — opened with DELETE before any rule change —
+    /// must still remove it through the delete disposition. The
+    /// CLI-level version of this scenario cannot run: a rename or
+    /// removal also succeeds through FILE_DELETE_CHILD on the parent
+    /// directory, which every temp dir grants, so the failure mode
+    /// the mechanism answers is only observable handle-locally.
+    #[test]
+    fn cleanup_handle_deletes_through_copied_rules() {
+        use std::os::windows::io::AsRawHandle as _;
+
+        use windows::Win32::Foundation::{GENERIC_READ, HANDLE};
+        use windows::Win32::Security::Authorization::{SetSecurityInfo, SE_FILE_OBJECT};
+        use windows::Win32::Security::ACL;
+        use windows::Win32::Security::{
+            AddAccessAllowedAce, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(".dc-repair-test.tmp");
+        let mut staged = create_private(&path).unwrap();
+        // Mimic the OUT-copy: a protected, read-only DACL applied
+        // through the write handle's WRITE_DAC. The SID's buffer stays
+        // bound for the whole block — the SID points into it.
+        {
+            use windows::Win32::Security::ACL_REVISION;
+            let (_buffer, sid) = private_sid_for_test();
+            let ace_size = std::mem::size_of::<windows::Win32::Security::ACCESS_ALLOWED_ACE>()
+                as u32
+                - std::mem::size_of::<u32>() as u32
+                + unsafe { windows::Win32::Security::GetLengthSid(sid) };
+            let acl_size = std::mem::size_of::<ACL>() as u32 + ace_size;
+            let mut acl = vec![0u32; acl_size.div_ceil(4) as usize];
+            let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
+            unsafe {
+                windows::Win32::Security::InitializeAcl(acl_ptr, acl_size, ACL_REVISION)
+                    .expect("InitializeAcl");
+                windows::Win32::Security::AddAccessAllowedAce(
+                    acl_ptr,
+                    ACL_REVISION,
+                    GENERIC_READ.0,
+                    sid,
+                )
+                .expect("AddAccessAllowedAce");
+                let _ = SetSecurityInfo(
+                    HANDLE(
+                        staged
+                            .file
+                            .as_ref()
+                            .expect("the staging handle")
+                            .as_raw_handle(),
+                    ),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    None,
+                    None,
+                    Some(acl.as_ptr().cast()),
+                    None,
+                );
+            }
+        }
+        // Close the write handle (the publication flow does before the
+        // rename), then clean up through the retained handle.
+        staged.file.take();
+        let cleanup = staged.cleanup.take().expect("the cleanup handle");
+        cleanup.delete_now();
+        assert!(
+            std::fs::metadata(&path).is_err(),
+            "the staged file is gone through the retained DELETE handle"
+        );
+    }
+
+    /// The current user's SID and its backing buffer for the tests
+    /// above — the SID points into the buffer; keep both alive
+    /// together.
+    fn private_sid_for_test() -> (Vec<u64>, windows::Win32::Security::PSID) {
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::Security::{
+            GetTokenInformation, TokenUser, PSID, TOKEN_QUERY, TOKEN_USER,
+        };
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        let mut token = HANDLE::default();
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+            .expect("OpenProcessToken");
+        let mut buffer: Vec<u64> = Vec::new();
+        let sid = unsafe {
+            let mut len = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+            buffer.resize(len.div_ceil(8) as usize, 0);
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast()),
+                len,
+                &mut len,
+            )
+            .expect("GetTokenInformation");
+            (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid
+        };
+        unsafe { CloseHandle(token).expect("CloseHandle") };
+        (buffer, sid)
     }
 }
 

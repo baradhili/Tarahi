@@ -773,7 +773,7 @@ fn validate_repair_publishes_the_restricted_dacl_and_stages_private() {
     // private default — also current user only.
     let tmp = tempfile::tempdir().unwrap();
     let broken = uncovered_part_package(tmp.path(), "windows-broken.vsdx");
-    use windows::Win32::Foundation::{GENERIC_ALL, GENERIC_READ};
+    use windows::Win32::Foundation::GENERIC_ALL;
     // Case 1: an existing OUT keeps its own (explicit, restricted)
     // access rules across the repair.
     let restricted = tmp.path().join("restricted-out.vsdx");
@@ -792,40 +792,12 @@ fn validate_repair_publishes_the_restricted_dacl_and_stages_private() {
         &["validate", arg(&broken), "--repair", arg(&fresh)],
     ));
     assert_dacl_is_current_user_only("fresh OUT", &fresh);
-    // Case 3 (CodeRabbit round on #662): a destination whose rules
-    // exclude DELETE. The copied rules strip DELETE from the staging
-    // file, so the rename — and any path-based removal — is refused;
-    // the publication fails with output-write, OUT is untouched, and
-    // no staging file survives: the cleanup deletes through the
-    // retained DELETE handle.
-    let undeletable = tmp.path().join("undeletable-out.vsdx");
-    std::fs::write(&undeletable, b"previous drawing bytes").unwrap();
-    restrict_dacl(&undeletable, GENERIC_READ.0);
-    let result = run(
-        tmp.path(),
-        &["validate", arg(&broken), "--repair", arg(&undeletable)],
-    );
-    assert!(!result.status.success(), "the repair refuses to publish");
-    let stdout = String::from_utf8_lossy(&result.stdout);
-    assert!(
-        stdout.contains("output-write"),
-        "the publication failure is reported: {stdout}"
-    );
-    assert_eq!(
-        std::fs::read(&undeletable).unwrap(),
-        b"previous drawing bytes",
-        "OUT is untouched by the failed publication"
-    );
-    let strays: Vec<String> = std::fs::read_dir(tmp.path())
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with(".dc-repair"))
-        .collect();
-    assert!(
-        strays.is_empty(),
-        "no staging file survives the failed publication: {strays:?}"
-    );
+    // The destination whose rules exclude DELETE (the retained-DELETE
+    // cleanup scenario) lives in the binary's unit tests: a rename or
+    // removal of a child also succeeds through FILE_DELETE_CHILD on
+    // the parent directory, which every temp dir grants, so the
+    // failure mode is only observable handle-locally
+    // (windows_staging::cleanup_handle_deletes_through_copied_rules).
 }
 
 /// The test's own restriction (the shipped helper lives in the
@@ -843,7 +815,7 @@ fn restrict_dacl(path: &Path, access: u32) {
         DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
     };
 
-    let (_, sid) = current_user_sid();
+    let (_buffer, sid) = current_user_sid();
     // SAFE: GetLengthSid only reads the SID that current_user_sid
     // copied into its buffer.
     let ace_size = unsafe { GetLengthSid(sid) };
