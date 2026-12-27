@@ -1193,7 +1193,7 @@ symbol = 符号
 symbol-planned = 符号 — 计划中
 table-cell-delete-refused = 单元格删除被拒绝：表格单元格属于其网格
 table-cell-resize-refused = 单元格大小调整被拒绝：表格单元格大小由网格决定——调整行或列的大小尚不支持
-table-cell-move-refused = 单元格移动被拒绝：表格单元格位置由网格决定——请改为调整行或列的大小
+table-cell-move-refused = 单元格移动被拒绝：表格单元格位置由网格决定
 # $n - 容器移动后留在原处的表格单元格数量
 table-cells-skipped-in-container-move = { $n ->
    *[other] 容器移动已跳过 { $n } 个表格单元格——其位置由网格决定

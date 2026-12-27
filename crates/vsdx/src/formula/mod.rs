@@ -28,6 +28,7 @@ mod numeric;
 mod parser;
 mod value;
 
+pub use color::color_channels;
 pub use env::{Env, FieldCtx, StrEnv, TextMeasure};
 pub use eval::{eval, eval_field, eval_field_measured, eval_measured};
 pub use value::Value;

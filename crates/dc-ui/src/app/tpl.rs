@@ -128,9 +128,11 @@ impl App {
         // makes in-progress typing visible to the dirty check —
         // gating first would run the start over a "clean" document
         // and the landing's own commit would drop the text with the
-        // outgoing editor (greptile round).
-        if self.text_edit.is_some() {
-            self.end_text_edit(true);
+        // outgoing editor (greptile round). A REFUSED commit stops
+        // the template start (#656): the draft stays live with its
+        // document — fix it (or abandon the edit) and click again.
+        if self.text_edit.is_some() && !self.end_text_edit(true) {
+            return;
         }
         if self.dirty && self.ed.is_some() {
             self.confirm_new = true;

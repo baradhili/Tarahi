@@ -1190,7 +1190,7 @@ symbol = 기호
 symbol-planned = 기호 — 예정
 table-cell-delete-refused = 셀 삭제가 거부되었습니다: 표 셀은 눈금선으로 관리됩니다
 table-cell-resize-refused = 셀 크기 조정이 거부되었습니다: 표 셀 크기는 눈금선으로 관리됩니다 — 행 또는 열 크기 조정은 아직 지원되지 않습니다
-table-cell-move-refused = 셀 이동이 거부되었습니다: 표 셀 위치는 눈금선으로 관리됩니다 — 대신 행 또는 열 크기를 조정하세요
+table-cell-move-refused = 셀 이동이 거부되었습니다: 표 셀 위치는 눈금선으로 관리됩니다
 # $n - 컨테이너 이동 후 제자리에 남은 표 셀 수
 table-cells-skipped-in-container-move = { $n ->
     [one] 컨테이너 이동에서 표 셀 1개를 건너뛰었습니다 — 그 위치는 눈금선으로 관리됩니다

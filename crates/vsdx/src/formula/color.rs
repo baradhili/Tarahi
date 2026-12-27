@@ -34,7 +34,11 @@ const STANDARD_PALETTE: [[u8; 3]; 24] = [
 ];
 
 /// The RGB channels of a color number, or None when invalid.
-pub(crate) fn color_channels(color: f64) -> Option<[u8; 3]> {
+///
+/// The one decoder for the whole color model (#657 makes it the
+/// renderer's too): 0–23 are palette INDICES into the fixed
+/// standard palette, ≥24 the packed `(r<<16)|(g<<8)|b` literal.
+pub fn color_channels(color: f64) -> Option<[u8; 3]> {
     if !color.is_finite() || color < 0.0 || color.fract() != 0.0 || color > f64::from(u32::MAX) {
         return None;
     }

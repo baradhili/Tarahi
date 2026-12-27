@@ -889,8 +889,8 @@ impl App {
 }
 
 impl App {
-    pub(super) fn apply_boxed(&mut self, label: &str, cmd: Box<dyn dc_core::Command>) {
-        self.apply(Macro::new(label, vec![cmd]));
+    pub(super) fn apply_boxed(&mut self, label: &str, cmd: Box<dyn dc_core::Command>) -> bool {
+        self.apply(Macro::new(label, vec![cmd]))
     }
 
     /// The move command for one shape at a target pin: a 1D shape

@@ -1219,7 +1219,7 @@ symbol = Símbolo
 symbol-planned = Símbolo — planeado
 table-cell-delete-refused = eliminação de célula recusada: as células de tabela pertencem à sua grelha
 table-cell-resize-refused = alteração de tamanho de célula recusada: os tamanhos das células da tabela pertencem à grelha — alterar o tamanho das linhas ou colunas ainda não é suportado
-table-cell-move-refused = movimento de célula recusado: as posições das células da tabela pertencem à grelha — redimensione linhas ou colunas em vez disso
+table-cell-move-refused = movimento de célula recusado: as posições das células da tabela pertencem à grelha
 # $n - células da tabela que a movimentação do contentor deixa no lugar
 table-cells-skipped-in-container-move = { $n ->
     [one] a movimentação do contentor ignorou a célula da tabela — a posição dela pertence à grelha

@@ -3835,6 +3835,8 @@ pub(crate) fn gradient_stops(
                     if let Some(hex) = crate::svg::themed_color_opt(
                         doc,
                         page,
+                        s,
+                        chain,
                         "GradientStopColor",
                         c.v.as_deref().unwrap_or(""),
                         c.f.as_deref(),
@@ -3847,6 +3849,8 @@ pub(crate) fn gradient_stops(
                 color = Some(color_value_themed(
                     doc,
                     page,
+                    s,
+                    chain,
                     "GradientStopColor",
                     c.v.as_deref().unwrap_or(""),
                     c.f.as_deref(),
@@ -4690,6 +4694,8 @@ pub(crate) fn themed_color_string(
         Some(c) => color_value_themed(
             doc,
             page,
+            s,
+            chain,
             cell,
             c.v.as_deref().unwrap_or(""),
             c.f.as_deref(),

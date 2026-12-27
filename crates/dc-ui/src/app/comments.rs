@@ -92,8 +92,12 @@ impl App {
                 .and_then(|ed| ed.doc.pages.iter().position(|p| p.name == sub));
             match target {
                 Some(i) => {
-                    self.switch_page(i);
-                    self.status = crate::i18n::strs().msg_went_to_page(sub);
+                    // #656 (PR #659 round): a refused commit means the
+                    // page never switched — the status note must not
+                    // claim it did; the refusal note stays up.
+                    if self.switch_page(i) {
+                        self.status = crate::i18n::strs().msg_went_to_page(sub);
+                    }
                     return;
                 }
                 None => {
