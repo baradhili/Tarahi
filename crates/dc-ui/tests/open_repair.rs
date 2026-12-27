@@ -174,19 +174,35 @@ fn the_async_repair_picker_flight_lands_the_document_and_counts_the_repairs() {
     h.query_by_label_contains("Open and Repair")
         .unwrap()
         .click();
-    // Frame 1 arms the answered dialog, frame 2 starts the flight
-    // (`poll_dialog` → `load_with_repair` → the worker).
-    h.run();
-    h.run();
-    assert!(
-        h.state().debug_loading_for_test(),
-        "the asynchronous repair flight armed"
-    );
-    assert!(
-        common::strip_bidi(h.state().debug_status()).starts_with("Opening"),
-        "in-flight status: {}",
-        h.state().debug_status()
-    );
+    // The preset answer is sent from a spawned thread `run()` does not
+    // join — wait for OBSERVABLE flight progress instead of assuming a
+    // fixed number of runs arms it (`poll_dialog` → `load_with_repair`
+    // → the worker). Either the flight is armed (loading) or it has
+    // already landed (doc open — possible only past the 2 s minimum,
+    // never inside one pump pass); a silent cancellation hits the
+    // deadline.
+    let armed_deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        h.run();
+        let loading = h.state().debug_loading_for_test();
+        if loading || h.state().debug_doc_open() {
+            // In-flight evidence — the Opening note — is checked only
+            // while the flight is observed (a landed flight has none).
+            if loading {
+                assert!(
+                    common::strip_bidi(h.state().debug_status()).starts_with("Opening"),
+                    "in-flight status: {}",
+                    h.state().debug_status()
+                );
+            }
+            break;
+        }
+        assert!(
+            Instant::now() < armed_deadline,
+            "the asynchronous repair flight never armed"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 
     // The scrim's minimum display is REAL time — pump through the
     // loading poll, the landing, and the render-completion drain
