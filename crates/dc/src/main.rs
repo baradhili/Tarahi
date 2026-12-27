@@ -907,7 +907,7 @@ fn create_private(path: &Path) -> std::io::Result<Staging> {
         };
         use windows::Win32::Storage::FileSystem::{
             CreateFileW, CREATE_NEW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE,
-            FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
         };
 
         // Access: the standard read-write mask rides WRITE_DAC (#492)
@@ -947,11 +947,17 @@ fn create_private(path: &Path) -> std::io::Result<Staging> {
             bInheritHandle: false.into(),
         };
         let name = wide(path);
+        // The write handle shares READ/WRITE/DELETE (CI round on
+        // #662: an exclusive share mode forbids the very next open —
+        // the cleanup handle below, and any path-based security read
+        // while it is held — with ERROR_SHARING_VIOLATION). Sharing
+        // modes grant nothing: every open still passes the DACL.
+        // CREATE_NEW keeps the name exclusive.
         let handle = unsafe {
             CreateFileW(
                 PCWSTR(name.as_ptr()),
                 GENERIC_READ | GENERIC_WRITE | WRITE_DAC,
-                FILE_SHARE_MODE(0),
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 Some(&attributes),
                 CREATE_NEW,
                 FILE_ATTRIBUTE_NORMAL,
@@ -959,8 +965,7 @@ fn create_private(path: &Path) -> std::io::Result<Staging> {
             )
         }
         .map_err(|_| std::io::Error::last_os_error())?;
-        // The write handle is ours exclusively (CREATE_NEW, no
-        // sharing) — the File owns it and closes it on drop.
+        // The File owns the handle and closes it on drop.
         let file = unsafe { std::fs::File::from_raw_handle(handle.0 as _) };
         // The cleanup handle retains DELETE through any rule change;
         // its sharing modes let the publication rename open the file.
