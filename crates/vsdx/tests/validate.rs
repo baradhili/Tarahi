@@ -4501,43 +4501,25 @@ fn zip_entries_sharing_one_exact_name_are_rejected() {
     // survivors) and one payload would silently vanish from an
     // unrelated repair — the round-8 refutation read a different
     // minor's source tree. The archive's own duplicate count now
-    // fails the read. The zip writer refuses duplicate names, so the
-    // fixture splices a copy of one central-directory record by hand
-    // (both records point at the same stored local header).
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let opts =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    w.start_file("p1", opts).unwrap();
-    w.write_all(b"one").unwrap();
-    w.start_file("p2", opts).unwrap();
-    w.write_all(b"two").unwrap();
-    let base = w.finish().unwrap().into_inner();
-    // EOCD: signature(4) + 18 fixed bytes, then cd_count(2) at 8,
-    // cd_size(4) at 12, cd_offset(4) at 16, comment_len(2) at 20.
-    let eocd_at = base.len() - 22;
-    let cd_offset =
-        u32::from_le_bytes(base[eocd_at + 16..eocd_at + 20].try_into().unwrap()) as usize;
-    // The FIRST central-directory record: 46 fixed bytes + name.
-    let name_len =
-        u16::from_le_bytes(base[cd_offset + 28..cd_offset + 30].try_into().unwrap()) as usize;
-    let extra_len =
-        u16::from_le_bytes(base[cd_offset + 30..cd_offset + 32].try_into().unwrap()) as usize;
-    let comment_len =
-        u16::from_le_bytes(base[cd_offset + 32..cd_offset + 34].try_into().unwrap()) as usize;
-    let rec_len = 46 + name_len + extra_len + comment_len;
-    let mut bytes = base[..eocd_at].to_vec();
-    bytes.extend_from_slice(&base[cd_offset..cd_offset + rec_len]); // the duplicate
-    let mut eocd = base[eocd_at..].to_vec();
-    eocd[8..10].copy_from_slice(&3u16.to_le_bytes()); // cd_count + 1
-    let cd_size =
-        u32::from_le_bytes(base[eocd_at + 12..eocd_at + 16].try_into().unwrap()) + rec_len as u32;
-    eocd[12..16].copy_from_slice(&cd_size.to_le_bytes());
-    bytes.extend_from_slice(&eocd);
+    // fails the read; the fixture (#480) bumps BOTH EOCD entry
+    // counts so the archive actually opens — a single-count splice
+    // reads as multi-disk, which the reader refuses before any
+    // duplicate check runs, and the guard below was never reached.
+    let bytes = zip_with_an_exact_duplicate_entry();
 
     let diags = validate_bytes(&bytes);
     assert!(
         rules(&diags) == ["zip-open"],
         "the exact duplicate fails the read: {diags:?}"
+    );
+    // `zip-open` covers every read failure; the message proves THIS
+    // failure is the duplicate-name guard, not the open refusal.
+    assert!(
+        diags[0]
+            .message
+            .contains("two zip entries share one exact name"),
+        "{:?}",
+        diags[0]
     );
     let (fixed, applied) = repair_package(&bytes);
     assert!(
