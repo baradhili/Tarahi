@@ -1861,6 +1861,123 @@ fn the_illegal_character_list_is_bounded() {
     );
 }
 
+/// The byte offset a diagnostic message reports, parsed out of its
+/// `at offset N` tail — the offsets test asserts against positions
+/// computed from the part string itself.
+fn offset_of(message: &str) -> usize {
+    let (_, tail) = message
+        .rsplit_once("at offset ")
+        .unwrap_or_else(|| panic!("no offset in {message}"));
+    tail.parse()
+        .unwrap_or_else(|_| panic!("bad offset in {message}"))
+}
+
+#[test]
+fn illegal_character_offsets_are_exact_and_part_relative() {
+    // The reported offsets are byte positions in the part AS STORED
+    // (CodeRabbit on #661): each forbidden character names its own
+    // position, not its event's end; a CDATA character accounts for
+    // the `<![CDATA[` prefix its event starts at; and a BOM-prefixed
+    // part includes the stripped BOM's three bytes.
+    const PAGE1: &str = concat!(
+        "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>\n",
+        "<Shapes>\n",
+        "<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>\n",
+        "  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>\n",
+        "  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>\n",
+        "  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>\n",
+        "  <Cell N='Comment' V='bad\u{1}char'/>\n",
+        "  <Text>bad\u{1}mid\u{1}end<![CDATA[raw\u{1}data]]>tail</Text>\n",
+        "</Shape>\n</Shapes>\n</PageContents>",
+    );
+    let pkg = Pkg {
+        page1: PAGE1,
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    let illegal: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-illegal-char")
+        .collect();
+    assert_eq!(illegal.len(), 4, "got: {diags:?}");
+    // The four forbidden characters at their stored-byte positions:
+    // the attribute's value first, then the two in one text run, then
+    // the CDATA one.
+    let spots: Vec<usize> = PAGE1.match_indices('\u{1}').map(|(i, _)| i).collect();
+    assert_eq!(spots.len(), 4);
+    assert!(spots[1] != spots[2], "one text run, two positions");
+    // The attribute's report keeps the event-end convention (the
+    // attribute iterator carries no per-value span), so it names the
+    // byte right after its start tag's `/>`.
+    let cell = PAGE1.find("<Cell N='Comment'").unwrap();
+    let tag_end = cell + PAGE1[cell..].find("/>").unwrap() + "/>".len();
+    assert!(
+        illegal[0].message.contains("in attribute V of <Cell>"),
+        "got: {:?}",
+        illegal[0].message
+    );
+    assert_eq!(offset_of(&illegal[0].message), tag_end);
+    assert!(
+        illegal[1].message.contains("in text content"),
+        "got: {:?}",
+        illegal[1].message
+    );
+    assert_eq!(offset_of(&illegal[1].message), spots[1]);
+    assert!(
+        illegal[2].message.contains("in text content"),
+        "got: {:?}",
+        illegal[2].message
+    );
+    assert_eq!(offset_of(&illegal[2].message), spots[2]);
+    assert!(
+        illegal[3].message.contains("in CDATA content"),
+        "got: {:?}",
+        illegal[3].message
+    );
+    assert_eq!(offset_of(&illegal[3].message), spots[3]);
+}
+
+#[test]
+fn a_parse_failure_is_still_reported_beside_illegal_character_errors() {
+    // An xml-illegal-char error cannot EXPLAIN a parse failure: the
+    // opener reads those parts leniently — the raw characters never
+    // blocked opening (#617). A package whose document root is also
+    // damaged must still say why it cannot open, not point at page
+    // text alone; before the carve-out the any-error guard swallowed
+    // the parse-failed diagnosis (CodeRabbit on #661).
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        // The opener refuses anything but a `<VisioDocument>` root.
+        (
+            "visio/document.xml".into(),
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Unexpected/>"
+                .as_bytes()
+                .to_vec(),
+        ),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        (
+            "visio/pages/page1.xml".into(),
+            ILLEGAL_CHAR_PAGE1.as_bytes().to_vec(),
+        ),
+    ]);
+    let diags = validate_bytes(&bytes);
+    assert_eq!(
+        rules(&diags),
+        ["xml-illegal-char", "xml-illegal-char", "parse-failed"],
+        "got: {diags:?}"
+    );
+}
+
 #[test]
 fn diagnostic_context_stays_bounded() {
     // CodeRabbit on #631 (round 2): a supplied part sizes its own

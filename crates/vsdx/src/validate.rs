@@ -153,11 +153,19 @@ pub fn validate_bytes(bytes: &[u8]) -> Vec<Diagnostic> {
     // package defect that does not block parsing (an uncovered
     // unreferenced part) must not hide the reference warnings. A
     // parse FAILURE adds its own error only when no earlier error
-    // already explains it (CodeRabbit round 3).
+    // already explains it (CodeRabbit round 3). `xml-illegal-char`
+    // cannot explain one (#617): the opener reads those parts
+    // leniently — the raw characters never blocked opening — so a
+    // package whose document root is ALSO damaged must still say why
+    // it cannot open, not point at page text alone (CodeRabbit on
+    // #661).
     match crate::parse::parse_bytes(bytes) {
         Ok(doc) => validate_document_into(&doc, &mut out),
         Err(e) => {
-            if !out.iter().any(|d| d.severity == Severity::Error) {
+            let explained = out
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.rule_id != "xml-illegal-char");
+            if !explained {
                 out.push(Diagnostic {
                     rule_id: "parse-failed",
                     severity: Severity::Error,
@@ -1160,7 +1168,7 @@ fn check_attributes(
                     }
                     *seen += 1;
                 });
-                scan_illegal_chars(a.value.as_ref(), |c| {
+                scan_illegal_chars(a.value.as_ref(), |_, c| {
                     if illegal_named_so_far + illegal.len() < MAX_FINDINGS_NAMED {
                         illegal.push((abbreviate(a.key.as_ref()).to_string(), c));
                     }
@@ -1261,19 +1269,22 @@ fn is_char_ref_name(name: &str) -> bool {
 
 /// The raw characters of one character-data run — a text or CDATA
 /// event, an attribute value — that XML 1.0's `Char` production
-/// forbids (#617), reported left-to-right. quick-xml is not a
-/// validating parser: it emits a raw U+0001 or U+FFFE as an ordinary
-/// text event, so a structure-only checker reported a file clean that
-/// every conforming processor refuses to open. Escaped spellings
-/// never appear here (`&#1;` surfaces as a reference event, already
-/// warned by #493's validity check): this scan sees exactly the raw
-/// occurrences, and the predicate is the opener's own
-/// ([`crate::parse::is_xml_char`]). The caller bounds the named
-/// occurrences ([`MAX_FINDINGS_NAMED`]) and counts the rest.
-fn scan_illegal_chars(value: &str, mut found: impl FnMut(char)) {
-    for c in value.chars() {
+/// forbids (#617), reported left-to-right with each character's BYTE
+/// offset within the run, so every occurrence carries its own
+/// position rather than the event's end (CodeRabbit on #661).
+/// quick-xml is not a validating parser: it emits a raw U+0001 or
+/// U+FFFE as an ordinary text event, so a structure-only checker
+/// reported a file clean that every conforming processor refuses to
+/// open. Escaped spellings never appear here (`&#1;` surfaces as a
+/// reference event, already warned by #493's validity check): this
+/// scan sees exactly the raw occurrences, and the predicate is the
+/// opener's own ([`crate::parse::is_xml_char`]). The caller bounds
+/// the named occurrences ([`MAX_FINDINGS_NAMED`]) and counts the
+/// rest.
+fn scan_illegal_chars(value: &str, mut found: impl FnMut(usize, char)) {
+    for (i, c) in value.char_indices() {
         if !crate::parse::is_xml_char(c) {
-            found(c);
+            found(i, c);
         }
     }
 }
@@ -1307,8 +1318,14 @@ struct WfFindings {
 fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
     use quick_xml::events::Event;
     // A UTF-8 BOM is legal before the document; strip it so the
-    // outside-root text rule does not flag it.
-    let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
+    // outside-root text rule does not flag it. Its length rides with
+    // every reported offset: the reader sees the STRIPPED string, and
+    // the report's positions must stay byte offsets into the part as
+    // stored (CodeRabbit on #661).
+    let (bom_len, xml) = match xml.strip_prefix('\u{feff}') {
+        Some(stripped) => ('\u{feff}'.len_utf8(), stripped),
+        None => (0, xml),
+    };
     let mut r = quick_xml::Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut stack: Vec<String> = Vec::new();
@@ -1323,6 +1340,11 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
     let mut attr_illegal: Vec<(String, char)> = Vec::new();
     let mut saw_doctype = false;
     loop {
+        // Where this event starts — the reader's position has moved
+        // PAST the event by the time its arm runs, and the exact
+        // per-character offsets are built from here (CodeRabbit on
+        // #661).
+        let event_start = r.buffer_position() as usize;
         match r.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 if stack.is_empty() {
@@ -1349,7 +1371,7 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
                     return Err(format!(
                         "{ae} in <{}> at offset {}",
                         e.name().as_ref(),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 // The pairs arrive already capped (see check_attributes),
@@ -1358,7 +1380,7 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
                     undeclared.push(format!(
                         "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
                         abbreviate(e.name().as_ref()),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 for (key, c) in attr_illegal.drain(..) {
@@ -1366,7 +1388,7 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
                         "illegal character U+{:04X} in attribute {key} of <{}> at offset {}",
                         c as u32,
                         abbreviate(e.name().as_ref()),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 saw_element = true;
@@ -1391,14 +1413,14 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
                     return Err(format!(
                         "{ae} in <{}> at offset {}",
                         e.name().as_ref(),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 for (key, name) in attr_refs.drain(..) {
                     undeclared.push(format!(
                         "undeclared entity reference &{name}; in attribute {key} of <{}> at offset {}",
                         abbreviate(e.name().as_ref()),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 for (key, c) in attr_illegal.drain(..) {
@@ -1406,7 +1428,7 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
                         "illegal character U+{:04X} in attribute {key} of <{}> at offset {}",
                         c as u32,
                         abbreviate(e.name().as_ref()),
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 saw_element = true;
@@ -1416,7 +1438,7 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
                 if stack.pop().as_deref() != Some(name.as_str()) {
                     return Err(format!(
                         "mismatched end tag </{name}> at offset {}",
-                        r.buffer_position()
+                        bom_len + r.buffer_position() as usize
                     ));
                 }
                 if stack.is_empty() {
@@ -1462,12 +1484,15 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
             // refused it. Whitespace outside the root lands here too;
             // it is always legal, so the scan reports nothing.
             Ok(Event::Text(t)) => {
-                scan_illegal_chars(t.as_ref(), |c| {
+                scan_illegal_chars(t.as_ref(), |i, c| {
                     if illegal.len() < MAX_FINDINGS_NAMED {
                         illegal.push(format!(
                             "illegal character U+{:04X} in text content at offset {}",
                             c as u32,
-                            r.buffer_position()
+                            // The event's content is its source slice
+                            // verbatim, so the character's index within
+                            // the run places it in the part.
+                            bom_len + event_start + i
                         ));
                     }
                     illegal_seen += 1;
@@ -1485,12 +1510,15 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
             // defect no conforming processor reads, and skipping this
             // event would let `<![CDATA[…U+0001…]]>` validate clean.
             Ok(Event::CData(t)) => {
-                scan_illegal_chars(t.as_ref(), |c| {
+                scan_illegal_chars(t.as_ref(), |i, c| {
                     if illegal.len() < MAX_FINDINGS_NAMED {
                         illegal.push(format!(
                             "illegal character U+{:04X} in CDATA content at offset {}",
                             c as u32,
-                            r.buffer_position()
+                            // The event starts at `<![CDATA[` — nine
+                            // bytes the content sits behind, exactly as
+                            // it is stored.
+                            bom_len + event_start + "<![CDATA[".len() + i
                         ));
                     }
                     illegal_seen += 1;
@@ -1516,13 +1544,18 @@ fn check_well_formed(xml: &str) -> Result<WfFindings, String> {
                         undeclared.push(format!(
                             "undeclared entity reference &{}; in text content at offset {}",
                             abbreviate(name),
-                            r.buffer_position()
+                            bom_len + r.buffer_position() as usize
                         ));
                     }
                     undeclared_seen += 1;
                 }
             }
-            Err(e) => return Err(format!("{e} at offset {}", r.buffer_position())),
+            Err(e) => {
+                return Err(format!(
+                    "{e} at offset {}",
+                    bom_len + r.buffer_position() as usize
+                ))
+            }
             _ => {}
         }
         buf.clear();
