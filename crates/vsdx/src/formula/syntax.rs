@@ -439,10 +439,11 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
             }
             t
         }
-        /// Recursion guard for every cycle the ladder closes —
-        /// parenthesized and call-argument expressions through `expr`,
-        /// sign chains through `unary`, exponent chains through
-        /// `power`.
+        /// Recursion guard on one NESTING level — an opening
+        /// parenthesis (parenthesized expression or call argument
+        /// list) or one link of a sign/exponent chain. The
+        /// precedence-ladder transitions between them cost no depth:
+        /// `(((1)))` is nesting 3, not 9.
         fn enter(&mut self) -> Result<(), String> {
             self.depth += 1;
             if self.depth > MAX_NESTING {
@@ -451,10 +452,7 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
             Ok(())
         }
         fn expr(&mut self) -> Result<(), String> {
-            self.enter()?;
-            let r = self.comparison();
-            self.depth -= 1;
-            r
+            self.comparison()
         }
         fn comparison(&mut self) -> Result<(), String> {
             self.concat()?;
@@ -492,30 +490,26 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
             Ok(())
         }
         fn power(&mut self) -> Result<(), String> {
-            self.enter()?;
-            let r = self.power_inner();
-            self.depth -= 1;
-            r
-        }
-        fn power_inner(&mut self) -> Result<(), String> {
             self.unary()?;
             if matches!(self.peek(), Some(Tok::Caret)) {
                 self.bump();
-                self.power()?;
+                // One exponent chain link is one nesting level.
+                self.enter()?;
+                let r = self.power();
+                self.depth -= 1;
+                r?;
             }
             Ok(())
         }
         fn unary(&mut self) -> Result<(), String> {
-            self.enter()?;
-            let r = self.unary_inner();
-            self.depth -= 1;
-            r
-        }
-        fn unary_inner(&mut self) -> Result<(), String> {
             match self.peek() {
                 Some(Tok::Minus | Tok::Plus) => {
                     self.bump();
-                    self.unary()
+                    // One sign is one nesting level (`-(−(−1))`).
+                    self.enter()?;
+                    let r = self.unary();
+                    self.depth -= 1;
+                    r
                 }
                 _ => self.atom(),
             }
@@ -572,23 +566,12 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
                     // (Visio's omitted-argument commas).
                     if matches!(self.peek(), Some(Tok::LParen)) {
                         self.bump();
-                        if matches!(self.peek(), Some(Tok::RParen)) {
-                            self.bump();
-                            return Ok(());
-                        }
-                        loop {
-                            if matches!(self.peek(), Some(Tok::Comma | Tok::RParen)) {
-                                // omitted argument
-                            } else {
-                                self.expr()?;
-                            }
-                            match self.bump() {
-                                Some(Tok::Comma) => continue,
-                                Some(Tok::RParen) => break,
-                                _ => return Err(format!("expected ',' or ')' in {name}(...)")),
-                            }
-                        }
-                        return Ok(());
+                        // A call's argument list is one nesting level
+                        // (the call's own parentheses).
+                        self.enter()?;
+                        let r = self.call_args(&name);
+                        self.depth -= 1;
+                        return r;
                     }
                     // A bare ident is a cell reference — every one,
                     // including the pseudo-names (`TheText`, `ThePage`);
@@ -598,7 +581,11 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
                     Ok(())
                 }
                 Some(Tok::LParen) => {
-                    self.expr()?;
+                    // One parenthesis is one nesting level.
+                    self.enter()?;
+                    let r = self.expr();
+                    self.depth -= 1;
+                    r?;
                     match self.bump() {
                         Some(Tok::RParen) => Ok(()),
                         _ => Err("expected ')'".into()),
@@ -606,6 +593,29 @@ fn walk(toks: &[Tok], refs: &mut Vec<CellRef>) -> Result<(), String> {
                 }
                 _ => Err("expected a value".into()),
             }
+        }
+
+        /// The call's argument list — expressions separated by
+        /// commas, empty slots included (Visio's omitted-argument
+        /// commas).
+        fn call_args(&mut self, name: &str) -> Result<(), String> {
+            if matches!(self.peek(), Some(Tok::RParen)) {
+                self.bump();
+                return Ok(());
+            }
+            loop {
+                if matches!(self.peek(), Some(Tok::Comma | Tok::RParen)) {
+                    // omitted argument
+                } else {
+                    self.expr()?;
+                }
+                match self.bump() {
+                    Some(Tok::Comma) => continue,
+                    Some(Tok::RParen) => break,
+                    _ => return Err(format!("expected ',' or ')' in {name}(...)")),
+                }
+            }
+            Ok(())
         }
     }
     let mut w = Walk {

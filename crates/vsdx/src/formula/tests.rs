@@ -758,6 +758,7 @@ fn parse_check_accepts_every_corpus_shape() {
         "ThePage!PageScale*Width",
         "TheDoc!User.visTLShowProps",
         "SETF(GetRef(User.X),1)+TheText",
+        "-Width",
         "-Width^2",
         "MAX(3*Char.Size*Scratch.B1,TEXTWIDTH(TheText))",
         "FORMATEX(1,\"0.00u\",\"in\",\"cm\",,,1033)", // omitted slots
@@ -903,7 +904,15 @@ fn parse_check_covers_the_pr_670_review_shapes() {
     let deep_carets = format!("1{}", "^1".repeat(100_000));
     let err = parse_check(&deep_carets).expect_err("exponent chains abort too");
     assert!(err.contains("too deep"), "got: {err}");
-    // A nesting depth within the bound parses normally.
-    let ok_parens = format!("{}1{}", "(".repeat(50), ")".repeat(50));
-    assert!(parse_check(&ok_parens).is_ok(), "bounded nesting parses");
+    // A nesting depth within the bound parses normally — and the
+    // counter reads NESTING, not precedence transitions: 66-deep
+    // parens (the review's boundary pair) is depth 66, well under the
+    // ceiling.
+    for depth in [50, 65, 66, 150] {
+        let ok_parens = format!("{}1{}", "(".repeat(depth), ")".repeat(depth));
+        assert!(
+            parse_check(&ok_parens).is_ok(),
+            "{depth}-deep parens should parse"
+        );
+    }
 }
