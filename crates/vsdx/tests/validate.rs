@@ -1696,6 +1696,171 @@ fn character_references_to_forbidden_code_points_warn() {
     );
 }
 
+/// #617: a page carrying RAW characters XML 1.0's `Char` production
+/// forbids — one in shape text, one in an attribute value. quick-xml
+/// is not a validating parser and emits both as ordinary content, so
+/// the structure-only scan reported the file clean while every
+/// conforming XML processor refuses to open it. The rule ERRORS (that
+/// is the class of defect the errors section names) but never drops:
+/// the opener reads the part leniently, and repair must leave the
+/// recoverable content for the source.
+const ILLEGAL_CHAR_PAGE1: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Cell N='Comment' V='bad\u{1}char'/>
+  <Text>bad\u{1}char too</Text>
+</Shape>
+</Shapes>
+</PageContents>";
+
+#[test]
+fn illegal_characters_error_and_never_drop() {
+    let pkg = Pkg {
+        page1: ILLEGAL_CHAR_PAGE1,
+        ..Pkg::default()
+    };
+    let bytes = pkg_bytes(&pkg);
+    let diags = validate_bytes(&bytes);
+    let illegal: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-illegal-char")
+        .collect();
+    assert_eq!(illegal.len(), 2, "got: {diags:?}");
+    for d in &illegal {
+        assert_eq!(d.part, "visio/pages/page1.xml");
+        assert_eq!(d.severity, Severity::Error);
+    }
+    // Document order: the Cell's attribute value, then the Text
+    // content — each named with the character and where it sits.
+    assert!(
+        illegal[0]
+            .message
+            .contains("U+0001 in attribute V of <Cell>"),
+        "got: {:?}",
+        illegal[0].message
+    );
+    assert!(
+        illegal[1].message.contains("U+0001 in text content"),
+        "got: {:?}",
+        illegal[1].message
+    );
+    // The part is structurally WELL-FORMED — the exact symptom: the
+    // old scan reported clean. Not xml-malformed, so repair has no
+    // drop criterion here.
+    assert!(!rules(&diags).contains(&"xml-malformed"), "got: {diags:?}");
+    // The opener accepts the part unchanged, control characters and
+    // all.
+    let doc = vsdx::parse::parse_bytes(&bytes).unwrap();
+    assert_eq!(doc.pages.len(), 1);
+    assert_eq!(doc.pages[0].shapes.len(), 1);
+    // Repair leaves it untouched: no applied row, byte-identical part.
+    let (fixed, applied) = repair_package(&bytes);
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(
+        extract_part(&fixed, "visio/pages/page1.xml"),
+        ILLEGAL_CHAR_PAGE1
+    );
+}
+
+#[test]
+fn illegal_characters_in_cdata_and_at_the_bmp_edges_error_too() {
+    // CDATA is character data as much as a text run is, and U+FFFE
+    // (the issue's other evidence character) sits just past the Char
+    // production's U+FFFD ceiling like U+0001 sits below U+0020.
+    const PAGE1: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Text>bad\u{FFFE}end<![CDATA[raw\u{1}char]]>tail</Text>
+</Shape>
+</Shapes>
+</PageContents>";
+    let pkg = Pkg {
+        page1: PAGE1,
+        ..Pkg::default()
+    };
+    let diags = validate_bytes(&pkg_bytes(&pkg));
+    let illegal: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-illegal-char")
+        .collect();
+    assert_eq!(illegal.len(), 2, "got: {diags:?}");
+    assert!(
+        illegal[0].message.contains("U+FFFE in text content"),
+        "got: {:?}",
+        illegal[0].message
+    );
+    assert!(
+        illegal[1].message.contains("U+0001 in CDATA content"),
+        "got: {:?}",
+        illegal[1].message
+    );
+    assert!(!rules(&diags).contains(&"xml-malformed"), "got: {diags:?}");
+    let (fixed, applied) = repair_package(&pkg_bytes(&pkg));
+    assert!(applied.is_empty(), "got: {applied:?}");
+    assert_eq!(extract_part(&fixed, "visio/pages/page1.xml"), PAGE1);
+}
+
+#[test]
+fn the_illegal_character_list_is_bounded() {
+    // The same bound as the undeclared references (#493): a part of
+    // repeated control characters names the first hundred and reports
+    // the remainder once, so a crafted part cannot grow the report
+    // (and its allocations) without bound.
+    let bad = "\u{1}".repeat(105);
+    let attr_bad = "\u{1}".repeat(3);
+    let page1 = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/>
+  <Text>{bad}</Text>
+  <Cell N='Note' V='{attr_bad}'/>
+</Shape>
+</Shapes>
+</PageContents>"#
+    );
+    let bytes = build_pkg(vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types(false).into_bytes(),
+        ),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), DOC_RELS.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into_bytes(),
+        ),
+        ("visio/pages/page1.xml".into(), page1.into_bytes()),
+    ]);
+    let diags = validate_bytes(&bytes);
+    let illegal: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "xml-illegal-char")
+        .collect();
+    assert_eq!(illegal.len(), 101, "got {} rows", illegal.len());
+    // 105 text + 3 attribute occurrences: the first hundred named
+    // (all of them text — the attribute's budget is spent), the eight
+    // beyond reported once.
+    assert!(
+        illegal[100].message.contains("...and 8 more"),
+        "got: {:?}",
+        illegal[100].message
+    );
+}
+
 #[test]
 fn diagnostic_context_stays_bounded() {
     // CodeRabbit on #631 (round 2): a supplied part sizes its own
