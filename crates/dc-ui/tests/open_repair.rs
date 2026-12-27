@@ -3,11 +3,15 @@
 //! pre-existing behavior), the repair flight salvages the document
 //! (malformed page part dropped, the page opens empty) and arms the
 //! repair report, and a healthy file through the same repair path
-//! opens with no report at all.
+//! opens with no report at all. #495 adds the production entry
+//! itself: the Recent page's picker and the asynchronous flight.
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use dc_ui::app::App;
+use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
 fn harness_with(app: App) -> Harness<'static, App> {
@@ -139,6 +143,102 @@ fn open_and_repair_lands_the_document_and_arms_the_report() {
     // The shell frames with the report modal up — the report renders
     // over whatever view is current.
     let mut h = harness_with(app);
+    h.run();
+    assert!(h.state().debug_doc_open());
+}
+
+/// #495: the PRODUCTION entry — the Recent page's "Open and Repair"
+/// picker (its native dialog answered by the preset seam) feeding the
+/// asynchronous flight the sync tests above share code with: the
+/// worker parse with the repair fallback, the in-flight poll, and the
+/// landing whose counted status note must survive the render-
+/// completion drain.
+#[test]
+fn the_async_repair_picker_flight_lands_the_document_and_counts_the_repairs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = malformed_page_package(dir.path(), "corrupt.vsdx");
+
+    // No document open: the backstage opens on the Recent page —
+    // the real entry for Open and Repair.
+    let mut h = harness_with(App::with_doc_opt(None));
+    h.state_mut().open_backstage_for_test();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Open and Repair").is_some(),
+        "the Recent page shows the Open and Repair picker"
+    );
+    // The next native dialog resolves with the corrupted package
+    // instead of opening rfd (untestable headless).
+    h.state_mut()
+        .preset_file_dialog_for_test(Some(path.clone()));
+    h.query_by_label_contains("Open and Repair")
+        .unwrap()
+        .click();
+    // The preset answer is sent from a spawned thread `run()` does not
+    // join — wait for OBSERVABLE flight progress instead of assuming a
+    // fixed number of runs arms it (`poll_dialog` → `load_with_repair`
+    // → the worker). Either the flight is armed (loading) or it has
+    // already landed (doc open — possible only past the 2 s minimum,
+    // never inside one pump pass); a silent cancellation hits the
+    // deadline.
+    let armed_deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        h.run();
+        let loading = h.state().debug_loading_for_test();
+        if loading || h.state().debug_doc_open() {
+            // In-flight evidence — the Opening note — is checked only
+            // while the flight is observed (a landed flight has none).
+            if loading {
+                assert!(
+                    common::strip_bidi(h.state().debug_status()).starts_with("Opening"),
+                    "in-flight status: {}",
+                    h.state().debug_status()
+                );
+            }
+            break;
+        }
+        assert!(
+            Instant::now() < armed_deadline,
+            "the asynchronous repair flight never armed"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // The scrim's minimum display is REAL time — pump through the
+    // loading poll, the landing, and the render-completion drain
+    // (the shell suite's deadline rule).
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.state().debug_loading_for_test() || h.state().debug_rendering_for_test() {
+        assert!(
+            Instant::now() < deadline,
+            "the asynchronous repair flight never landed"
+        );
+        h.run();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // The document landed through the flight: the malformed page
+    // opens empty, the in-memory salvage is DIRTY, and the report
+    // carries the same three repairs the synchronous landing lists.
+    assert!(h.state().debug_doc_open(), "the repair flight landed");
+    assert_eq!(h.state().debug_page_count_for_test(), 1);
+    assert!(h.state().debug_dirty(), "a repaired open lands dirty");
+    let report = h.state().debug_repair_report_for_test();
+    assert_eq!(report.len(), 3, "applied repairs: {report:?}");
+    assert_eq!(report[0], "visio/pages/page1.xml", "the dropped part");
+    assert_eq!(report[1], "visio/pages/page1.xml", "the stale override");
+    assert_eq!(
+        report[2], "visio/pages/_rels/pages.xml.rels",
+        "the pruned rel"
+    );
+    // The counted status note rode the flight through the drain —
+    // it must NOT be the plain opened note (#361's CodeRabbit fix).
+    let status = common::strip_bidi(h.state().debug_status());
+    assert!(
+        status.contains("3 repairs") && status.contains("corrupt.vsdx"),
+        "status after rendering completes: {status}"
+    );
+    // The shell frames with the report modal up over the landed view.
     h.run();
     assert!(h.state().debug_doc_open());
 }
