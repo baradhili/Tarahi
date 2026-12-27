@@ -28,8 +28,16 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
+use crate::formula::{cell_references, parse_check, CellRef, SheetQual};
+use crate::model::Cell;
 use crate::model::Document;
+use crate::model::Master;
+use crate::model::Page;
+use crate::model::Row;
+use crate::model::Section;
 use crate::model::Shape;
+use crate::model::Sheet;
+use crate::model::SheetChild;
 
 /// One rule violation. `rule_id` is stable vocabulary
 /// (`opc-dangling-rel`); severity maps to the report's sections
@@ -1705,9 +1713,1138 @@ fn validate_document_into(doc: &Document, out: &mut Vec<Diagnostic>) {
             }
         }
         sheet_rules(&label, &page.shapes, doc, out);
+        // #497 reference-integrity layer: every formula on the page's
+        // own sheet and shape trees parses, every cell reference the
+        // formulas carry resolves, and the page's Connects rows name
+        // real shapes through resolvable cells. The PageSheet lives in
+        // the PAGES INDEX part (pages.xml), not the page contents —
+        // its diagnostics carry the part they were read from.
+        let scope = Scope::Page { page };
+        let index_label = if doc.pages_part.is_empty() {
+            "pages.xml".to_string()
+        } else {
+            doc.pages_part.clone()
+        };
+        formula_rules(doc, page.sheet(), &[], &scope, &index_label, "", out);
+        formula_rules(doc, None, &page.shapes, &scope, &label, "", out);
+        connects_rules(doc, page, &label, out);
     }
     for m in &doc.masters {
         sheet_rules(&m.part, &m.shapes, doc, out);
+        let scope = Scope::Master { master: m };
+        // The MasterSheet rides the masters index part; the shapes and
+        // the (rare) contents sheet ride the master's own part.
+        let index_label = doc
+            .masters_part
+            .clone()
+            .unwrap_or_else(|| "visio/masters/masters.xml".to_string());
+        formula_rules(doc, m.sheet(), &[], &scope, &index_label, "", out);
+        formula_rules(doc, None, &m.shapes, &scope, &m.part, "", out);
+        formula_rules(doc, Some(&m.contents_sheet), &[], &scope, &m.part, "", out);
+    }
+    // The document sheet and the stylesheets live in the main part;
+    // their formulas parse and their references resolve against the
+    // document sheet (no shape trees exist there, so a `Sheet.N!`
+    // reference has nothing to bind on and reports).
+    formula_rules(
+        doc,
+        Some(&doc.sheet),
+        &[],
+        &Scope::Document,
+        &doc.doc_part,
+        "",
+        out,
+    );
+    for s in &doc.stylesheets {
+        // The part name stays the main part (the Diagnostic.part
+        // contract); the stylesheet the cell belongs to rides the
+        // message.
+        let subject = format!("stylesheet {}: ", s.name_u.as_deref().unwrap_or("?"));
+        formula_rules(
+            doc,
+            Some(&s.sheet),
+            &[],
+            &Scope::Document,
+            &doc.doc_part,
+            &subject,
+            out,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reference-integrity rules (#497)
+// ---------------------------------------------------------------------------
+
+/// Where a formula lives: the scope its `Sheet.N!` references bind
+/// against. A page part resolves them over the page's shape tree; a
+/// master part over that master's own tree (shape IDs are part-scoped,
+/// so a master's formulas address its own sub-shapes). The document
+/// sheet and the stylesheets carry no shape tree at all.
+enum Scope<'a> {
+    Page { page: &'a Page },
+    Master { master: &'a Master },
+    Document,
+}
+
+/// One formula-carrying cell, with the shape that owns it (and the
+/// ancestor chain the inheritance resolution reads) when the cell sits
+/// on a shape's sheet, the sheet being walked (the sheet-only owners'
+/// own resolution target), the part label every diagnostic carries,
+/// and the subject prefix the message names the cell by (a
+/// stylesheet's name, when the sheet is one).
+struct CellCtx<'a> {
+    sheet: Option<&'a Sheet>,
+    owner: Option<(&'a Shape, &'a [&'a Shape])>,
+    scope: &'a Scope<'a>,
+    label: &'a str,
+    subject: &'a str,
+}
+
+/// Walk one sheet's cells (top-level, section-level, and every row's)
+/// plus a shape tree's sheets, running the two formula rules over each
+/// cell's formula. `sheet` is the part's own sheet when it carries one
+/// (a page's PageSheet, a master's MasterSheet); `shapes` the trees;
+/// `subject` prefixes each diagnostic's message ("" or a stylesheet's
+/// name).
+fn formula_rules(
+    doc: &Document,
+    sheet: Option<&Sheet>,
+    shapes: &[Shape],
+    scope: &Scope,
+    label: &str,
+    subject: &str,
+    out: &mut Vec<Diagnostic>,
+) {
+    if let Some(sheet) = sheet {
+        let ctx = CellCtx {
+            sheet: Some(sheet),
+            owner: None,
+            scope,
+            label,
+            subject,
+        };
+        for_cell_sheet(doc, sheet, &ctx, out);
+    }
+    let mut chain = Vec::new();
+    for shape in shapes {
+        chain.clear();
+        shape_formulas(doc, shape, &mut chain, scope, label, subject, out);
+    }
+}
+
+/// One shape's sheet, then its sub-shapes — the ancestor chain grows
+/// down the tree so each cell's inherited rows resolve the way the
+/// model resolver reads them (the enclosing groups stay in the chain
+/// while their children are visited — `instance_source` reads the
+/// nearest master-bearing ancestor for a child with only
+/// `MasterShape`). Locally deleted shapes are skipped with their whole
+/// subtrees: deleted content answers no reference.
+#[allow(clippy::too_many_arguments)]
+fn shape_formulas<'a>(
+    doc: &Document,
+    shape: &'a Shape,
+    chain: &mut Vec<&'a Shape>,
+    scope: &Scope,
+    label: &str,
+    subject: &str,
+    out: &mut Vec<Diagnostic>,
+) {
+    if shape_deleted(shape) {
+        return;
+    }
+    chain.push(shape);
+    let ctx = CellCtx {
+        sheet: Some(&shape.sheet),
+        owner: Some((shape, &chain[..])),
+        scope,
+        label,
+        subject,
+    };
+    for_cell_sheet(doc, &shape.sheet, &ctx, out);
+    for sub in &shape.sub_shapes {
+        shape_formulas(doc, sub, chain, scope, label, subject, out);
+    }
+    chain.pop();
+}
+
+/// The two formula rules over one sheet's cells. Every cell's `F` that
+/// is a real formula (not the `Inh` / `No Formula` sentinels, not
+/// empty) must parse (`ref-formula-parse`); a formula that parses must
+/// resolve every cell reference it carries (`ref-cell-unresolved` — a
+/// formula that does not parse has no checkable references, and rule 1
+/// already said so).
+fn for_cell_sheet(doc: &Document, sheet: &Sheet, ctx: &CellCtx, out: &mut Vec<Diagnostic>) {
+    fn one(doc: &Document, name: &str, cell: &Cell, ctx: &CellCtx, out: &mut Vec<Diagnostic>) {
+        let Some(f) = real_formula(cell) else {
+            return;
+        };
+        let owner = match ctx.owner {
+            Some((shape, _)) => format!(" of shape {}", shape.id),
+            None => String::new(),
+        };
+        if let Err(e) = parse_check(f) {
+            out.push(Diagnostic {
+                rule_id: "ref-formula-parse",
+                severity: Severity::Warning,
+                part: ctx.label.to_string(),
+                message: format!(
+                    "{}cell {name}{owner}: formula does not parse: {e}",
+                    ctx.subject
+                ),
+            });
+            return;
+        }
+        let Ok(refs) = cell_references(f) else {
+            return;
+        };
+        for r in refs {
+            if !ref_resolves(doc, ctx, &r) {
+                out.push(Diagnostic {
+                    rule_id: "ref-cell-unresolved",
+                    severity: Severity::Warning,
+                    part: ctx.label.to_string(),
+                    message: format!(
+                        "{}cell {name}{owner}: reference {} does not resolve",
+                        ctx.subject,
+                        display_ref(&r)
+                    ),
+                });
+            }
+        }
+    }
+    for child in &sheet.children {
+        match child {
+            SheetChild::Cell(name, cell) => one(doc, name, cell, ctx, out),
+            SheetChild::Section(s) => {
+                // A deleted section is gone — its cells answer no
+                // reference and its formulas parse for nobody.
+                if section_deleted(s) {
+                    continue;
+                }
+                for (name, cell) in &s.cells {
+                    one(doc, name, cell, ctx, out);
+                }
+                for row in &s.rows {
+                    // Deleted rows stay absent (#293) — their cells
+                    // are not judged either.
+                    if row.is_deleted() {
+                        continue;
+                    }
+                    for (name, cell) in &row.cells {
+                        one(doc, name, cell, ctx, out);
+                    }
+                }
+            }
+            SheetChild::Raw(_) => {}
+        }
+    }
+}
+
+/// The formula text a cell really carries: absent, empty, or one of
+/// the sentinel values (`F='Inh'` inherits; `F='No Formula'` says so)
+/// means no formula to judge.
+fn real_formula(cell: &Cell) -> Option<&str> {
+    let f = cell.f.as_deref()?;
+    let f = f.trim();
+    if f.is_empty() || f == "Inh" || f == "No Formula" {
+        return None;
+    }
+    Some(f)
+}
+
+/// The reference with its qualifier spelled back out, for messages.
+fn display_ref(r: &CellRef) -> String {
+    match r.sheet {
+        SheetQual::Local => r.path.clone(),
+        SheetQual::Page => format!("ThePage!{}", r.path),
+        SheetQual::Doc => format!("TheDoc!{}", r.path),
+        SheetQual::Sheet(n) => format!("Sheet.{n}!{}", r.path),
+        SheetQual::Dynamic => format!("<sheet>!{}", r.path),
+    }
+}
+
+/// Whether one cell reference binds. The qualifier picks the target
+/// sheet; the path resolves against it — with the owner's inheritance
+/// (master chain, style cascade, terminal defaults) when the cell sits
+/// on a shape, bare local lookup for the sheet-only owners.
+fn ref_resolves(doc: &Document, ctx: &CellCtx, r: &CellRef) -> bool {
+    // The pseudo-names that are not cells: the sheet's own text and
+    // the page/document-sheet reference spellings used BARE. A
+    // qualified `Sheet.5!TheText` still resolves its sheet first —
+    // the text reference does not excuse a missing target shape.
+    if r.sheet == SheetQual::Local
+        && (r.path.is_empty()
+            || r.path == "TheText"
+            || r.path == "ThePage"
+            || r.path == "TheDoc"
+            || !r.path.contains('.'))
+    {
+        return true;
+    }
+    // A computed-sheet binding (`CONTAINERSHEETREF(1,"X")!User.Y`)
+    // answers at composition time — no static model carries it, so it
+    // is never judged here.
+    if r.sheet == SheetQual::Dynamic {
+        return true;
+    }
+    // A bare local cell name is outside this rule's scope (issue #497:
+    // `Sheet.N!` and section/row references report) — bare names
+    // resolve through inheritance chains and built-in vocabulary this
+    // layer does not model, so judging them would only guess.
+    if r.sheet == SheetQual::Local && !r.path.contains('.') {
+        return true;
+    }
+    let (owner_sheet, owner) = match ctx.owner {
+        Some((shape, chain)) => (Some(&shape.sheet), Some((shape, chain))),
+        // The sheet-only owners (document sheet, stylesheets, a
+        // master's own sheet) resolve against the sheet being walked —
+        // the CellCtx carries it, since the scope alone does not know
+        // which of the walked sheets a formula sits on.
+        None => (ctx.sheet, None),
+    };
+    match r.sheet {
+        SheetQual::Local => path_resolves(doc, owner_sheet, owner, &r.path),
+        SheetQual::Doc => path_resolves(doc, Some(&doc.sheet), None, &r.path),
+        // `ThePage!` inside a master part binds only at instancing
+        // time (a master has no page of its own) — never judged here.
+        SheetQual::Page => match ctx.scope {
+            Scope::Page { page } => {
+                if r.path.contains('.') {
+                    path_resolves(doc, page.sheet(), None, &r.path)
+                } else {
+                    // The page sheet resolves its cells through its
+                    // style chain (the #294 layout readers walk the
+                    // same path) — an inherited `LineJumpFactorX` is
+                    // not an unresolved reference.
+                    doc.resolve_page_layout_cell(page, &r.path).is_some()
+                }
+            }
+            _ => true,
+        },
+        // Handled by the early return above; the arm keeps the match
+        // exhaustive.
+        SheetQual::Dynamic => true,
+        SheetQual::Sheet(n) => {
+            let tree: &[Shape] = match ctx.scope {
+                Scope::Page { page } => &page.shapes,
+                Scope::Master { master } => &master.shapes,
+                Scope::Document => &[],
+            };
+            let mut chain = Vec::new();
+            match find_shape_chain(tree, n, &mut chain) {
+                Some(shape) => {
+                    path_resolves(doc, Some(&shape.sheet), Some((shape, &chain[..])), &r.path)
+                }
+                None => false,
+            }
+        }
+    }
+}
+
+/// Resolve one dotted reference path against a target sheet. The bare
+/// form reads a cell (through the owner's full inheritance when there
+/// is an owner); the section forms read a section's rows, cells, or
+/// section-level cells across the master chain.
+fn path_resolves(
+    doc: &Document,
+    sheet: Option<&Sheet>,
+    owner: Option<(&Shape, &[&Shape])>,
+    path: &str,
+) -> bool {
+    let parts: Vec<&str> = path.split('.').collect();
+    if parts.len() == 1 {
+        // The text pseudo-name on a QUALIFIED reference resolves once
+        // the sheet itself did (ref_resolves only skips it bare).
+        if path == "TheText" {
+            return true;
+        }
+        return match owner {
+            // `resolve_cell` walks shape → master → style cascade →
+            // terminal defaults — the same chain the renderer's own
+            // evaluation reads, so inherited references stay clean.
+            Some((shape, ancestors)) => doc.resolve_cell(shape, ancestors, path).is_some(),
+            None => sheet.is_some_and(|s| s.cell(path).is_some()),
+        };
+    }
+    let secs = section_candidates(doc, sheet, owner, parts[0]);
+    if secs.is_empty() {
+        // No section of this name anywhere in the chain. A section the
+        // sheet itself DELETED is not an absent one — its defaults do
+        // not answer, and a reference into it reports. Only the
+        // sections the application itself supplies — the text
+        // formatting sections and the gradient-stop lists (the blank
+        // starter's `Para.HorzAlign` in an Actions row; the datflo/lgnd
+        // gradient references stored nowhere) — resolve on the name
+        // alone, and only for the supported address form (a known cell
+        // of the section, two-part): defaults supply values for KNOWN
+        // cells, they do not make arbitrary names or shapes valid. A
+        // user-defined section (User, Prop, Scratch, …) or a stored
+        // geometry that exists nowhere has no defaults at all, and a
+        // reference into it reports. The three-part form carries a row
+        // the absent section cannot answer, so it reports too.
+        let deleted_here = !section_deletions(
+            doc,
+            sheet,
+            owner,
+            &stored_section_names(split_section_head(parts[0]).0),
+        )
+        .is_empty();
+        // The application-supplied text sections live on shapes and
+        // styles — a document sheet or page sheet carries no
+        // Character/Paragraph section at all, so `TheDoc!Char.Size`
+        // has nothing to default into and reports.
+        return owner.is_some()
+            && !deleted_here
+            && parts.len() == 2
+            && is_defaulted_section(parts[0])
+            && defaulted_section_cell(parts[0], parts[1]);
+    }
+    // A row the target sheet itself deletes (`Del='1'`) is gone for
+    // resolution even where a master or style still carries it — the
+    // deletion removes the row the inheritance would have supplied
+    // ([MS-VSDX] Row_Type's Del; the #293 evaluator tombstones read it
+    // the same way). An indexed head names its section, so only that
+    // section's deletions shadow.
+    let tomb = tombstones(doc, sheet, owner, parts[0]);
+    let (base, _) = split_section_head(parts[0]);
+    match parts.len() {
+        2 => tail_one(&secs, parts[1], &tomb, base),
+        3 => tail_two(&secs, parts[1], parts[2], &tomb),
+        _ => false,
+    }
+}
+
+/// The deleted-row tombstones in effect for one reference head: the
+/// deleted rows' names (named rows are recorded by NAME only — a
+/// named row shares the IX 0 default with its neighbors), and the
+/// unnamed rows' (stored section name, row IX) pairs. The LOCAL sheet's
+/// deletions always shadow; the master chain's deletions shadow too,
+/// except where the local sheet re-establishes the row live. An
+/// indexed head (`Geometry2`) scopes the (section, ix) tombstones to
+/// that section alone.
+fn tombstones(
+    doc: &Document,
+    sheet: Option<&Sheet>,
+    owner: Option<(&Shape, &[&Shape])>,
+    head: &str,
+) -> (BTreeSet<String>, BTreeMap<String, BTreeSet<i64>>) {
+    let mut names = BTreeSet::new();
+    let mut ixs: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
+    let (base, index) = split_section_head(head);
+    let stored = stored_section_names(base);
+    let collect =
+        |s: &Sheet, names: &mut BTreeSet<String>, ixs: &mut BTreeMap<String, BTreeSet<i64>>| {
+            for stored in &stored {
+                for sec in s.sections_named(stored) {
+                    if let Some(n) = index {
+                        if sec.ix != n.saturating_sub(1) {
+                            continue;
+                        }
+                    }
+                    for row in sec.rows.iter().filter(|r| r.is_deleted()) {
+                        match &row.n {
+                            Some(n) => {
+                                names.insert(n.clone());
+                            }
+                            None => {
+                                ixs.entry(sec.name.clone()).or_default().insert(row.ix);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    if let Some(s) = sheet {
+        collect(s, &mut names, &mut ixs);
+    }
+    if let Some((shape, ancestors)) = owner {
+        if let Some(src) = doc.instance_source(shape, ancestors) {
+            let mut m_names = BTreeSet::new();
+            let mut m_ixs: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
+            collect(&src.sheet, &mut m_names, &mut m_ixs);
+            // Precedence: a row the LOCAL sheet re-establishes live
+            // answers despite the master's deletion of the same
+            // identity.
+            let local_live_named = |n: &str| {
+                stored.iter().any(|stored| {
+                    sheet.is_some_and(|s| {
+                        s.sections_named(stored).iter().any(|sec| {
+                            sec.rows
+                                .iter()
+                                .any(|r| !r.is_deleted() && r.n.as_deref() == Some(n))
+                        })
+                    })
+                })
+            };
+            let local_live_ix = |sec_name: &str, ix: i64| {
+                stored.iter().any(|stored| {
+                    sheet.is_some_and(|s| {
+                        s.sections_named(stored).iter().any(|sec| {
+                            sec.name == sec_name
+                                && sec.rows.iter().any(|r| !r.is_deleted() && r.ix == ix)
+                        })
+                    })
+                })
+            };
+            for n in m_names {
+                if !local_live_named(&n) {
+                    names.insert(n);
+                }
+            }
+            for (sec_name, set) in m_ixs {
+                for ix in set {
+                    if !local_live_ix(&sec_name, ix) {
+                        ixs.entry(sec_name.clone()).or_default().insert(ix);
+                    }
+                }
+            }
+        }
+    }
+    (names, ixs)
+}
+
+/// Whether a section that exists NOWHERE in the shape's chain resolves
+/// on its name alone: only the sections the application itself
+/// supplies (text formatting, gradient stops) do, and only under their
+/// plain (never indexed) spellings — `Char999` is not another `Char`.
+fn is_defaulted_section(head: &str) -> bool {
+    let (base, index) = split_section_head(head);
+    index.is_none()
+        && matches!(
+            base,
+            "Character" | "Char" | "Paragraph" | "Para" | "FillGradientStops" | "LineGradientStops"
+        )
+}
+
+/// The cell vocabulary the application-supplied sections carry — the
+/// fiat above (and an INCOMPLETE stored Character/Paragraph section's
+/// missing cells) accept only these names, spelled as the shipped
+/// files store them (`DblUnderline`, not DoubleUnderline): the corpus
+/// corpus cells are the evidence. `Char.Size` resolves with no stored
+/// section anywhere; `Char.NoSuchCell` still reports.
+fn defaulted_section_cell(head: &str, cell: &str) -> bool {
+    let (base, index) = split_section_head(head);
+    if index.is_some() {
+        return false;
+    }
+    let known: &[&str] = match base {
+        "Character" | "Char" => &[
+            "AsianFont",
+            "Case",
+            "Color",
+            "ColorTrans",
+            "ComplexScriptFont",
+            "ComplexScriptSize",
+            "DblUnderline",
+            "DoubleStrikethrough",
+            "Font",
+            "FontScale",
+            "LangID",
+            "Letterspace",
+            "Overline",
+            "Pos",
+            "Size",
+            "Strikethru",
+            "Style",
+        ],
+        "Paragraph" | "Para" => &[
+            "Bullet",
+            "BulletFont",
+            "BulletFontSize",
+            "BulletStr",
+            "Flags",
+            "HorzAlign",
+            "IndFirst",
+            "IndLeft",
+            "IndRight",
+            "SpAfter",
+            "SpBefore",
+            "SpLine",
+            "TextPosAfterBullet",
+        ],
+        "FillGradientStops" | "LineGradientStops" | "FillGradient" | "LineGradient" => &[
+            "GradientStopColor",
+            "GradientStopPosition",
+            "GradientStopColorTrans",
+        ],
+        _ => &[],
+    };
+    known.contains(&cell)
+}
+
+/// The stored section names behind a reference head's spelling (the
+/// corpus spellings `Connections.X48`, `Controls.Row_1`, `Char.Size`,
+/// `Para.HorzAlign`, `Fields.Value` address the stored `Connection`,
+/// `Control`, `Character`, `Paragraph`, `Field` sections; `Prop` reads
+/// either shape-data spelling, canonical first; `SmartTags` rides the
+/// ActionTag section, `Layers` the Layer one, and the gradient-stop
+/// reference spellings try their own names beside the stored ones).
+fn stored_section_names(base: &str) -> Vec<&str> {
+    match base {
+        "Connections" => vec!["Connection"],
+        "Controls" => vec!["Control"],
+        "Char" => vec!["Character"],
+        "Para" => vec!["Paragraph"],
+        "Fields" => vec!["Field"],
+        "Prop" => vec!["Property", "Prop"],
+        "SmartTags" => vec!["ActionTag", "SmartTag"],
+        "Layers" => vec!["Layer"],
+        "FillGradientStops" => vec!["FillGradientStops", "FillGradient"],
+        "LineGradientStops" => vec!["LineGradientStops", "LineGradient"],
+        _ => vec![base],
+    }
+}
+
+/// The sections a reference head resolves against, and — for an owning
+/// shape — the FULL inheritance chain merged in: the master's rows of
+/// a section the shape carries locally too ([`crate::model::Document::
+/// effective_user_row`]'s #191 layering — a local User section does
+/// not hide the master's User rows), then the style chain's sections
+/// (`Char.Style` resolves against a Character row the shape itself
+/// only partially carries). An unknown head names no section anywhere,
+/// and the empty candidate list reports it.
+fn section_candidates<'a>(
+    doc: &'a Document,
+    sheet: Option<&'a Sheet>,
+    owner: Option<(&'a Shape, &'a [&'a Shape])>,
+    head: &str,
+) -> Vec<&'a Section> {
+    let (base, index) = split_section_head(head);
+    let names = stored_section_names(base);
+    let extend = |secs: &mut Vec<&'a Section>, s: &'a Sheet| {
+        for name in &names {
+            secs.extend(s.sections_named(name));
+        }
+    };
+    let mut secs: Vec<&'a Section> = Vec::new();
+    // A section deleted in the chain (`Del='1'` on the Section) removes
+    // that whole collection from resolution ([MS-VSDX] Section_Type's
+    // Del) — with PRECEDENCE: the local sheet's deletion suppresses
+    // the inherited and style sections of the same name and IX; the
+    // master's deletion suppresses the style cascade's, but never the
+    // live section the instance itself carries (a local section
+    // overrides its master).
+    let local_deleted = section_deletions(doc, sheet, None, &names);
+    let master_deleted = section_deletions(doc, None, owner, &names);
+    let local_live = |sec: &'a Section| {
+        !section_deleted(sec) && !local_deleted.contains(&(sec.name.clone(), sec.ix))
+    };
+    let style_live = |sec: &'a Section| {
+        !section_deleted(sec)
+            && !local_deleted.contains(&(sec.name.clone(), sec.ix))
+            && !master_deleted.contains(&(sec.name.clone(), sec.ix))
+    };
+    if let Some(s) = sheet {
+        extend(&mut secs, s);
+        secs.retain(|sec| local_live(sec));
+    }
+    if let Some((shape, ancestors)) = owner {
+        if let Some(src) = doc.instance_source(shape, ancestors) {
+            for name in &names {
+                secs.extend(
+                    src.sheet
+                        .sections_named(name)
+                        .into_iter()
+                        .filter(|sec| local_live(sec)),
+                );
+            }
+        }
+        // The style cascade: sections the shape and its master carry
+        // only partially — the renderer's char_cell reads the same
+        // chain. The three style classes are probed with
+        // representative names; a reference has no cell class of its
+        // own.
+        for st in style_sources(doc, shape, ancestors) {
+            for name in &names {
+                secs.extend(
+                    st.sheet
+                        .sections_named(name)
+                        .into_iter()
+                        .filter(|sec| style_live(sec)),
+                );
+            }
+        }
+    }
+    // An indexed head addresses the section by its stored IX
+    // (`Geometry2` = the Geometry section carrying IX 1) — position in
+    // the merged candidate list must not consume numbers across
+    // inheritance sources (a local Geometry IX 0 and a master's
+    // IX 0/1 pair are one Geometry1 and one Geometry2 together, not
+    // three sections).
+    secs.sort_by_key(|s| s.ix);
+    match index {
+        Some(n) => secs
+            .into_iter()
+            .filter(|s| s.ix == n.saturating_sub(1))
+            .collect(),
+        None => secs,
+    }
+}
+
+/// `Del='1'` on a Section element — the xsd:boolean spellings the Row
+/// reader accepts; a deleted section removes the whole collection,
+/// inherited ones included.
+fn section_deleted(sec: &Section) -> bool {
+    sec.attrs
+        .iter()
+        .find(|(n, _)| n == "Del")
+        .and_then(|(_, v)| match v.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" => Some(true),
+            "0" | "false" => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+/// The styles a shape's three style ids and their parent links reach,
+/// bounded — the section sources beyond a shape's own and master
+/// sheets (#497: `Char.Size` resolves against the TextStyle chain the
+/// same way the renderer's char_cell does). A style's parent is the
+/// linking `LineStyle` cell when it carries one, else the style-kind
+/// attributes it names.
+fn style_sources<'a>(
+    doc: &'a Document,
+    shape: &Shape,
+    ancestors: &[&Shape],
+) -> Vec<&'a crate::model::StyleSheet> {
+    // Representative names pick each style class (`LineColor` the line
+    // style, `FillForegnd` the fill style, `TxtWidth` the text style —
+    // `shape_style_for`'s own classification).
+    let mut ids: Vec<i64> = ["LineColor", "FillForegnd", "TxtWidth"]
+        .iter()
+        .map(|n| doc.shape_style_for(shape, ancestors, n))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut out: Vec<&crate::model::StyleSheet> = Vec::new();
+    let mut i = 0;
+    while i < ids.len() && out.len() < 12 {
+        let Some(st) = doc.stylesheet(ids[i]) else {
+            i += 1;
+            continue;
+        };
+        out.push(st);
+        // The linking `LineStyle` cell takes precedence over the
+        // style-kind attributes, like the resolver's own cascade;
+        // the attributes answer only when no linking cell exists.
+        let parents: Vec<i64> = match st.sheet.cell("LineStyle").and_then(|c| c.numeric()) {
+            Some(v) => vec![v as i64],
+            None => ["LineStyle", "FillStyle", "TextStyle"]
+                .iter()
+                .filter_map(|attr| {
+                    st.attrs
+                        .iter()
+                        .find(|(n, _)| n == attr)
+                        .and_then(|(_, v)| v.parse::<i64>().ok())
+                })
+                .collect(),
+        };
+        for p in parents {
+            if !ids.contains(&p) {
+                ids.push(p);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The (stored section name, IX) keys a source deletes (`Del='1'` on
+/// a Section) for one reference head. `sheet` collects the checked
+/// sheet's own deletions; `owner` (without the sheet) collects the
+/// master chain's, which ride down over the style cascade but never
+/// suppress the instance's own live section.
+fn section_deletions(
+    doc: &Document,
+    sheet: Option<&Sheet>,
+    owner: Option<(&Shape, &[&Shape])>,
+    stored_names: &[&str],
+) -> BTreeSet<(String, i64)> {
+    let mut deleted: BTreeSet<(String, i64)> = BTreeSet::new();
+    let mut collect = |s: &Sheet| {
+        for name in stored_names {
+            for sec in s.sections_named(name) {
+                if section_deleted(sec) {
+                    deleted.insert((sec.name.clone(), sec.ix));
+                }
+            }
+        }
+    };
+    if let Some(s) = sheet {
+        collect(s);
+    }
+    if sheet.is_none() {
+        if let Some((shape, ancestors)) = owner {
+            if let Some(src) = doc.instance_source(shape, ancestors) {
+                collect(&src.sheet);
+            }
+        }
+    }
+    deleted
+}
+
+/// Split a reference head into its section base and 1-based index
+/// (`Geometry2` → `("Geometry", Some(2))`; a head with no trailing
+/// digits carries no index). Character-boundary safe: the split lands
+/// after the found char's own UTF-8 length, so a multibyte non-digit
+/// (`é12`) never splits mid-char. A trailing digit run that cannot
+/// parse (`Geometry<i64::MAX>+1`) keeps NO index of any real section —
+/// it carries `i64::MIN`, which no stored section IX answers, instead
+/// of silently degrading to an unindexed lookup.
+fn split_section_head(head: &str) -> (&str, Option<i64>) {
+    match head.char_indices().rev().find(|(_, c)| !c.is_ascii_digit()) {
+        Some((i, c)) if i + c.len_utf8() < head.len() => {
+            let (base, digits) = head.split_at(i + c.len_utf8());
+            (base, Some(digits.parse::<i64>().unwrap_or(i64::MIN)))
+        }
+        _ => (head, None),
+    }
+}
+
+/// Split a row-numbered cell reference (`X48` → `("X", 48)`) —
+/// letters then digits, the ShapeSheet addressing every row-numbered
+/// reference in the corpus carries.
+fn split_row_cell(s: &str) -> Option<(&str, i64)> {
+    let i = s.find(|c: char| c.is_ascii_digit())?;
+    let (letters, digits) = s.split_at(i);
+    if letters.is_empty() || !letters.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    digits.parse::<i64>().ok().map(|n| (letters, n))
+}
+
+/// The one-part tail after a section head (`Section.B`): a named row
+/// (`User.Corner`, `Controls.Row_1` — names may end in digits,
+/// `User.Corner6`), then a cell the section's rows carry
+/// (`Char.Size`), then a section-level cell (`Geometry.NoFill`), then
+/// the row-numbered form (`Connections.X48` — cell `X` of row 48;
+/// Scratch references are 1-based, `Scratch.X1` the first row's, so
+/// both numberings are tried). Deleted rows stay absent (#293's
+/// resolution semantics), and a tombstone from the checked sheet
+/// shadows an inherited row of the same name or IX.
+fn tail_one(
+    secs: &[&Section],
+    b: &str,
+    tomb: &(BTreeSet<String>, BTreeMap<String, BTreeSet<i64>>),
+    base: &str,
+) -> bool {
+    let (tomb_names, tomb_ixs) = tomb;
+    // A row the checked sheet deleted is gone from resolution: named
+    // rows by their NAME (an inherited row of that name is shadowed
+    // too), unnamed rows by their IX in the same stored section.
+    let row_live = |s: &Section, r: &Row| {
+        !r.is_deleted()
+            && !r.n.as_deref().is_some_and(|n| tomb_names.contains(n))
+            && (r.n.is_some() || !tomb_ixs.get(&s.name).is_some_and(|set| set.contains(&r.ix)))
+    };
+    if !tomb_names.contains(b)
+        && secs.iter().any(|s| {
+            s.rows
+                .iter()
+                .any(|r| !r.is_deleted() && r.n.as_deref() == Some(b))
+        })
+    {
+        return true;
+    }
+    // The column-only form (`Char.Size`, `Fields.Value`) addresses the
+    // row-typed sections' formula row 1 — the stored row IX 0 — and
+    // only those sections take it: the sections whose references name
+    // rows (User, Actions, Control, Hyperlink, …) do not (`Actions.Menu`
+    // names a row, not the Menu column of whichever row carries one).
+    if secs.iter().any(|s| {
+        matches!(
+            s.name.as_str(),
+            "Character"
+                | "Paragraph"
+                | "Field"
+                | "FillGradientStops"
+                | "FillGradient"
+                | "LineGradientStops"
+                | "LineGradient"
+        ) && s
+            .rows
+            .iter()
+            .any(|r| r.ix == 0 && row_live(s, r) && r.cell(b).is_some())
+    }) {
+        return true;
+    }
+    if secs.iter().any(|s| s.cell(b).is_some()) {
+        return true;
+    }
+    // `Path` is a geometry section's implicit path object, the
+    // POINTALONGPATH/PATHLENGTH argument shape (`Geometry2.Path`, the
+    // bpmn masters) — no stored cell backs it, and only a Geometry
+    // section carries one.
+    if b == "Path" && secs.iter().any(|s| s.name == "Geometry") {
+        return true;
+    }
+    // An unnamed Control row is addressed by its synthetic name
+    // (`Controls.Row_2`, the connect-endpoint shape) — the two-part
+    // form must answer it the way [`tail_two`] does.
+    if let Some(n) = b.strip_prefix("Row_").and_then(|d| d.parse::<i64>().ok()) {
+        if secs.iter().any(|s| {
+            s.name == "Control"
+                && s.rows
+                    .iter()
+                    .any(|r| row_live(s, r) && r.n.is_none() && r.ix == n && r.cell("X").is_some())
+        }) {
+            return true;
+        }
+    }
+    if let Some((cell, n)) = split_row_cell(b) {
+        if secs.iter().any(|s| {
+            // One index mapping per section type: the shipped
+            // Visio-authored files number Connection and Scratch rows
+            // from 1 in FORMULAS while the XML indexes them from 0
+            // (connectors1's shape 9 carries Connection rows IX 0..63
+            // under `Connections.X1..X64` references), so those
+            // references read n-1; Geometry rows carry IX from 1 in
+            // the XML and their `Geometry1.X1` reads raw.
+            let want = match s.name.as_str() {
+                "Connection" | "Scratch" => n - 1,
+                _ => n,
+            };
+            s.rows
+                .iter()
+                .any(|r| row_live(s, r) && r.ix == want && r.cell(cell).is_some())
+        }) {
+            return true;
+        }
+    }
+    // The application-supplied sections answer known cells even when
+    // a stored section carries only SOME of them (a Character row of
+    // only Color still lets `Char.Size` resolve to the default) — but
+    // not when the addressed row itself is tombstoned: deleting the
+    // section's formula row 1 (stored IX 0) removes the default with
+    // it.
+    let first_row_tombstoned = stored_section_names(base)
+        .iter()
+        .any(|stored| tomb_ixs.get(*stored).is_some_and(|set| set.contains(&0)));
+    !first_row_tombstoned && defaulted_section_cell(base, b)
+}
+
+/// The two-part tail (`Section.Row.Cell`): the row by name — or the
+/// synthetic `Row_N` spelling, which only the Control section answers
+/// (unnamed Control rows are addressed as `Row_{ix}`; a User row named
+/// `Existing` must not be reachable as `User.Row_0` just because its
+/// absent IX defaults to zero) — then the cell in that row.
+/// Tombstones shadow like [`tail_one`].
+fn tail_two(
+    secs: &[&Section],
+    b: &str,
+    c: &str,
+    tomb: &(BTreeSet<String>, BTreeMap<String, BTreeSet<i64>>),
+) -> bool {
+    let (tomb_names, tomb_ixs) = tomb;
+    let synthetic = b.strip_prefix("Row_").and_then(|d| d.parse::<i64>().ok());
+    for s in secs {
+        for r in &s.rows {
+            if r.is_deleted() {
+                continue;
+            }
+            let named = r.n.as_deref() == Some(b);
+            // The synthetic `Row_N` spelling answers the raw IX of an
+            // UNNAMED row only (the renderer seeds unnamed Controls
+            // rows as `Row_{ix}`) — a named row (`Handle`) is reached
+            // by its name, not by whatever IX it happens to carry.
+            let by_ix =
+                synthetic.is_some_and(|n| r.ix == n) && s.name == "Control" && r.n.is_none();
+            if (named || by_ix)
+                && !tomb_names.contains(b)
+                && (r.n.is_some() || !tomb_ixs.get(&s.name).is_some_and(|set| set.contains(&r.ix)))
+                && r.cell(c).is_some()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The shape with `id` anywhere in the tree, with the ancestor chain
+/// that reaches it (the inheritance resolution of its referenced cells
+/// reads the same chain the formula walk builds). Locally deleted
+/// shapes (`Del='1'`) answer no reference — a Connect row naming one
+/// reports, like one naming an absent ID.
+fn find_shape_chain<'a>(
+    shapes: &'a [Shape],
+    id: i64,
+    chain: &mut Vec<&'a Shape>,
+) -> Option<&'a Shape> {
+    for s in shapes {
+        if shape_deleted(s) {
+            continue;
+        }
+        chain.push(s);
+        if s.id == id {
+            return Some(s);
+        }
+        if let Some(found) = find_shape_chain(&s.sub_shapes, id, chain) {
+            return Some(found);
+        }
+        chain.pop();
+    }
+    None
+}
+
+/// `Del='1'` on a Shape element — the same xsd:boolean spellings the
+/// section reader accepts.
+fn shape_deleted(shape: &Shape) -> bool {
+    shape
+        .attrs
+        .iter()
+        .find(|(n, _)| n == "Del")
+        .and_then(|(_, v)| match v.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" => Some(true),
+            "0" | "false" => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+/// The local name of an element as captured: the raw capture keeps
+/// any namespace prefix, so a `<v:Connects>` element reads
+/// `v:Connects` and the comparison must strip it.
+fn local_name(name: &str) -> &str {
+    match name.rsplit_once(':') {
+        Some((_, l)) => l,
+        None => name,
+    }
+}
+
+/// One `<Connect>` row's endpoints as written (`FromSheet`/`FromCell`/
+/// `ToSheet`/`ToCell`; the part indexes are not reference vocabulary).
+struct ConnectEntry {
+    from_sheet: Option<String>,
+    from_cell: Option<String>,
+    to_sheet: Option<String>,
+    to_cell: Option<String>,
+}
+
+/// The `<Connect>` rows of a `<Connects>` element's raw inner XML.
+/// The model keeps `<Connects>` verbatim ([`crate::model::Page]'s
+/// `contents_raw`), so this rule reads the entries straight out of the
+/// captured text — `Connect_Type` is an empty element in [MS-VSDX],
+/// so only its four reference attributes matter here.
+fn connect_entries(inner: &str) -> Vec<ConnectEntry> {
+    let mut r = quick_xml::Reader::from_str(inner);
+    let mut out = Vec::new();
+    loop {
+        let mut buf = Vec::new();
+        match r.read_event_into(&mut buf) {
+            Ok(quick_xml::events::Event::Start(e)) | Ok(quick_xml::events::Event::Empty(e)) => {
+                if local_name(e.name().as_ref()) != "Connect" {
+                    continue;
+                }
+                let mut entry = ConnectEntry {
+                    from_sheet: None,
+                    from_cell: None,
+                    to_sheet: None,
+                    to_cell: None,
+                };
+                for a in e.attributes().flatten() {
+                    let v = a
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .unwrap_or_default()
+                        .into_owned();
+                    match a.key.as_ref() {
+                        "FromSheet" => entry.from_sheet = Some(v),
+                        "FromCell" => entry.from_cell = Some(v),
+                        "ToSheet" => entry.to_sheet = Some(v),
+                        "ToCell" => entry.to_cell = Some(v),
+                        _ => {}
+                    }
+                }
+                out.push(entry);
+            }
+            Ok(quick_xml::events::Event::Eof) => break,
+            Ok(_) => continue,
+            Err(_) => break, // captured text that does not re-parse stays unjudged
+        }
+    }
+    out
+}
+
+/// The Connects rule: every row's FromSheet/ToSheet must name a shape
+/// on that page, and a present FromCell/ToCell must resolve as a cell
+/// reference on the sheet it names (the corpus spellings: a 1-D
+/// connector's own `BeginX`/`EndX`, a control handle row
+/// `Controls.Row_2`, a connection point `Connections.X48`). Warning,
+/// not error: the connector still draws — the opener reads these parts
+/// and tolerates a stray row (issue #497). A Connects element that
+/// does not re-parse stays unjudged (the XML rules own that defect).
+fn connects_rules(doc: &Document, page: &Page, label: &str, out: &mut Vec<Diagnostic>) {
+    for raw in &page.contents_raw {
+        if local_name(&raw.name) != "Connects" {
+            continue;
+        }
+        for (i, entry) in connect_entries(&raw.inner).into_iter().enumerate() {
+            connect_endpoint(doc, page, label, i + 1, "From", &entry, out);
+            connect_endpoint(doc, page, label, i + 1, "To", &entry, out);
+        }
+    }
+}
+
+/// One endpoint of one Connect row: the sheet side must name a shape
+/// on the page, and a present cell side must resolve on that shape
+/// (the same reference walk the formula rules use — through master
+/// inheritance, so an instanced connector's `BeginX` still binds).
+fn connect_endpoint(
+    doc: &Document,
+    page: &Page,
+    label: &str,
+    row: usize,
+    which: &str,
+    entry: &ConnectEntry,
+    out: &mut Vec<Diagnostic>,
+) {
+    let (sheet, cell) = match which {
+        "From" => (&entry.from_sheet, &entry.from_cell),
+        _ => (&entry.to_sheet, &entry.to_cell),
+    };
+    let Some(id_text) = sheet else {
+        // The cell attributes are optional; the sheet attributes are
+        // not ([MS-VSDX] Connect_Type) — a row without one is a
+        // defect like a row naming a shape nothing carries.
+        out.push(Diagnostic {
+            rule_id: "ref-connects-target-missing",
+            severity: Severity::Warning,
+            part: label.to_string(),
+            message: format!("Connect row {row}: no {which}Sheet attribute"),
+        });
+        return;
+    };
+    let mut chain = Vec::new();
+    let found = id_text
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .and_then(|id| find_shape_chain(&page.shapes, id, &mut chain));
+    let Some(shape) = found else {
+        out.push(Diagnostic {
+            rule_id: "ref-connects-target-missing",
+            severity: Severity::Warning,
+            part: label.to_string(),
+            message: format!(
+                "Connect row {row}: {which}Sheet {id_text}, which no shape on the page carries"
+            ),
+        });
+        return;
+    };
+    let Some(cell) = cell.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
+        return;
+    };
+    if !path_resolves(doc, Some(&shape.sheet), Some((shape, &chain[..])), cell) {
+        out.push(Diagnostic {
+            rule_id: "ref-connects-target-missing",
+            severity: Severity::Warning,
+            part: label.to_string(),
+            message: format!(
+                "Connect row {row}: {which}Cell {cell} does not resolve on shape {}",
+                shape.id
+            ),
+        });
     }
 }
 
