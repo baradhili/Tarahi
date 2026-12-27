@@ -5922,15 +5922,16 @@ fn a_page_spelled_under_another_case_reserves_its_own_name() {
 #[test]
 fn an_exhausted_part_number_falls_back_to_the_first_free_one() {
     // `next_numbered_part` added one to the highest taken number: a
-    // hand-made `page18446744073709551615.xml` makes that add
-    // overflow — a panic in a debug build, a wrap to `page0.xml` in a
-    // release one. With no room above the maximum, the allocator
-    // hands out the first free number under the stem instead.
+    // hand-made part named after `usize::MAX` makes that add overflow
+    // — a panic in a debug build, a wrap to `page0.xml` in a release
+    // one. With no room above the maximum, the allocator hands out
+    // the first free number under the stem instead. The name comes
+    // from `usize::MAX` so the exhaustion is real on every target
+    // width — a wider-than-usize literal would not parse and the
+    // fixture would ride the normal path.
     let tmp = tempfile::tempdir().unwrap();
-    let path = fixture_with(
-        tmp.path(),
-        &[("visio/pages/page18446744073709551615.xml", PAGE1)],
-    );
+    let exhausted = format!("visio/pages/page{}.xml", usize::MAX);
+    let path = fixture_with(tmp.path(), &[(exhausted.as_str(), PAGE1)]);
     let mut ed = Editor::open(&path).unwrap();
     assert_eq!(
         dc_core::commands::next_page_part(&ed.doc),
@@ -5948,7 +5949,7 @@ fn an_exhausted_part_number_falls_back_to_the_first_free_one() {
         pkg.part_names()
     );
     assert_eq!(
-        pkg.part("visio/pages/page18446744073709551615.xml"),
+        pkg.part(&exhausted),
         Some(PAGE1.as_bytes()),
         "the stored part keeps its bytes"
     );
