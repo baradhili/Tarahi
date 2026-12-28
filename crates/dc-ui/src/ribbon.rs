@@ -6,6 +6,8 @@
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use self::control::{arrow_strip, ControlKind, ControlZone, MenuSource};
+pub use self::control::ToggleState;
+pub use self::dropdown::{MenuEntry, Sample};
 use crate::theme;
 
 /// Per-tab content modules (#252): each tab's group layout lives in
@@ -14,6 +16,7 @@ use crate::theme;
 /// 2026-10-26).
 pub mod container_tools;
 pub mod control;
+pub mod dropdown;
 pub mod data;
 pub mod design;
 pub mod developer;
@@ -1800,46 +1803,6 @@ impl Icon {
                 p.rect_filled(r.shrink(6.0), 2.0, gray);
             }
         }
-    }
-}
-
-/// One entry of a ribbon button's dropdown flyout (#212, DS-018): a
-/// plain label routing to an existing [`Action`]. Enablement is baked
-/// at build time from the same [`TabCtx`] snapshot the layout is a
-/// pure function of (FS-048's context-sensitivity — "Shape" requires
-/// a selection).
-#[derive(Clone, Debug)]
-pub struct MenuEntry {
-    pub label: String,
-    pub enabled: bool,
-    pub action: Action,
-    /// A rule above this entry — Visio's grouped menus (the Data tab's
-    /// Refresh All menu sets its option apart from its commands).
-    pub separator: bool,
-    /// The entry's tooltip — a disabled command says what it is and
-    /// what it is waiting for, the ribbon buttons' rule.
-    pub tip: Option<String>,
-}
-
-impl MenuEntry {
-    pub fn new(label: impl Into<String>, enabled: bool, action: Action) -> Self {
-        MenuEntry {
-            label: label.into(),
-            enabled,
-            action,
-            separator: false,
-            tip: None,
-        }
-    }
-    /// Draw a separator rule above this entry.
-    pub fn separator(mut self) -> Self {
-        self.separator = true;
-        self
-    }
-    /// Carry a tooltip (shown live, and on hover while disabled).
-    pub fn tip(mut self, tip: impl Into<String>) -> Self {
-        self.tip = Some(tip.into());
-        self
     }
 }
 

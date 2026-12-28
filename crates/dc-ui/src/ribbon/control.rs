@@ -40,6 +40,18 @@ pub enum ControlKind {
     Combo,
 }
 
+/// A toggle's tri-state (#452, DS-024): Off, On, or the mixed
+/// "partially on" state a multi-selection carries when only part of
+/// it has the property. `Mixed` paints the outline-only chip (A12);
+/// a row check paints the indeterminate dash.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToggleState {
+    #[default]
+    Off,
+    On,
+    Mixed,
+}
+
 /// Which zone of a zoned control an observation (badge rect, a11y
 /// node, keytip) belongs to (#452 A4, DS-023): a Split with rows is
 /// TWO controls — the face runs the command, the arrow strip opens
