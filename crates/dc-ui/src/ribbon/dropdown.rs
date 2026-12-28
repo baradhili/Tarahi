@@ -34,7 +34,9 @@ pub(crate) fn rows(ui: &mut Ui, entries: &[MenuEntry], on_pick: &mut dyn FnMut(&
     let reserve = entries
         .iter()
         .any(|e| e.check != ToggleState::Off || e.icon.is_some() || e.sample.is_some());
-    let furnished = reserve || entries.iter().any(|e| e.hint.is_some());
+    // A lone .current() row also takes the furnished painter —
+    // plain_row never reads the mark (CodeRabbit on #452).
+    let furnished = reserve || entries.iter().any(|e| e.hint.is_some() || e.current);
     let mut paint = |ui: &mut Ui, e: &MenuEntry| {
         if e.separator {
             ui.separator();
@@ -222,24 +224,46 @@ fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_pick: &mut dyn FnMu
         // `was_open_last_frame` read) so the pointer can cross into
         // it. The chain closes through the picks' `close_all` and the
         // parent's own close (nothing paints the cascade without it).
+        let sub_id = btn.id.with("dc-ribbon-submenu");
+        // Anchor the cascade at the PARENT MENU's rect (not the
+        // narrow row button — the child would open over the menu's
+        // own area; CodeRabbit on #452): the child lands beside the
+        // menu, below-and-aligned with it (the A0 evidence: "nested
+        // to the SIDE of its parent row, below-and-aligned with the
+        // parent menu").
+        let menu_rect = ui.max_rect();
+        // THE SIDE THAT FITS, decided here rather than through egui's
+        // alternatives: an Area's first-frame placement (sized 0×0,
+        // so "everything fits") is sticky, and the later re-anchoring
+        // never flips it (CodeRabbit on #452). The decision uses the
+        // menu's edge and the child's known width (the last frame's,
+        // floored at the 150px min).
+        let sub_w = ui
+            .ctx()
+            .read_response(sub_id)
+            .map_or(150.0, |r| r.rect.width().max(150.0));
+        let screen = ui.clip_rect();
         let (align, alts): (egui::RectAlign, Vec<egui::RectAlign>) = if rtl {
+            let fits_left = menu_rect.left() >= sub_w;
             (
-                egui::RectAlign::LEFT_START,
-                vec![
-                    egui::RectAlign::RIGHT_START,
-                    egui::RectAlign::BOTTOM_START,
-                ],
+                if fits_left {
+                    egui::RectAlign::LEFT_START
+                } else {
+                    egui::RectAlign::RIGHT_START
+                },
+                vec![egui::RectAlign::BOTTOM_START],
             )
         } else {
+            let fits_right = menu_rect.right() + sub_w <= screen.right();
             (
-                egui::RectAlign::RIGHT_START,
-                vec![
-                    egui::RectAlign::LEFT_START,
-                    egui::RectAlign::BOTTOM_START,
-                ],
+                if fits_right {
+                    egui::RectAlign::RIGHT_START
+                } else {
+                    egui::RectAlign::LEFT_START
+                },
+                vec![egui::RectAlign::BOTTOM_START],
             )
         };
-        let sub_id = btn.id.with("dc-ribbon-submenu");
         let pointer = ui.ctx().pointer_hover_pos();
         let in_sub = ui
             .ctx()
@@ -258,11 +282,15 @@ fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_pick: &mut dyn FnMu
             .id(sub_id)
             .kind(egui::PopupKind::Menu)
             .open(open)
+            .anchor(menu_rect)
             .align(align)
             .align_alternatives(&alts)
             .close_behavior(egui::PopupCloseBehavior::IgnoreClicks);
+        // Vertical rows either way (a right_to_left layout would
+        // stack the rows side-by-side — CodeRabbit on #452); RTL
+        // cross-aligns right.
         popup = if rtl {
-            popup.layout(egui::Layout::right_to_left(egui::Align::Min))
+            popup.layout(egui::Layout::top_down(egui::Align::Max))
         } else {
             popup.layout(egui::Layout::top_down_justified(egui::Align::Min))
         };
@@ -482,10 +510,18 @@ fn paint_head_glyph(ui: &Ui, g: egui::Rect, parts: &[dc::svg::HeadPart], ink: eg
         if rtl { g.left() + 1.0 } else { g.right() - 1.0 },
         g.center().y,
     );
+    // Unit space: tip at the origin, glyph extending −x. LTR puts
+    // the tip at the gutter's RIGHT edge and the glyph extends LEFT
+    // (tip.x + dx, dx ≤ 0); RTL puts it at the LEFT edge extending
+    // right (tip.x − dx) — the earlier signs pushed both off-gutter
+    // (CodeRabbit on #452).
     let map = |x: f64, y: f64| {
         let dx = x as f32 * px;
-        egui::pos2(tip.x + if rtl { dx } else { -dx }, tip.y - y as f32 * px)
+        egui::pos2(tip.x + if rtl { -dx } else { dx }, tip.y - y as f32 * px)
     };
+    // Map a parsed unit-space point through `map` (F1: the anchors
+    // and cubic controls reached the painter raw).
+    let unmap = |p: &egui::Pos2| map(p.x as f64, p.y as f64);
     let pen = egui::Stroke::new(HEAD_PEN_PX, ink);
     for part in parts {
         if let Some((cx, cy, r)) = part.circle {
@@ -498,12 +534,19 @@ fn paint_head_glyph(ui: &Ui, g: egui::Rect, parts: &[dc::svg::HeadPart], ink: eg
             continue;
         }
         for sub in parse_head_path(part.d) {
+            // Every coordinate maps into the strip before painting.
+            let anchors: Vec<egui::Pos2> = sub.anchors.iter().map(unmap).collect();
+            let cubics: Vec<[egui::Pos2; 4]> = sub
+                .cubics
+                .iter()
+                .map(|cb| [unmap(&cb[0]), unmap(&cb[1]), unmap(&cb[2]), unmap(&cb[3])])
+                .collect();
             // Fold the cubics into the anchor walk so the fill
             // polygon approximates the curve and the stroke keeps
             // its true beziers.
             if part.filled {
-                let mut poly: Vec<egui::Pos2> = sub.anchors.clone();
-                for cb in &sub.cubics {
+                let mut poly: Vec<egui::Pos2> = anchors.clone();
+                for cb in &cubics {
                     poly.extend(cubic_points(cb, 8));
                 }
                 if sub.closed {
@@ -518,11 +561,10 @@ fn paint_head_glyph(ui: &Ui, g: egui::Rect, parts: &[dc::svg::HeadPart], ink: eg
                     }));
                 }
             } else {
-                if sub.anchors.len() >= 2 {
-                    ui.painter()
-                        .add(egui::Shape::line(sub.anchors.clone(), pen));
+                if anchors.len() >= 2 {
+                    ui.painter().add(egui::Shape::line(anchors.clone(), pen));
                 }
-                for cb in &sub.cubics {
+                for cb in &cubics {
                     ui.painter().add(egui::Shape::CubicBezier(
                         egui::epaint::CubicBezierShape::from_points_stroke(
                             *cb,

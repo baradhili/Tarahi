@@ -1507,16 +1507,22 @@ fn persian_chrome_mirrors_the_submenu_side() {
         ]),
     ]);
     let mut h = common::kittest_harness()
-        .with_size(egui::vec2(240.0, 80.0))
+        // Mid-window anchor: BOTH sides fit (the 150px menu leaves
+        // 150px of room on its left AND its right), so the LEFT
+        // placement asserted below is the fa MIRRORING, not an edge
+        // flip — the RTL counterpart of the LTR beside law.
+        .with_size(egui::vec2(520.0, 120.0))
         .build_ui(|ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
-            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+            ui.horizontal(|ui| {
+                ui.add_space(240.0);
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+            });
         });
     h.run();
     h.get_by_label("Cascade").click();
     h.run();
     h.run();
-    let menu_right = h.get_by_label("Top").rect().right();
     h.get_by_label("More").click();
     h.run();
     h.run();
@@ -1524,10 +1530,18 @@ fn persian_chrome_mirrors_the_submenu_side() {
         .query_by_label("Child A")
         .expect("the mirrored submenu's rows render")
         .rect();
+    // The parent row's RIGHT edge ≈ the mirrored menu's right — a
+    // mirrored cascade sits ENTIRELY left of it (a right-side child
+    // would not; a below child is caught by the band check below).
+    let more_row = h.get_by_label("More").rect();
     assert!(
-        child.right() <= menu_right,
-        "under fa the cascade opens LEFT of its parent row (child right {} vs menu right {})",
+        child.right() <= more_row.right(),
+        "under fa the cascade opens LEFT of its parent menu (child right {} vs menu right {})",
         child.right(),
-        menu_right
+        more_row.right()
+    );
+    assert!(
+        child.top() <= more_row.center().y && child.bottom() >= more_row.center().y,
+        "the mirrored cascade aligns with its row's band (child {child:?}, row {more_row:?})"
     );
 }

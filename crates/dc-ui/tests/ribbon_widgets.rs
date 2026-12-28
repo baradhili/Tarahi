@@ -467,7 +467,9 @@ fn submenu_opens_beside_and_commit_closes_the_chain() {
     let fired = std::rc::Rc::new(Cell::new(0u32));
     let b = cascade_button();
     let mut h = common::kittest_harness()
-        .with_size(egui::vec2(240.0, 80.0))
+        // Wide enough that BESIDE fits (DS-024: the side that
+        // fits — a 150px menu plus a 150px cascade needs > 300px).
+        .with_size(egui::vec2(520.0, 120.0))
         .build_ui({
             let fired = fired.clone();
             move |ui| {
@@ -492,12 +494,26 @@ fn submenu_opens_beside_and_commit_closes_the_chain() {
         .query_by_label("Child A")
         .expect("the submenu's rows render")
         .rect();
-    // SIDE placement: the submenu's left edge sits at or past the
-    // parent menu's row (not below it).
+    // SIDE placement: the submenu starts at or past the parent
+    // MENU's right edge (beside the menu — an indented-below child
+    // would start left of it), overlapping the More ROW's vertical
+    // band.
+    let parent_menu_right = parent_row.right() + 6.0; // the menu's widest row frame
     assert!(
-        child.left() >= parent_row.left(),
-        "the cascade opens beside its row, not indented under it"
+        child.left() >= parent_menu_right - 4.0,
+        "the cascade opens beside the menu, not indented under it (child {child:?}, menu right ≈ {parent_menu_right})"
     );
+    let more_row = h.get_by_label("More").rect();
+    assert!(
+        child.top() <= more_row.center().y && child.bottom() >= more_row.center().y,
+        "the submenu aligns with its row's band (child {child:?}, row {more_row:?})"
+    );
+    // The chain RETAINS while the pointer works inside the child
+    // (F4: the parent stays open through the child's rect — the
+    // bridge the last-frame popup rect provides).
+    h.get_by_label("Child B").hover();
+    h.run();
+    assert!(h.query_by_label("Top").is_some(), "the parent menu stays open over the child");
     // A commit inside the chain closes the WHOLE chain.
     h.get_by_label("Child A").click();
     h.run();
@@ -517,11 +533,11 @@ fn submenu_flips_side_at_a_narrow_window() {
     dc_ui::i18n::pin_english();
     let b = cascade_button();
     let mut h = common::kittest_harness()
-        .with_size(egui::vec2(200.0, 80.0))
+        .with_size(egui::vec2(520.0, 120.0))
         .build_ui(|ui| {
             dc_ui::theme::install(ui.ctx());
             ui.horizontal(|ui| {
-                ui.add_space(90.0);
+                ui.add_space(370.0);
                 b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
             });
         });
@@ -529,7 +545,11 @@ fn submenu_flips_side_at_a_narrow_window() {
     h.get_by_label("Cascade").click();
     h.run();
     h.run();
-    let parent_menu_right = h.get_by_label("Top").rect().right();
+    // The parent menu's LEFT edge — a left-flipped cascade sits
+    // entirely left of it (a below-child sharing the menu's right
+    // edge would not).
+    let top_row = h.get_by_label("Top").rect();
+    let parent_menu_left = (top_row.left() - 8.0).max(0.0);
     h.get_by_label("More").click();
     h.run();
     h.run();
@@ -538,12 +558,12 @@ fn submenu_flips_side_at_a_narrow_window() {
         .expect("the submenu's rows render")
         .rect();
     assert!(
-        child.right() <= parent_menu_right + 40.0,
-        "the cascade flipped left of its row at the window edge (child right {child:?} vs menu right {parent_menu_right})"
+        child.right() <= parent_menu_left + 4.0,
+        "the cascade flipped LEFT of the menu at the window edge (child right {child:?} vs menu left ≈ {parent_menu_left})"
     );
     assert!(
-        child.right() <= 200.0,
-        "the submenu stays inside the narrow window"
+        child.right() <= 520.0,
+        "the submenu stays inside the window"
     );
 }
 

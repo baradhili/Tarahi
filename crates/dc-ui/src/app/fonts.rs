@@ -17,9 +17,22 @@ pub(crate) fn canonical_families<I: IntoIterator<Item = String>>(names: I) -> Ve
     out
 }
 
+/// The process-wide enumeration ANSWER: whoever drains the channel
+/// first parks the result here, so every [`FontFamilies`] instance —
+/// and every instance created after a dropped app — reads the same
+/// completion instead of a consumed channel (CodeRabbit on #452).
+fn shared_answer() -> &'static Mutex<Option<Vec<String>>> {
+    static ANSWER: OnceLock<Mutex<Option<Vec<String>>>> = OnceLock::new();
+    ANSWER.get_or_init(|| Mutex::new(None))
+}
+
 /// The process-wide enumeration channel: ONE detached thread, started
 /// by the first [`FontFamilies`] construction (an app instance — or
-/// a test harness — never pays for a second).
+/// a test harness — never pays for a second). Native targets only:
+/// wasm32 has no threads (and no system-font walk to offload) — the
+/// browser build constructs and simply stays Loading rather than
+/// panicking on `thread::spawn` (CodeRabbit on #452).
+#[cfg(not(target_arch = "wasm32"))]
 fn enumerated() -> &'static Mutex<Receiver<Vec<String>>> {
     static RX: OnceLock<Mutex<Receiver<Vec<String>>>> = OnceLock::new();
     RX.get_or_init(|| {
@@ -41,6 +54,21 @@ fn enumerated() -> &'static Mutex<Receiver<Vec<String>>> {
     })
 }
 
+/// Drain the background answer into the shared slot — one
+/// non-blocking try_recv per frame.
+#[cfg(not(target_arch = "wasm32"))]
+fn drain_answer() {
+    if shared_answer().lock().unwrap().is_some() {
+        return;
+    }
+    if let Ok(names) = enumerated().lock().unwrap().try_recv() {
+        *shared_answer().lock().unwrap() = Some(names);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn drain_answer() {}
+
 /// The enumeration's state machine: `Loading` until the background
 /// task's answer arrives, then `Ready` with the canonical names.
 pub(crate) struct FontFamilies {
@@ -55,7 +83,9 @@ impl FontFamilies {
     pub(crate) fn spawn() -> Self {
         // Attaching runs the get_or_init — the thread starts here,
         // after the app is up, never on the first frame's critical
-        // path.
+        // path. On wasm this is a no-op and the machine stays
+        // Loading (see `enumerated`).
+        #[cfg(not(target_arch = "wasm32"))]
         let _ = enumerated();
         Self {
             state: None,
@@ -80,7 +110,10 @@ impl FontFamilies {
         }
         let answer = match &self.rx {
             Some(rx) => rx.try_recv().ok(),
-            None => enumerated().lock().unwrap().try_recv().ok(),
+            None => {
+                drain_answer();
+                shared_answer().lock().unwrap().clone()
+            }
         };
         if let Some(names) = answer {
             self.state = Some(names);

@@ -1944,9 +1944,11 @@ impl RibbonButton {
 
     /// The combo inline-edit state's persistent key (#452 A15) —
     /// stable per control identity (the a11y name).
-    fn combo_edit_key(&self, ui: &Ui) -> egui::Id {
-        ui.make_persistent_id(egui::IdSalt::new("dc-ribbon-combo-edit"))
-            .with(self.a11y_label())
+    fn combo_edit_key(&self, _ui: &Ui) -> egui::Id {
+        // Identity-only (no ui scope): show_menu derives the SAME key
+        // without a Ui — the row-pick path clears the edit through
+        // it.
+        egui::Id::unique("dc-ribbon-combo-edit").with(self.a11y_label())
     }
 
     fn combo_edit(&self, ui: &Ui) -> Option<combo::ComboEdit> {
@@ -2404,6 +2406,13 @@ impl RibbonButton {
             // and keeps the edit ("status note, nothing committed");
             // Esc discards.
             if let Some(mut ed) = self.combo_edit(ui) {
+                // A combo disabled mid-edit drops the edit — the
+                // TextEdit must not outlive the control's ability to
+                // commit (CodeRabbit on #452).
+                if !self.enabled {
+                    let key = self.combo_edit_key(ui);
+                    ui.data_mut(|d| d.remove::<combo::ComboEdit>(key));
+                } else {
                 let strip = arrow_strip(r, false);
                 let te_r = Rect::from_min_max(
                     Pos2::new(icon_r.right() + 3.0, r.top() + 2.0),
@@ -2451,6 +2460,7 @@ impl RibbonButton {
                     }
                 } else {
                     ui.data_mut(|d| d.insert_temp(key, ed));
+                }
                 }
             }
         }
@@ -2517,10 +2527,17 @@ impl RibbonButton {
         let popup = if crate::i18n::rtl() {
             popup
                 .align(egui::RectAlign::BOTTOM_END)
-                .layout(egui::Layout::right_to_left(egui::Align::Min))
+                // VERTICAL rows, cross-aligned right — a
+                // right_to_left layout would stack the rows
+                // SIDE-BY-SIDE (CodeRabbit on #452).
+                .layout(egui::Layout::top_down(egui::Align::Max))
         } else {
             popup
         };
+        let ctx = resp.ctx.clone();
+        // The same key combo_edit_key derives in show_small — built
+        // here from the raw salt (show_menu has no Ui to ask).
+        let edit_key = egui::Id::unique("dc-ribbon-combo-edit").with(self.a11y_label());
         popup.show(|ui| {
             ui.set_min_width(150.0);
             // #452 A7: the DS-024 row painter — plain menus keep the
@@ -2530,6 +2547,10 @@ impl RibbonButton {
             // row's value is a String the Copy `Action` cannot carry.
             let mut pick = |e: &MenuEntry| {
                 if self.kind == ControlKind::Combo {
+                    // The pick supersedes any open inline edit — the
+                    // box now shows the picked value, and a stale
+                    // buffer must not commit later (CodeRabbit).
+                    ctx.data_mut(|d| d.remove::<combo::ComboEdit>(edit_key));
                     on_combo(ComboPick {
                         action: self.action,
                         value: e.label.clone(),
