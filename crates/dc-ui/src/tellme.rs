@@ -542,6 +542,38 @@ mod tests {
         assert!(find(&working, Action::ContainerDisband).enabled);
     }
 
+    /// #452 A3: the control-kind → registry mapping. Menu+Rows
+    /// indexes parent + rows; Menu+App (Task Panes, Find — the app
+    /// owns the popup, the ribbon carries no rows) and
+    /// Split-without-rows (Change Shape, the caret-only placeholder
+    /// tier) index exactly ONE entry each.
+    #[test]
+    fn kind_to_registry_mapping() {
+        let reg = registry(&ctx());
+        // Menu+App: one entry per control — the rows live in the app's
+        // popup, not in the ribbon tree this flattens.
+        for a in [Action::TaskPanesMenu, Action::FindMenu] {
+            assert_eq!(
+                reg.iter().filter(|e| e.action == a).count(),
+                1,
+                "the Menu+App control {a:?} indexes once"
+            );
+        }
+        // Split without rows: one entry (the caret-only placeholder).
+        assert_eq!(
+            reg.iter()
+                .filter(|e| e.action == Action::ChangeShape)
+                .count(),
+            1,
+            "the Split-without-rows control indexes once"
+        );
+        // Menu+Rows: parent + distinct rows (the Select dropdown's
+        // commands ride their own actions).
+        assert!(!find(&reg, Action::SelectMenu).label.is_empty());
+        assert!(!find(&reg, Action::SelectAll).label.is_empty());
+        assert!(!find(&reg, Action::SelectByType).label.is_empty());
+    }
+
     /// PR #630's CodeRabbit round 3: the identical parent/child dedup —
     /// Refresh All's first menu row IS its own command, and the
     /// registry indexes the parent once.
