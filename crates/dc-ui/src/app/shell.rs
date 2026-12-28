@@ -1310,6 +1310,8 @@ impl App {
                         // The popup id is always Some for the Arrow
                         // zone (zoned_interacts captured it).
                         crate::keytips::Hit::Menu {
+                            label: b.arrow_label(),
+                            enabled: b.enabled,
                             id: popup_id.expect("the arrow zone carries its popup id"),
                         }
                     }

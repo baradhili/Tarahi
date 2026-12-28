@@ -135,20 +135,24 @@ pub(crate) fn build(s: &'static crate::l10n::L10nLanguage, tab: Tab, ctx: &TabCt
 /// unrelated command).
 pub(crate) fn anchor_labels(tab: Tab, ctx: &TabCtx) -> Vec<String> {
     let en = crate::i18n::strs_for(crate::l10n::L10n::En);
-    let mut out = Vec::new();
+    // One PER-CONTROL label list, so the RTL outer reversal below
+    // mirrors control order without flipping any zoned Split's
+    // [face, arrow] pair — the badges emit that pair in code order
+    // whatever the chrome direction (CodeRabbit round on this branch).
+    let mut per_control: Vec<Vec<String>> = Vec::new();
     for g in build(en, tab, ctx) {
         for col in g.cols {
             match col {
-                Col::Big(b) => push_labels(&mut out, &b),
+                Col::Big(b) => per_control.push(control_labels(&b)),
                 Col::Stack(v) => {
                     for b in &v {
-                        push_labels(&mut out, b);
+                        per_control.push(control_labels(b));
                     }
                 }
                 Col::Grid(rows) => {
                     for row in rows {
                         for b in &row {
-                            push_labels(&mut out, b);
+                            per_control.push(control_labels(b));
                         }
                     }
                 }
@@ -156,20 +160,21 @@ pub(crate) fn anchor_labels(tab: Tab, ctx: &TabCtx) -> Vec<String> {
         }
     }
     if crate::i18n::rtl() {
-        out.reverse();
+        per_control.reverse();
     }
-    out
+    per_control.into_iter().flatten().collect()
 }
 
-/// One control's anchor labels: the face label, plus the arrow
-/// zone's label when the control is a zoned Split (#452 A4) — both
-/// in paint order, so the positional zip pairs each badge with its
-/// own zone's English name under RTL as well.
-fn push_labels(out: &mut Vec<String>, b: &RibbonButton) {
-    out.push(b.a11y_label().to_string());
+/// One control's anchor labels, in paint order: the face label, plus
+/// the arrow zone's label when the control is a zoned Split (#452
+/// A4) — the positional zip pairs each badge with its own zone's
+/// English name under RTL as well.
+fn control_labels(b: &RibbonButton) -> Vec<String> {
+    let mut out = vec![b.a11y_label().to_string()];
     if b.split_zoned() {
         out.push(RibbonButton::arrow_label_en(b.a11y_label()));
     }
+    out
 }
 
 /// Where a Slide Show starts (#130): F5 and the ribbon button run
@@ -1974,13 +1979,19 @@ impl RibbonButton {
     }
 
     /// #452 A4+A5: the two zones of a zoned Split. The layout cell is
-    /// allocated inert (hover sense); the FACE (the control minus the
-    /// 12 px strip, I3) and the ARROW STRIP get disjoint interact
-    /// rects — no overlap, so egui's click routing is unambiguous.
-    /// Both zones publish their own `WidgetInfo` (I2). Returns the
-    /// face response, the arrow response, and the flyout's stable
-    /// popup id (the one the arrow keytip's `Hit::Menu` opens);
-    /// unzoned controls pass their cell through untouched.
+    /// allocated inert (hover sense); the FACE registers over the FULL
+    /// control rect and the ARROW STRIP registers ON TOP of it —
+    /// egui's same-layer tie-break gives a click to the
+    /// last-registered widget, so the strip owns its 12 px (I3) and
+    /// the face keeps everything else, the big button's caption strip
+    /// included (a face-minus-strip rect would leave that area dead —
+    /// CodeRabbit round on this branch). The full-rect face also
+    /// anchors the flyout below the WHOLE control (DS-018
+    /// below-left), not below a truncated rect. Both zones publish
+    /// their own `WidgetInfo` (I2). Returns the face response, the
+    /// arrow response, and the flyout's stable popup id (the one the
+    /// arrow keytip's `Hit::Menu` opens); unzoned controls pass their
+    /// cell through untouched.
     fn zoned_interacts(
         &self,
         ui: &mut Ui,
@@ -1993,18 +2004,11 @@ impl RibbonButton {
             return (cell, None, None);
         }
         let strip = arrow_strip(r, big);
-        // The face is the control minus the strip (a trailing column
-        // on small buttons, a bottom strip on big ones).
-        let face_rect = if big {
-            Rect::from_min_max(r.left_top(), egui::pos2(r.right(), strip.top()))
-        } else {
-            Rect::from_min_max(r.left_top(), egui::pos2(strip.left(), r.bottom()))
-        };
         let popup_id = cell.id.with("dc-ribbon-split-menu");
         // The zones take their OWN widget ids: the cell itself stays an
         // inert hover-sense layout slot, and a re-used id would keep
         // the cell's sense and swallow the zone's clicks.
-        let face = ui.interact(face_rect, cell.id.with("dc-ribbon-split-face"), Sense::click());
+        let face = ui.interact(r, cell.id.with("dc-ribbon-split-face"), Sense::click());
         face.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
         });

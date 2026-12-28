@@ -134,9 +134,10 @@ fn zoned_split_publishes_two_labels_and_the_strip_geometry() {
     let strip = arrow[0].rect();
     assert_eq!(strip.width(), 12.0, "I3: the strip is 12 px");
     let face_r = face[0].rect();
-    // The face node's rect is the control MINUS the strip (A5): the
-    // strip hugs the face's right edge.
-    assert_eq!(strip.left(), face_r.right(), "the strip abuts the face zone");
+    // The face registers over the FULL control (the strip rides on
+    // top — the last-registered widget wins its clicks); the strip
+    // hugs the control's right edge.
+    assert_eq!(strip.right(), face_r.right(), "the strip hugs the right edge");
     assert_eq!(strip.top(), face_r.top());
     assert_eq!(strip.bottom(), face_r.bottom());
     assert!(
@@ -272,4 +273,76 @@ fn menu_hit_opens_the_popup_by_id() {
         "Popup::open_id opened the arrow zone's flyout"
     );
     assert_eq!(fired.get(), 0, "opening by id fired no command");
+}
+
+/// The A5 big-button coverage: on a hero-sized zoned Split the bottom
+/// strip is the arrow zone and EVERYTHING else — the caption strip
+/// included — is the face (a face-minus-strip rect would leave the
+/// caption area dead; CodeRabbit round on this branch).
+#[test]
+fn big_zoned_split_caption_stays_the_face() {
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let b = zoned_split();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(120.0, 100.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                let click = b.show_big(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                if click != dc_ui::ribbon::ButtonClick::None {
+                    picks += 1;
+                }
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    // The caption zone: the bottom of the big control, below the
+    // 12 px arrow strip (which centers on r.top() + 47).
+    let face = h.get_by_label("Paste");
+    let fr = face.rect();
+    let caption = egui::pos2(fr.center().x, fr.bottom() - 4.0);
+    h.hover_at(caption);
+    h.event(egui::Event::PointerButton {
+        pos: caption,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: caption,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    assert_eq!(fired.get(), 1, "the caption zone click fired the command");
+    // The strip: opens the flyout instead.
+    let arrow: Vec<_> = h.get_all_by_label_contains("(dropdown)").collect();
+    let strip = arrow[0].rect();
+    let sp = strip.center();
+    h.hover_at(sp);
+    h.event(egui::Event::PointerButton {
+        pos: sp,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: sp,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    h.run();
+    assert_eq!(fired.get(), 1, "the strip click fired no command");
+    assert!(
+        h.query_by_label("Paste Special").is_some(),
+        "the strip click opened the flyout"
+    );
 }

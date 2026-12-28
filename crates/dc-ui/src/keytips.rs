@@ -61,8 +61,15 @@ pub(crate) enum Hit {
     },
     /// #452 A5: open the dropdown of the zoned Split whose arrow
     /// zone painted this badge — the flyout's popup id, captured at
-    /// paint time and opened through `egui::Popup::open_id`.
-    Menu { id: egui::Id },
+    /// paint time and opened through `egui::Popup::open_id`. Carries
+    /// the zone's label (the LTR letter source) and the control's
+    /// `enabled` — a disabled split's letter is a no-op, like
+    /// Office ignoring it (CodeRabbit round on this branch).
+    Menu {
+        label: String,
+        enabled: bool,
+        id: egui::Id,
+    },
     /// Switch to this tab and show its control badges.
     Tab(Tab),
     /// Open the File backstage view.
@@ -215,7 +222,7 @@ pub(crate) fn assign_badge_letters(badges: &mut [Badge]) {
             Hit::Action { label, .. } => label,
             // The arrow zone's dropdown-suffixed label (its anchor
             // keys the letter under non-Latin chrome, #257).
-            Hit::Menu { .. } => badges[i].anchor.clone().unwrap_or_default(),
+            Hit::Menu { label, .. } => label,
             _ => String::new(),
         })
         .collect();

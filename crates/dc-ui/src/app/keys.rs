@@ -570,12 +570,19 @@ impl App {
                 ctx.memory_mut(|m| m.request_focus(crate::tellme::field_id()));
                 self.keytips.disarm();
             }
-            Some(crate::keytips::Hit::Menu { id }) => {
-                // #452 A5: the arrow zone's letter opens the split's
-                // dropdown through the stable popup id captured at
-                // paint time (below-left anchored, DS-018).
-                egui::Popup::open_id(ctx, id);
-                self.keytips.disarm();
+            Some(crate::keytips::Hit::Menu { id, enabled, .. }) => {
+                if enabled {
+                    // #452 A5: the arrow zone's letter opens the
+                    // split's dropdown through the stable popup id
+                    // captured at paint time (below-left anchored,
+                    // DS-018).
+                    egui::Popup::open_id(ctx, id);
+                    self.keytips.disarm();
+                } else {
+                    // The face badge's rule: a disabled control's
+                    // letter says so and the mode stays armed.
+                    self.status = crate::i18n::strs().msg_keytip_unavailable(key.clone());
+                }
             }
             Some(crate::keytips::Hit::Action {
                 action,
