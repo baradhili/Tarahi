@@ -3517,3 +3517,50 @@ fn rel_elliptical_arc_control_point_is_a_fraction_of_width_height() {
         "arc end point should be (2.4, -0.5): {arc}"
     );
 }
+
+#[test]
+fn sample_primitives_match_the_renderer() {
+    // #452 A10: the public sample primitives ARE the renderer's own
+    // numbers — the dash geometry is the numeric core of the emitted
+    // string, the stroke is the weight (with the arrow paths'
+    // zero-weight nominal), and the arrow sample scales the gallery
+    // by the same size law emit_arrow_head uses.
+    let w = 0.02;
+    for p in [2.0, 3.0, 4.0, 14.0, 21.0] {
+        let geom = dasharray_geometry(p, w).unwrap();
+        let printed = line_dasharray(p, w).unwrap();
+        let tokens: Vec<&str> = printed.split(' ').collect();
+        assert_eq!(geom.len(), tokens.len(), "pattern {p}");
+        for (g, t) in geom.iter().zip(&tokens) {
+            let parsed: f64 = t.parse().unwrap();
+            // The string rounds to 5 decimals (10 under the floor),
+            // so the core and the print agree to the print precision.
+            let tol = if *g < 1e-4 { 5e-11 } else { 5.1e-6 };
+            assert!(
+                (g - parsed).abs() < tol,
+                "pattern {p}: geometry {g} vs printed {parsed}"
+            );
+        }
+    }
+    // Gallery edges: 0/1 solid (None), out-of-gallery too.
+    assert!(dasharray_geometry(0.0, w).is_none());
+    assert!(dasharray_geometry(1.0, w).is_none());
+    assert!(dasharray_geometry(24.0, w).is_none());
+    // Weights scale every length.
+    let light: Vec<f64> = dasharray_geometry(2.0, 0.01).unwrap();
+    assert!(light.iter().all(|v| (v / 0.01 - 7.0).abs() < 1e-6 || (v / 0.01 - 5.0).abs() < 1e-6));
+
+    // The stroke of a weight: the weight; hairline takes the nominal.
+    assert_eq!(sample_stroke_in(w), w);
+    assert!((sample_stroke_in(0.0) - 0.75 / 72.0).abs() < 1e-12);
+
+    // The arrowhead sample: same unit law, same gallery, same
+    // nothing-draws kinds (46–50) as the renderer.
+    let (unit, parts) = arrow_sample(1, 3.0, w).unwrap();
+    assert!((unit - (w + 3.24 / 72.0)).abs() < 1e-12, "weight + C[3]");
+    assert!(!parts.is_empty());
+    assert!(arrow_sample(47, 3.0, w).is_none(), "kind 47 draws nothing");
+    // Size clamps into 0–6 like the renderer.
+    let (clamped,) = (arrow_sample(2, 9.0, w).unwrap(),);
+    assert!((clamped.0 - (w + 18.0 / 72.0)).abs() < 1e-12, "C[6]");
+}

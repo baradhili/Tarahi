@@ -42,8 +42,9 @@ pub use page::{
     render_page_selection, render_page_with,
 };
 pub use shape_layer::{
-    layer_render_floored_a_stroke, layer_render_min_stroke_in, render_shape_layer,
-    render_shape_layer_opts, render_shape_layer_opts_culled, stroke_floor_in,
+    arrow_sample, dasharray_geometry, layer_render_floored_a_stroke, layer_render_min_stroke_in,
+    render_shape_layer, render_shape_layer_opts, render_shape_layer_opts_culled, sample_stroke_in,
+    stroke_floor_in, HeadPart,
 };
 pub use text::{
     greeked_count, paragraph_base_rtl, text_block, text_block_page_rect, text_first_baseline,
