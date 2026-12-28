@@ -265,11 +265,24 @@ fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_pick: &mut dyn FnMu
             )
         };
         let pointer = ui.ctx().pointer_hover_pos();
-        let in_sub = ui
-            .ctx()
-            .read_response(sub_id)
-            .is_some_and(|r| pointer.is_some_and(|p| r.rect.contains(p)));
-        let open = e.enabled && (btn.hovered() || in_sub);
+        let sub_rect = ui.ctx().read_response(sub_id).map(|r| r.rect);
+        // The pointer BRIDGE: the cascade opens beside the whole
+        // menu, so the pointer crosses unused row space (and the
+        // popup margin) between the row button and the child — a
+        // hover-only condition would close the chain mid-crossing.
+        // It stays open while the pointer rides the ROW's vertical
+        // band across the menu∪child span (the classic submenu
+        // hover bridge; CodeRabbit on #452).
+        let bridged = match (pointer, sub_rect) {
+            (Some(p), Some(sub)) => {
+                sub.contains(p)
+                    || (btn.rect.y_range().contains(p.y)
+                        && p.x >= menu_rect.left().min(sub.left())
+                        && p.x <= menu_rect.right().max(sub.right()))
+            }
+            _ => false,
+        };
+        let open = e.enabled && (btn.hovered() || bridged);
         if open {
             // Register the open cascade with the parent menu's state
             // (egui's own submenu rule): the parent then knows a

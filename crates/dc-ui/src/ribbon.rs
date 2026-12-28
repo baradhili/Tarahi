@@ -2346,6 +2346,13 @@ impl RibbonButton {
         } else {
             self.icon.paint(ui, icon_r, self.enabled);
         }
+        // A combo disabled mid-edit drops the edit BEFORE the paint
+        // decision — the disabled control still shows its VALUE this
+        // frame instead of an empty box (CodeRabbit on #452).
+        if self.kind == ControlKind::Combo && !self.enabled {
+            let key = self.combo_edit_key(ui);
+            ui.data_mut(|d| d.remove::<combo::ComboEdit>(key));
+        }
         // A15: while the inline edit runs, the TextEdit replaces the
         // painted box text (painted inside the Combo arm below).
         let combo_editing = self.kind == ControlKind::Combo && self.combo_edit(ui).is_some();
@@ -2406,13 +2413,6 @@ impl RibbonButton {
             // and keeps the edit ("status note, nothing committed");
             // Esc discards.
             if let Some(mut ed) = self.combo_edit(ui) {
-                // A combo disabled mid-edit drops the edit — the
-                // TextEdit must not outlive the control's ability to
-                // commit (CodeRabbit on #452).
-                if !self.enabled {
-                    let key = self.combo_edit_key(ui);
-                    ui.data_mut(|d| d.remove::<combo::ComboEdit>(key));
-                } else {
                 let strip = arrow_strip(r, false);
                 let te_r = Rect::from_min_max(
                     Pos2::new(icon_r.right() + 3.0, r.top() + 2.0),
@@ -2460,7 +2460,6 @@ impl RibbonButton {
                     }
                 } else {
                     ui.data_mut(|d| d.insert_temp(key, ed));
-                }
                 }
             }
         }

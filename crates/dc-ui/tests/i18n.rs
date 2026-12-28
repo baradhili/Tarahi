@@ -1545,3 +1545,61 @@ fn persian_chrome_mirrors_the_submenu_side() {
         "the mirrored cascade aligns with its row's band (child {child:?}, row {more_row:?})"
     );
 }
+
+/// #452: under `fa` the MIRRORED cascade's pointer bridge holds —
+/// the chain survives the crossing toward the LEFT-side child over
+/// the mirrored unused row space (the fa twin of the LTR bridge
+/// test in ribbon_widgets.rs; CodeRabbit on #452).
+#[test]
+fn persian_submenu_bridge_holds_the_crossing() {
+    use dc_ui::ribbon::{Icon, MenuEntry, RibbonButton};
+    use egui_kittest::kittest::Queryable;
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+    let b = RibbonButton::new(Icon::Shapes, "Cascade", dc_ui::ribbon::Action::Macros).menu(vec![
+        MenuEntry::new("Top", true, dc_ui::ribbon::Action::ToggleGrid),
+        MenuEntry::new("More", true, dc_ui::ribbon::Action::Macros).submenu(vec![
+            MenuEntry::new("Child A", true, dc_ui::ribbon::Action::ToggleRulers),
+            MenuEntry::new("Child B", true, dc_ui::ribbon::Action::Macros),
+        ]),
+    ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            ui.horizontal(|ui| {
+                ui.add_space(240.0);
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+            });
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the mirrored cascade opens")
+        .rect();
+    let more = h.get_by_label("More").rect();
+    // Halfway across the MIRRORED crossing zone — between the row
+    // button's left edge and the left-side child's right edge, at
+    // the row's band.
+    let mid = egui::pos2((child.right() + more.left()) / 2.0, more.center().y);
+    h.event(egui::Event::PointerMoved(mid));
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_some(),
+        "the mirrored cascade stays open through the crossing (at {mid:?})"
+    );
+    h.get_by_label("Child B").hover();
+    h.run();
+    assert!(
+        h.query_by_label("Top").is_some(),
+        "the parent menu stays open over the mirrored child"
+    );
+}

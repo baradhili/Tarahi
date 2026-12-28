@@ -567,6 +567,61 @@ fn submenu_flips_side_at_a_narrow_window() {
     );
 }
 
+/// #452: the cascade sits beside the whole MENU, so the pointer
+/// crosses unused row space between the narrow row button and the
+/// child — the hover BRIDGE keeps the chain open through the
+/// crossing (CodeRabbit on #452), and leaving the row's band for
+/// another row closes the cascade.
+#[test]
+fn submenu_chain_survives_the_pointer_crossing() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let b = cascade_button();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the cascade opens")
+        .rect();
+    let more = h.get_by_label("More").rect();
+    // Halfway across the space between the row button and the child,
+    // at the row's band — the crossing zone a hover-only condition
+    // would drop the chain in.
+    let mid = egui::pos2((more.right() + child.left()) / 2.0, more.center().y);
+    h.event(egui::Event::PointerMoved(mid));
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_some(),
+        "the cascade stays open while the pointer crosses toward it (at {mid:?})"
+    );
+    // Inside the child the chain holds — and the parent with it.
+    h.get_by_label("Child B").hover();
+    h.run();
+    assert!(
+        h.query_by_label("Top").is_some(),
+        "the parent menu stays open over the child"
+    );
+    // Leaving the row's band for another row closes the cascade
+    // (the bridge is the ROW's band, not the whole menu).
+    h.get_by_label("Top").hover();
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_none(),
+        "the cascade closes once the pointer leaves its row"
+    );
+}
+
 /// #452 A9: a >cap menu scrolls — the last row is reachable by
 /// keyboard focus (egui scrolls the focused widget into view) and by
 /// the wheel, with the bar always visible; a pick still commits and
