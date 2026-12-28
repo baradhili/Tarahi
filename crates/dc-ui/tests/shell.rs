@@ -126,6 +126,48 @@ fn shell_snapshot_developer_tab() {
     run_shell("dc_ui_shell_developer", app);
 }
 
+/// #452 (A1): the baseline golden of the OPEN Show ShapeSheet flyout
+/// on today's whole-face dropdown path. The pixel referee for the
+/// control-kind refactor: A2 and A7 end with this golden
+/// byte-identical, which is the proof the refactor changed no pixels.
+/// The row assertions pin that the golden really shows an open flyout
+/// (a closed-flyout golden would referee nothing).
+#[test]
+fn shell_snapshot_shapesheet_flyout_open() {
+    use egui_kittest::kittest::Queryable;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::with_doc(&fixture(tmp.path()));
+    app.set_tab_for_test(dc_ui::ribbon::Tab::Developer);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness_state()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                dc_ui::theme::install(ui.ctx());
+                app.draw(ui);
+            },
+            app,
+        );
+    harness.run();
+    harness.run();
+    harness.get_by_label("Show ShapeSheet").click();
+    harness.run();
+    harness.run(); // the popup paints one frame after the click
+    for row in ["Shape", "Page", "Document"] {
+        assert!(
+            harness.query_by_label(row).is_some(),
+            "the flyout's {row:?} row renders"
+        );
+    }
+    harness.snapshot_options(
+        "dc_ui_ribbon_flyout_shapesheet",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
+
 /// #212 (FS-044/DS-019): the Drawing Explorer open on the Developer
 /// tab — the left-docked tree with its rotated blue title, the
 /// file-path root, the seven folders, and the footer pin + close.
