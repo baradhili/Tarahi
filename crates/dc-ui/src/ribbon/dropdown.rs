@@ -17,6 +17,9 @@ const GUTTER_W: f32 = 22.0;
 /// ellipsis past this width instead of growing the popup unboundedly
 /// (Visio's dropdowns stay narrow; the German length audit's rule).
 const LABEL_CAP: f32 = 240.0;
+/// Past this many rows a menu scrolls instead of growing (A9, the
+/// `fmt_dropdown` precedent — the arrow gallery's rule).
+pub(crate) const TALL_CAP: usize = 24;
 
 /// Paint a menu's rows inside its popup (#452 A7, DS-024). Menus
 /// without furniture (no check/icon/sample row, no hint) keep the
@@ -32,7 +35,7 @@ pub(crate) fn rows(ui: &mut Ui, entries: &[MenuEntry], on_action: &mut dyn FnMut
         .iter()
         .any(|e| e.check != ToggleState::Off || e.icon.is_some() || e.sample.is_some());
     let furnished = reserve || entries.iter().any(|e| e.hint.is_some());
-    for e in entries {
+    let mut paint = |ui: &mut Ui, e: &MenuEntry| {
         if e.separator {
             ui.separator();
         }
@@ -45,7 +48,32 @@ pub(crate) fn rows(ui: &mut Ui, entries: &[MenuEntry], on_action: &mut dyn FnMut
         } else {
             plain_row(ui, e, on_action);
         }
+    };
+    if entries.len() > TALL_CAP {
+        // A9: a tall list scrolls with an always-visible bar instead
+        // of growing past the screen (the `fmt_dropdown` precedent).
+        // Wheel and keyboard focus both scroll — egui scrolls a
+        // focused widget into view.
+        egui::ScrollArea::vertical()
+            .max_height(TALL_CAP as f32 * 20.0)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
+                for e in entries {
+                    paint(ui, e);
+                }
+            });
+    } else {
+        for e in entries {
+            paint(ui, e);
+        }
     }
+}
+
+/// Whether a menu's row count trips the scroll cap — the popup's
+/// close behavior switches with it (a scrollbar drag must not
+/// dismiss the flyout; the `fmt_dropdown` rule).
+pub(crate) fn is_tall(entries: &[MenuEntry]) -> bool {
+    entries.len() > TALL_CAP
 }
 
 /// The pre-#452 row, verbatim (plus I5's explicit close): the plain
@@ -55,10 +83,25 @@ fn plain_row(ui: &mut Ui, e: &MenuEntry, on_action: &mut dyn FnMut(Action)) {
         e.enabled,
         egui::Button::new(egui::RichText::new(&e.label).size(11.5)),
     );
+    scroll_focused_into_view(&b);
     hover_tip(&b, e);
     if b.clicked() {
         on_action(e.action);
         egui::Popup::close_all(ui.ctx());
+    }
+}
+
+/// A9: keyboard focus must reach every row of a tall list — egui
+/// 0.38 does not scroll a focused button into view on its own, so a
+/// focused row asks. A no-op outside scroll areas (and when nothing
+/// has focus), so the plain paths' pixels never move.
+fn scroll_focused_into_view(b: &egui::Response) {
+    // Only on the frame focus ARRIVES: a per-frame re-issue would
+    // fight the user's wheel for the scroll target.
+    if b.gained_focus() {
+        // No animation: an instant, deterministic jump (a menu row
+        // is a navigation step, not a showcase).
+        b.scroll_to_me_animation(Some(egui::Align::Center), egui::style::ScrollAnimation::none());
     }
 }
 
@@ -93,6 +136,7 @@ fn furnished_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn 
             e.enabled,
             egui::Button::new(egui::RichText::new(label).size(11.5)),
         );
+        scroll_focused_into_view(&b);
         hover_tip(&b, e);
         row = row.union(b.rect);
         if let Some(hint) = &e.hint {
@@ -142,6 +186,7 @@ fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn Fn
             e.enabled,
             egui::Button::new(egui::RichText::new(label).size(11.5)),
         );
+        scroll_focused_into_view(&btn);
         hover_tip(&btn, e);
         // The cascade arrow, trailing (leading under RTL) — the
         // small caret's own geometry.

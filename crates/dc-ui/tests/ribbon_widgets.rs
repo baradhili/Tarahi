@@ -497,3 +497,100 @@ fn submenu_flips_side_at_a_narrow_window() {
         "the submenu stays inside the narrow window"
     );
 }
+
+/// #452 A9: a >cap menu scrolls — the last row is reachable by
+/// keyboard focus (egui scrolls the focused widget into view) and by
+/// the wheel, with the bar always visible; a pick still commits and
+/// closes.
+#[test]
+fn tall_menu_scrolls_to_the_last_row() {
+    use dc_ui::ribbon::MenuEntry;
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let entries: Vec<MenuEntry> = (0..40)
+        .map(|i| MenuEntry::new(format!("Row {i}"), true, dc_ui::ribbon::Action::Macros))
+        .collect();
+    let b = RibbonButton::new(Icon::Shapes, "Tall", dc_ui::ribbon::Action::Macros).menu(entries);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(240.0, 800.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    h.get_by_label("Tall").click();
+    h.run();
+    h.run();
+    // The whole list renders (clipped by the scroll area) — record
+    // where the last row starts before the scroll.
+    let last_before = h.get_by_label("Row 39").rect();
+    let first = h.get_by_label("Row 0").rect();
+    assert!(
+        last_before.bottom() > first.top() + 500.0,
+        "40 rows overflow the capped popup height"
+    );
+    // Keyboard focus reaches the last row: the focused row asks to
+    // be scrolled into view (run_steps — the scroll target keeps a
+    // repaint pending, which the settling run() would reject).
+    h.get_by_label("Row 39").focus();
+    h.run_steps(4);
+    let last_after = h.get_by_label("Row 39").rect();
+    assert!(
+        last_after.top() < last_before.top(),
+        "focus scrolled the last row up into view ({} -> {})",
+        last_before.top(),
+        last_after.top()
+    );
+    // The wheel reaches it too: back to the top first, then scroll
+    // down through the bar.
+    h.get_by_label("Row 0").focus();
+    h.run_steps(4);
+    let top_again = h.get_by_label("Row 39").rect();
+    assert!(top_again.top() > last_after.top(), "focus back scrolled up");
+    let over = h.get_by_label("Row 5").rect().center();
+    for _ in 0..8 {
+        h.hover_at(over);
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -120.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.run_steps(2);
+    }
+    // egui 0.38 scroll physics animate toward the wheel target —
+    // give the animation steps to converge before reading geometry.
+    h.run_steps(40);
+    let wheeled = h.get_by_label("Row 39").rect();
+    assert!(
+        wheeled.top() < top_again.top(),
+        "the wheel scrolled the last row into view"
+    );
+    // A pick from the tall list commits and closes.
+    h.get_by_label("Row 39").click();
+    h.run();
+    assert_eq!(fired.get(), 1, "the tall-list pick committed");
+    assert!(
+        h.query_by_label("Row 0").is_none(),
+        "the tall menu closed after the pick"
+    );
+    // The golden: the capped, barred, open tall menu.
+    h.get_by_label("Tall").click();
+    h.run_steps(4);
+    h.get_by_label("Row 0").focus();
+    h.run_steps(4);
+    h.snapshot_options(
+        "dc_ui_ribbon_tall_menu",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
