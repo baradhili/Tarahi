@@ -1060,14 +1060,14 @@ fn connector(id: i64, begin: (f64, f64), end: (f64, f64), route: Route) -> Shape
     // The elbow runs along the dominant axis first: horizontal runs
     // leave at (dx, 0), vertical runs at (0, dy) — local frame,
     // origin at the connector's Begin. The walk is MINIMAL — one row
-    // per route point, no padding: a trailing duplicate LineTo
-    // leaves the last walk segment zero-length, and the SVG
-    // renderer's head frames then find no end tangent and skip the
-    // arrowhead (GitHub #555). Straight runs are MoveTo + LineTo
-    // (the corpus arrows.vsdx shape); elbow runs add the corner row.
-    // Straight wins for an axis-aligned pair whatever the route
-    // flavor — a vertical drop-across would degenerate to repeated
-    // rows (#555) — except the loop-back, whose point is the detour.
+    // per route point, no padding: the renderer now tolerates
+    // repeated endpoint rows (#555 fixed the head frames), but the
+    // minimal walk stays this generator's convention. Straight runs
+    // are MoveTo + LineTo (the corpus arrows.vsdx shape); elbow runs
+    // add the corner row. Straight wins for an axis-aligned pair
+    // whatever the route flavor — a vertical drop-across would
+    // degenerate to repeated rows — except the loop-back, whose
+    // point is the detour.
     let straight = !matches!(route, Route::SideLoop(_)) && (dx.abs() < 1e-9 || dy.abs() < 1e-9);
     let row = |ix: i64, t: &str, (x, y): (f64, f64)| Row {
         ix,
@@ -1094,8 +1094,9 @@ fn connector(id: i64, begin: (f64, f64), end: (f64, f64), route: Route) -> Shape
     geo.rows.push(row(1, "MoveTo", (0.0, 0.0)));
     if let Route::SideLoop(loop_x) = route {
         // Out the right side, up (or down) the turn column, back in —
-        // every segment non-degenerate (#555): the turn column sits
-        // strictly right of both attach points.
+        // every segment non-degenerate (the generator's minimal-walk
+        // convention): the turn column sits strictly right of both
+        // attach points.
         let lx = loop_x - begin.0;
         geo.rows.push(row(2, "LineTo", (lx, 0.0)));
         geo.rows.push(row(3, "LineTo", (lx, dy)));
@@ -1105,7 +1106,7 @@ fn connector(id: i64, begin: (f64, f64), end: (f64, f64), route: Route) -> Shape
     } else if matches!(route, Route::DropAcross) {
         // The org-chart walk: drop to the mid-gap, across, then down
         // into the target's top — three interior points, all
-        // non-degenerate (the #555 rule: no trailing duplicates).
+        // non-degenerate (the generator's minimal-walk convention).
         geo.rows.push(row(2, "LineTo", (0.0, dy / 2.0)));
         geo.rows.push(row(3, "LineTo", (dx, dy / 2.0)));
         geo.rows.push(row(4, "LineTo", (dx, dy)));
