@@ -2672,7 +2672,24 @@ fn tail_two(
 /// valid, not a dangling reference).
 fn named_row_default_cell(section: &str, cell: &str) -> bool {
     match section {
-        "User" | "Property" | "Prop" => matches!(cell, "Value" | "Prompt"),
+        // A User row carries Value and Prompt.
+        "User" => matches!(cell, "Value" | "Prompt"),
+        // A Shape Data row's own schema: the cells the shipped files
+        // store beside Value (measured over the corpus).
+        "Property" | "Prop" => matches!(
+            cell,
+            "Value"
+                | "Prompt"
+                | "Label"
+                | "Type"
+                | "Format"
+                | "SortKey"
+                | "Invisible"
+                | "Calendar"
+                | "LangID"
+                | "Verify"
+                | "DataLinked"
+        ),
         "Control" => matches!(cell, "X" | "Y" | "XDyn" | "YDyn"),
         _ => false,
     }
