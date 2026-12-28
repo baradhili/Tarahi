@@ -1290,6 +1290,10 @@ impl App {
             ui,
             &groups,
             &mut |a| dispatch(a, &mut act),
+            // #452 A14: combo picks arrive with their String value —
+            // no combo is live until #453's B-wave wires the font and
+            // size application, so the channel is observed only.
+            &mut |_pick: crate::ribbon::ComboPick| {},
             &mut |label: &str| launcher = Some(label.to_string()),
             &mut |b, r, zone, popup_id| {
                 let anchor = anchors.get(anchor_ix).cloned();

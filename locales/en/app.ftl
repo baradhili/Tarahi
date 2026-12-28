@@ -1434,7 +1434,6 @@ text-direction = Text Direction
 text-direction-planned = Text Direction — planned
 
 text-field = Text Field
-text-formatting-arrives-with-a-l = Text formatting arrives with a later milestone
 text-shapes-planned = Text shapes — planned
 text-tool = Text Tool
 text-tool-planned-double-click-e = Text tool — planned (double-click edits text today)

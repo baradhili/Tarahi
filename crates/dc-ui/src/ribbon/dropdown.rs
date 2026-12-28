@@ -27,7 +27,7 @@ pub(crate) const TALL_CAP: usize = 24;
 /// byte-for-byte referee; furnished menus compose the leading
 /// column, the hint column and the current-value accent AROUND the
 /// same `egui::Button` label widget.
-pub(crate) fn rows(ui: &mut Ui, entries: &[MenuEntry], on_action: &mut dyn FnMut(Action)) {
+pub(crate) fn rows(ui: &mut Ui, entries: &[MenuEntry], on_pick: &mut dyn FnMut(&MenuEntry)) {
     // One leading column for every row when ANY row leads with
     // furniture (a checked sibling reserves the column — the
     // task-panes raster; an all-off menu paints no column).
@@ -42,11 +42,11 @@ pub(crate) fn rows(ui: &mut Ui, entries: &[MenuEntry], on_action: &mut dyn FnMut
         if !e.submenu.is_empty() && e.enabled {
             // A cascade row: the arrow IS the trailing slot (a hint
             // would collide with it — hints belong to leaf rows).
-            submenu_row(ui, e, reserve, on_action);
+            submenu_row(ui, e, reserve, on_pick);
         } else if furnished {
-            furnished_row(ui, e, reserve, on_action);
+            furnished_row(ui, e, reserve, on_pick);
         } else {
-            plain_row(ui, e, on_action);
+            plain_row(ui, e, on_pick);
         }
     };
     if entries.len() > TALL_CAP {
@@ -78,7 +78,7 @@ pub(crate) fn is_tall(entries: &[MenuEntry]) -> bool {
 
 /// The pre-#452 row, verbatim (plus I5's explicit close): the plain
 /// flyout's pixels do not move.
-fn plain_row(ui: &mut Ui, e: &MenuEntry, on_action: &mut dyn FnMut(Action)) {
+fn plain_row(ui: &mut Ui, e: &MenuEntry, on_pick: &mut dyn FnMut(&MenuEntry)) {
     let b = ui.add_enabled(
         e.enabled,
         egui::Button::new(egui::RichText::new(&e.label).size(11.5)),
@@ -86,7 +86,7 @@ fn plain_row(ui: &mut Ui, e: &MenuEntry, on_action: &mut dyn FnMut(Action)) {
     scroll_focused_into_view(&b);
     hover_tip(&b, e);
     if b.clicked() {
-        on_action(e.action);
+        on_pick(e);
         egui::Popup::close_all(ui.ctx());
     }
 }
@@ -123,7 +123,7 @@ fn hover_tip(b: &egui::Response, e: &MenuEntry) {
 /// icon / sample), the same `egui::Button` label (elided past the
 /// cap), the right-aligned hint column, and the current-value
 /// accent mark over the row's extent.
-fn furnished_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn FnMut(Action)) {
+fn furnished_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_pick: &mut dyn FnMut(&MenuEntry)) {
     ui.horizontal(|ui| {
         let mut row = egui::Rect::NOTHING;
         if reserve {
@@ -162,7 +162,7 @@ fn furnished_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn 
             );
         }
         if b.clicked() {
-            on_action(e.action);
+            on_pick(e);
             egui::Popup::close_all(ui.ctx());
         }
     });
@@ -174,7 +174,7 @@ fn furnished_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn 
 /// alternative at the screen edge. The submenu's rows ride the same
 /// [`rows`] painter, so a commit anywhere closes the whole chain
 /// (every pick's `Popup::close_all`).
-fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn FnMut(Action)) {
+fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_pick: &mut dyn FnMut(&MenuEntry)) {
     let rtl = crate::i18n::rtl();
     ui.horizontal(|ui| {
         if reserve {
@@ -268,7 +268,7 @@ fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn Fn
         };
         popup.show(|ui| {
             ui.set_min_width(150.0);
-            rows(ui, &e.submenu, on_action);
+            rows(ui, &e.submenu, on_pick);
         });
     });
 }

@@ -1281,7 +1281,6 @@ text-direction = Направление текста
 text-direction-planned = Направление текста — запланировано
 
 text-field = Текстовое поле
-text-formatting-arrives-with-a-l = Форматирование текста появится на более позднем этапе
 text-shapes-planned = Текстовые фигуры — запланировано
 text-tool = Текст
 text-tool-planned-double-click-e = Инструмент «Текст» — запланировано (сегодня текст редактируется двойным щелчком)

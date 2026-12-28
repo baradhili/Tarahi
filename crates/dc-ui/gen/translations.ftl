@@ -1311,7 +1311,6 @@ text-direction = Textrichtung
 text-direction-planned = Textrichtung — geplant
 
 text-field = Textfeld (Feld)
-text-formatting-arrives-with-a-l = Textformatierung kommt in einem späteren Meilenstein
 text-shapes-planned = Textformen — geplant
 text-tool = Textwerkzeug
 text-tool-planned-double-click-e = Textwerkzeug — geplant (Doppelklick bearbeitet heute den Text)
@@ -2916,7 +2915,6 @@ text-direction = Text Direction
 text-direction-planned = Text Direction — planned
 
 text-field = Text Field
-text-formatting-arrives-with-a-l = Text formatting arrives with a later milestone
 text-shapes-planned = Text shapes — planned
 text-tool = Text Tool
 text-tool-planned-double-click-e = Text tool — planned (double-click edits text today)
@@ -4468,7 +4466,6 @@ text-direction = Dirección del texto
 text-direction-planned = Dirección del texto — previsto
 
 text-field = Campo de texto
-text-formatting-arrives-with-a-l = El formato de texto llega con un hito posterior
 text-shapes-planned = Formas de texto — planeado
 text-tool = Herramienta Texto
 text-tool-planned-double-click-e = Herramienta Texto — planeado (hoy el doble clic edita el texto)
@@ -5938,7 +5935,6 @@ text-direction = جهت متن
 text-direction-planned = جهت متن — برنامه‌ریزی‌شده
 
 text-field = فیلد متنی
-text-formatting-arrives-with-a-l = قالب‌بندی متن با نقطهٔ عطف بعدی می‌آید
 text-shapes-planned = شکل‌های متنی — برنامه‌ریزی شده
 text-tool = ابزار متن
 text-tool-planned-double-click-e = ابزار متن — برنامه‌ریزی‌شده (امروز دابل‌کلیک متن را ویرایش می‌کند)
@@ -7334,7 +7330,6 @@ text-direction = 文字の方向
 text-direction-planned = 文字の方向 — 計画中
 
 text-field = 文字フィールド
-text-formatting-arrives-with-a-l = 文字書式は後のマイルストーンで提供されます
 text-shapes-planned = 文字図形 — 予定
 text-tool = 文字ツール
 text-tool-planned-double-click-e = 文字ツール — 予定（ダブルクリックで文字を編集できます）
@@ -8698,7 +8693,6 @@ text-direction = 텍스트 방향
 text-direction-planned = 텍스트 방향 — 계획됨
 
 text-field = 텍스트 필드
-text-formatting-arrives-with-a-l = 텍스트 서식은 이후 마일스톤에서 제공됩니다
 text-shapes-planned = 텍스트 셰이프 — 예정
 text-tool = 텍스트 도구
 text-tool-planned-double-click-e = 텍스트 도구 — 예정(두 번 클릭으로 오늘 텍스트 편집)
@@ -10091,7 +10085,6 @@ text-direction = Direção do Texto
 text-direction-planned = Direção do texto — planejada
 
 text-field = Campo de Texto
-text-formatting-arrives-with-a-l = A formatação de texto chega com um marco posterior
 text-shapes-planned = Formas de texto — planejadas
 text-tool = Ferramenta Texto
 text-tool-planned-double-click-e = Ferramenta Texto — planejada (o clique duplo edita texto hoje)
@@ -11489,7 +11482,6 @@ text-direction = Direção do Texto
 text-direction-planned = Direção do texto — planeada
 
 text-field = Campo de Texto
-text-formatting-arrives-with-a-l = A formatação de texto chega com um marco posterior
 text-shapes-planned = Formas de texto — planeadas
 text-tool = Ferramenta Texto
 text-tool-planned-double-click-e = Ferramenta Texto — planeada (o duplo clique edita texto hoje)
@@ -12912,7 +12904,6 @@ text-direction = Направление текста
 text-direction-planned = Направление текста — запланировано
 
 text-field = Текстовое поле
-text-formatting-arrives-with-a-l = Форматирование текста появится на более позднем этапе
 text-shapes-planned = Текстовые фигуры — запланировано
 text-tool = Текст
 text-tool-planned-double-click-e = Инструмент «Текст» — запланировано (сегодня текст редактируется двойным щелчком)
@@ -14292,7 +14283,6 @@ text-direction = 文字方向
 text-direction-planned = 文字方向 — 已计划
 
 text-field = 域
-text-formatting-arrives-with-a-l = 文本格式设置将在后期里程碑提供
 text-shapes-planned = 文本形状 — 计划中
 text-tool = 文本工具
 text-tool-planned-double-click-e = 文本工具 — 计划中（现在双击即可编辑文本）

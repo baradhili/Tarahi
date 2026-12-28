@@ -1229,7 +1229,6 @@ text-direction = 文字方向
 text-direction-planned = 文字方向 — 已计划
 
 text-field = 域
-text-formatting-arrives-with-a-l = 文本格式设置将在后期里程碑提供
 text-shapes-planned = 文本形状 — 计划中
 text-tool = 文本工具
 text-tool-planned-double-click-e = 文本工具 — 计划中（现在双击即可编辑文本）

@@ -1256,7 +1256,6 @@ text-direction = Direção do Texto
 text-direction-planned = Direção do texto — planeada
 
 text-field = Campo de Texto
-text-formatting-arrives-with-a-l = A formatação de texto chega com um marco posterior
 text-shapes-planned = Formas de texto — planeadas
 text-tool = Ferramenta Texto
 text-tool-planned-double-click-e = Ferramenta Texto — planeada (o duplo clique edita texto hoje)

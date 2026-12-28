@@ -7,6 +7,7 @@ use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use self::control::{arrow_strip, ControlKind, ControlZone, MenuSource};
 pub use self::control::ToggleState;
+pub use self::combo::ComboPick;
 pub use self::dropdown::{MenuEntry, Sample};
 use crate::theme;
 
@@ -14,6 +15,7 @@ use crate::theme;
 /// its own file under `ribbon/`; `app.rs` keeps only the [`TabCtx`]
 /// snapshot and the dispatch glue (owner decomposition direction,
 /// 2026-10-26).
+pub mod combo;
 pub mod container_tools;
 pub mod control;
 pub mod dropdown;
@@ -1836,6 +1838,10 @@ pub struct RibbonButton {
     /// #212 (DS-016/DS-018): the flyout rows — painted as a dropdown
     /// below the control when `menu_source` is `Rows`.
     pub menu: Vec<MenuEntry>,
+    /// #452 A14: a Combo's live value — the text painted in the box.
+    /// Empty falls back to the label (the placeholder combos'
+    /// behavior until #453 wires live values in).
+    pub value: String,
 }
 
 impl RibbonButton {
@@ -1853,6 +1859,7 @@ impl RibbonButton {
             width: None,
             alt: None,
             menu: Vec::new(),
+            value: String::new(),
         }
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Self {
@@ -1870,6 +1877,12 @@ impl RibbonButton {
     /// #452: the "partially on" state — outline chip, no fill.
     pub fn mixed(mut self) -> Self {
         self.check = ToggleState::Mixed;
+        self
+    }
+    /// #452 A14: a Combo's live value text (empty falls back to the
+    /// label).
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
         self
     }
     pub fn combo(mut self) -> Self {
@@ -2064,6 +2077,7 @@ impl RibbonButton {
         ui: &mut Ui,
         on_rect: OnRect,
         on_action: &mut dyn FnMut(Action),
+        on_combo: &mut dyn FnMut(ComboPick),
     ) -> ButtonClick {
         let size = Vec2::new(58.0, 72.0);
         // A zoned Split allocates its cell inert and interacts the two
@@ -2153,7 +2167,7 @@ impl RibbonButton {
                 Stroke::NONE,
             ));
         }
-        self.show_menu(&resp, arrow.as_ref(), popup_id, on_action)
+        self.show_menu(&resp, arrow.as_ref(), popup_id, on_action, on_combo)
     }
 
     /// Compact button: small icon beside the label (stacked in a
@@ -2166,10 +2180,19 @@ impl RibbonButton {
         ui: &mut Ui,
         on_rect: OnRect,
         on_action: &mut dyn FnMut(Action),
+        on_combo: &mut dyn FnMut(ComboPick),
     ) -> ButtonClick {
         let h = 22.0;
+        // A14: a Combo's box carries its live VALUE — empty falls
+        // back to the label (the shipped placeholder combos' pixels).
+        let box_text =
+            if self.kind == ControlKind::Combo && !self.value.is_empty() {
+                self.value.clone()
+            } else {
+                self.label.clone()
+            };
         let gal = ui.painter().layout_no_wrap(
-            self.label.clone(),
+            box_text,
             egui::FontId::proportional(11.5),
             self.label_color(ui),
         );
@@ -2321,16 +2344,12 @@ impl RibbonButton {
                 },
                 Stroke::NONE,
             ));
-            egui::Popup::menu(&resp).show(|ui| {
-                ui.set_min_width(160.0);
-                for entry in ["Calibri", "Carlito", "Liberation Sans", "Noto Sans"] {
-                    ui.weak(entry);
-                }
-                ui.separator();
-                ui.weak(crate::i18n::strs().msg_text_formatting_arrives_with_a_l());
-            });
         }
-        self.show_menu(&resp, arrow.as_ref(), popup_id, on_action)
+        // A14: the combo's caret opens the same plain-row flyout as a
+        // Menu — its picks ride `on_combo` (the placeholder popup
+        // this replaces never opened: the shipped combos are
+        // disabled until #453 wires them live).
+        self.show_menu(&resp, arrow.as_ref(), popup_id, on_action, on_combo)
     }
 
     /// The dropdown flyout (#212, DS-018): a button with menu entries
@@ -2345,6 +2364,7 @@ impl RibbonButton {
         arrow: Option<&egui::Response>,
         popup_id: Option<egui::Id>,
         on_action: &mut dyn FnMut(Action),
+        on_combo: &mut dyn FnMut(ComboPick),
     ) -> ButtonClick {
         // #452: only ribbon-owned rows take the flyout. An App-source
         // Menu dispatches its action (the app opens its own popup at
@@ -2381,8 +2401,19 @@ impl RibbonButton {
             // #452 A7: the DS-024 row painter — plain menus keep the
             // pre-#452 rows verbatim (the A1 golden's referee);
             // furnished menus compose the columns around the same
-            // button.
-            dropdown::rows(ui, &self.menu, on_action);
+            // button. A14: a Combo's picks ride `on_combo` — the
+            // row's value is a String the Copy `Action` cannot carry.
+            let mut pick = |e: &MenuEntry| {
+                if self.kind == ControlKind::Combo {
+                    on_combo(ComboPick {
+                        action: self.action,
+                        value: e.label.clone(),
+                    });
+                } else {
+                    on_action(e.action);
+                }
+            };
+            dropdown::rows(ui, &self.menu, &mut pick);
         });
         match arrow {
             // Unzoned: the flyout IS the click behavior.
@@ -2496,7 +2527,13 @@ const LABEL_H: f32 = 18.0;
 /// flyout's stable popup id (#452 A5).
 pub type OnRect<'a> = &'a mut dyn FnMut(&RibbonButton, Rect, ControlZone, Option<egui::Id>);
 
-fn show_col(ui: &mut Ui, col: &Col, on_action: &mut dyn FnMut(Action), on_rect: OnRect) {
+fn show_col(
+    ui: &mut Ui,
+    col: &Col,
+    on_action: &mut dyn FnMut(Action),
+    on_combo: &mut dyn FnMut(ComboPick),
+    on_rect: OnRect,
+) {
     let fire = |on_action: &mut dyn FnMut(Action), b: &RibbonButton, c: ButtonClick| match c {
         ButtonClick::None => {}
         ButtonClick::Single => on_action(b.action),
@@ -2504,7 +2541,7 @@ fn show_col(ui: &mut Ui, col: &Col, on_action: &mut dyn FnMut(Action), on_rect: 
     };
     match col {
         Col::Big(b) => {
-            let c = (*b).show_big(ui, on_rect, on_action);
+            let c = (*b).show_big(ui, on_rect, on_action, on_combo);
             fire(on_action, b, c);
         }
         Col::Stack(v) => {
@@ -2512,7 +2549,7 @@ fn show_col(ui: &mut Ui, col: &Col, on_action: &mut dyn FnMut(Action), on_rect: 
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.vertical(|ui| {
                     for b in v {
-                        let c = (*b).show_small(ui, on_rect, on_action);
+                        let c = (*b).show_small(ui, on_rect, on_action, on_combo);
                         fire(on_action, b, c);
                     }
                 });
@@ -2525,7 +2562,7 @@ fn show_col(ui: &mut Ui, col: &Col, on_action: &mut dyn FnMut(Action), on_rect: 
                     for row in rows {
                         ui.horizontal(|ui| {
                             for b in row {
-                                let c = (*b).show_small(ui, on_rect, on_action);
+                                let c = (*b).show_small(ui, on_rect, on_action, on_combo);
                                 fire(on_action, b, c);
                             }
                         });
@@ -2540,6 +2577,7 @@ pub fn content_row(
     ui: &mut Ui,
     groups: &[Group],
     on_action: &mut dyn FnMut(Action),
+    on_combo: &mut dyn FnMut(ComboPick),
     on_launcher: &mut dyn FnMut(&str),
     on_rect: OnRect,
 ) {
@@ -2585,7 +2623,7 @@ pub fn content_row(
                 // top of the tall hero buttons, like Office)
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                     for col in &g.cols {
-                        show_col(ui, col, on_action, on_rect);
+                        show_col(ui, col, on_action, on_combo, on_rect);
                     }
                 });
                 let x1 = ui.next_widget_position().x - ui.spacing().item_spacing.x;

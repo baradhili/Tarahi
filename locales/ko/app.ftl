@@ -1227,7 +1227,6 @@ text-direction = 텍스트 방향
 text-direction-planned = 텍스트 방향 — 계획됨
 
 text-field = 텍스트 필드
-text-formatting-arrives-with-a-l = 텍스트 서식은 이후 마일스톤에서 제공됩니다
 text-shapes-planned = 텍스트 셰이프 — 예정
 text-tool = 텍스트 도구
 text-tool-planned-double-click-e = 텍스트 도구 — 예정(두 번 클릭으로 오늘 텍스트 편집)

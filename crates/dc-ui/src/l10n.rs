@@ -7933,13 +7933,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "text-formatting-arrives-with-a-l",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "text-shapes-planned",
         attribute: None,
         vars: &[],
@@ -8844,16 +8837,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65901,
-            Self::En => 65901..130321,
-            Self::Es => 130321..199284,
-            Self::Fa => 199284..282250,
-            Self::Ja => 282250..353174,
-            Self::Ko => 353174..418524,
-            Self::PtBR => 418524..483106,
-            Self::PtPT => 483106..547743,
-            Self::Ru => 547743..642544,
-            Self::ZhHans => 642544..698665,
+            Self::De => 0..65812,
+            Self::En => 65812..130150,
+            Self::Es => 130150..199030,
+            Self::Fa => 199030..281888,
+            Self::Ja => 281888..352713,
+            Self::Ko => 352713..417966,
+            Self::PtBR => 417966..482460,
+            Self::PtPT => 482460..547009,
+            Self::Ru => 547009..641674,
+            Self::ZhHans => 641674..697714,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -13256,11 +13249,6 @@ impl L10nLanguage {
     }
     pub fn msg_text_field(&self) -> String {
         self.0.msg("text-field", None).unwrap()
-    }
-    pub fn msg_text_formatting_arrives_with_a_l(&self) -> String {
-        self.0
-            .msg("text-formatting-arrives-with-a-l", None)
-            .unwrap()
     }
     pub fn msg_text_shapes_planned(&self) -> String {
         self.0.msg("text-shapes-planned", None).unwrap()

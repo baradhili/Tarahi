@@ -1308,7 +1308,6 @@ text-direction = Textrichtung
 text-direction-planned = Textrichtung — geplant
 
 text-field = Textfeld (Feld)
-text-formatting-arrives-with-a-l = Textformatierung kommt in einem späteren Meilenstein
 text-shapes-planned = Textformen — geplant
 text-tool = Textwerkzeug
 text-tool-planned-double-click-e = Textwerkzeug — geplant (Doppelklick bearbeitet heute den Text)

@@ -16,7 +16,7 @@ fn small_button(b: RibbonButton) -> egui_kittest::Harness<'static, ()> {
         .with_size(egui::vec2(220.0, 60.0))
         .build_ui(move |ui| {
             dc_ui::theme::install(ui.ctx());
-            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
         });
     h.run();
     h
@@ -89,15 +89,15 @@ fn check_tri_state_paints_three_states() {
             ui.horizontal(|ui| {
                 RibbonButton::new(Icon::Grid, "Off", Action::ToggleGrid)
                     .check()
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
                 RibbonButton::new(Icon::Rulers, "On", Action::ToggleRulers)
                     .check()
                     .selected(true)
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
                 RibbonButton::new(Icon::Grid, "Mixed", Action::ToggleGrid)
                     .check()
                     .mixed()
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
             });
         });
     h.run();
@@ -202,7 +202,7 @@ fn zoned_split_reports_both_zones_in_paint_order() {
             .with_size(egui::vec2(220.0, 60.0))
             .build_ui(|ui| {
                 dc_ui::theme::install(ui.ctx());
-                b.show_small(ui, &mut |_btn, r, z, _id| zones.push((z, r.width())), &mut |_| {});
+                b.show_small(ui, &mut |_btn, r, z, _id| zones.push((z, r.width())), &mut |_| {}, &mut |_| {});
             });
         h.run();
     }
@@ -250,6 +250,7 @@ fn live_zoned_split() -> (Fired, PopupIdCell, egui_kittest::Harness<'static, ()>
                         }
                     },
                     &mut |_a| picks += 1,
+                    &mut |_| {},
                 );
                 if click != dc_ui::ribbon::ButtonClick::None {
                     picks += 1;
@@ -334,7 +335,7 @@ fn big_zoned_split_caption_stays_the_face() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                let click = b.show_big(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                let click = b.show_big(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
                 if click != dc_ui::ribbon::ButtonClick::None {
                     picks += 1;
                 }
@@ -416,7 +417,7 @@ fn furnished_rows_commit_and_close() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
                 fired.set(fired.get() + picks);
             }
         });
@@ -467,7 +468,7 @@ fn submenu_opens_beside_and_commit_closes_the_chain() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
                 fired.set(fired.get() + picks);
             }
         });
@@ -514,7 +515,7 @@ fn submenu_flips_side_at_a_narrow_window() {
             dc_ui::theme::install(ui.ctx());
             ui.horizontal(|ui| {
                 ui.add_space(90.0);
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
             });
         });
     h.run();
@@ -561,7 +562,7 @@ fn tall_menu_scrolls_to_the_last_row() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
                 fired.set(fired.get() + picks);
             }
         });
@@ -671,7 +672,7 @@ fn sample_rows_paint_the_renderers_geometry() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
                 fired.set(fired.get() + picks);
             }
         });
@@ -697,4 +698,83 @@ fn sample_rows_paint_the_renderers_geometry() {
             .threshold(3.0)
             .max_failed_pixels(10_000),
     );
+}
+
+/// #452 A14: a combo carries its live value in the box, the caret
+/// opens a plain-row list, and a pick rides `on_combo` with the
+/// row's value — the Copy `Action` channel stays untouched.
+#[test]
+fn combo_picks_carry_their_value() {
+    use dc_ui::ribbon::{ComboPick, MenuEntry};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::RefCell;
+    dc_ui::i18n::pin_english();
+    let picked: std::rc::Rc<RefCell<Vec<ComboPick>>> = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let actions = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let b = RibbonButton::new(Icon::FontA, "Font", Action::Macros)
+        .combo()
+        .value("Calibri")
+        .menu(vec![
+            MenuEntry::new("Calibri", true, Action::Macros),
+            MenuEntry::new("Carlito", true, Action::Macros),
+            MenuEntry::new("Noto Sans", true, Action::Macros),
+        ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(240.0, 200.0))
+        .build_ui({
+            let picked = picked.clone();
+            let actions = actions.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| {
+                    actions.set(actions.get() + 1);
+                }, &mut |pick: ComboPick| picked.borrow_mut().push(pick));
+            }
+        });
+    h.run();
+    // The control's a11y name is its label; the VALUE is painted in
+    // the box (pinned by the golden below).
+    assert!(h.query_by_label("Font").is_some(), "the control answers to its name");
+    // The whole face opens the plain-row list.
+    h.get_by_label("Font").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Carlito").is_some(), "the row list opened");
+    // A pick rides on_combo with the row's value; on_action stays
+    // untouched and the list closes.
+    h.get_by_label("Carlito").click();
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "one combo pick fired");
+    assert_eq!(picked.borrow()[0].value, "Carlito");
+    assert_eq!(actions.get(), 0, "the Action channel did not fire");
+    assert!(h.query_by_label("Noto Sans").is_none(), "the list closed");
+    // The golden: the live value in the box, the caret beside it.
+    h.get_by_label("Font").click();
+    h.run();
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_combo_value",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
+
+/// #452 A14: with no live value the box falls back to the label —
+/// the shipped placeholder combos' pixels.
+#[test]
+fn combo_without_a_value_falls_back_to_the_label() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let b = RibbonButton::new(Icon::FontA, "Calibri", Action::Macros)
+        .combo()
+        .enabled(false);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(200.0, 60.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
+        });
+    h.run();
+    assert!(h.query_by_label("Calibri").is_some(), "the label paints as the box text");
 }

@@ -1225,7 +1225,6 @@ text-direction = 文字の方向
 text-direction-planned = 文字の方向 — 計画中
 
 text-field = 文字フィールド
-text-formatting-arrives-with-a-l = 文字書式は後のマイルストーンで提供されます
 text-shapes-planned = 文字図形 — 予定
 text-tool = 文字ツール
 text-tool-planned-double-click-e = 文字ツール — 予定（ダブルクリックで文字を編集できます）

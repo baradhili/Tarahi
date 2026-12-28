@@ -1298,7 +1298,6 @@ text-direction = جهت متن
 text-direction-planned = جهت متن — برنامه‌ریزی‌شده
 
 text-field = فیلد متنی
-text-formatting-arrives-with-a-l = قالب‌بندی متن با نقطهٔ عطف بعدی می‌آید
 text-shapes-planned = شکل‌های متنی — برنامه‌ریزی شده
 text-tool = ابزار متن
 text-tool-planned-double-click-e = ابزار متن — برنامه‌ریزی‌شده (امروز دابل‌کلیک متن را ویرایش می‌کند)
