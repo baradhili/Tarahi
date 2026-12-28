@@ -736,6 +736,57 @@ fn language_switch_renders_persian_shell() {
     harness.snapshot("i18n_persian_shell");
 }
 
+/// #452 A19: the fa golden of an open ribbon dropdown — the Developer
+/// tab's Show ShapeSheet flyout under the mirrored chrome (rows at
+/// the reading start = the RIGHT edge).
+#[test]
+fn persian_shell_renders_the_open_flyout() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let mut app = App::with_blank();
+    app.set_tab_for_test(dc_ui::ribbon::Tab::Developer);
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    harness.run();
+    harness.run();
+    harness
+        .get_by_label_contains("نمایش ShapeSheet")
+        .click();
+    harness.run();
+    harness.run(); // the popup paints one frame after the click
+    // The rows render, translated by the fa catalog …
+    for row in ["صفحه", "سند"] {
+        assert!(
+            harness.query_by_label(row).is_some(),
+            "the flyout's {row:?} row renders"
+        );
+    }
+    // … and the flyout MIRRORS: a row's label starts at the RIGHT of
+    // its own rect (the reading start under RTL).
+    // … and the flyout hangs BELOW its control (the anchor's
+    // horizontal mirroring — popup right edge at the control's right,
+    // rows right-aligned — is pinned by the golden; under an RTL
+    // context egui's accesskit bounds misreport x, so the assertion
+    // sticks to the reliable axis).
+    let btn = harness
+        .get_by_label_contains("نمایش ShapeSheet")
+        .rect();
+    let r = harness.get_by_label("صفحه").rect();
+    assert!(
+        r.top() >= btn.bottom() && r.top() < btn.bottom() + 60.0,
+        "the flyout hangs just below its control (row {r:?} vs button {btn:?})"
+    );
+    harness.snapshot("i18n_persian_ribbon_flyout");
+}
+
 /// #257 item 4 (the RTL test sweep): per-surface mirrored coverage
 /// beyond the shell golden — the context menu mirrors its rows (icon
 /// right, accelerator column left) and opens to the LEFT of the shape

@@ -2510,6 +2510,17 @@ impl RibbonButton {
             Some(c) => popup.close_behavior(c),
             None => popup,
         };
+        // #452 A19: under RTL the flyout anchors at the READING
+        // START — right edges below the control — and its content
+        // lays out right-to-left (the same pair the A8 submenu
+        // applies; egui's own defaults do not mirror).
+        let popup = if crate::i18n::rtl() {
+            popup
+                .align(egui::RectAlign::BOTTOM_END)
+                .layout(egui::Layout::right_to_left(egui::Align::Min))
+        } else {
+            popup
+        };
         popup.show(|ui| {
             ui.set_min_width(150.0);
             // #452 A7: the DS-024 row painter — plain menus keep the
