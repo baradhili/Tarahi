@@ -5,6 +5,7 @@
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
+use self::control::{ControlKind, MenuSource};
 use crate::theme;
 
 /// Per-tab content modules (#252): each tab's group layout lives in
@@ -12,6 +13,7 @@ use crate::theme;
 /// snapshot and the dispatch glue (owner decomposition direction,
 /// 2026-10-26).
 pub mod container_tools;
+pub mod control;
 pub mod data;
 pub mod design;
 pub mod developer;
@@ -1829,23 +1831,23 @@ pub struct RibbonButton {
     pub enabled: bool,
     pub selected: bool,
     pub action: Action,
-    /// Render with a combo-box caret (font name / size controls).
-    pub combo: bool,
-    /// Render with a split-button dropdown arrow (Paste).
-    pub split: bool,
+    /// #452 (DS-023): the control's ONE kind — Button, Split, Menu,
+    /// Check or Combo — replacing the `combo`/`split`/`check` bools,
+    /// which could not express a real split (face fires, arrow opens).
+    pub kind: ControlKind,
+    /// #452: where the dropdown content lives — ribbon rows, an
+    /// app-owned popup, or nothing. `menu` carries the rows when
+    /// this is [`MenuSource::Rows`].
+    pub menu_source: MenuSource,
     /// Fixed control width (comboboxes: font 140 / size 52, Office-style).
     pub width: Option<f32>,
     /// Accessible name when the painted label is empty (#252): the
     /// compact icon-only tier keeps screen-reader and kittest label
     /// lookups working (e.g. the align buttons paint icons only).
     pub alt: Option<String>,
-    /// #212 (DS-016/DS-018): a non-empty list turns the button into a
-    /// dropdown — the click opens the flyout below it instead of
-    /// firing `action`, and the caret is painted.
+    /// #212 (DS-016/DS-018): the flyout rows — painted as a dropdown
+    /// below the control when `menu_source` is `Rows`.
     pub menu: Vec<MenuEntry>,
-    /// #212 (DS-017): render as a checkbox (the Show/Hide tier) — a
-    /// square box ticked by `selected` instead of an icon.
-    pub check: bool,
 }
 
 impl RibbonButton {
@@ -1858,12 +1860,11 @@ impl RibbonButton {
             enabled: true,
             selected: false,
             action,
-            combo: false,
-            split: false,
+            kind: ControlKind::Button,
+            menu_source: MenuSource::None,
             width: None,
             alt: None,
             menu: Vec::new(),
-            check: false,
         }
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Self {
@@ -1879,11 +1880,11 @@ impl RibbonButton {
         self
     }
     pub fn combo(mut self) -> Self {
-        self.combo = true;
+        self.kind = ControlKind::Combo;
         self
     }
     pub fn split(mut self) -> Self {
-        self.split = true;
+        self.kind = ControlKind::Split;
         self
     }
     /// Set the accessible name (#252 compact tier).
@@ -1891,16 +1892,31 @@ impl RibbonButton {
         self.alt = Some(a.into());
         self
     }
-    /// Attach a dropdown flyout (#212, DS-018): the click opens the
-    /// menu below the button; `action` stays the nominal command for
-    /// keytips/Tell Me routing.
+    /// Attach a dropdown flyout (#212, DS-018; #452 DS-023): a plain
+    /// control becomes a whole-face Menu; a `.split()` control keeps
+    /// its Split kind and gains the rows (the real split: face fires
+    /// the command, arrow opens these rows). `action` stays the
+    /// nominal command for keytips/Tell Me routing.
     pub fn menu(mut self, entries: Vec<MenuEntry>) -> Self {
         self.menu = entries;
+        self.menu_source = MenuSource::Rows;
+        if self.kind == ControlKind::Button {
+            self.kind = ControlKind::Menu;
+        }
+        self
+    }
+    /// #452: a Menu whose content the app owns — the click dispatches
+    /// the action and the app opens its popup at the pointer (the
+    /// Task Panes rule). Honest `Menu` under I1 instead of a Split
+    /// that never splits.
+    pub fn menu_app(mut self) -> Self {
+        self.kind = ControlKind::Menu;
+        self.menu_source = MenuSource::App;
         self
     }
     /// Render as a checkbox (#212, DS-017 — the Show/Hide tier).
     pub fn check(mut self) -> Self {
-        self.check = true;
+        self.kind = ControlKind::Check;
         self
     }
 
@@ -2012,8 +2028,9 @@ impl RibbonButton {
         );
         // #212 (DS-016): a dropdown caret on the big split buttons
         // (Show ShapeSheet, Rectangle), bottom-right between the icon
-        // and the caption.
-        if self.split || !self.menu.is_empty() {
+        // and the caption. #452: the Split and Menu kinds carry it
+        // (Combo paints its own inside the bordered box).
+        if matches!(self.kind, ControlKind::Split | ControlKind::Menu) {
             let t = theme::shell_tokens(ui.visuals());
             let cx = r.right() - 9.0;
             let cy = r.top() + 47.0;
@@ -2054,7 +2071,7 @@ impl RibbonButton {
             16.0 + 4.0
                 + gal.size().x
                 + 8.0
-                + if self.split || !self.menu.is_empty() {
+                + if matches!(self.kind, ControlKind::Split | ControlKind::Menu) {
                     8.0
                 } else {
                     0.0
@@ -2068,7 +2085,7 @@ impl RibbonButton {
         // label leaves screen readers guessing (CodeRabbit local
         // review).
         resp.widget_info(|| {
-            if self.check {
+            if self.kind == ControlKind::Check {
                 egui::WidgetInfo::selected(
                     egui::Role::CheckBox,
                     self.enabled,
@@ -2082,7 +2099,7 @@ impl RibbonButton {
         let resp = resp.on_hover_text(&self.tip);
         self.paint_frame(ui, r, &resp);
         let icon_r = Rect::from_min_size(r.left_top() + Vec2::new(1.0, 2.0), Vec2::splat(18.0));
-        if self.check {
+        if self.kind == ControlKind::Check {
             // #212 (DS-017): the Show/Hide tier — Office's checkbox:
             // white box, grey hairline, dark check when selected.
             let t = theme::shell_tokens(ui.visuals());
@@ -2130,7 +2147,7 @@ impl RibbonButton {
             gal,
             egui::Color32::WHITE,
         );
-        if (self.split || !self.menu.is_empty()) && !self.combo {
+        if matches!(self.kind, ControlKind::Split | ControlKind::Menu) {
             // #211: a split-button dropdown caret (Visio's Task Panes
             // opens a menu below; the menu itself is app-owned — the
             // action dispatches with the pointer as the anchor).
@@ -2150,7 +2167,7 @@ impl RibbonButton {
                 Stroke::NONE,
             ));
         }
-        if self.combo {
+        if self.kind == ControlKind::Combo {
             let t = theme::shell_tokens(ui.visuals());
             // Office combobox: visible input border around the control
             ui.painter().rect_stroke(
@@ -2192,7 +2209,12 @@ impl RibbonButton {
     /// [`ButtonClick::None`] when a menu is attached (the flyout IS
     /// the click behavior); the plain click classification otherwise.
     fn show_menu(&self, resp: &egui::Response, on_action: &mut dyn FnMut(Action)) -> ButtonClick {
-        if self.menu.is_empty() {
+        // #452: only ribbon-owned rows take the whole-face flyout.
+        // An App-source Menu dispatches its action (the app opens its
+        // own popup at the pointer); a Split with rows keeps the
+        // placeholder whole-face open until the zoning lands (A4–A5)
+        // — no call site builds one yet.
+        if self.menu_source != MenuSource::Rows || self.menu.is_empty() {
             return click_kind(resp, self.enabled);
         }
         if !self.enabled {
