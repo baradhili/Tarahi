@@ -876,3 +876,4 @@ fn combo_inline_edit_commits_valid_and_rejects_invalid() {
     assert_eq!(picked.borrow().len(), 1, "a non-number committed nothing");
     assert_eq!(notes.borrow().len(), 2, "a non-number routed its note");
 }
+

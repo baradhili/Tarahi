@@ -591,6 +591,7 @@ font-decrease-tip = 减小字体大小
 font-family-planned = 字体族 — 计划中
 font-increase = 增大字号
 font-increase-tip = 增大字体大小
+fonts-loading = 正在加载字体…
 font-size = 字体大小
 font-size-planned = 字体大小 — 计划中
 foreground = 前景

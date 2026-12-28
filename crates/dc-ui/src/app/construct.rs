@@ -138,6 +138,10 @@ impl App {
             reorder_open: false,
             hyperlink_open: None,
             spell: crate::spellcheck::SpellState::headless(),
+            // #452 A16: attach to the ONE background enumeration —
+            // the first font_db() load happens on that thread, never
+            // on a UI frame.
+            fonts: crate::app::fonts::FontFamilies::spawn(),
             find: crate::find_dlg::FindState::default(),
             repl: crate::replace_dlg::ReplaceState::default(),
             find_menu: None,

@@ -592,6 +592,7 @@ font-decrease-tip = フォント サイズを縮小します
 font-family-planned = フォント ファミリ — 予定
 font-increase = フォント サイズを拡大
 font-increase-tip = フォント サイズを拡大します
+fonts-loading = フォントを読み込み中…
 font-size = フォント サイズ
 font-size-planned = フォント サイズ — 予定
 foreground = 前景

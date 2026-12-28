@@ -3740,6 +3740,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "fonts-loading",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "font-size",
         attribute: None,
         vars: &[],
@@ -8851,16 +8858,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65944,
-            Self::En => 65944..130381,
-            Self::Es => 130381..199379,
-            Self::Fa => 199379..282392,
-            Self::Ja => 282392..353372,
-            Self::Ko => 353372..418751,
-            Self::PtBR => 418751..483355,
-            Self::PtPT => 483355..548027,
-            Self::Ru => 548027..642838,
-            Self::ZhHans => 642838..698987,
+            Self::De => 0..65991,
+            Self::En => 65991..130461,
+            Self::Es => 130461..199495,
+            Self::Fa => 199495..282570,
+            Self::Ja => 282570..353600,
+            Self::Ko => 353600..419025,
+            Self::PtBR => 419025..483666,
+            Self::PtPT => 483666..548383,
+            Self::Ru => 548383..643245,
+            Self::ZhHans => 643245..699432,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10911,6 +10918,9 @@ impl L10nLanguage {
     }
     pub fn msg_font_increase_tip(&self) -> String {
         self.0.msg("font-increase-tip", None).unwrap()
+    }
+    pub fn msg_fonts_loading(&self) -> String {
+        self.0.msg("fonts-loading", None).unwrap()
     }
     pub fn msg_font_size(&self) -> String {
         self.0.msg("font-size", None).unwrap()

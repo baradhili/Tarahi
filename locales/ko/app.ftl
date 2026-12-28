@@ -593,6 +593,7 @@ font-decrease-tip = 글꼴 크기를 축소합니다
 font-family-planned = 글꼴 패밀리 — 예정
 font-increase = 글꼴 크기 확대
 font-increase-tip = 글꼴 크기를 확대합니다
+fonts-loading = 글꼴을 불러오는 중…
 font-size = 글꼴 크기
 font-size-planned = 글꼴 크기 — 예정
 foreground = 전경

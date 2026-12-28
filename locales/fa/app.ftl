@@ -612,6 +612,7 @@ font-decrease-tip = کاهش اندازهٔ قلم
 font-family-planned = خانوادهٔ قلم — برنامه‌ریزی شده
 font-increase = افزایش اندازهٔ قلم
 font-increase-tip = افزایش اندازهٔ قلم
+fonts-loading = در حال بارگذاری قلم‌ها…
 font-size = اندازهٔ قلم
 font-size-planned = اندازهٔ قلم — برنامه‌ریزی شده
 foreground = پیش‌زمینه

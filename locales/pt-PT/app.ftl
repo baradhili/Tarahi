@@ -602,6 +602,7 @@ font-decrease-tip = Diminui o tamanho do tipo de letra
 font-family-planned = Família de tipos de letra — planeada
 font-increase = Aumentar Tamanho do Tipo de Letra
 font-increase-tip = Aumenta o tamanho do tipo de letra
+fonts-loading = A carregar tipos de letra…
 font-size = tamanho do tipo de letra
 font-size-planned = Tamanho do tipo de letra — planeado
 foreground = Primeiro Plano

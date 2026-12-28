@@ -614,6 +614,7 @@ font-decrease-tip = Уменьшить размер шрифта
 font-family-planned = Семейство шрифтов — запланировано
 font-increase = Увеличить размер шрифта
 font-increase-tip = Увеличить размер шрифта
+fonts-loading = Загрузка шрифтов…
 font-size = размер шрифта
 font-size-planned = Размер шрифта — запланировано
 foreground = Передний план

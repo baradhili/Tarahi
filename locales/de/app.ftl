@@ -619,6 +619,7 @@ font-decrease-tip = Schriftgröße verkleinern
 font-family-planned = Schriftfamilie — geplant
 font-increase = Schriftgröße vergrößern
 font-increase-tip = Schriftgröße vergrößern
+fonts-loading = Schriftarten werden geladen…
 font-size = Schriftgröße
 font-size-planned = Schriftgröße — geplant
 foreground = Vordergrund

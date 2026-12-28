@@ -602,6 +602,7 @@ font-decrease-tip = Diminui o tamanho da fonte
 font-family-planned = Família de fontes — planejada
 font-increase = Aumentar Tamanho da Fonte
 font-increase-tip = Aumenta o tamanho da fonte
+fonts-loading = Carregando fontes…
 font-size = tamanho da fonte
 font-size-planned = Tamanho da fonte — planejado
 foreground = Primeiro Plano

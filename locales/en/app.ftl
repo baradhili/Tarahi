@@ -672,6 +672,7 @@ font-decrease-tip = Decrease font size
 font-family-planned = Font family — planned
 font-increase = Increase Font Size
 font-increase-tip = Increase font size
+fonts-loading = Loading fonts…
 font-size = font size
 font-size-planned = Font size — planned
 foreground = Foreground
