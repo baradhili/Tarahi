@@ -1814,7 +1814,10 @@ pub struct RibbonButton {
     pub label: String,
     pub tip: String,
     pub enabled: bool,
-    pub selected: bool,
+    /// #452 (DS-023): the checked state — tri-state. `On` paints
+    /// today's chip, `Mixed` the outline "partially on" state (a
+    /// toggle on for only part of a multi-selection), `Off` nothing.
+    pub check: ToggleState,
     pub action: Action,
     /// #452 (DS-023): the control's ONE kind — Button, Split, Menu,
     /// Check or Combo — replacing the `combo`/`split`/`check` bools,
@@ -1843,7 +1846,7 @@ impl RibbonButton {
             icon,
             label,
             enabled: true,
-            selected: false,
+            check: ToggleState::Off,
             action,
             kind: ControlKind::Button,
             menu_source: MenuSource::None,
@@ -1861,7 +1864,12 @@ impl RibbonButton {
         self
     }
     pub fn selected(mut self, on: bool) -> Self {
-        self.selected = on;
+        self.check = if on { ToggleState::On } else { ToggleState::Off };
+        self
+    }
+    /// #452: the "partially on" state — outline chip, no fill.
+    pub fn mixed(mut self) -> Self {
+        self.check = ToggleState::Mixed;
         self
     }
     pub fn combo(mut self) -> Self {
@@ -2002,16 +2010,38 @@ impl RibbonButton {
             return;
         }
         let t = theme::shell_tokens(ui.visuals());
-        let (fill, edge) = if self.selected {
-            (t.ribbon_selected, t.ribbon_selected_edge)
-        } else if hovered {
-            (t.ribbon_hover, t.ribbon_hover_edge)
-        } else {
-            return;
-        };
-        ui.painter().rect_filled(r, 2, fill);
-        ui.painter()
-            .rect_stroke(r, 2, Stroke::new(1.0, edge), egui::StrokeKind::Middle);
+        match self.check {
+            // Mixed = the outline "partially on" state — no fill
+            // (DS-023: a toggle on for only part of a
+            // multi-selection reads as outline, not filled).
+            ToggleState::Mixed => {
+                ui.painter().rect_stroke(
+                    r,
+                    2,
+                    Stroke::new(1.0, t.ribbon_selected_edge),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            ToggleState::On => {
+                ui.painter().rect_filled(r, 2, t.ribbon_selected);
+                ui.painter().rect_stroke(
+                    r,
+                    2,
+                    Stroke::new(1.0, t.ribbon_selected_edge),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            ToggleState::Off if hovered => {
+                ui.painter().rect_filled(r, 2, t.ribbon_hover);
+                ui.painter().rect_stroke(
+                    r,
+                    2,
+                    Stroke::new(1.0, t.ribbon_hover_edge),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            ToggleState::Off => {}
+        }
     }
 
     /// Button label color for the active visual mode (GitHub #52).
@@ -2168,12 +2198,20 @@ impl RibbonButton {
         if arrow.is_none() {
             resp.widget_info(|| {
                 if self.kind == ControlKind::Check {
-                    egui::WidgetInfo::selected(
+                    // Mixed publishes NO bool: egui's accesskit walk
+                    // maps a CheckBox with no selected value to
+                    // `Toggled::Mixed` (its own indeterminate law).
+                    let mut info = egui::WidgetInfo::labeled(
                         egui::Role::CheckBox,
                         self.enabled,
-                        self.selected,
                         self.a11y_label(),
-                    )
+                    );
+                    info.selected = match self.check {
+                        ToggleState::On => Some(true),
+                        ToggleState::Off => Some(false),
+                        ToggleState::Mixed => None,
+                    };
+                    info
                 } else {
                     egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
                 }
@@ -2205,23 +2243,32 @@ impl RibbonButton {
                 ),
                 egui::StrokeKind::Middle,
             );
-            if self.selected {
-                let c = box_r.center();
-                ui.painter().line(
-                    vec![
-                        Pos2::new(c.x - 3.5, c.y + 0.5),
-                        Pos2::new(c.x - 1.0, c.y + 3.0),
-                        Pos2::new(c.x + 3.8, c.y - 3.2),
-                    ],
-                    Stroke::new(
-                        1.6,
-                        if self.enabled {
-                            t.label
-                        } else {
-                            t.label_disabled
-                        },
-                    ),
-                );
+            let ink = if self.enabled {
+                t.label
+            } else {
+                t.label_disabled
+            };
+            let c = box_r.center();
+            match self.check {
+                ToggleState::On => {
+                    ui.painter().line(
+                        vec![
+                            Pos2::new(c.x - 3.5, c.y + 0.5),
+                            Pos2::new(c.x - 1.0, c.y + 3.0),
+                            Pos2::new(c.x + 3.8, c.y - 3.2),
+                        ],
+                        Stroke::new(1.6, ink),
+                    );
+                }
+                // The indeterminate dash — the same mark the dropdown
+                // rows' Mixed check paints.
+                ToggleState::Mixed => {
+                    ui.painter().line_segment(
+                        [Pos2::new(c.x - 3.0, c.y), Pos2::new(c.x + 3.0, c.y)],
+                        Stroke::new(1.6, ink),
+                    );
+                }
+                ToggleState::Off => {}
             }
         } else {
             self.icon.paint(ui, icon_r, self.enabled);
@@ -2308,6 +2355,11 @@ impl RibbonButton {
         if !self.enabled {
             return ButtonClick::None;
         }
+        // A9: a tall menu scrolls, and a scrollbar drag must not
+        // dismiss the flyout — outside-clicks close, and the row
+        // picks' `Popup::close_all` still commits-and-closes.
+        let tall = dropdown::is_tall(&self.menu);
+        let close = tall.then_some(egui::PopupCloseBehavior::CloseOnClickOutside);
         let popup = match arrow {
             // Unzoned: the whole face toggles the flyout (the
             // historic #212 path, byte-identical).
@@ -2319,6 +2371,10 @@ impl RibbonButton {
             Some(arrow) => egui::Popup::menu(resp)
                 .id(popup_id.expect("a zoned Split carries its popup id"))
                 .open_memory(arrow.clicked().then_some(egui::SetOpenCommand::Toggle)),
+        };
+        let popup = match close {
+            Some(c) => popup.close_behavior(c),
+            None => popup,
         };
         popup.show(|ui| {
             ui.set_min_width(150.0);

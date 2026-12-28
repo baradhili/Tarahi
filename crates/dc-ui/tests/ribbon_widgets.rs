@@ -66,6 +66,47 @@ fn check_button_publishes_its_state() {
         RibbonButton::new(Icon::Shapes, "Explorer", Action::ToggleDrawingExplorer).check(),
     );
     dbg(&off, "toggled: False");
+    // #452 A12: Mixed publishes the indeterminate state (a CheckBox
+    // with no bool reads Toggled::Mixed in egui's accesskit walk).
+    let mixed = small_button(
+        RibbonButton::new(Icon::Shapes, "Explorer", Action::ToggleDrawingExplorer)
+            .check()
+            .mixed(),
+    );
+    dbg(&mixed, "toggled: Mixed");
+}
+
+/// #452 A12: the tri-state check paints three states — Off plain,
+/// On with today's chip and tick, Mixed with the outline-only
+/// "partially on" chip and the indeterminate dash.
+#[test]
+fn check_tri_state_paints_three_states() {
+    dc_ui::i18n::pin_english();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 100.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            ui.horizontal(|ui| {
+                RibbonButton::new(Icon::Grid, "Off", Action::ToggleGrid)
+                    .check()
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+                RibbonButton::new(Icon::Rulers, "On", Action::ToggleRulers)
+                    .check()
+                    .selected(true)
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+                RibbonButton::new(Icon::Grid, "Mixed", Action::ToggleGrid)
+                    .check()
+                    .mixed()
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+            });
+        });
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_check_tri_state",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
 }
 
 /// #452 A3: every kind paints exactly ONE a11y node for its face —
