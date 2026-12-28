@@ -5,8 +5,179 @@
 //! row exactly — the A7 painter composes the new columns AROUND the
 //! same `egui::Button`, so plain rows stay pixel-identical.
 
+use egui::Ui;
+
 use super::control::ToggleState;
 use super::{Action, Icon};
+
+/// The reserved leading-column width (check / icon / sample): wide
+/// enough for the 18 px icon tier and the check glyph (DS-024).
+const GUTTER_W: f32 = 22.0;
+/// The label elision cap — a furnished row's label elides with an
+/// ellipsis past this width instead of growing the popup unboundedly
+/// (Visio's dropdowns stay narrow; the German length audit's rule).
+const LABEL_CAP: f32 = 240.0;
+
+/// Paint a menu's rows inside its popup (#452 A7, DS-024). Menus
+/// without furniture (no check/icon/sample row, no hint) keep the
+/// pre-#452 plain-row path EXACTLY — the A1 golden's
+/// byte-for-byte referee; furnished menus compose the leading
+/// column, the hint column and the current-value accent AROUND the
+/// same `egui::Button` label widget.
+pub(crate) fn rows(ui: &mut Ui, entries: &[MenuEntry], on_action: &mut dyn FnMut(Action)) {
+    // One leading column for every row when ANY row leads with
+    // furniture (a checked sibling reserves the column — the
+    // task-panes raster; an all-off menu paints no column).
+    let reserve = entries
+        .iter()
+        .any(|e| e.check != ToggleState::Off || e.icon.is_some() || e.sample.is_some());
+    let furnished = reserve || entries.iter().any(|e| e.hint.is_some());
+    for e in entries {
+        if e.separator {
+            ui.separator();
+        }
+        if furnished {
+            furnished_row(ui, e, reserve, on_action);
+        } else {
+            plain_row(ui, e, on_action);
+        }
+    }
+}
+
+/// The pre-#452 row, verbatim (plus I5's explicit close): the plain
+/// flyout's pixels do not move.
+fn plain_row(ui: &mut Ui, e: &MenuEntry, on_action: &mut dyn FnMut(Action)) {
+    let b = ui.add_enabled(
+        e.enabled,
+        egui::Button::new(egui::RichText::new(&e.label).size(11.5)),
+    );
+    hover_tip(&b, e);
+    if b.clicked() {
+        on_action(e.action);
+        egui::Popup::close_all(ui.ctx());
+    }
+}
+
+/// A disabled entry's tip reads on hover — the only way a greyed
+/// command can say what it is (the pre-#452 rule, shared).
+fn hover_tip(b: &egui::Response, e: &MenuEntry) {
+    match (&e.tip, e.enabled) {
+        (Some(tip), true) => {
+            b.clone().on_hover_text(tip);
+        }
+        (Some(tip), false) => {
+            b.clone().on_disabled_hover_text(tip);
+        }
+        (None, _) => {}
+    }
+}
+
+/// A row with DS-024 furniture: the reserved leading column (check /
+/// icon / sample), the same `egui::Button` label (elided past the
+/// cap), the right-aligned hint column, and the current-value
+/// accent mark over the row's extent.
+fn furnished_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn FnMut(Action)) {
+    ui.horizontal(|ui| {
+        let mut row = egui::Rect::NOTHING;
+        if reserve {
+            let (g, _) = ui.allocate_exact_size(egui::vec2(GUTTER_W, 18.0), egui::Sense::hover());
+            paint_leading(ui, g, e);
+            row = row.union(g);
+        }
+        let label = elide(ui, &e.label, LABEL_CAP);
+        let b = ui.add_enabled(
+            e.enabled,
+            egui::Button::new(egui::RichText::new(label).size(11.5)),
+        );
+        hover_tip(&b, e);
+        row = row.union(b.rect);
+        if let Some(hint) = &e.hint {
+            // The trailing shortcut-hint column, right-aligned in the
+            // row's remaining width.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(egui::RichText::new(hint.clone()).size(10.0));
+            });
+        }
+        if e.current {
+            // The current-value accent mark: a light tint plus an
+            // outline over the whole row (the orientation raster's
+            // selection box; translucent, so the label reads
+            // through).
+            let t = crate::theme::shell_tokens(ui.visuals());
+            ui.painter()
+                .rect_filled(row, 2.0, t.ribbon_selected.gamma_multiply(0.18));
+            ui.painter().rect_stroke(
+                row,
+                2.0,
+                egui::Stroke::new(1.0, t.ribbon_selected_edge),
+                egui::StrokeKind::Middle,
+            );
+        }
+        if b.clicked() {
+            on_action(e.action);
+            egui::Popup::close_all(ui.ctx());
+        }
+    });
+}
+
+/// The leading column's content: the check glyph (On/Mixed), the
+/// icon, or the sample's reserved slot (A11 paints through dc's
+/// primitives; until then the slot reserves the column).
+fn paint_leading(ui: &Ui, g: egui::Rect, e: &MenuEntry) {
+    let t = crate::theme::shell_tokens(ui.visuals());
+    let ink = if e.enabled {
+        t.label
+    } else {
+        t.label_disabled
+    };
+    if let Some(icon) = e.icon {
+        icon.paint(ui, g, e.enabled);
+    } else if e.sample.is_some() {
+        // A11's painter lands here; the column stays reserved.
+    } else if e.check == super::control::ToggleState::On {
+        // The checkbox tier's tick, sized to the gutter.
+        let c = g.center();
+        ui.painter().line(
+            vec![
+                egui::pos2(c.x - 4.0, c.y + 0.5),
+                egui::pos2(c.x - 1.5, c.y + 3.0),
+                egui::pos2(c.x + 4.3, c.y - 3.2),
+            ],
+            egui::Stroke::new(1.6, ink),
+        );
+    } else if e.check == super::control::ToggleState::Mixed {
+        // The indeterminate dash.
+        let c = g.center();
+        ui.painter().line_segment(
+            [egui::pos2(c.x - 3.5, c.y), egui::pos2(c.x + 3.5, c.y)],
+            egui::Stroke::new(1.6, ink),
+        );
+    }
+}
+
+/// Elide `text` with a trailing ellipsis past `cap` px (the
+/// no-wrap galley at the row's font).
+fn elide(ui: &Ui, text: &str, cap: f32) -> String {
+    let font = egui::FontId::proportional(11.5);
+    let width = |t: &str| {
+        ui.painter()
+            .layout_no_wrap(t.to_string(), font.clone(), egui::Color32::PLACEHOLDER)
+            .size()
+            .x
+    };
+    if width(text) <= cap {
+        return text.to_string();
+    }
+    let mut boundaries: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    boundaries.push(text.len());
+    while let Some(cut) = boundaries.pop() {
+        let cand = format!("{}…", &text[..cut]);
+        if cut > 0 && width(&cand) <= cap {
+            return cand;
+        }
+    }
+    "…".to_string()
+}
 
 /// A painted sample a row can lead with instead of an icon (DS-024):
 /// the sample IS what the row picks, drawn as the renderer draws it
@@ -169,5 +340,20 @@ mod tests {
         assert!(e.separator);
         assert_eq!(e.tip.as_deref(), Some("waiting"));
         assert_eq!(e.check, ToggleState::Off);
+    }
+
+    /// The elision helper: short text passes through unchanged;
+    /// long text elides to an ellipsis-terminated prefix that fits
+    /// the cap.
+    #[test]
+    fn elide_caps_long_labels() {
+        let mut h = egui_kittest::Harness::new_ui(|ui| {
+            assert_eq!(elide(ui, "Page", 240.0), "Page");
+            let long = "A".repeat(200);
+            let cut = elide(ui, &long, 240.0);
+            assert!(cut.ends_with('…'), "the elided label ends with …");
+            assert!(cut.len() < long.len());
+        });
+        h.run();
     }
 }

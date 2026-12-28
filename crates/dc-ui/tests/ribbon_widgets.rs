@@ -346,3 +346,53 @@ fn big_zoned_split_caption_stays_the_face() {
         "the strip click opened the flyout"
     );
 }
+
+/// #452 A7 (I5): a furnished row — check mark, current mark, hint —
+/// still commits its action and closes the flyout on click.
+#[test]
+fn furnished_rows_commit_and_close() {
+    use dc_ui::ribbon::{MenuEntry, ToggleState};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let b = RibbonButton::new(
+        Icon::ShapeSheet,
+        "Furnished",
+        Action::ShowShapeSheet,
+    )
+    .menu(vec![
+        MenuEntry::new("Grid", true, Action::ToggleGrid).check(ToggleState::On),
+        MenuEntry::new("Rulers", true, Action::ToggleRulers)
+            .check(ToggleState::Off)
+            .hint("F9"),
+        MenuEntry::new("Guides", true, Action::Macros).current(),
+    ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 60.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    h.get_by_label("Furnished").click();
+    h.run();
+    h.run();
+    // All three furnished rows render inside the open flyout.
+    for row in ["Grid", "Rulers", "Guides"] {
+        assert!(h.query_by_label(row).is_some(), "the {row} row renders");
+    }
+    // Picking the checked row commits through on_action and closes.
+    h.get_by_label("Grid").click();
+    h.run();
+    assert_eq!(fired.get(), 1, "the row pick committed its action");
+    assert!(
+        h.query_by_label("Guides").is_none(),
+        "the flyout closed after the pick (I5)"
+    );
+}

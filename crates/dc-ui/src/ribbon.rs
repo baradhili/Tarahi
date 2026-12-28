@@ -2322,29 +2322,11 @@ impl RibbonButton {
         };
         popup.show(|ui| {
             ui.set_min_width(150.0);
-            for e in &self.menu {
-                if e.separator {
-                    ui.separator();
-                }
-                let b = ui.add_enabled(
-                    e.enabled,
-                    egui::Button::new(egui::RichText::new(&e.label).size(11.5)),
-                );
-                // A disabled entry's tip reads on hover — the only
-                // way a greyed command can say what it is.
-                match (&e.tip, e.enabled) {
-                    (Some(tip), true) => {
-                        b.clone().on_hover_text(tip);
-                    }
-                    (Some(tip), false) => {
-                        b.clone().on_disabled_hover_text(tip);
-                    }
-                    (None, _) => {}
-                }
-                if b.clicked() {
-                    on_action(e.action);
-                }
-            }
+            // #452 A7: the DS-024 row painter — plain menus keep the
+            // pre-#452 rows verbatim (the A1 golden's referee);
+            // furnished menus compose the columns around the same
+            // button.
+            dropdown::rows(ui, &self.menu, on_action);
         });
         match arrow {
             // Unzoned: the flyout IS the click behavior.
