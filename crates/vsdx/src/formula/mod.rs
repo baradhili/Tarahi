@@ -16,8 +16,9 @@
 //! Layout: [`env`] carries the cell environments, field context, and the
 //! text-measurement bridge; [`value`] the evaluated-value model; [`lex`]/
 //! [`parser`] the tokenizer and recursive-descent reader; [`eval`] the
-//! public entry points; and [`numeric`]/[`color`]/[`datetime`] the helper
-//! sets the function dispatch leans on.
+//! public entry points; [`syntax`] the parse-only reader the validator's
+//! reference rules ride (#497); and [`numeric`]/[`color`]/[`datetime`]
+//! the helper sets the function dispatch leans on.
 
 mod color;
 mod datetime;
@@ -26,11 +27,13 @@ mod eval;
 mod lex;
 mod numeric;
 mod parser;
+mod syntax;
 mod value;
 
 pub use color::color_channels;
 pub use env::{Env, FieldCtx, StrEnv, TextMeasure};
 pub use eval::{eval, eval_field, eval_field_measured, eval_measured};
+pub use syntax::{cell_references, parse_check, CellRef, SheetQual};
 pub use value::Value;
 
 #[cfg(test)]

@@ -738,3 +738,188 @@ fn field_fieldpicture_table() {
         Value::Str("2.000".to_string())
     );
 }
+
+// ---- the parse-only seam (#497) ----
+
+#[test]
+fn parse_check_accepts_every_corpus_shape() {
+    // The breadth of real formulas: the evaluator's subset, functions
+    // it cannot evaluate, percentage literals, cross-sheet and
+    // pseudo-name references. Parse-only must take them all — a
+    // formula the evaluator merely cannot EVALUATE is valid Visio,
+    // never a defect.
+    let ok = [
+        "Width*0.5",
+        "GUARD(EXPENSE!Height*2)",
+        "THEMEVAL(\"FillStop1Position\",0%)",
+        "THEMEGUARD(IF(User.CStyle=10,60%,0%))",
+        "IF(OR(User.HSide=0,User.HSide=1),INDEX(User.HorzAlign,\"7;15;11\"),3)",
+        "PAR(PNT(Sheet.5!Connections.X13,Sheet.5!Connections.Y13))",
+        "ThePage!PageScale*Width",
+        "TheDoc!User.visTLShowProps",
+        "SETF(GetRef(User.X),1)+TheText",
+        "-Width",
+        "-Width^2",
+        "MAX(3*Char.Size*Scratch.B1,TEXTWIDTH(TheText))",
+        "FORMATEX(1,\"0.00u\",\"in\",\"cm\",,,1033)", // omitted slots
+        "",
+    ];
+    for f in ok {
+        assert!(parse_check(f).is_ok(), "{f:?} should parse");
+    }
+}
+
+#[test]
+fn parse_check_rejects_syntax_failures() {
+    let bad = [
+        ("Width*", "expected a value"),
+        ("(Width", "expected ')'"),
+        ("Width Height", "trailing tokens"),
+        ("FOO(Width", "expected ',' or ')'"),
+        ("\"abc", "unterminated string"),
+        ("1+Width~2", "unexpected char"), // `~` outside strings: lexer error
+        ("Width@2", "unexpected char"),
+    ];
+    for (f, why) in bad {
+        let err = parse_check(f).expect_err(&format!("{f:?} should not parse"));
+        assert!(err.contains(why), "{f:?}: expected {why:?} in {err:?}");
+    }
+}
+
+#[test]
+fn cell_references_split_qualifiers_and_skip_calls() {
+    let refs = cell_references(concat!(
+        "PAR(PNT(Sheet.5!Connections.X13,Sheet.5!Connections.Y13))+ThePage!PageScale",
+        "*User.Corner*Width*TheText*UnknownFn(Width,1)",
+    ))
+    .unwrap();
+    // Function names (UnknownFn) and their call atoms' placement: the
+    // ident before `(` is a call, not a reference; `Width` INSIDE the
+    // call still is one.
+    let paths: Vec<(&SheetQual, &str)> = refs.iter().map(|r| (&r.sheet, r.path.as_str())).collect();
+    assert_eq!(
+        paths,
+        [
+            (&SheetQual::Sheet(5), "Connections.X13"),
+            (&SheetQual::Sheet(5), "Connections.Y13"),
+            (&SheetQual::Page, "PageScale"),
+            (&SheetQual::Local, "User.Corner"),
+            (&SheetQual::Local, "Width"),
+            (&SheetQual::Local, "TheText"),
+            // The call's own arguments are expressions — their
+            // references are collected like any other atom's.
+            (&SheetQual::Local, "Width"),
+        ]
+    );
+}
+
+#[test]
+fn parse_check_accepts_the_corpus_grammar_extensions() {
+    // Every shape the shipped corpus turned up while pinning the
+    // reference rules (#497): doubled in-string quotes, braced GUIDs,
+    // percent literals and the postfix percent operator, feet-inches
+    // compound literals, computed-sheet `!` bindings, indexed
+    // references, and the row-name `%` disambiguator.
+    let ok = [
+        "SETF(GetRef(User.Label),\"\"\"CH\"\"&&\"&ThePage!User.ChassisCount)",
+        "USE({7C0B6A69-0004-0000-8E40-00608CF305B2})",
+        "INT((Width/Sheet.5!Width)*1000)%/10",
+        "MIN(99.9999%,Sheet.5!Prop.Pie3%)",
+        "IF(EVALTEXT(TheText)<13%,Height*1.5,Height*0.5)",
+        "Geometry31.X2+8FT 4IN",
+        "CONTAINERSHEETREF(1,\"Swimlane\")!User.VISHEADINGTEXT",
+        "SETF(GetRef(Sheet.5!Fields.Value[2]),\"x\")",
+        "POINTALONGPATH(Geometry2.Path,NEARESTPOINTONPATH(Geometry2.Path,PNTX(User.M),PNTY(User.M)))",
+        "Width--6.72856411DL",
+    ];
+    for f in ok {
+        assert!(parse_check(f).is_ok(), "{f:?} should parse");
+    }
+}
+
+#[test]
+fn parse_check_still_rejects_genuine_syntax_failures() {
+    let bad = [
+        "Width+",
+        "(Width))",
+        "FORMAT(Width,\"unterminated)",
+        "USE({guid",
+        "SETF(GetRef(Sheet.5!Fields.Value[),1)",
+        "CONTAINERSHEETREF(1,\"a\")!",
+    ];
+    for f in bad {
+        assert!(parse_check(f).is_err(), "{f:?} should not parse");
+    }
+}
+
+#[test]
+fn cell_references_cover_qualifier_and_grammar_shapes() {
+    // A doubled-quote string's content never yields references, the
+    // percent disambiguator is stripped from the path, and a
+    // computed-sheet binding classifies Dynamic.
+    let refs = cell_references(
+        "\"\"\"CH\"\"&&\"&Sheet.5!Prop.Pie3%+CONTAINERSHEETREF(1,\"a\")!User.X+TheDoc!User.Y",
+    )
+    .unwrap();
+    assert_eq!(
+        refs,
+        [
+            CellRef {
+                sheet: SheetQual::Sheet(5),
+                path: "Prop.Pie3".into()
+            },
+            CellRef {
+                sheet: SheetQual::Dynamic,
+                path: "User.X".into()
+            },
+            CellRef {
+                sheet: SheetQual::Doc,
+                path: "User.Y".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn parse_check_covers_the_pr_670_review_shapes() {
+    // Malformed numeric literals report; documented space-separated
+    // units parse; unrelated adjacency stays invalid; pathological
+    // nesting aborts to an error instead of the stack.
+    assert!(parse_check(".").is_err(), "a bare dot is not a number");
+    assert!(parse_check("1..2").is_err(), "two decimal points");
+    assert!(parse_check("..5").is_err(), "two decimal points");
+    assert!(parse_check("1.5 in * 6 + 1 ft").is_ok(), "space units");
+    assert!(
+        parse_check("Width*1 IN+Height").is_ok(),
+        "space units mid-formula"
+    );
+    assert!(parse_check("2 Height").is_err(), "unrelated adjacency");
+    assert!(parse_check("Height 2 MI").is_err(), "trailing after fold");
+    let deep_parens = format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000));
+    let err = parse_check(&deep_parens).expect_err("nesting must abort");
+    assert!(err.contains("too deep"), "got: {err}");
+    let deep_signs = format!("{}1", "-".repeat(100_000));
+    let err = parse_check(&deep_signs).expect_err("sign chains abort too");
+    assert!(err.contains("too deep"), "got: {err}");
+    let deep_carets = format!("1{}", "^1".repeat(100_000));
+    let err = parse_check(&deep_carets).expect_err("exponent chains abort too");
+    assert!(err.contains("too deep"), "got: {err}");
+    // A nesting depth within the bound parses normally — and the
+    // counter reads NESTING, not precedence transitions: 66-deep
+    // parens (the review's boundary pair) is depth 66, well under the
+    // ceiling.
+    for depth in [50, 65, 66, 150] {
+        let ok_parens = format!("{}1{}", "(".repeat(depth), ")".repeat(depth));
+        assert!(
+            parse_check(&ok_parens).is_ok(),
+            "{depth}-deep parens should parse"
+        );
+    }
+    // The feet-inches compound validates its inches term like the
+    // first mantissa — exponent included (`0FT 3.8E-13IN`, the
+    // shipped shprec master).
+    assert!(parse_check("8FT 4IN").is_ok());
+    assert!(parse_check("GUARD(0FT 3.8E-13IN)").is_ok());
+    assert!(parse_check("8FT 1..2IN").is_err(), "bad inches mantissa");
+    assert!(parse_check("8FT .IN").is_err(), "digitless inches term");
+}

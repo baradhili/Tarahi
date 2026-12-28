@@ -11342,3 +11342,379 @@ fn a_later_empty_binding_empties_an_earlier_usable_one() {
     let diags = validate_bytes(&saved);
     assert!(diags.is_empty(), "the saved package is clean: {diags:?}");
 }
+
+// ---------------------------------------------------------------------------
+// #497 — the reference-integrity layer: ref-formula-parse,
+// ref-connects-target-missing, ref-cell-unresolved
+// ---------------------------------------------------------------------------
+
+/// A full package with one local master: `page1`/`master1` knobs on
+/// top of the default wiring (the pages rels stay canonical).
+fn pkg_with_master(page1: &str, master1: &str) -> Vec<u8> {
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/pages" Target="pages/pages.xml"/>
+<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/masters" Target="masters/masters.xml"/>
+</Relationships>"#;
+    let masters = r#"<?xml version="1.0" encoding="utf-8"?>
+<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Master ID='7' NameU='M' r:id='rId1'/>
+</Masters>"#;
+    let masters_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/master" Target="master1.xml"/>
+</Relationships>"#;
+    let ct = content_types(false)
+        .replace(
+            "</Types>",
+            r#"<Override PartName="/visio/masters/masters.xml" ContentType="application/vnd.ms-visio.masters+xml"/>
+<Override PartName="/visio/masters/master1.xml" ContentType="application/vnd.ms-visio.master+xml"/></Types>"#,
+        );
+    build_pkg(vec![
+        ("[Content_Types].xml".into(), ct.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.into()),
+        ("visio/document.xml".into(), DOCUMENT.into()),
+        ("visio/_rels/document.xml.rels".into(), doc_rels.into()),
+        ("visio/pages/pages.xml".into(), PAGES.into()),
+        (
+            "visio/pages/_rels/pages.xml.rels".into(),
+            pages_rels(false).into(),
+        ),
+        ("visio/pages/page1.xml".into(), page1.into()),
+        ("visio/masters/masters.xml".into(), masters.into()),
+        (
+            "visio/masters/_rels/masters.xml.rels".into(),
+            masters_rels.into(),
+        ),
+        ("visio/masters/master1.xml".into(), master1.into()),
+    ])
+}
+
+#[test]
+fn ref_formula_parse_reports_page_shape_and_master_cells() {
+    // A malformed formula in a page shape and in a master each report,
+    // warning (the opener tolerates an unparseable formula by serving
+    // the cached value). Healthy formulas, the `Inh` / `No Formula`
+    // sentinels, and an empty F never report.
+    let page1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25' F='Width*2'/>
+  <Cell N='PinY' V='5.5' F='Inh'/>
+  <Cell N='Width' V='2' F='No Formula'/>
+  <Cell N='Height' V='1'/>
+</Shape>
+<Shape ID='2' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2.25'/><Cell N='PinY' V='2.5'/>
+  <Cell N='Width' V='1' F='Width*'/>
+  <Cell N='Height' V='1'/>
+</Shape>
+</Shapes>
+</PageContents>"#;
+    let master1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<MasterContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='1'/><Cell N='PinY' V='1'/>
+  <Cell N='Width' V='1'/>
+  <Cell N='Height' V='1' F='Height('/>
+</Shape>
+</Shapes>
+</MasterContents>"#;
+    let diags = validate_bytes(&pkg_with_master(page1, master1));
+    let parse: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "ref-formula-parse")
+        .collect();
+    assert_eq!(parse.len(), 2, "got: {diags:?}");
+    assert!(parse.iter().all(|d| d.severity == Severity::Warning));
+    // The page-shape diagnostic names the page part, the shape, and
+    // the cell; the master diagnostic names the master part.
+    let page_diag = parse
+        .iter()
+        .find(|d| d.part == "visio/pages/page1.xml")
+        .unwrap();
+    assert!(page_diag.message.contains("shape 2"), "got: {page_diag:?}");
+    assert!(
+        page_diag.message.contains("cell Width"),
+        "got: {page_diag:?}"
+    );
+    let master_diag = parse
+        .iter()
+        .find(|d| d.part == "visio/masters/master1.xml")
+        .unwrap();
+    assert!(
+        master_diag.message.contains("cell Height"),
+        "got: {master_diag:?}"
+    );
+    // The healthy formula and both sentinels stayed silent.
+    assert_eq!(rules(&diags), ["ref-formula-parse", "ref-formula-parse"]);
+}
+
+#[test]
+fn ref_connects_target_missing_reports_missing_shapes_and_cells() {
+    // A healthy Connect row (both shapes exist, the cells resolve — a
+    // 1-D connector's own BeginX and the target's Connection row)
+    // stays clean; a row naming a shape the page does not carry and a
+    // row naming a real shape through a cell it does not have each
+    // report, warning (the connector still draws).
+    let page1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25'/><Cell N='PinY' V='5.5'/>
+  <Cell N='Width' V='2'/><Cell N='Height' V='1'/>
+  <Cell N='BeginX' V='0' F='PAR(PNT(Sheet.2!Connections.X1,Sheet.2!Connections.Y1))'/>
+</Shape>
+<Shape ID='2' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2.25'/><Cell N='PinY' V='2.5'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Section N='Connection'>
+    <Row T='Connection' IX='0'><Cell N='X' V='0.5'/><Cell N='Y' V='0'/></Row>
+  </Section>
+</Shape>
+</Shapes>
+<Connects>
+<Connect FromSheet='1' FromCell='BeginX' ToSheet='2' ToCell='Connections.X1'/>
+<Connect FromSheet='99' FromCell='BeginX' ToSheet='2' ToCell='Connections.X1'/>
+<Connect FromSheet='1' FromCell='BeginX' ToSheet='2' ToCell='NoSuchCell'/>
+</Connects>
+</PageContents>"#;
+    let diags = validate_bytes(&pkg_bytes(&Pkg {
+        page1,
+        ..Pkg::default()
+    }));
+    let connects: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "ref-connects-target-missing")
+        .collect();
+    assert_eq!(connects.len(), 2, "got: {diags:?}");
+    assert!(connects.iter().all(|d| d.severity == Severity::Warning));
+    assert!(
+        connects.iter().any(|d| d.message.contains("FromSheet 99")),
+        "got: {connects:?}"
+    );
+    assert!(
+        connects
+            .iter()
+            .any(|d| d.message.contains("ToCell NoSuchCell")),
+        "got: {connects:?}"
+    );
+    // The healthy first row named no diagnostic, and the formulas'
+    // own Sheet.2!Connections.X1 references resolve.
+    assert_eq!(
+        diags
+            .iter()
+            .filter(|d| d.rule_id != "ref-connects-target-missing")
+            .count(),
+        0,
+        "got: {diags:?}"
+    );
+}
+
+#[test]
+fn the_tracked_connectors_drawing_carries_no_connects_or_reference_diagnostics() {
+    // The tracked Visio-authored drawing (real Connects rows through
+    // control handles and connection points, master-inherited
+    // endpoints) — the healthy-connectors half of the #497 harness.
+    // The fixture must LOAD AND PARSE (no io-read/zip-open/
+    // parse-failed): a vacuous pass over a file the validator never
+    // opened proves nothing.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/imported/connectors1.vsdx");
+    let diags = validate_path(&path);
+    // The fixture must load and parse CLEANLY — any error-severity
+    // diagnostic (io-read, zip-open, parse-failed, xml-malformed)
+    // means the reference rules never really ran, and the gate must
+    // not pass vacuously.
+    assert!(
+        !diags.iter().any(|d| d.severity == Severity::Error),
+        "the fixture did not load and parse cleanly: {diags:?}"
+    );
+    assert!(
+        diags.iter().all(|d| {
+            !matches!(
+                d.rule_id,
+                "ref-connects-target-missing" | "ref-formula-parse" | "ref-cell-unresolved"
+            )
+        }),
+        "got: {diags:?}"
+    );
+}
+
+#[test]
+fn ref_cell_unresolved_reports_missing_sheets_and_rows() {
+    // `Sheet.9!Width` names a shape no page carries; `User.Absent`
+    // names a row the shape's whole inheritance chain lacks — both
+    // report, warning. The inherited `User.Inherited` (the row lives
+    // on the master the shape instantiates) and the sheet-qualified
+    // `Sheet.2!Width` stay clean.
+    let page1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' Master='7' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='4.25' F='User.Inherited+1'/>
+  <Cell N='PinY' V='5.5' F='Sheet.9!Width'/>
+  <Cell N='Width' V='2' F='User.Absent'/>
+  <Cell N='Height' V='1' F='Sheet.2!Width'/>
+</Shape>
+<Shape ID='2' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='2.25'/><Cell N='PinY' V='2.5'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+</Shape>
+</Shapes>
+</PageContents>"#;
+    let master1 = r#"<?xml version="1.0" encoding="utf-8"?>
+<MasterContents xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>
+<Shapes>
+<Shape ID='1' Type='Shape' LineStyle='0' FillStyle='0' TextStyle='0'>
+  <Cell N='PinX' V='1'/><Cell N='PinY' V='1'/>
+  <Cell N='Width' V='1'/><Cell N='Height' V='1'/>
+  <Section N='User'>
+    <Row N='Inherited'><Cell N='Value' V='5'/></Row>
+  </Section>
+</Shape>
+</Shapes>
+</MasterContents>"#;
+    let diags = validate_bytes(&pkg_with_master(page1, master1));
+    let unresolved: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule_id == "ref-cell-unresolved")
+        .collect();
+    assert_eq!(unresolved.len(), 2, "got: {diags:?}");
+    assert!(unresolved.iter().all(|d| d.severity == Severity::Warning));
+    assert!(
+        unresolved
+            .iter()
+            .any(|d| d.message.contains("Sheet.9!Width")),
+        "got: {unresolved:?}"
+    );
+    assert!(
+        unresolved.iter().any(|d| d.message.contains("User.Absent")),
+        "got: {unresolved:?}"
+    );
+    // The inherited row and the healthy sheet-qualified reference
+    // stayed silent.
+    assert_eq!(
+        rules(&diags),
+        ["ref-cell-unresolved", "ref-cell-unresolved"],
+        "got: {diags:?}"
+    );
+}
+
+#[test]
+fn the_tracked_corpus_carries_no_reference_integrity_diagnostics() {
+    // The #497 harness gate over the tracked corpus (the corpus.rs
+    // subset's stride: the blank starter plus a deterministic stencil
+    // slice, plus the tracked imported drawings — the Connects-bearing
+    // witnesses among them): every shipped reference stays clean under
+    // the three reference rules. Bounded runtime like the round-trip
+    // subset; the full-catalog recipe stays
+    // `cargo test -p vsdx --release --test validate
+    // shipped_corpus -- --ignored`-style, run locally.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![root.join("../dc-core/assets/blank.vsdx")];
+    let imported = root.join("../../corpus/imported");
+    let mut drawings: Vec<_> = std::fs::read_dir(&imported)
+        .expect("imported corpus directory")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "vsdx"))
+        .collect();
+    drawings.sort();
+    files.extend(drawings);
+    let stencils = root.join("../dc-ui/assets/stencils");
+    let mut vssx: Vec<_> = std::fs::read_dir(&stencils)
+        .expect("stencil catalog directory")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "vssx"))
+        .collect();
+    vssx.sort();
+    assert!(vssx.len() > 300, "expected the full #87 catalog");
+    files.extend(vssx.into_iter().step_by(19));
+    let mut diags: Vec<String> = Vec::new();
+    for f in &files {
+        let ds = validate_path(f);
+        // Every fixture must load and parse CLEANLY — any
+        // error-severity diagnostic (io-read, zip-open, parse-failed,
+        // xml-malformed) means the reference rules never really ran
+        // for it, and the gate must not pass vacuously.
+        let broken: Vec<String> = ds
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| format!("{}: {}: {}", f.display(), d.rule_id, d.message))
+            .collect();
+        assert!(broken.is_empty(), "fixtures failed to parse: {broken:#?}");
+        diags.extend(
+            ds.iter()
+                .filter(|d| {
+                    matches!(
+                        d.rule_id,
+                        "ref-formula-parse" | "ref-connects-target-missing" | "ref-cell-unresolved"
+                    )
+                })
+                .map(|d| format!("{}: {}: {}", f.display(), d.rule_id, d.message)),
+        );
+    }
+    assert!(
+        diags.is_empty(),
+        "the shipped corpus carries reference diagnostics: {diags:#?}"
+    );
+}
+
+#[test]
+#[ignore = "full-catalog twin (release recipe); the strided subset runs by default"]
+fn full_catalog_carries_no_reference_integrity_diagnostics() {
+    // The strided gate above missed whole stencils before (#670
+    // review: shprec's `0FT 3.8E-13IN` compound literal), so the
+    // grammar-sensitive rules get the full-catalog twin — same
+    // release recipe as the round-trip twin:
+    // `cargo test -p vsdx --release --test validate
+    // full_catalog_carries_no_reference -- --ignored`.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![root.join("../dc-core/assets/blank.vsdx")];
+    let imported = root.join("../../corpus/imported");
+    let mut drawings: Vec<_> = std::fs::read_dir(&imported)
+        .expect("imported corpus directory")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "vsdx"))
+        .collect();
+    drawings.sort();
+    files.extend(drawings);
+    let stencils = root.join("../dc-ui/assets/stencils");
+    let mut vssx: Vec<_> = std::fs::read_dir(&stencils)
+        .expect("stencil catalog directory")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "vssx"))
+        .collect();
+    vssx.sort();
+    assert!(vssx.len() > 300, "expected the full #87 catalog");
+    files.extend(vssx);
+    let mut diags: Vec<String> = Vec::new();
+    for f in &files {
+        let ds = validate_path(f);
+        let broken: Vec<String> = ds
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| format!("{}: {}: {}", f.display(), d.rule_id, d.message))
+            .collect();
+        assert!(broken.is_empty(), "fixtures failed to parse: {broken:#?}");
+        diags.extend(
+            ds.iter()
+                .filter(|d| {
+                    matches!(
+                        d.rule_id,
+                        "ref-formula-parse" | "ref-connects-target-missing" | "ref-cell-unresolved"
+                    )
+                })
+                .map(|d| format!("{}: {}: {}", f.display(), d.rule_id, d.message)),
+        );
+    }
+    assert!(
+        diags.is_empty(),
+        "the shipped corpus carries reference diagnostics: {diags:#?}"
+    );
+}
