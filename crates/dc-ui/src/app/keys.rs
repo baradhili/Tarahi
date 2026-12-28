@@ -535,7 +535,10 @@ impl App {
         // only its own badges. (Control letters may repeat a strip
         // letter — "Rulers" R vs the Review tab R — resolved by
         // scope, never by vec order.)
-        let is_control = |b: &crate::keytips::Badge| matches!(&b.hit, crate::keytips::Hit::Action { label, .. } if !label.is_empty());
+        let is_control = |b: &crate::keytips::Badge| {
+            matches!(&b.hit, crate::keytips::Hit::Action { label, .. } if !label.is_empty())
+                || matches!(&b.hit, crate::keytips::Hit::Menu { .. })
+        };
         let is_qat = |b: &crate::keytips::Badge| matches!(&b.hit, crate::keytips::Hit::Action { label, .. } if label.is_empty());
         let find = |pred: &dyn Fn(&crate::keytips::Badge) -> bool| {
             self.keytips
@@ -565,6 +568,13 @@ impl App {
                 self.tellme_open = true;
                 self.tellme_sel = 0;
                 ctx.memory_mut(|m| m.request_focus(crate::tellme::field_id()));
+                self.keytips.disarm();
+            }
+            Some(crate::keytips::Hit::Menu { id }) => {
+                // #452 A5: the arrow zone's letter opens the split's
+                // dropdown through the stable popup id captured at
+                // paint time (below-left anchored, DS-018).
+                egui::Popup::open_id(ctx, id);
                 self.keytips.disarm();
             }
             Some(crate::keytips::Hit::Action {

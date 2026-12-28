@@ -1291,26 +1291,33 @@ impl App {
             &groups,
             &mut |a| dispatch(a, &mut act),
             &mut |label: &str| launcher = Some(label.to_string()),
-            &mut |b, r, zone| {
+            &mut |b, r, zone, popup_id| {
                 let anchor = anchors.get(anchor_ix).cloned();
                 anchor_ix += 1;
-                // #452 A4: the arrow zone of a zoned Split publishes
-                // its own label (the dropdown-suffixed form) — two
-                // badges, two a11y names (I2). The Hit stays the
-                // action for now; A5 routes the arrow letter to
-                // opening the dropdown.
-                let label = match zone {
-                    crate::ribbon::control::ControlZone::Face => b.a11y_label().into(),
-                    crate::ribbon::control::ControlZone::Arrow => b.arrow_label(),
+                // #452 (I2): the arrow zone of a zoned Split is its
+                // own badge — dropdown-suffixed label, and a Hit that
+                // opens the flyout through the popup id captured at
+                // paint time (A5). The face badge fires the command.
+                let hit = match zone {
+                    crate::ribbon::control::ControlZone::Face => {
+                        crate::keytips::Hit::Action {
+                            action: b.action,
+                            enabled: b.enabled,
+                            label: b.a11y_label().into(),
+                        }
+                    }
+                    crate::ribbon::control::ControlZone::Arrow => {
+                        // The popup id is always Some for the Arrow
+                        // zone (zoned_interacts captured it).
+                        crate::keytips::Hit::Menu {
+                            id: popup_id.expect("the arrow zone carries its popup id"),
+                        }
+                    }
                 };
                 badges.push(crate::keytips::Badge {
                     rect: r,
                     key: String::new(),
-                    hit: crate::keytips::Hit::Action {
-                        action: b.action,
-                        enabled: b.enabled,
-                        label,
-                    },
+                    hit,
                     anchor,
                 });
             },

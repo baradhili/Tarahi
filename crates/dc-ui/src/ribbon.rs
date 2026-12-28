@@ -1973,50 +1973,71 @@ impl RibbonButton {
         self
     }
 
-    /// #452 A4: the arrow zone of a zoned Split — the 12 px strip
-    /// (I3) gets its own interact rect and its own `WidgetInfo`
-    /// publishing the dropdown-suffixed label (I2). Geometry + a11y
-    /// only in A4; A5 gives the zone its click behavior (hover-only
-    /// here, so the whole-face response keeps owning clicks until
-    /// then). Returns `None` for unzoned controls.
-    fn zoned_arrow(
+    /// #452 A4+A5: the two zones of a zoned Split. The layout cell is
+    /// allocated inert (hover sense); the FACE (the control minus the
+    /// 12 px strip, I3) and the ARROW STRIP get disjoint interact
+    /// rects — no overlap, so egui's click routing is unambiguous.
+    /// Both zones publish their own `WidgetInfo` (I2). Returns the
+    /// face response, the arrow response, and the flyout's stable
+    /// popup id (the one the arrow keytip's `Hit::Menu` opens);
+    /// unzoned controls pass their cell through untouched.
+    fn zoned_interacts(
         &self,
         ui: &mut Ui,
         r: Rect,
         big: bool,
-        face: &egui::Response,
-        on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
-    ) -> Option<egui::Response> {
+        cell: egui::Response,
+        on_rect: OnRect,
+    ) -> (egui::Response, Option<egui::Response>, Option<egui::Id>) {
         if !self.split_zoned() {
-            return None;
+            return (cell, None, None);
         }
         let strip = arrow_strip(r, big);
-        // on_rect with the zone: the badge collector's second entry.
-        // Paint-order contract (face, then arrow) holds under RTL
-        // too — the zones are physical, only the tree order flips.
-        on_rect(self, strip, ControlZone::Arrow);
-        let resp = ui.interact(
+        // The face is the control minus the strip (a trailing column
+        // on small buttons, a bottom strip on big ones).
+        let face_rect = if big {
+            Rect::from_min_max(r.left_top(), egui::pos2(r.right(), strip.top()))
+        } else {
+            Rect::from_min_max(r.left_top(), egui::pos2(strip.left(), r.bottom()))
+        };
+        let popup_id = cell.id.with("dc-ribbon-split-menu");
+        // The zones take their OWN widget ids: the cell itself stays an
+        // inert hover-sense layout slot, and a re-used id would keep
+        // the cell's sense and swallow the zone's clicks.
+        let face = ui.interact(face_rect, cell.id.with("dc-ribbon-split-face"), Sense::click());
+        face.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+        });
+        let face = face.on_hover_text(&self.tip);
+        // on_rect with the zone: the badge collector's second entry,
+        // carrying the popup id the arrow keytip opens. Paint-order
+        // contract (face, then arrow) holds under RTL too — the zones
+        // are physical, only the tree order flips.
+        on_rect(self, strip, ControlZone::Arrow, Some(popup_id));
+        let arrow = ui.interact(
             strip,
-            face.id.with("dc-ribbon-split-arrow"),
-            Sense::hover(),
+            cell.id.with("dc-ribbon-split-arrow"),
+            Sense::click(),
         );
-        resp.widget_info(|| {
+        arrow.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.arrow_label())
         });
-        let resp = resp.on_hover_text(&self.tip);
-        Some(resp)
+        let arrow = arrow.on_hover_text(&self.tip);
+        (face, Some(arrow), Some(popup_id))
     }
 
-    fn paint_frame(&self, ui: &Ui, r: Rect, resp: &egui::Response) {
+    fn paint_frame(&self, ui: &Ui, r: Rect, hovered: bool) {
         // Office 2016 states are flat neutral chips with a hairline
         // border (observed in Visio 2016 shots — no colored fills).
+        // `hovered` spans BOTH zones of a zoned Split (A5): the frame
+        // is the whole control's, whichever zone is under the pointer.
         if !self.enabled {
             return;
         }
         let t = theme::shell_tokens(ui.visuals());
         let (fill, edge) = if self.selected {
             (t.ribbon_selected, t.ribbon_selected_edge)
-        } else if resp.hovered() {
+        } else if hovered {
             (t.ribbon_hover, t.ribbon_hover_edge)
         } else {
             return;
@@ -2044,20 +2065,29 @@ impl RibbonButton {
     pub fn show_big(
         &self,
         ui: &mut Ui,
-        on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
+        on_rect: OnRect,
         on_action: &mut dyn FnMut(Action),
     ) -> ButtonClick {
         let size = Vec2::new(58.0, 72.0);
-        let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-        on_rect(self, r, ControlZone::Face);
-        let _arrow = self.zoned_arrow(ui, r, true, &resp, on_rect);
+        // A zoned Split allocates its cell inert and interacts the two
+        // zones separately (A5); every other control keeps the exact
+        // historic single-response path.
+        let (r, cell) =
+            ui.allocate_exact_size(size, if self.split_zoned() { Sense::hover() } else { Sense::click() });
+        on_rect(self, r, ControlZone::Face, None);
+        let (resp, arrow, popup_id) = self.zoned_interacts(ui, r, true, cell, on_rect);
         // The caption is a painted galley — attach its text for
-        // screen readers and keyboard focus (GitHub #56).
-        resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
-        });
+        // screen readers and keyboard focus (GitHub #56). For a zoned
+        // Split this attaches to the FACE zone's response (inside
+        // zoned_interacts); the unzoned path is the historic one.
+        if arrow.is_none() {
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+            });
+        }
         let resp = resp.on_hover_text(&self.tip);
-        self.paint_frame(ui, r, &resp);
+        let zoned_hover = arrow.as_ref().is_some_and(|a| a.hovered());
+        self.paint_frame(ui, r, resp.hovered() || zoned_hover);
         let icon_r =
             Rect::from_center_size(Pos2::new(r.center().x, r.top() + 21.0), Vec2::splat(32.0));
         if std::env::var_os("DC_UI_DEBUG_ICON").is_some() {
@@ -2126,7 +2156,7 @@ impl RibbonButton {
                 Stroke::NONE,
             ));
         }
-        self.show_menu(&resp, on_action)
+        self.show_menu(&resp, arrow.as_ref(), popup_id, on_action)
     }
 
     /// Compact button: small icon beside the label (stacked in a
@@ -2137,7 +2167,7 @@ impl RibbonButton {
     pub fn show_small(
         &self,
         ui: &mut Ui,
-        on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
+        on_rect: OnRect,
         on_action: &mut dyn FnMut(Action),
     ) -> ButtonClick {
         let h = 22.0;
@@ -2156,28 +2186,35 @@ impl RibbonButton {
                     0.0
                 }
         });
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
-        on_rect(self, r, ControlZone::Face);
-        let _arrow = self.zoned_arrow(ui, r, false, &resp, on_rect);
+        let (r, cell) = ui.allocate_exact_size(
+            Vec2::new(w, h),
+            if self.split_zoned() { Sense::hover() } else { Sense::click() },
+        );
+        on_rect(self, r, ControlZone::Face, None);
+        let (resp, arrow, popup_id) = self.zoned_interacts(ui, r, false, cell, on_rect);
         // Painted galley caption — name the control (GitHub #56); the
         // compact icon-only tier carries its name in `alt` (#252).
         // The checkbox tier also PUBLISHES its checked state — a bare
         // label leaves screen readers guessing (CodeRabbit local
-        // review).
-        resp.widget_info(|| {
-            if self.kind == ControlKind::Check {
-                egui::WidgetInfo::selected(
-                    egui::Role::CheckBox,
-                    self.enabled,
-                    self.selected,
-                    self.a11y_label(),
-                )
-            } else {
-                egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
-            }
-        });
+        // review). A zoned Split's face node is named inside
+        // zoned_interacts; unzoned controls keep the historic path.
+        if arrow.is_none() {
+            resp.widget_info(|| {
+                if self.kind == ControlKind::Check {
+                    egui::WidgetInfo::selected(
+                        egui::Role::CheckBox,
+                        self.enabled,
+                        self.selected,
+                        self.a11y_label(),
+                    )
+                } else {
+                    egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+                }
+            });
+        }
         let resp = resp.on_hover_text(&self.tip);
-        self.paint_frame(ui, r, &resp);
+        let zoned_hover = arrow.as_ref().is_some_and(|a| a.hovered());
+        self.paint_frame(ui, r, resp.hovered() || zoned_hover);
         let icon_r = Rect::from_min_size(r.left_top() + Vec2::new(1.0, 2.0), Vec2::splat(18.0));
         if self.kind == ControlKind::Check {
             // #212 (DS-017): the Show/Hide tier — Office's checkbox:
@@ -2279,7 +2316,7 @@ impl RibbonButton {
                 ui.weak(crate::i18n::strs().msg_text_formatting_arrives_with_a_l());
             });
         }
-        self.show_menu(&resp, on_action)
+        self.show_menu(&resp, arrow.as_ref(), popup_id, on_action)
     }
 
     /// The dropdown flyout (#212, DS-018): a button with menu entries
@@ -2288,19 +2325,35 @@ impl RibbonButton {
     /// hover highlight, and the outside-click/Esc close. Returns
     /// [`ButtonClick::None`] when a menu is attached (the flyout IS
     /// the click behavior); the plain click classification otherwise.
-    fn show_menu(&self, resp: &egui::Response, on_action: &mut dyn FnMut(Action)) -> ButtonClick {
-        // #452: only ribbon-owned rows take the whole-face flyout.
-        // An App-source Menu dispatches its action (the app opens its
-        // own popup at the pointer); a Split with rows keeps the
-        // placeholder whole-face open until the zoning lands (A4–A5)
-        // — no call site builds one yet.
+    fn show_menu(
+        &self,
+        resp: &egui::Response,
+        arrow: Option<&egui::Response>,
+        popup_id: Option<egui::Id>,
+        on_action: &mut dyn FnMut(Action),
+    ) -> ButtonClick {
+        // #452: only ribbon-owned rows take the flyout. An App-source
+        // Menu dispatches its action (the app opens its own popup at
+        // the pointer); anything without rows is a plain click.
         if self.menu_source != MenuSource::Rows || self.menu.is_empty() {
             return click_kind(resp, self.enabled);
         }
         if !self.enabled {
             return ButtonClick::None;
         }
-        egui::Popup::menu(resp).show(|ui| {
+        let popup = match arrow {
+            // Unzoned: the whole face toggles the flyout (the
+            // historic #212 path, byte-identical).
+            None => egui::Popup::menu(resp),
+            // Zoned (A5): anchored to the FACE (below, left-aligned
+            // with the button — DS-018), toggled by the ARROW's
+            // click, under the stable id the arrow keytip's
+            // `Hit::Menu` opens through `Popup::open_id`.
+            Some(arrow) => egui::Popup::menu(resp)
+                .id(popup_id.expect("a zoned Split carries its popup id"))
+                .open_memory(arrow.clicked().then_some(egui::SetOpenCommand::Toggle)),
+        };
+        popup.show(|ui| {
             ui.set_min_width(150.0);
             for e in &self.menu {
                 if e.separator {
@@ -2326,7 +2379,13 @@ impl RibbonButton {
                 }
             }
         });
-        ButtonClick::None
+        match arrow {
+            // Unzoned: the flyout IS the click behavior.
+            None => ButtonClick::None,
+            // Zoned: the face click runs the command (the arrow owns
+            // the flyout above).
+            Some(_) => click_kind(resp, self.enabled),
+        }
     }
 }
 
@@ -2427,12 +2486,12 @@ impl Group {
 const CONTENT_H: f32 = 74.0;
 const LABEL_H: f32 = 18.0;
 
-fn show_col(
-    ui: &mut Ui,
-    col: &Col,
-    on_action: &mut dyn FnMut(Action),
-    on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
-) {
+/// The zone observer every painted control calls: the button, one
+/// zone's rect, and — for the Arrow zone of a zoned Split — the
+/// flyout's stable popup id (#452 A5).
+pub type OnRect<'a> = &'a mut dyn FnMut(&RibbonButton, Rect, ControlZone, Option<egui::Id>);
+
+fn show_col(ui: &mut Ui, col: &Col, on_action: &mut dyn FnMut(Action), on_rect: OnRect) {
     let fire = |on_action: &mut dyn FnMut(Action), b: &RibbonButton, c: ButtonClick| match c {
         ButtonClick::None => {}
         ButtonClick::Single => on_action(b.action),
@@ -2477,7 +2536,7 @@ pub fn content_row(
     groups: &[Group],
     on_action: &mut dyn FnMut(Action),
     on_launcher: &mut dyn FnMut(&str),
-    on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
+    on_rect: OnRect,
 ) {
     let t = theme::shell_tokens(ui.visuals());
     let mut spans: Vec<(String, f32, f32, bool)> = Vec::new();

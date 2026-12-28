@@ -59,6 +59,10 @@ pub(crate) enum Hit {
         /// The control's label (Controls-level assignment only).
         label: String,
     },
+    /// #452 A5: open the dropdown of the zoned Split whose arrow
+    /// zone painted this badge — the flyout's popup id, captured at
+    /// paint time and opened through `egui::Popup::open_id`.
+    Menu { id: egui::Id },
     /// Switch to this tab and show its control badges.
     Tab(Tab),
     /// Open the File backstage view.
@@ -191,21 +195,27 @@ pub fn assign_control_letters_reserved(
 pub(crate) fn assign_badge_letters(badges: &mut [Badge]) {
     // Keys already visible at the Controls level (the QAT digits) are
     // taken before any fallback digit collides with them.
+    // #452: a zoned Split's arrow badge (Hit::Menu) takes a letter
+    // like any control — it IS a control (I2's second zone).
+    let lettered = |hit: &Hit| matches!(hit, Hit::Action { .. } | Hit::Menu { .. });
     let reserved: Vec<char> = badges
         .iter()
-        .filter(|b| !b.key.is_empty() && matches!(b.hit, Hit::Action { .. }))
+        .filter(|b| !b.key.is_empty() && lettered(&b.hit))
         .filter_map(|b| b.key.chars().next())
         .collect();
     let pending: Vec<usize> = badges
         .iter()
         .enumerate()
-        .filter(|(_, b)| b.key.is_empty() && matches!(b.hit, Hit::Action { .. }))
+        .filter(|(_, b)| b.key.is_empty() && lettered(&b.hit))
         .map(|(i, _)| i)
         .collect();
     let labels: Vec<String> = pending
         .iter()
         .map(|&i| match badges[i].hit.clone() {
             Hit::Action { label, .. } => label,
+            // The arrow zone's dropdown-suffixed label (its anchor
+            // keys the letter under non-Latin chrome, #257).
+            Hit::Menu { .. } => badges[i].anchor.clone().unwrap_or_default(),
             _ => String::new(),
         })
         .collect();
@@ -251,7 +261,10 @@ pub(crate) fn paint(ctx: &Context, kt: &Keytips) {
     // digits) and no strip letters.
     let show = |b: &Badge| match kt.mode {
         Some(Mode::Controls) => !matches!(&b.hit, Hit::Tab(_) | Hit::File | Hit::TellMe),
-        _ => !matches!(&b.hit, Hit::Action { label, .. } if !label.is_empty()),
+        _ => {
+            !matches!(&b.hit, Hit::Action { label, .. } if !label.is_empty())
+                && !matches!(&b.hit, Hit::Menu { .. })
+        }
     };
     for b in kt.badges.iter().filter(|b| show(b) && !b.key.is_empty()) {
         let text = if dark {

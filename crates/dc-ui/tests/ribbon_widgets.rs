@@ -16,7 +16,7 @@ fn small_button(b: RibbonButton) -> egui_kittest::Harness<'static, ()> {
         .with_size(egui::vec2(220.0, 60.0))
         .build_ui(move |ui| {
             dc_ui::theme::install(ui.ctx());
-            b.show_small(ui, &mut |_, _, _| {}, &mut |_| {});
+            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
         });
     h.run();
     h
@@ -134,7 +134,9 @@ fn zoned_split_publishes_two_labels_and_the_strip_geometry() {
     let strip = arrow[0].rect();
     assert_eq!(strip.width(), 12.0, "I3: the strip is 12 px");
     let face_r = face[0].rect();
-    assert_eq!(strip.right(), face_r.right(), "the strip hugs the right edge");
+    // The face node's rect is the control MINUS the strip (A5): the
+    // strip hugs the face's right edge.
+    assert_eq!(strip.left(), face_r.right(), "the strip abuts the face zone");
     assert_eq!(strip.top(), face_r.top());
     assert_eq!(strip.bottom(), face_r.bottom());
     assert!(
@@ -158,7 +160,7 @@ fn zoned_split_reports_both_zones_in_paint_order() {
             .with_size(egui::vec2(220.0, 60.0))
             .build_ui(|ui| {
                 dc_ui::theme::install(ui.ctx());
-                b.show_small(ui, &mut |_btn, r, z| zones.push((z, r.width())), &mut |_| {});
+                b.show_small(ui, &mut |_btn, r, z, _id| zones.push((z, r.width())), &mut |_| {});
             });
         h.run();
     }
@@ -170,4 +172,104 @@ fn zoned_split_reports_both_zones_in_paint_order() {
         "face then arrow, in paint order"
     );
     assert!(zones[0].1 > 12.0, "the face zone is the wide one");
+}
+
+/// The A5 stateful fixture: a zoned split painted live with an
+/// action counter — `(fired, popup_id, harness)`.
+type Fired = std::rc::Rc<std::cell::Cell<u32>>;
+type PopupIdCell = std::rc::Rc<std::cell::Cell<Option<egui::Id>>>;
+
+fn live_zoned_split() -> (Fired, PopupIdCell, egui_kittest::Harness<'static, ()>) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    dc_ui::i18n::pin_english();
+    let fired = Rc::new(Cell::new(0u32));
+    let popup_id: PopupIdCell = Rc::new(Cell::new(None));
+    let b = zoned_split();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 60.0))
+        .build_ui({
+            let fired = fired.clone();
+            let popup_id = popup_id.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                // Row picks count through on_action; the face click
+                // rides the RETURN the way show_col's `fire` consumes
+                // it in the real ribbon.
+                let mut picks = 0u32;
+                let click = b.show_small(
+                    ui,
+                    &mut {
+                        let popup_id = popup_id.clone();
+                        move |_btn, _r, z, id: Option<egui::Id>| {
+                            if z == dc_ui::ribbon::control::ControlZone::Arrow {
+                                popup_id.set(id);
+                            }
+                        }
+                    },
+                    &mut |_a| picks += 1,
+                );
+                if click != dc_ui::ribbon::ButtonClick::None {
+                    picks += 1;
+                }
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    (fired, popup_id, h)
+}
+
+/// #452 A5: the ARROW click opens the flyout and never fires the
+/// command; the FACE click fires the command and does not open it.
+#[test]
+fn arrow_click_opens_rows_and_fires_nothing() {
+    use egui_kittest::kittest::Queryable;
+    let (fired, _pid, mut h) = live_zoned_split();
+    // The arrow zone: click it.
+    h.get_all_by_label_contains("(dropdown)").next().unwrap().click();
+    h.run();
+    h.run(); // the popup paints one frame later
+    assert!(
+        h.query_by_label("Paste Special").is_some(),
+        "the arrow click opened the flyout"
+    );
+    assert_eq!(fired.get(), 0, "the arrow click fired no command");
+    // Close (the menu's CloseOnClick swallows the next click outside).
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_label("Paste Special").is_none(),
+        "Escape closed the flyout"
+    );
+    // The face: click it — the command fires, the flyout stays shut.
+    h.get_by_label("Paste").click();
+    h.run();
+    assert!(
+        h.query_by_label("Paste Special").is_none(),
+        "the face click did not open the flyout"
+    );
+    assert_eq!(fired.get(), 1, "the face click fired the command");
+    assert!(
+        h.query_by_label("Paste Special").is_none(),
+        "the face click did not open the flyout"
+    );
+}
+
+/// #452 A5: the keytip route — `Popup::open_id` on the popup id the
+/// arrow zone reported opens the flyout (the exact call
+/// `Hit::Menu`'s resolver arm makes; the end-to-end Alt-letter ride
+/// waits for the first live split, #456).
+#[test]
+fn menu_hit_opens_the_popup_by_id() {
+    use egui_kittest::kittest::Queryable;
+    let (fired, popup_id, mut h) = live_zoned_split();
+    let id = popup_id.get().expect("the arrow zone reported its popup id");
+    egui::Popup::open_id(&h.ctx, id);
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Paste Special").is_some(),
+        "Popup::open_id opened the arrow zone's flyout"
+    );
+    assert_eq!(fired.get(), 0, "opening by id fired no command");
 }
