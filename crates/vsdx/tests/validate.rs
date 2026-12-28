@@ -11662,3 +11662,59 @@ fn the_tracked_corpus_carries_no_reference_integrity_diagnostics() {
         "the shipped corpus carries reference diagnostics: {diags:#?}"
     );
 }
+
+#[test]
+#[ignore = "full-catalog twin (release recipe); the strided subset runs by default"]
+fn full_catalog_carries_no_reference_integrity_diagnostics() {
+    // The strided gate above missed whole stencils before (#670
+    // review: shprec's `0FT 3.8E-13IN` compound literal), so the
+    // grammar-sensitive rules get the full-catalog twin — same
+    // release recipe as the round-trip twin:
+    // `cargo test -p vsdx --release --test validate
+    // full_catalog_carries_no_reference -- --ignored`.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![root.join("../dc-core/assets/blank.vsdx")];
+    let imported = root.join("../../corpus/imported");
+    let mut drawings: Vec<_> = std::fs::read_dir(&imported)
+        .expect("imported corpus directory")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "vsdx"))
+        .collect();
+    drawings.sort();
+    files.extend(drawings);
+    let stencils = root.join("../dc-ui/assets/stencils");
+    let mut vssx: Vec<_> = std::fs::read_dir(&stencils)
+        .expect("stencil catalog directory")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "vssx"))
+        .collect();
+    vssx.sort();
+    assert!(vssx.len() > 300, "expected the full #87 catalog");
+    files.extend(vssx);
+    let mut diags: Vec<String> = Vec::new();
+    for f in &files {
+        let ds = validate_path(f);
+        let broken: Vec<String> = ds
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| format!("{}: {}: {}", f.display(), d.rule_id, d.message))
+            .collect();
+        assert!(broken.is_empty(), "fixtures failed to parse: {broken:#?}");
+        diags.extend(
+            ds.iter()
+                .filter(|d| {
+                    matches!(
+                        d.rule_id,
+                        "ref-formula-parse" | "ref-connects-target-missing" | "ref-cell-unresolved"
+                    )
+                })
+                .map(|d| format!("{}: {}: {}", f.display(), d.rule_id, d.message)),
+        );
+    }
+    assert!(
+        diags.is_empty(),
+        "the shipped corpus carries reference diagnostics: {diags:#?}"
+    );
+}

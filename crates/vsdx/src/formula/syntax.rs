@@ -308,6 +308,21 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                         {
                             j += 1;
                         }
+                        // The inches term carries an exponent like
+                        // the first mantissa (`0FT 3.8E-13IN`, the
+                        // shipped shprec master).
+                        if j < b.len() && matches!(b[j] as char, 'E' | 'e') {
+                            let mut k = j + 1;
+                            if k < b.len() && matches!(b[k] as char, '+' | '-') {
+                                k += 1;
+                            }
+                            if k < b.len() && (b[k] as char).is_ascii_digit() {
+                                while k < b.len() && (b[k] as char).is_ascii_digit() {
+                                    k += 1;
+                                }
+                                j = k;
+                            }
+                        }
                         let inches = &s[in_start..j];
                         if inches.chars().filter(|c| *c == '.').count() > 1
                             || !inches.chars().any(|c| c.is_ascii_digit())

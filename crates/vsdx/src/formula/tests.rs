@@ -916,8 +916,10 @@ fn parse_check_covers_the_pr_670_review_shapes() {
         );
     }
     // The feet-inches compound validates its inches term like the
-    // first mantissa.
+    // first mantissa — exponent included (`0FT 3.8E-13IN`, the
+    // shipped shprec master).
     assert!(parse_check("8FT 4IN").is_ok());
+    assert!(parse_check("GUARD(0FT 3.8E-13IN)").is_ok());
     assert!(parse_check("8FT 1..2IN").is_err(), "bad inches mantissa");
     assert!(parse_check("8FT .IN").is_err(), "digitless inches term");
 }
