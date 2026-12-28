@@ -3168,20 +3168,30 @@ pub(crate) fn trim_path(d: &str, begin: f64, end: f64) -> String {
 }
 
 /// A segment's start tangent (the true curve tangent where the
-/// segment has one).
+/// segment has one). A cubic whose first control sits ON the start
+/// point has a zero P1−P0: its limiting start direction is P2−P0 (the
+/// curve leaves along the P2 chord once the first-order term
+/// vanishes; CodeRabbit on PR #696) — the chord stays the final
+/// fallback. A collapsed QUADRATIC needs no such arm: P1=P2 bends it
+/// into the straight P0→P2 line, so its chord IS the limiting
+/// tangent.
 fn seg_start_tangent(c: char, f: &[f64], s: (f64, f64)) -> Option<(f64, f64)> {
     let d = match c {
         'A' => arc_geo(f, s).map(|g| arc_point_tangent(&g, 0.0).1)?,
+        'C' if (f[0] - s.0).hypot(f[1] - s.1) <= 1e-9 => (f[2] - s.0, f[3] - s.1),
         _ => (f[0] - s.0, f[1] - s.1),
     };
     (d.0 * d.0 + d.1 * d.1 > 1e-18).then_some(d)
 }
 
-/// A segment's end tangent.
+/// A segment's end tangent. The mirrored cubic case — P3 ON P2 —
+/// takes its limiting direction P3−P1 (same review); the chord
+/// remains the final fallback.
 fn seg_end_tangent(c: char, f: &[f64], s: (f64, f64)) -> Option<(f64, f64)> {
     let d = match c {
         'L' => (f[0] - s.0, f[1] - s.1),
         'Q' => (f[2] - f[0], f[3] - f[1]),
+        'C' if (f[4] - f[2]).hypot(f[5] - f[3]) <= 1e-9 => (f[4] - f[0], f[5] - f[1]),
         'C' => (f[4] - f[2], f[5] - f[3]),
         'A' => arc_geo(f, s).map(|g| arc_point_tangent(&g, 1.0).1)?,
         _ => return None,

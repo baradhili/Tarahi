@@ -2102,8 +2102,10 @@ fn padded_all_zero_length_walk_draws_no_arrowhead() {
 }
 
 /// The #227 closure gate reads the walk's TRUE end, so a closed walk
-/// padded with trailing endpoint copies stays headless — the padding
-/// does not sneak the backward search past the gate.
+/// padded with trailing endpoint copies stays headless. The walk
+/// exits AT the gate — `path_frames` returns before the tangent
+/// search runs — so this pins the gate, not the search; the padded
+/// open walks cover the search itself.
 #[test]
 fn padded_closed_walk_draws_no_arrowhead() {
     let mut s = shape_at(1, (2.0, 2.0), 1.0, 1.0, 0.0);
@@ -2163,6 +2165,106 @@ fn curve_with_a_zero_length_tail_keeps_its_arrow_tangent() {
     assert!(
         svg.contains(r#"translate(3.00000 0.00000) rotate(45.0000)"#),
         "the head rides the curve's end tangent, not the chord: {svg}"
+    );
+}
+
+/// The mirrored case of the regression above: LEADING duplicate rows
+/// with a BeginArrow. The forward begin search skips the zero-length
+/// head of the walk, the tip stays at the true start (the origin),
+/// and the shaft is trimmed by the begin setback — the begin
+/// outward direction is the reversed travel tangent (−90° travel →
+/// +90° outward).
+#[test]
+fn padded_leading_duplicate_rows_keep_the_begin_arrowhead() {
+    let mut s = shape_at(1, (2.0, 2.0), 1.0, 1.0, 0.0);
+    push_geo(
+        &mut s,
+        vec![
+            geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(2, "LineTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(3, "LineTo", &[("X", 0.0), ("Y", 0.8375)]),
+        ],
+    );
+    s.sheet.set_cell("BeginArrow", Cell::value("4"));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        svg.contains(r#"translate(0.00000 0.00000) rotate(90.0000)"#),
+        "the begin head sits at the true start, facing outward: {svg}"
+    );
+    assert!(
+        svg.contains("M 0.00000 -0.08583 L 0.00000 -0.83750"),
+        "the shaft is trimmed by the begin setback: {svg}"
+    );
+}
+
+/// A collapsed cubic (P1 ON P0) at the head of a padded walk: the
+/// forward begin search lands on the C segment, whose limiting start
+/// direction is P2−P0 — (1,−1) reversed faces outward at 135° — not
+/// the 0° chord (CodeRabbit on PR #696).
+#[test]
+fn padded_collapsed_cubic_start_rides_the_limiting_tangent() {
+    let mut s = shape_at(1, (2.0, 2.0), 1.0, 1.0, 0.0);
+    push_geo(
+        &mut s,
+        vec![
+            geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(2, "LineTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(
+                3,
+                "CubicBezTo",
+                &[
+                    ("X", 3.0),
+                    ("Y", 0.0),
+                    ("A", 0.0),
+                    ("B", 0.0),
+                    ("C", 1.0),
+                    ("D", 1.0),
+                ],
+            ),
+        ],
+    );
+    s.sheet.set_cell("BeginArrow", Cell::value("4"));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        svg.contains(r#"translate(0.00000 0.00000) rotate(135.0000)"#),
+        "the begin head rides the limiting start tangent, not the chord: {svg}"
+    );
+}
+
+/// A collapsed cubic (P3 ON P2) with a zero-length tail: the backward
+/// end search lands on the C segment, whose limiting end direction is
+/// P3−P1 — (2,1) in the flipped path frame, 26.5651° — not the 0°
+/// chord (CodeRabbit on PR #696).
+#[test]
+fn padded_collapsed_cubic_end_rides_the_limiting_tangent() {
+    let mut s = shape_at(1, (2.0, 2.0), 1.0, 1.0, 0.0);
+    push_geo(
+        &mut s,
+        vec![
+            geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(
+                2,
+                "CubicBezTo",
+                &[
+                    ("X", 3.0),
+                    ("Y", 0.0),
+                    ("A", 1.0),
+                    ("B", 1.0),
+                    ("C", 3.0),
+                    ("D", 0.0),
+                ],
+            ),
+            geo_row(3, "LineTo", &[("X", 3.0), ("Y", 0.0)]),
+        ],
+    );
+    s.sheet.set_cell("EndArrow", Cell::value("2"));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        svg.contains(r#"translate(3.00000 0.00000) rotate(26.5651)"#),
+        "the end head rides the limiting end tangent, not the chord: {svg}"
     );
 }
 
