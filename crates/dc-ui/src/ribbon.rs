@@ -7,7 +7,7 @@ use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use self::control::{arrow_strip, ControlKind, ControlZone, MenuSource};
 pub use self::control::ToggleState;
-pub use self::combo::ComboPick;
+pub use self::combo::{ComboPick, ComboValidate};
 pub use self::dropdown::{MenuEntry, Sample};
 use crate::theme;
 
@@ -1842,6 +1842,9 @@ pub struct RibbonButton {
     /// Empty falls back to the label (the placeholder combos'
     /// behavior until #453 wires live values in).
     pub value: String,
+    /// #452 A15: the Combo's inline-edit validator — `None` accepts
+    /// any non-empty text.
+    pub validator: Option<combo::ComboValidate>,
 }
 
 impl RibbonButton {
@@ -1860,6 +1863,7 @@ impl RibbonButton {
             alt: None,
             menu: Vec::new(),
             value: String::new(),
+            validator: None,
         }
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Self {
@@ -1883,6 +1887,11 @@ impl RibbonButton {
     /// label).
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = value.into();
+        self
+    }
+    /// #452 A15: the Combo's inline-edit validator.
+    pub fn validator(mut self, v: combo::ComboValidate) -> Self {
+        self.validator = Some(v);
         self
     }
     pub fn combo(mut self) -> Self {
@@ -1933,11 +1942,25 @@ impl RibbonButton {
         self.alt.as_deref().unwrap_or(&self.label)
     }
 
-    /// #452 (I2): a Split with ribbon-owned rows is ZONED — two hit
-    /// rects, two a11y nodes, two keytip badges (face = the command,
-    /// arrow = open the dropdown). Every other control is one zone.
+    /// The combo inline-edit state's persistent key (#452 A15) —
+    /// stable per control identity (the a11y name).
+    fn combo_edit_key(&self, ui: &Ui) -> egui::Id {
+        ui.make_persistent_id(egui::IdSalt::new("dc-ribbon-combo-edit"))
+            .with(self.a11y_label())
+    }
+
+    fn combo_edit(&self, ui: &Ui) -> Option<combo::ComboEdit> {
+        let key = self.combo_edit_key(ui);
+        ui.ctx().data_mut(|d| d.get_temp(key))
+    }
+
+    /// #452 (I2, A15): a Split with ribbon-owned rows is ZONED —
+    /// two hit rects, two a11y nodes, two keytip badges (face = the
+    /// command, arrow = open the dropdown). A15 zones a Combo with
+    /// rows the same way: the box edits, the caret opens the list.
+    /// Every other control is one zone.
     pub(crate) fn split_zoned(&self) -> bool {
-        self.kind == ControlKind::Split
+        matches!(self.kind, ControlKind::Split | ControlKind::Combo)
             && self.menu_source == MenuSource::Rows
             && !self.menu.is_empty()
     }
@@ -2078,6 +2101,10 @@ impl RibbonButton {
         on_rect: OnRect,
         on_action: &mut dyn FnMut(Action),
         on_combo: &mut dyn FnMut(ComboPick),
+        // Combos are the small tier — the inline edit (the note's
+        // only source) lives there; the big tier keeps the channel
+        // for signature parity.
+        _on_note: &mut dyn FnMut(&str),
     ) -> ButtonClick {
         let size = Vec2::new(58.0, 72.0);
         // A zoned Split allocates its cell inert and interacts the two
@@ -2181,6 +2208,7 @@ impl RibbonButton {
         on_rect: OnRect,
         on_action: &mut dyn FnMut(Action),
         on_combo: &mut dyn FnMut(ComboPick),
+        on_note: &mut dyn FnMut(&str),
     ) -> ButtonClick {
         let h = 22.0;
         // A14: a Combo's box carries its live VALUE — empty falls
@@ -2241,6 +2269,26 @@ impl RibbonButton {
             });
         }
         let resp = resp.on_hover_text(&self.tip);
+        // #452 A15: a Combo's box IS its edit — a face click arms
+        // the inline edit seeded with the current box text; the
+        // caret zone keeps opening the list (A14).
+        if self.kind == ControlKind::Combo && self.enabled && resp.clicked() {
+            let key = self.combo_edit_key(ui);
+            let seed = if self.value.is_empty() {
+                self.label.clone()
+            } else {
+                self.value.clone()
+            };
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    key,
+                    combo::ComboEdit {
+                        buffer: seed,
+                        focus_pending: true,
+                    },
+                )
+            });
+        }
         let zoned_hover = arrow.as_ref().is_some_and(|a| a.hovered());
         self.paint_frame(ui, r, resp.hovered() || zoned_hover);
         let icon_r = Rect::from_min_size(r.left_top() + Vec2::new(1.0, 2.0), Vec2::splat(18.0));
@@ -2296,11 +2344,16 @@ impl RibbonButton {
         } else {
             self.icon.paint(ui, icon_r, self.enabled);
         }
-        ui.painter().galley(
-            Pos2::new(icon_r.right() + 4.0, r.center().y - gal.size().y / 2.0),
-            gal,
-            egui::Color32::WHITE,
-        );
+        // A15: while the inline edit runs, the TextEdit replaces the
+        // painted box text (painted inside the Combo arm below).
+        let combo_editing = self.kind == ControlKind::Combo && self.combo_edit(ui).is_some();
+        if !combo_editing {
+            ui.painter().galley(
+                Pos2::new(icon_r.right() + 4.0, r.center().y - gal.size().y / 2.0),
+                gal,
+                egui::Color32::WHITE,
+            );
+        }
         if matches!(self.kind, ControlKind::Split | ControlKind::Menu) {
             // #211: a split-button dropdown caret (Visio's Task Panes
             // opens a menu below; the menu itself is app-owned — the
@@ -2344,6 +2397,62 @@ impl RibbonButton {
                 },
                 Stroke::NONE,
             ));
+            // #452 A15: the inline edit — the box's text area becomes
+            // a frameless TextEdit seeded with the box text. Enter
+            // validates and commits through `on_combo` (nothing on
+            // the Action channel); an INVALID input routes the note
+            // and keeps the edit ("status note, nothing committed");
+            // Esc discards.
+            if let Some(mut ed) = self.combo_edit(ui) {
+                let strip = arrow_strip(r, false);
+                let te_r = Rect::from_min_max(
+                    Pos2::new(icon_r.right() + 3.0, r.top() + 2.0),
+                    Pos2::new((strip.left() - 2.0).max(icon_r.right() + 4.0), r.bottom() - 2.0),
+                );
+                let te = egui::TextEdit::singleline(&mut ed.buffer)
+                    .frame(egui::Frame::NONE)
+                    .desired_width(te_r.width())
+                    .font(egui::FontId::proportional(11.5));
+                let te_resp = ui.put(te_r, te);
+                // The edit answers to the combo's own name (the
+                // kittest accessibility check demands a name).
+                te_resp.widget_info(|| {
+                    egui::WidgetInfo::text_edit(
+                        self.enabled,
+                        ed.buffer.clone(),
+                        ed.buffer.clone(),
+                        self.a11y_label(),
+                    )
+                });
+                if ed.focus_pending {
+                    te_resp.request_focus();
+                    ed.focus_pending = false;
+                }
+                let enter = te_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                let key = self.combo_edit_key(ui);
+                if esc {
+                    ui.data_mut(|d| d.remove::<combo::ComboEdit>(key));
+                } else if enter {
+                    let law = self.validator.unwrap_or(combo::ComboValidate::NonEmpty);
+                    match law.check(&ed.buffer) {
+                        Ok(value) => {
+                            ui.data_mut(|d| d.remove::<combo::ComboEdit>(key));
+                            on_combo(ComboPick {
+                                action: self.action,
+                                value,
+                            });
+                        }
+                        Err(note) => {
+                            on_note(&note);
+                            ed.focus_pending = true;
+                            ui.data_mut(|d| d.insert_temp(key, ed));
+                        }
+                    }
+                } else {
+                    ui.data_mut(|d| d.insert_temp(key, ed));
+                }
+            }
         }
         // A14: the combo's caret opens the same plain-row flyout as a
         // Menu — its picks ride `on_combo` (the placeholder popup
@@ -2368,8 +2477,13 @@ impl RibbonButton {
     ) -> ButtonClick {
         // #452: only ribbon-owned rows take the flyout. An App-source
         // Menu dispatches its action (the app opens its own popup at
-        // the pointer); anything without rows is a plain click.
+        // the pointer); anything without rows is a plain click — a
+        // Combo's rows still fly out; only its CLICK never fires the
+        // nominal action (the face arms the inline edit, A15).
         if self.menu_source != MenuSource::Rows || self.menu.is_empty() {
+            if self.kind == ControlKind::Combo {
+                return ButtonClick::None;
+            }
             return click_kind(resp, self.enabled);
         }
         if !self.enabled {
@@ -2419,7 +2533,9 @@ impl RibbonButton {
             // Unzoned: the flyout IS the click behavior.
             None => ButtonClick::None,
             // Zoned: the face click runs the command (the arrow owns
-            // the flyout above).
+            // the flyout above) — a Combo's face arms the inline
+            // edit instead, never the nominal action (A15).
+            Some(_) if self.kind == ControlKind::Combo => ButtonClick::None,
             Some(_) => click_kind(resp, self.enabled),
         }
     }
@@ -2532,6 +2648,7 @@ fn show_col(
     col: &Col,
     on_action: &mut dyn FnMut(Action),
     on_combo: &mut dyn FnMut(ComboPick),
+    on_note: &mut dyn FnMut(&str),
     on_rect: OnRect,
 ) {
     let fire = |on_action: &mut dyn FnMut(Action), b: &RibbonButton, c: ButtonClick| match c {
@@ -2541,7 +2658,7 @@ fn show_col(
     };
     match col {
         Col::Big(b) => {
-            let c = (*b).show_big(ui, on_rect, on_action, on_combo);
+            let c = (*b).show_big(ui, on_rect, on_action, on_combo, on_note);
             fire(on_action, b, c);
         }
         Col::Stack(v) => {
@@ -2549,7 +2666,7 @@ fn show_col(
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.vertical(|ui| {
                     for b in v {
-                        let c = (*b).show_small(ui, on_rect, on_action, on_combo);
+                        let c = (*b).show_small(ui, on_rect, on_action, on_combo, on_note);
                         fire(on_action, b, c);
                     }
                 });
@@ -2562,7 +2679,7 @@ fn show_col(
                     for row in rows {
                         ui.horizontal(|ui| {
                             for b in row {
-                                let c = (*b).show_small(ui, on_rect, on_action, on_combo);
+                                let c = (*b).show_small(ui, on_rect, on_action, on_combo, on_note);
                                 fire(on_action, b, c);
                             }
                         });
@@ -2578,6 +2695,7 @@ pub fn content_row(
     groups: &[Group],
     on_action: &mut dyn FnMut(Action),
     on_combo: &mut dyn FnMut(ComboPick),
+    on_note: &mut dyn FnMut(&str),
     on_launcher: &mut dyn FnMut(&str),
     on_rect: OnRect,
 ) {
@@ -2623,7 +2741,7 @@ pub fn content_row(
                 // top of the tall hero buttons, like Office)
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                     for col in &g.cols {
-                        show_col(ui, col, on_action, on_combo, on_rect);
+                        show_col(ui, col, on_action, on_combo, on_note, on_rect);
                     }
                 });
                 let x1 = ui.next_widget_position().x - ui.spacing().item_spacing.x;

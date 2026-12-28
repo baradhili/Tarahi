@@ -1459,7 +1459,7 @@ fn persian_chrome_mirrors_the_submenu_side() {
         .with_size(egui::vec2(240.0, 80.0))
         .build_ui(|ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
-            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
+            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
         });
     h.run();
     h.get_by_label("Cascade").click();

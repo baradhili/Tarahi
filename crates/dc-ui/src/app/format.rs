@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// The Character Size cell's clamp in POINTS (the nudge path's
+/// historic 4–200 law) — shared with the ribbon size combo's
+/// inline-edit validator (#452 A15).
+pub(crate) const CHAR_SIZE_PT: (f64, f64) = (4.0, 200.0);
+
 impl App {
     /// Effective cell value of the primary selection (instance →
     /// master) as a trimmed string (#31).
@@ -560,7 +565,7 @@ impl App {
                 .and_then(|r| r.cell("Size"))
                 .and_then(|c| c.numeric())
                 .unwrap_or(0.13888);
-            let next = (cur * 72.0 + delta_pt).clamp(4.0, 200.0) / 72.0;
+            let next = (cur * 72.0 + delta_pt).clamp(CHAR_SIZE_PT.0, CHAR_SIZE_PT.1) / 72.0;
             cmds.push(Box::new(SetRowCell::new(
                 Scope::Shape {
                     page: page_id,

@@ -1462,6 +1462,7 @@ mod pointer;
 mod refresh_data;
 mod selection;
 mod selvalue;
+pub(crate) use format::CHAR_SIZE_PT;
 mod shell;
 mod sizepos;
 mod slideshow;

@@ -1010,6 +1010,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "combo-name-invalid",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "combo-size-invalid",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "color",
         attribute: None,
         vars: &[],
@@ -8837,16 +8851,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65812,
-            Self::En => 65812..130150,
-            Self::Es => 130150..199030,
-            Self::Fa => 199030..281888,
-            Self::Ja => 281888..352713,
-            Self::Ko => 352713..417966,
-            Self::PtBR => 417966..482460,
-            Self::PtPT => 482460..547009,
-            Self::Ru => 547009..641674,
-            Self::ZhHans => 641674..697714,
+            Self::De => 0..65944,
+            Self::En => 65944..130381,
+            Self::Es => 130381..199379,
+            Self::Fa => 199379..282392,
+            Self::Ja => 282392..353372,
+            Self::Ko => 353372..418751,
+            Self::PtBR => 418751..483355,
+            Self::PtPT => 483355..548027,
+            Self::Ru => 548027..642838,
+            Self::ZhHans => 642838..698987,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9472,6 +9486,12 @@ impl L10nLanguage {
     }
     pub fn msg_code(&self) -> String {
         self.0.msg("code", None).unwrap()
+    }
+    pub fn msg_combo_name_invalid(&self) -> String {
+        self.0.msg("combo-name-invalid", None).unwrap()
+    }
+    pub fn msg_combo_size_invalid(&self) -> String {
+        self.0.msg("combo-size-invalid", None).unwrap()
     }
     pub fn msg_color(&self) -> String {
         self.0.msg("color", None).unwrap()

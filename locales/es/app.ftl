@@ -177,6 +177,8 @@ closed-switched-to-name = cerrado; se cambió a { $name }
 # $title - argumento
 closed-title = se cerró { $title }
 code = Código
+combo-name-invalid = Escriba un nombre de fuente
+combo-size-invalid = El tamaño debe ser un número entre 4 y 200 pt
 color = Color
 color-fill-bkgnd-window = Fondo de relleno
 color-fill-window = Color de relleno

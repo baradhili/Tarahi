@@ -1294,6 +1294,10 @@ impl App {
             // no combo is live until #453's B-wave wires the font and
             // size application, so the channel is observed only.
             &mut |_pick: crate::ribbon::ComboPick| {},
+            // #452 A15: a combo's invalid inline edit routes its
+            // status note here — the shell wiring lands with #453's
+            // live combos (B10–B11).
+            &mut |_note: &str| {},
             &mut |label: &str| launcher = Some(label.to_string()),
             &mut |b, r, zone, popup_id| {
                 let anchor = anchors.get(anchor_ix).cloned();

@@ -16,7 +16,7 @@ fn small_button(b: RibbonButton) -> egui_kittest::Harness<'static, ()> {
         .with_size(egui::vec2(220.0, 60.0))
         .build_ui(move |ui| {
             dc_ui::theme::install(ui.ctx());
-            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
+            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
         });
     h.run();
     h
@@ -89,15 +89,15 @@ fn check_tri_state_paints_three_states() {
             ui.horizontal(|ui| {
                 RibbonButton::new(Icon::Grid, "Off", Action::ToggleGrid)
                     .check()
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
                 RibbonButton::new(Icon::Rulers, "On", Action::ToggleRulers)
                     .check()
                     .selected(true)
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
                 RibbonButton::new(Icon::Grid, "Mixed", Action::ToggleGrid)
                     .check()
                     .mixed()
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
+                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
             });
         });
     h.run();
@@ -202,7 +202,7 @@ fn zoned_split_reports_both_zones_in_paint_order() {
             .with_size(egui::vec2(220.0, 60.0))
             .build_ui(|ui| {
                 dc_ui::theme::install(ui.ctx());
-                b.show_small(ui, &mut |_btn, r, z, _id| zones.push((z, r.width())), &mut |_| {}, &mut |_| {});
+                b.show_small(ui, &mut |_btn, r, z, _id| zones.push((z, r.width())), &mut |_| {}, &mut |_| {}, &mut |_| {});
             });
         h.run();
     }
@@ -251,6 +251,7 @@ fn live_zoned_split() -> (Fired, PopupIdCell, egui_kittest::Harness<'static, ()>
                     },
                     &mut |_a| picks += 1,
                     &mut |_| {},
+                    &mut |_| {}
                 );
                 if click != dc_ui::ribbon::ButtonClick::None {
                     picks += 1;
@@ -335,7 +336,9 @@ fn big_zoned_split_caption_stays_the_face() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                let click = b.show_big(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
+                let click = b.show_big(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
+                &mut |_| {}
+            );
                 if click != dc_ui::ribbon::ButtonClick::None {
                     picks += 1;
                 }
@@ -417,7 +420,9 @@ fn furnished_rows_commit_and_close() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
+                &mut |_| {}
+            );
                 fired.set(fired.get() + picks);
             }
         });
@@ -468,7 +473,9 @@ fn submenu_opens_beside_and_commit_closes_the_chain() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
+                &mut |_| {}
+            );
                 fired.set(fired.get() + picks);
             }
         });
@@ -515,7 +522,7 @@ fn submenu_flips_side_at_a_narrow_window() {
             dc_ui::theme::install(ui.ctx());
             ui.horizontal(|ui| {
                 ui.add_space(90.0);
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
             });
         });
     h.run();
@@ -562,7 +569,9 @@ fn tall_menu_scrolls_to_the_last_row() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
+                &mut |_| {}
+            );
                 fired.set(fired.get() + picks);
             }
         });
@@ -672,7 +681,9 @@ fn sample_rows_paint_the_renderers_geometry() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {});
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
+                &mut |_| {}
+            );
                 fired.set(fired.get() + picks);
             }
         });
@@ -728,15 +739,18 @@ fn combo_picks_carry_their_value() {
                 dc_ui::theme::install(ui.ctx());
                 b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| {
                     actions.set(actions.get() + 1);
-                }, &mut |pick: ComboPick| picked.borrow_mut().push(pick));
+                }, &mut |pick: ComboPick| picked.borrow_mut().push(pick),
+                    &mut |_| {}
+                );
             }
         });
     h.run();
     // The control's a11y name is its label; the VALUE is painted in
     // the box (pinned by the golden below).
     assert!(h.query_by_label("Font").is_some(), "the control answers to its name");
-    // The whole face opens the plain-row list.
-    h.get_by_label("Font").click();
+    // A15: the CARET zone opens the plain-row list — the box itself
+    // arms the inline edit.
+    h.get_all_by_label_contains("(dropdown)").next().unwrap().click();
     h.run();
     h.run();
     assert!(h.query_by_label("Carlito").is_some(), "the row list opened");
@@ -749,7 +763,7 @@ fn combo_picks_carry_their_value() {
     assert_eq!(actions.get(), 0, "the Action channel did not fire");
     assert!(h.query_by_label("Noto Sans").is_none(), "the list closed");
     // The golden: the live value in the box, the caret beside it.
-    h.get_by_label("Font").click();
+    h.get_all_by_label_contains("(dropdown)").next().unwrap().click();
     h.run();
     h.run();
     h.snapshot_options(
@@ -773,8 +787,92 @@ fn combo_without_a_value_falls_back_to_the_label() {
         .with_size(egui::vec2(200.0, 60.0))
         .build_ui(|ui| {
             dc_ui::theme::install(ui.ctx());
-            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {});
+            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
         });
     h.run();
     assert!(h.query_by_label("Calibri").is_some(), "the label paints as the box text");
+}
+
+/// #452 A15: the combo's inline edit — a face click arms the edit
+/// seeded with the box text, typing edits, Enter validates and
+/// commits through `on_combo`, an INVALID input routes the note and
+/// commits nothing, and Esc discards.
+#[test]
+fn combo_inline_edit_commits_valid_and_rejects_invalid() {
+    use dc_ui::ribbon::{ComboPick, ComboValidate, MenuEntry};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::RefCell;
+    dc_ui::i18n::pin_english();
+    let picked: std::rc::Rc<RefCell<Vec<String>>> = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let notes: std::rc::Rc<RefCell<Vec<String>>> = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let b = RibbonButton::new(Icon::FontA, "Size", Action::Macros)
+        .combo()
+        .value("12")
+        .validator(ComboValidate::SizePt)
+        .menu(vec![MenuEntry::new("12", true, Action::Macros)]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 120.0))
+        .build_ui({
+            let picked = picked.clone();
+            let notes = notes.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |pick: ComboPick| {
+                    picked.borrow_mut().push(pick.value);
+                }, &mut |note: &str| notes.borrow_mut().push(note.to_string()));
+            }
+        });
+    h.run();
+    // A face click arms the edit seeded with the box text (the caret
+    // opens the list instead). Backspaces clear the seed; typing
+    // replaces it; Enter commits a valid size.
+    h.get_by_label("Size").click();
+    h.run();
+    let bs = |h: &egui_kittest::Harness<'_, ()>| {
+        h.event(egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: Some(egui::Key::Backspace),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    };
+    bs(&h);
+    bs(&h);
+    h.get_by_label("Size").type_text("14");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "the valid edit committed");
+    assert_eq!(picked.borrow()[0], "14");
+    assert!(notes.borrow().is_empty(), "no note for a valid edit");
+    // An invalid size: the note routes, nothing commits.
+    h.get_by_label("Size").click();
+    h.run();
+    bs(&h);
+    bs(&h);
+    h.get_by_label("Size").type_text("999");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "the invalid edit committed nothing");
+    assert_eq!(notes.borrow().len(), 1, "the invalid edit routed its note");
+    assert!(
+        notes.borrow()[0].contains("4"),
+        "the note names the bound: {}",
+        notes.borrow()[0]
+    );
+    // Esc discards the pending edit.
+    h.get_by_label("Size").type_text("20");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "Esc committed nothing");
+    h.get_by_label("Size").click();
+    h.run();
+    // A non-numeric size is invalid too.
+    bs(&h);
+    bs(&h);
+    h.get_by_label("Size").type_text("abc");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "a non-number committed nothing");
+    assert_eq!(notes.borrow().len(), 2, "a non-number routed its note");
 }

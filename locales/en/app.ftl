@@ -188,6 +188,8 @@ closed-switched-to-name = closed; switched to { $name }
 # $title (String) - argument
 closed-title = closed { $title }
 code = Code
+combo-name-invalid = Enter a font name
+combo-size-invalid = Size must be a number from 4 to 200 pt
 color = Color
 color-fill-bkgnd-window = Fill Background
 color-fill-window = Fill Color
