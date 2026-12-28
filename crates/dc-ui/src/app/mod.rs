@@ -1461,6 +1461,7 @@ mod pictures;
 mod pointer;
 mod refresh_data;
 mod selection;
+mod selvalue;
 mod shell;
 mod sizepos;
 mod slideshow;
