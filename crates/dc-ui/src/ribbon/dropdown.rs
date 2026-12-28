@@ -36,7 +36,11 @@ pub(crate) fn rows(ui: &mut Ui, entries: &[MenuEntry], on_action: &mut dyn FnMut
         if e.separator {
             ui.separator();
         }
-        if furnished {
+        if !e.submenu.is_empty() && e.enabled {
+            // A cascade row: the arrow IS the trailing slot (a hint
+            // would collide with it — hints belong to leaf rows).
+            submenu_row(ui, e, reserve, on_action);
+        } else if furnished {
             furnished_row(ui, e, reserve, on_action);
         } else {
             plain_row(ui, e, on_action);
@@ -117,6 +121,110 @@ fn furnished_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn 
             on_action(e.action);
             egui::Popup::close_all(ui.ctx());
         }
+    });
+}
+
+/// A cascade row (A8, DS-024): the row button with a trailing ▶
+/// (mirrored ◀ under RTL), opening a NESTED popup beside itself —
+/// the side that fits, with the mirrored side as the flip
+/// alternative at the screen edge. The submenu's rows ride the same
+/// [`rows`] painter, so a commit anywhere closes the whole chain
+/// (every pick's `Popup::close_all`).
+fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_action: &mut dyn FnMut(Action)) {
+    let rtl = crate::i18n::rtl();
+    ui.horizontal(|ui| {
+        if reserve {
+            let (g, _) = ui.allocate_exact_size(egui::vec2(GUTTER_W, 18.0), egui::Sense::hover());
+            paint_leading(ui, g, e);
+        }
+        let label = elide(ui, &e.label, LABEL_CAP);
+        let btn = ui.add_enabled(
+            e.enabled,
+            egui::Button::new(egui::RichText::new(label).size(11.5)),
+        );
+        hover_tip(&btn, e);
+        // The cascade arrow, trailing (leading under RTL) — the
+        // small caret's own geometry.
+        let t = crate::theme::shell_tokens(ui.visuals());
+        let ink = if e.enabled {
+            t.tab_text_inactive
+        } else {
+            egui::Color32::from_gray(185)
+        };
+        let br = btn.rect;
+        let c = if rtl {
+            egui::pos2(br.left() + 5.0, br.center().y)
+        } else {
+            egui::pos2(br.right() - 5.0, br.center().y)
+        };
+        let d = if rtl { -2.5 } else { 2.5 };
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(c.x - d, c.y - 3.0),
+                egui::pos2(c.x - d, c.y + 3.0),
+                egui::pos2(c.x + d, c.y),
+            ],
+            ink,
+            egui::Stroke::NONE,
+        ));
+        // The nested popup (A8): beside the row — RIGHT under LTR,
+        // the mirrored LEFT under `fa` — flipping to the other side
+        // (and below) when the screen edge leaves no room. It is a
+        // FORCED-open popup (egui's own submenu route): the popup
+        // memory holds ONE popup per viewport, so the PARENT flyout
+        // keeps its slot and this cascade's open state is the row's
+        // hover, bridged by the popup's last-frame rect (egui's
+        // `was_open_last_frame` read) so the pointer can cross into
+        // it. The chain closes through the picks' `close_all` and the
+        // parent's own close (nothing paints the cascade without it).
+        let (align, alts): (egui::RectAlign, Vec<egui::RectAlign>) = if rtl {
+            (
+                egui::RectAlign::LEFT_START,
+                vec![
+                    egui::RectAlign::RIGHT_START,
+                    egui::RectAlign::BOTTOM_START,
+                ],
+            )
+        } else {
+            (
+                egui::RectAlign::RIGHT_START,
+                vec![
+                    egui::RectAlign::LEFT_START,
+                    egui::RectAlign::BOTTOM_START,
+                ],
+            )
+        };
+        let sub_id = btn.id.with("dc-ribbon-submenu");
+        let pointer = ui.ctx().pointer_hover_pos();
+        let in_sub = ui
+            .ctx()
+            .read_response(sub_id)
+            .is_some_and(|r| pointer.is_some_and(|p| r.rect.contains(p)));
+        let open = e.enabled && (btn.hovered() || in_sub);
+        if open {
+            // Register the open cascade with the parent menu's state
+            // (egui's own submenu rule): the parent then knows a
+            // submenu is open and does not close on this row's click.
+            egui::menu::MenuState::from_ui(ui, |state, _| {
+                state.open_item = Some(sub_id);
+            });
+        }
+        let mut popup = egui::Popup::from_response(&btn)
+            .id(sub_id)
+            .kind(egui::PopupKind::Menu)
+            .open(open)
+            .align(align)
+            .align_alternatives(&alts)
+            .close_behavior(egui::PopupCloseBehavior::IgnoreClicks);
+        popup = if rtl {
+            popup.layout(egui::Layout::right_to_left(egui::Align::Min))
+        } else {
+            popup.layout(egui::Layout::top_down_justified(egui::Align::Min))
+        };
+        popup.show(|ui| {
+            ui.set_min_width(150.0);
+            rows(ui, &e.submenu, on_action);
+        });
     });
 }
 

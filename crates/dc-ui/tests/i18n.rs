@@ -1435,3 +1435,48 @@ fn rtl_data_selector_mirrors_its_chrome() {
         "the sub-dialog's footer runs on from the visual left — OK, Cancel: {ok_rect:?} {sub_cancel_rect:?} (title {sub_title:?})"
     );
 }
+
+/// #452 A8: the RTL chrome mirrors the cascade — under `fa` the
+/// submenu opens to the LEFT of its parent row (the mirrored side;
+/// `design/variants-colours.png`'s Colors ▶ in an RTL edition).
+/// Widget-level, no shell: the geometry is the dropdown's own.
+#[test]
+fn persian_chrome_mirrors_the_submenu_side() {
+    use dc_ui::ribbon::{Icon, MenuEntry, RibbonButton};
+    use egui_kittest::kittest::Queryable;
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+    let b = RibbonButton::new(Icon::Shapes, "Cascade", dc_ui::ribbon::Action::Macros).menu(vec![
+        MenuEntry::new("Top", true, dc_ui::ribbon::Action::ToggleGrid),
+        MenuEntry::new("More", true, dc_ui::ribbon::Action::Macros).submenu(vec![
+            MenuEntry::new("Child A", true, dc_ui::ribbon::Action::ToggleRulers),
+            MenuEntry::new("Child B", true, dc_ui::ribbon::Action::Macros),
+        ]),
+    ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(240.0, 80.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    let menu_right = h.get_by_label("Top").rect().right();
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the mirrored submenu's rows render")
+        .rect();
+    assert!(
+        child.right() <= menu_right,
+        "under fa the cascade opens LEFT of its parent row (child right {} vs menu right {})",
+        child.right(),
+        menu_right
+    );
+}

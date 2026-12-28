@@ -396,3 +396,104 @@ fn furnished_rows_commit_and_close() {
         "the flyout closed after the pick (I5)"
     );
 }
+
+/// The A8 cascade fixture: a Menu-kind button whose second row
+/// cascades into two child rows.
+fn cascade_button() -> RibbonButton {
+    use dc_ui::ribbon::{MenuEntry, ToggleState};
+    RibbonButton::new(Icon::Shapes, "Cascade", Action::Macros).menu(vec![
+        MenuEntry::new("Top", true, Action::ToggleGrid),
+        MenuEntry::new("More", true, Action::Macros).submenu(vec![
+            MenuEntry::new("Child A", true, Action::ToggleRulers).check(ToggleState::On),
+            MenuEntry::new("Child B", true, Action::Macros),
+        ]),
+    ])
+}
+
+/// #452 A8: the cascade opens to the SIDE of its row, and a commit
+/// inside the submenu closes the WHOLE chain (I5).
+#[test]
+fn submenu_opens_beside_and_commit_closes_the_chain() {
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let b = cascade_button();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(240.0, 80.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    let parent_row = h.get_by_label("Top").rect();
+    // Open the cascade (hover opens it; click for determinism).
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the submenu's rows render")
+        .rect();
+    // SIDE placement: the submenu's left edge sits at or past the
+    // parent menu's row (not below it).
+    assert!(
+        child.left() >= parent_row.left(),
+        "the cascade opens beside its row, not indented under it"
+    );
+    // A commit inside the chain closes the WHOLE chain.
+    h.get_by_label("Child A").click();
+    h.run();
+    assert_eq!(fired.get(), 1, "the child pick committed");
+    assert!(
+        h.query_by_label("Top").is_none() && h.query_by_label("Child B").is_none(),
+        "both levels of the chain closed after the pick (I5)"
+    );
+}
+
+/// #452 A8: near the screen's right edge the cascade flips to the
+/// LEFT of its row (the side that fits — egui's align alternatives,
+/// proven here so the widget owns the behavior).
+#[test]
+fn submenu_flips_side_at_a_narrow_window() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let b = cascade_button();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(200.0, 80.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            ui.horizontal(|ui| {
+                ui.add_space(90.0);
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {});
+            });
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    let parent_menu_right = h.get_by_label("Top").rect().right();
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the submenu's rows render")
+        .rect();
+    assert!(
+        child.right() <= parent_menu_right + 40.0,
+        "the cascade flipped left of its row at the window edge (child right {child:?} vs menu right {parent_menu_right})"
+    );
+    assert!(
+        child.right() <= 200.0,
+        "the submenu stays inside the narrow window"
+    );
+}
