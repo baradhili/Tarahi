@@ -509,6 +509,7 @@ refresh-data-no-source = источник не указан
 refresh-data-tip = Обновить данные… — обновите выбранные наборы записей из их указанных источников
 refresh-data-title = Обновить данные
 
+ribbon-arrow-zone = { $label } (раскрывающийся список)
 routing-appearance = Оформление:
 
 routing-deferred = Маршрутизация соединителей пока недоступна.

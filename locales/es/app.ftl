@@ -538,6 +538,7 @@ refresh-data-no-source = sin origen indicado
 refresh-data-tip = Actualizar datos… — actualice los conjuntos de datos que elija desde sus orígenes indicados
 refresh-data-title = Actualizar datos
 
+ribbon-arrow-zone = { $label } (desplegable)
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.

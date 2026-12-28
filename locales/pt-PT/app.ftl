@@ -499,6 +499,7 @@ refresh-data-no-source = nenhuma origem nomeada
 refresh-data-tip = Atualizar Dados… — atualiza os conjuntos de registos que escolher a partir das suas origens nomeadas
 refresh-data-title = Atualizar Dados
 
+ribbon-arrow-zone = { $label } (menu suspenso)
 routing-appearance = Aparência:
 
 routing-deferred = O encaminhamento de conetores ainda não está disponível.

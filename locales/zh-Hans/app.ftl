@@ -489,6 +489,7 @@ refresh-data-no-source = 未指定源
 refresh-data-tip = 刷新数据… — 从已命名的源刷新您选择的记录集
 refresh-data-title = 刷新数据
 
+ribbon-arrow-zone = { $label }（下拉）
 routing-appearance = 外观：
 
 routing-deferred = 连接线布线尚不可用。

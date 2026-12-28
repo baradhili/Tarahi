@@ -518,6 +518,7 @@ refresh-data-no-source = keine Quelle angegeben
 refresh-data-tip = Daten aktualisieren … — die ausgewählten Datensätze aus ihren angegebenen Quellen aktualisieren
 refresh-data-title = Daten aktualisieren
 
+ribbon-arrow-zone = { $label } (Dropdown)
 routing-appearance = Darstellung:
 
 routing-deferred = Konnektor-Routing ist noch nicht verfügbar.
@@ -2047,6 +2048,8 @@ refresh-data-no-source = no source named
 refresh-data-tip = Refresh Data… — refresh the recordsets you choose from their named sources
 refresh-data-title = Refresh Data
 
+# $label (String) - the control's visible label
+ribbon-arrow-zone = { $label } (dropdown)
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.
@@ -3623,6 +3626,7 @@ refresh-data-no-source = sin origen indicado
 refresh-data-tip = Actualizar datos… — actualice los conjuntos de datos que elija desde sus orígenes indicados
 refresh-data-title = Actualizar datos
 
+ribbon-arrow-zone = { $label } (desplegable)
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.
@@ -5144,6 +5148,7 @@ refresh-data-no-source = منبعی نام برده نشده
 refresh-data-tip = بازخوانی داده… — مجموعه‌داده‌های انتخابی را از منابع نام‌برده‌شان بازخوانید
 refresh-data-title = بازخوانی داده
 
+ribbon-arrow-zone = { $label } (کشویی)
 routing-appearance = نمود:
 
 routing-deferred = مسیریابی اتصال‌دهنده‌ها هنوز در دسترس نیست.
@@ -6595,6 +6600,7 @@ refresh-data-no-source = ソース未指定
 refresh-data-tip = データの更新… — 選択したレコードセットを指定されたソースから更新します
 refresh-data-title = データの更新
 
+ribbon-arrow-zone = { $label }（ドロップダウン）
 routing-appearance = 外観：
 
 routing-deferred = コネクタのルーティングはまだ利用できません。
@@ -7957,6 +7963,7 @@ refresh-data-no-source = 지정된 원본 없음
 refresh-data-tip = 데이터 새로 고침… — 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다
 refresh-data-title = 데이터 새로 고침
 
+ribbon-arrow-zone = { $label } (드롭다운)
 routing-appearance = 모양:
 
 routing-deferred = 연결선 라우팅은 아직 사용할 수 없습니다.
@@ -9327,6 +9334,7 @@ refresh-data-no-source = nenhuma origem nomeada
 refresh-data-tip = Atualizar Dados… — atualiza os conjuntos de registros que você escolher a partir de suas origens nomeadas
 refresh-data-title = Atualizar Dados
 
+ribbon-arrow-zone = { $label } (suspenso)
 routing-appearance = Aparência:
 
 routing-deferred = O roteamento de conectores ainda não está disponível.
@@ -10724,6 +10732,7 @@ refresh-data-no-source = nenhuma origem nomeada
 refresh-data-tip = Atualizar Dados… — atualiza os conjuntos de registos que escolher a partir das suas origens nomeadas
 refresh-data-title = Atualizar Dados
 
+ribbon-arrow-zone = { $label } (menu suspenso)
 routing-appearance = Aparência:
 
 routing-deferred = O encaminhamento de conetores ainda não está disponível.
@@ -12131,6 +12140,7 @@ refresh-data-no-source = источник не указан
 refresh-data-tip = Обновить данные… — обновите выбранные наборы записей из их указанных источников
 refresh-data-title = Обновить данные
 
+ribbon-arrow-zone = { $label } (раскрывающийся список)
 routing-appearance = Оформление:
 
 routing-deferred = Маршрутизация соединителей пока недоступна.
@@ -13542,6 +13552,7 @@ refresh-data-no-source = 未指定源
 refresh-data-tip = 刷新数据… — 从已命名的源刷新您选择的记录集
 refresh-data-title = 刷新数据
 
+ribbon-arrow-zone = { $label }（下拉）
 routing-appearance = 外观：
 
 routing-deferred = 连接线布线尚不可用。

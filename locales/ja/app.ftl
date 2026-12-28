@@ -491,6 +491,7 @@ refresh-data-no-source = ソース未指定
 refresh-data-tip = データの更新… — 選択したレコードセットを指定されたソースから更新します
 refresh-data-title = データの更新
 
+ribbon-arrow-zone = { $label }（ドロップダウン）
 routing-appearance = 外観：
 
 routing-deferred = コネクタのルーティングはまだ利用できません。

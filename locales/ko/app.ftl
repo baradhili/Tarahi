@@ -492,6 +492,7 @@ refresh-data-no-source = 지정된 원본 없음
 refresh-data-tip = 데이터 새로 고침… — 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다
 refresh-data-title = 데이터 새로 고침
 
+ribbon-arrow-zone = { $label } (드롭다운)
 routing-appearance = 모양:
 
 routing-deferred = 연결선 라우팅은 아직 사용할 수 없습니다.

@@ -566,6 +566,8 @@ refresh-data-no-source = no source named
 refresh-data-tip = Refresh Data… — refresh the recordsets you choose from their named sources
 refresh-data-title = Refresh Data
 
+# $label (String) - the control's visible label
+ribbon-arrow-zone = { $label } (dropdown)
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.

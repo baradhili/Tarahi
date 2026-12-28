@@ -40,6 +40,49 @@ pub enum ControlKind {
     Combo,
 }
 
+/// Which zone of a zoned control an observation (badge rect, a11y
+/// node, keytip) belongs to (#452 A4, DS-023): a Split with rows is
+/// TWO controls — the face runs the command, the arrow strip opens
+/// the rows. Every other kind is one `Face` zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlZone {
+    /// The command face: the whole control minus a zoned Split's
+    /// arrow strip.
+    Face,
+    /// The 11–12 px arrow strip of a zoned Split (DS-023).
+    Arrow,
+}
+
+use egui::Rect;
+
+/// DS-023's arrow-strip geometry (invariant I3): 12 px wide on small
+/// controls (a trailing column at the physical right edge — the
+/// caret's own column, unmirrored under RTL per 452-D5), 12 px tall
+/// on big ones (a bottom strip through the caret's row).
+pub(crate) const ARROW_STRIP: f32 = 12.0;
+
+/// The arrow strip's rect inside a laid-out control rect. `big`
+/// picks the big-button orientation (bottom strip) over the small
+/// one (trailing column).
+pub(crate) fn arrow_strip(r: Rect, big: bool) -> Rect {
+    if big {
+        // The big caret paints at r.top() + 47.0; the strip centers
+        // on it and spans the control's width.
+        let cy = r.top() + 47.0;
+        Rect::from_min_max(
+            egui::pos2(r.left(), cy - ARROW_STRIP / 2.0),
+            egui::pos2(r.right(), cy + ARROW_STRIP / 2.0),
+        )
+    } else {
+        // The small caret paints at r.right() - 6.0 — the strip's
+        // center column.
+        Rect::from_min_max(
+            egui::pos2(r.right() - ARROW_STRIP, r.top()),
+            egui::pos2(r.right(), r.bottom()),
+        )
+    }
+}
+
 /// Where a dropdown-owning control's content comes from (#452).
 /// Orthogonal to the rows data itself: `Rows` is the ribbon-built
 /// [`MenuEntry`](super::MenuEntry) list; `App` means the ACTION opens
@@ -84,5 +127,30 @@ mod tests {
                 assert_ne!(a, b);
             }
         }
+    }
+
+    /// I3: the strip is 12 px on its narrow axis and hugs the caret's
+    /// own position — a trailing column on small controls, a bottom
+    /// strip on big ones, both spanning the control's other axis.
+    #[test]
+    fn arrow_strip_geometry() {
+        let small = egui::Rect::from_min_size(egui::pos2(100.0, 10.0), egui::vec2(80.0, 22.0));
+        let s = arrow_strip(small, false);
+        assert_eq!(s.width(), 12.0);
+        assert_eq!(s.right(), small.right());
+        assert_eq!(s.top(), small.top());
+        assert_eq!(s.bottom(), small.bottom());
+        // The painted caret sits at r.right() - 6.0: the strip's
+        // center column.
+        assert_eq!(s.center().x, small.right() - 6.0);
+
+        let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(58.0, 72.0));
+        let b = arrow_strip(big, true);
+        assert_eq!(b.height(), 12.0);
+        assert_eq!(b.left(), big.left());
+        assert_eq!(b.right(), big.right());
+        // The painted big caret sits at r.top() + 47.0: the strip's
+        // center row.
+        assert_eq!(b.center().y, big.top() + 47.0);
     }
 }

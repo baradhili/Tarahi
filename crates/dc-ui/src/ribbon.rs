@@ -5,7 +5,7 @@
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
-use self::control::{ControlKind, MenuSource};
+use self::control::{arrow_strip, ControlKind, ControlZone, MenuSource};
 use crate::theme;
 
 /// Per-tab content modules (#252): each tab's group layout lives in
@@ -139,11 +139,17 @@ pub(crate) fn anchor_labels(tab: Tab, ctx: &TabCtx) -> Vec<String> {
     for g in build(en, tab, ctx) {
         for col in g.cols {
             match col {
-                Col::Big(b) => out.push(b.a11y_label().to_string()),
-                Col::Stack(v) => out.extend(v.iter().map(|b| b.a11y_label().to_string())),
+                Col::Big(b) => push_labels(&mut out, &b),
+                Col::Stack(v) => {
+                    for b in &v {
+                        push_labels(&mut out, b);
+                    }
+                }
                 Col::Grid(rows) => {
                     for row in rows {
-                        out.extend(row.iter().map(|b| b.a11y_label().to_string()));
+                        for b in &row {
+                            push_labels(&mut out, b);
+                        }
                     }
                 }
             }
@@ -153,6 +159,17 @@ pub(crate) fn anchor_labels(tab: Tab, ctx: &TabCtx) -> Vec<String> {
         out.reverse();
     }
     out
+}
+
+/// One control's anchor labels: the face label, plus the arrow
+/// zone's label when the control is a zoned Split (#452 A4) — both
+/// in paint order, so the positional zip pairs each badge with its
+/// own zone's English name under RTL as well.
+fn push_labels(out: &mut Vec<String>, b: &RibbonButton) {
+    out.push(b.a11y_label().to_string());
+    if b.split_zoned() {
+        out.push(RibbonButton::arrow_label_en(b.a11y_label()));
+    }
 }
 
 /// Where a Slide Show starts (#130): F5 and the ribbon button run
@@ -1927,9 +1944,67 @@ impl RibbonButton {
         self.alt.as_deref().unwrap_or(&self.label)
     }
 
+    /// #452 (I2): a Split with ribbon-owned rows is ZONED — two hit
+    /// rects, two a11y nodes, two keytip badges (face = the command,
+    /// arrow = open the dropdown). Every other control is one zone.
+    pub(crate) fn split_zoned(&self) -> bool {
+        self.kind == ControlKind::Split
+            && self.menu_source == MenuSource::Rows
+            && !self.menu.is_empty()
+    }
+
+    /// The arrow zone's a11y label (#452 A4): the control's name plus
+    /// the dropdown suffix — the two zones publish DISTINCT names so
+    /// screen readers, kittest and the keytip anchor zip can tell
+    /// them apart.
+    pub(crate) fn arrow_label(&self) -> String {
+        crate::i18n::strs().msg_ribbon_arrow_zone(self.a11y_label())
+    }
+
+    /// The ENGLISH arrow-zone label — the anchor form
+    /// [`anchor_labels`] emits for the arrow zone (the #257
+    /// non-Latin keytip scheme: letters key off English).
+    pub(crate) fn arrow_label_en(label: &str) -> String {
+        format!("{label} (dropdown)")
+    }
+
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
         self
+    }
+
+    /// #452 A4: the arrow zone of a zoned Split — the 12 px strip
+    /// (I3) gets its own interact rect and its own `WidgetInfo`
+    /// publishing the dropdown-suffixed label (I2). Geometry + a11y
+    /// only in A4; A5 gives the zone its click behavior (hover-only
+    /// here, so the whole-face response keeps owning clicks until
+    /// then). Returns `None` for unzoned controls.
+    fn zoned_arrow(
+        &self,
+        ui: &mut Ui,
+        r: Rect,
+        big: bool,
+        face: &egui::Response,
+        on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
+    ) -> Option<egui::Response> {
+        if !self.split_zoned() {
+            return None;
+        }
+        let strip = arrow_strip(r, big);
+        // on_rect with the zone: the badge collector's second entry.
+        // Paint-order contract (face, then arrow) holds under RTL
+        // too — the zones are physical, only the tree order flips.
+        on_rect(self, strip, ControlZone::Arrow);
+        let resp = ui.interact(
+            strip,
+            face.id.with("dc-ribbon-split-arrow"),
+            Sense::hover(),
+        );
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.arrow_label())
+        });
+        let resp = resp.on_hover_text(&self.tip);
+        Some(resp)
     }
 
     fn paint_frame(&self, ui: &Ui, r: Rect, resp: &egui::Response) {
@@ -1963,16 +2038,19 @@ impl RibbonButton {
 
     /// Visio "hero" button: large icon above the label. `on_rect`
     /// observes the laid-out rect (the #184 keytip badge collector);
-    /// `on_action` receives the flyout entry picks (#212).
+    /// `on_action` receives the flyout entry picks (#212). #452 A4:
+    /// a zoned Split calls back for BOTH zones (face, then arrow) so
+    /// the badge/a11y tree carries two entries.
     pub fn show_big(
         &self,
         ui: &mut Ui,
-        on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+        on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
         on_action: &mut dyn FnMut(Action),
     ) -> ButtonClick {
         let size = Vec2::new(58.0, 72.0);
         let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-        on_rect(self, r);
+        on_rect(self, r, ControlZone::Face);
+        let _arrow = self.zoned_arrow(ui, r, true, &resp, on_rect);
         // The caption is a painted galley — attach its text for
         // screen readers and keyboard focus (GitHub #56).
         resp.widget_info(|| {
@@ -2055,10 +2133,11 @@ impl RibbonButton {
     /// narrow column, Visio small-button style). `on_rect` observes
     /// the laid-out rect (the #184 keytip badge collector); a checkbox
     /// button (#212, DS-017) paints a tick box in the icon slot.
+    /// #452 A4: a zoned Split calls back for BOTH zones.
     pub fn show_small(
         &self,
         ui: &mut Ui,
-        on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+        on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
         on_action: &mut dyn FnMut(Action),
     ) -> ButtonClick {
         let h = 22.0;
@@ -2078,7 +2157,8 @@ impl RibbonButton {
                 }
         });
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
-        on_rect(self, r);
+        on_rect(self, r, ControlZone::Face);
+        let _arrow = self.zoned_arrow(ui, r, false, &resp, on_rect);
         // Painted galley caption — name the control (GitHub #56); the
         // compact icon-only tier carries its name in `alt` (#252).
         // The checkbox tier also PUBLISHES its checked state — a bare
@@ -2351,7 +2431,7 @@ fn show_col(
     ui: &mut Ui,
     col: &Col,
     on_action: &mut dyn FnMut(Action),
-    on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+    on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
 ) {
     let fire = |on_action: &mut dyn FnMut(Action), b: &RibbonButton, c: ButtonClick| match c {
         ButtonClick::None => {}
@@ -2397,7 +2477,7 @@ pub fn content_row(
     groups: &[Group],
     on_action: &mut dyn FnMut(Action),
     on_launcher: &mut dyn FnMut(&str),
-    on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+    on_rect: &mut dyn FnMut(&RibbonButton, Rect, ControlZone),
 ) {
     let t = theme::shell_tokens(ui.visuals());
     let mut spans: Vec<(String, f32, f32, bool)> = Vec::new();

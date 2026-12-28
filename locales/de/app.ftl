@@ -515,6 +515,7 @@ refresh-data-no-source = keine Quelle angegeben
 refresh-data-tip = Daten aktualisieren … — die ausgewählten Datensätze aus ihren angegebenen Quellen aktualisieren
 refresh-data-title = Daten aktualisieren
 
+ribbon-arrow-zone = { $label } (Dropdown)
 routing-appearance = Darstellung:
 
 routing-deferred = Konnektor-Routing ist noch nicht verfügbar.

@@ -508,6 +508,7 @@ refresh-data-no-source = منبعی نام برده نشده
 refresh-data-tip = بازخوانی داده… — مجموعه‌داده‌های انتخابی را از منابع نام‌برده‌شان بازخوانید
 refresh-data-title = بازخوانی داده
 
+ribbon-arrow-zone = { $label } (کشویی)
 routing-appearance = نمود:
 
 routing-deferred = مسیریابی اتصال‌دهنده‌ها هنوز در دسترس نیست.

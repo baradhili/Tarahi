@@ -1291,16 +1291,25 @@ impl App {
             &groups,
             &mut |a| dispatch(a, &mut act),
             &mut |label: &str| launcher = Some(label.to_string()),
-            &mut |b, r| {
+            &mut |b, r, zone| {
                 let anchor = anchors.get(anchor_ix).cloned();
                 anchor_ix += 1;
+                // #452 A4: the arrow zone of a zoned Split publishes
+                // its own label (the dropdown-suffixed form) — two
+                // badges, two a11y names (I2). The Hit stays the
+                // action for now; A5 routes the arrow letter to
+                // opening the dropdown.
+                let label = match zone {
+                    crate::ribbon::control::ControlZone::Face => b.a11y_label().into(),
+                    crate::ribbon::control::ControlZone::Arrow => b.arrow_label(),
+                };
                 badges.push(crate::keytips::Badge {
                     rect: r,
                     key: String::new(),
                     hit: crate::keytips::Hit::Action {
                         action: b.action,
                         enabled: b.enabled,
-                        label: b.a11y_label().into(),
+                        label,
                     },
                     anchor,
                 });

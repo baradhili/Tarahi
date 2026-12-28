@@ -3229,6 +3229,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "ribbon-arrow-zone",
+        attribute: None,
+        vars: &["label"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "routing-appearance",
         attribute: None,
         vars: &[],
@@ -8837,16 +8844,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65859,
-            Self::En => 65859..130189,
-            Self::Es => 130189..199107,
-            Self::Fa => 199107..282029,
-            Self::Ja => 282029..352895,
-            Self::Ko => 352895..418199,
-            Self::PtBR => 418199..482734,
-            Self::PtPT => 482734..547324,
-            Self::Ru => 547324..642050,
-            Self::ZhHans => 642050..698128,
+            Self::De => 0..65901,
+            Self::En => 65901..130321,
+            Self::Es => 130321..199284,
+            Self::Fa => 199284..282250,
+            Self::Ja => 282250..353174,
+            Self::Ko => 353174..418524,
+            Self::PtBR => 418524..483101,
+            Self::PtPT => 483101..547738,
+            Self::Ru => 547738..642539,
+            Self::ZhHans => 642539..698660,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10644,6 +10651,12 @@ impl L10nLanguage {
     }
     pub fn msg_refresh_data_title(&self) -> String {
         self.0.msg("refresh-data-title", None).unwrap()
+    }
+    /// $label (String) - the control's visible label
+    pub fn msg_ribbon_arrow_zone<F0: AsRef<str>>(&self, label: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("label", label.as_ref());
+        self.0.msg("ribbon-arrow-zone", Some(_args)).unwrap()
     }
     pub fn msg_routing_appearance(&self) -> String {
         self.0.msg("routing-appearance", None).unwrap()
