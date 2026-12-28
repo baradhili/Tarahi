@@ -2054,6 +2054,118 @@ fn polyline_to_skips_a_vertex_on_its_endpoint() {
     }
 }
 
+/// The sibling of the PolylineTo skip above: a straight LineTo walk
+/// that PADS its run with repeated endpoint rows (the UI router's
+/// classic 4-row contract, #555) keeps its arrowhead. The shaft is
+/// still trimmed to the kind-4 setback (0.8375 − 0.09083 = 0.74667);
+/// only the head was lost, because `path_frames` took its end tangent
+/// from the last — zero-length — segment.
+#[test]
+fn padded_duplicate_rows_keep_their_arrowhead() {
+    let mut s = shape_at(1, (2.0, 2.0), 1.0, 1.0, 0.0);
+    let mut rows = vec![geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)])];
+    for ix in 2..=4 {
+        rows.push(geo_row(ix, "LineTo", &[("X", 0.0), ("Y", 0.8375)]));
+    }
+    push_geo(&mut s, rows);
+    s.sheet.set_cell("EndArrow", Cell::value("4"));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        svg.contains("dc-ah"),
+        "the padded walk draws its head: {svg}"
+    );
+    assert!(
+        svg.contains("L 0.00000 -0.74667"),
+        "the shaft is trimmed to the setback: {svg}"
+    );
+}
+
+/// A walk of nothing but zero-length segments draws no head at all —
+/// the backward/forward tangent search of #555 manufactures a
+/// direction from padding only.
+#[test]
+fn padded_all_zero_length_walk_draws_no_arrowhead() {
+    let mut s = shape_at(1, (2.0, 2.0), 1.0, 1.0, 0.0);
+    let mut rows = vec![geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)])];
+    for ix in 2..=3 {
+        rows.push(geo_row(ix, "LineTo", &[("X", 0.0), ("Y", 0.0)]));
+    }
+    push_geo(&mut s, rows);
+    s.sheet.set_cell("EndArrow", Cell::value("4"));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        !svg.contains("dc-ah"),
+        "a degenerate walk draws no head: {svg}"
+    );
+}
+
+/// The #227 closure gate reads the walk's TRUE end, so a closed walk
+/// padded with trailing endpoint copies stays headless — the padding
+/// does not sneak the backward search past the gate.
+#[test]
+fn padded_closed_walk_draws_no_arrowhead() {
+    let mut s = shape_at(1, (2.0, 2.0), 1.0, 1.0, 0.0);
+    let mut rows = vec![geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)])];
+    let corners = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)];
+    for (i, (x, y)) in corners.into_iter().enumerate() {
+        rows.push(geo_row(i as i64 + 2, "LineTo", &[("X", x), ("Y", y)]));
+    }
+    // Two trailing endpoint copies on top of the closing corner.
+    for ix in 6..=7 {
+        rows.push(geo_row(ix, "LineTo", &[("X", 0.0), ("Y", 0.0)]));
+    }
+    push_geo(&mut s, rows);
+    s.sheet.set_cell("EndArrow", Cell::value("5"));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        !svg.contains("dc-ah"),
+        "a padded closed walk draws no head: {svg}"
+    );
+}
+
+/// A curve followed by a zero-length tail keeps the CURVE's end
+/// tangent: the search past the padding lands on the C segment, whose
+/// tangent (2−1, −0−(−1)) points at 45° — not the 0° chord from the
+/// path start.
+#[test]
+fn curve_with_a_zero_length_tail_keeps_its_arrow_tangent() {
+    let mut s = shape_at(1, (2.0, 2.0), 1.0, 1.0, 0.0);
+    push_geo(
+        &mut s,
+        vec![
+            geo_row(1, "MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+            geo_row(
+                2,
+                "CubicBezTo",
+                &[
+                    ("X", 3.0),
+                    ("Y", 0.0),
+                    ("A", 1.0),
+                    ("B", 1.0),
+                    ("C", 2.0),
+                    ("D", 1.0),
+                ],
+            ),
+            geo_row(3, "LineTo", &[("X", 3.0), ("Y", 0.0)]),
+            geo_row(4, "LineTo", &[("X", 3.0), ("Y", 0.0)]),
+        ],
+    );
+    s.sheet.set_cell("EndArrow", Cell::value("2"));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        svg.contains("dc-ah"),
+        "the curve's padded tail keeps its head: {svg}"
+    );
+    assert!(
+        svg.contains(r#"translate(3.00000 0.00000) rotate(45.0000)"#),
+        "the head rides the curve's end tangent, not the chord: {svg}"
+    );
+}
+
 /// PolylineTo walks its POLYLINE() vertices (Visio 2021 witness,
 /// t05): fractions of Width/Height for type 0, absolute local
 /// coordinates for type 1, then the row's X/Y endpoint — the

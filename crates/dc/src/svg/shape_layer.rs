@@ -2785,23 +2785,44 @@ fn path_command_arity(c: char) -> Option<usize> {
 
 /// Parse emitted path data into (letter, floats) commands; None when
 /// anything deviates from the emitter's strict absolute M/L/Q/C/A
-/// shape (the caller keeps the untrimmed path).
+/// shape (the caller keeps the untrimmed path). A command letter
+/// glued to the preceding number (`3.00000L`, the C/Q emitters'
+/// trimmed endpoint) still parses — legal SVG grammar (#555).
 fn parse_path_commands(d: &str) -> Option<Vec<(char, Vec<f64>)>> {
     let mut cmds: Vec<(char, Vec<f64>)> = Vec::new();
     let mut cur: Option<(char, Vec<f64>)> = None;
     for tok in d.split_whitespace() {
-        let mut chars = tok.chars();
-        let first = chars.next().unwrap_or(' ');
-        if chars.count() == 0 && first.is_ascii_alphabetic() {
-            if let Some((c, f)) = cur.take() {
-                if path_command_arity(c) != Some(f.len()) {
+        // A command letter may glue to the preceding number with no
+        // separating space (`3.00000L`) — legal SVG path grammar, and
+        // exactly what the C/Q emitters' trimmed endpoints produce, a
+        // form `trim_path` and the head frames must still read (#555's
+        // curve-with-a-tail guard). Split the token at the letter so
+        // the number still lands in the current command; anything
+        // beyond that one glued letter stays unparseable.
+        let pieces: Vec<&str> = match tok.char_indices().find(|(_, c)| c.is_ascii_alphabetic()) {
+            Some((i, _)) if i > 0 => {
+                let (num, cmd) = tok.split_at(i);
+                if !cmd[1..].is_empty() {
                     return None;
                 }
-                cmds.push((c, f));
+                vec![num, cmd]
             }
-            cur = Some((first, Vec::new()));
-        } else {
-            cur.as_mut()?.1.push(tok.parse::<f64>().ok()?);
+            _ => vec![tok],
+        };
+        for piece in pieces {
+            let mut chars = piece.chars();
+            let first = chars.next().unwrap_or(' ');
+            if chars.count() == 0 && first.is_ascii_alphabetic() {
+                if let Some((c, f)) = cur.take() {
+                    if path_command_arity(c) != Some(f.len()) {
+                        return None;
+                    }
+                    cmds.push((c, f));
+                }
+                cur = Some((first, Vec::new()));
+            } else {
+                cur.as_mut()?.1.push(piece.parse::<f64>().ok()?);
+            }
         }
     }
     if let Some((c, f)) = cur.take() {
@@ -3174,7 +3195,11 @@ fn seg_end_tangent(c: char, f: &[f64], s: (f64, f64)) -> Option<(f64, f64)> {
 /// chord otherwise; needs two distinct points. `M`-only, malformed,
 /// or CLOSED single-subpath data returns None (the caller skips the
 /// heads but keeps the shaft — #227: a closed geometry draws no line
-/// ends).
+/// ends). Zero-length padding rows take no tangent (#555): a straight
+/// walk that repeats its endpoint — the router's classic 4-row
+/// contract — searches the END frame backward for the last segment
+/// with a direction and the BEGIN frame forward for the first, while
+/// both tips stay anchored at the path's true start and end.
 fn path_frames(d: &str) -> Option<(HeadFrame, HeadFrame)> {
     let cmds = parse_path_commands(d)?;
     let segs = path_segments(&cmds)?;
@@ -3189,7 +3214,9 @@ fn path_frames(d: &str) -> Option<(HeadFrame, HeadFrame)> {
     // `trim_path` uses to refuse trimming a loop). Multi-subpath
     // sections take no heads either — the same evidence note
     // `trim_path` carries (Visio gives them no heads; CodeRabbit
-    // flagged the last-subpath-closed case, #278).
+    // flagged the last-subpath-closed case, #278). The walk's TRUE end
+    // — not the last segment with a direction — is what closes, so a
+    // padded closed walk stays headless too.
     if cmds.iter().filter(|(c, _)| *c == 'M').count() != 1 {
         return None;
     }
@@ -3198,18 +3225,29 @@ fn path_frames(d: &str) -> Option<(HeadFrame, HeadFrame)> {
     if ((last_end.0 - start.0).powi(2) + (last_end.1 - start.1).powi(2)).sqrt() < 1e-9 {
         return None;
     }
-    let begin = seg_start_tangent(first.0, &first.1, first.2)
-        .or_else(|| {
-            let (dx, dy) = (first.3 .0 - first.2 .0, first.3 .1 - first.2 .1);
-            (dx * dx + dy * dy > eps).then_some((dx, dy))
+    // Each search falls back to the candidate's own chord when its
+    // true tangent is unavailable (a degenerate control layout).
+    let chord = |seg: &PathSeg| {
+        let (dx, dy) = (seg.3 .0 - seg.2 .0, seg.3 .1 - seg.2 .1);
+        (dx * dx + dy * dy > eps).then_some((dx, dy))
+    };
+    let begin = segs
+        .iter()
+        .find_map(|seg| {
+            seg_start_tangent(seg.0, &seg.1, seg.2)
+                .or_else(|| chord(seg))
+                .map(|d| (-d.1).atan2(-d.0))
         })
-        .map(|d| (first.2, (-d.1).atan2(-d.0)))?;
-    let end = seg_end_tangent(last.0, &last.1, last.2)
-        .or_else(|| {
-            let (dx, dy) = (last.3 .0 - last.2 .0, last.3 .1 - last.2 .1);
-            (dx * dx + dy * dy > eps).then_some((dx, dy))
+        .map(|angle| (start, angle))?;
+    let end = segs
+        .iter()
+        .rev()
+        .find_map(|seg| {
+            seg_end_tangent(seg.0, &seg.1, seg.2)
+                .or_else(|| chord(seg))
+                .map(|d| d.1.atan2(d.0))
         })
-        .map(|d| (last.3, d.1.atan2(d.0)))?;
+        .map(|angle| (last_end, angle))?;
     Some((begin, end))
 }
 
