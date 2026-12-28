@@ -2718,7 +2718,7 @@ const ARROW_SIZE_PT: [f64; 7] = [1.44, 1.8, 2.52, 3.24, 3.96, 9.0, 18.0];
 /// rear vertex; kind 9 reaches 1 unit forward and the diamonds 1.125
 /// sideways, both inside this square). The conservative bound the
 /// ink-box walk pads around arrowed endpoints.
-const ARROW_MAX_REACH_UNITS: f64 = 6.0;
+pub const ARROW_MAX_REACH_UNITS: f64 = 6.0;
 
 /// The physical half-extent an arrowhead reaches beyond a line
 /// endpoint: `reach × (LineWeight + C[size])` with the zero-weight

@@ -594,3 +594,66 @@ fn tall_menu_scrolls_to_the_last_row() {
             .max_failed_pixels(10_000),
     );
 }
+
+/// #452 A11: sample rows paint the renderer's own geometry — line
+/// weights at true relative thickness, dash patterns at their true
+/// on/off ratios, arrowheads as the gallery paths — and a sample row
+/// still commits like any row.
+#[test]
+fn sample_rows_paint_the_renderers_geometry() {
+    use dc_ui::ribbon::{MenuEntry, Sample};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let b = RibbonButton::new(Icon::Shapes, "Samples", dc_ui::ribbon::Action::Macros).menu(vec![
+        MenuEntry::new("Hairline", true, dc_ui::ribbon::Action::Macros)
+            .sample(Sample::Weight(0.0)),
+        MenuEntry::new("1 pt", true, dc_ui::ribbon::Action::Macros)
+            .sample(Sample::Weight(0.01389)),
+        MenuEntry::new("4 pt", true, dc_ui::ribbon::Action::Macros)
+            .sample(Sample::Weight(0.05556)),
+        MenuEntry::new("Dash", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(2)),
+        MenuEntry::new("Dash Dot", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(4)),
+        MenuEntry::new("Fine Dot", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(10)),
+        MenuEntry::new("Triangle", true, dc_ui::ribbon::Action::Macros)
+            .sample(Sample::Arrow(4)),
+        MenuEntry::new("Open V", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(1)),
+        MenuEntry::new("Diamond", true, dc_ui::ribbon::Action::Macros)
+            .sample(Sample::Arrow(22)),
+        MenuEntry::new("Ring", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(20)),
+    ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(240.0, 320.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1);
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    h.get_by_label("Samples").click();
+    h.run();
+    h.run();
+    for row in ["Hairline", "1 pt", "4 pt", "Dash", "Dash Dot", "Fine Dot", "Triangle", "Open V", "Diamond", "Ring"] {
+        assert!(h.query_by_label(row).is_some(), "the {row} sample row renders");
+    }
+    // A sample row commits and closes like any row.
+    h.get_by_label("Dash").click();
+    h.run();
+    assert_eq!(fired.get(), 1, "the sample-row pick committed");
+    assert!(h.query_by_label("Ring").is_none(), "the menu closed");
+    // The golden: the three sample kinds side by side.
+    h.get_by_label("Samples").click();
+    h.run();
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_sample_rows",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}

@@ -285,8 +285,8 @@ fn paint_leading(ui: &Ui, g: egui::Rect, e: &MenuEntry) {
     };
     if let Some(icon) = e.icon {
         icon.paint(ui, g, e.enabled);
-    } else if e.sample.is_some() {
-        // A11's painter lands here; the column stays reserved.
+    } else if let Some(sample) = e.sample {
+        paint_sample(ui, g, sample, ink);
     } else if e.check == super::control::ToggleState::On {
         // The checkbox tier's tick, sized to the gutter.
         let c = g.center();
@@ -306,6 +306,255 @@ fn paint_leading(ui: &Ui, g: egui::Rect, e: &MenuEntry) {
             egui::Stroke::new(1.6, ink),
         );
     }
+}
+
+/// Sample display scales: the renderer's geometry at legible sizes
+/// (A11). Weight samples keep TRUE relative thickness at 150 px/in —
+/// the hairline nominal reads ≈1.6 px, the 0.02 in default 3 px. Dash
+/// samples stroke a 0.02 in line and scale the on/off lengths at
+/// 40 px/in so a 7/5 pattern fits two periods in the strip. Arrow
+/// glyphs keep their TRUE relative unit sizes (the gallery's identity
+/// — a len-1 V vs a len-3 chevron) at a scale where the widest glyph
+/// (6 units) fills the strip.
+const WEIGHT_PX_PER_IN: f32 = 150.0;
+const DASH_PX_PER_IN: f32 = 40.0;
+const DASH_SAMPLE_WEIGHT_IN: f64 = 0.02;
+const HEAD_PEN_PX: f32 = 1.2;
+
+/// Paint a row's sample through dc's public primitives (A10) —
+/// "as the renderer actually draws them, not as text" (DS-024): the
+/// real dash table, the real stroke law, the real arrow gallery
+/// paths; only the display scale is the menu's.
+fn paint_sample(ui: &Ui, g: egui::Rect, sample: Sample, ink: egui::Color32) {
+    let y = g.center().y;
+    match sample {
+        Sample::Weight(w) => {
+            let thick =
+                ((dc::svg::sample_stroke_in(w as f64) * WEIGHT_PX_PER_IN as f64) as f32)
+                    .clamp(1.0, g.height() - 2.0);
+            ui.painter().line_segment(
+                [egui::pos2(g.left() + 2.0, y), egui::pos2(g.right() - 2.0, y)],
+                egui::Stroke::new(thick, ink),
+            );
+        }
+        Sample::Dash(p) => {
+            let stroke = egui::Stroke::new(1.5, ink);
+            match dc::svg::dasharray_geometry(p as f64, DASH_SAMPLE_WEIGHT_IN) {
+                None => {
+                    // 0/1/out-of-gallery: solid, like the renderer.
+                    ui.painter().line_segment(
+                        [egui::pos2(g.left() + 2.0, y), egui::pos2(g.right() - 2.0, y)],
+                        stroke,
+                    );
+                }
+                Some(vals) => {
+                    let end = g.right() - 2.0;
+                    let mut x = g.left() + 2.0;
+                    let mut i = 0usize;
+                    while x < end {
+                        let len = (vals[i % vals.len()] * DASH_PX_PER_IN as f64) as f32;
+                        let seg_end = (x + len).min(end);
+                        if i.is_multiple_of(2) && seg_end > x {
+                            ui.painter().line_segment(
+                                [egui::pos2(x, y), egui::pos2(seg_end, y)],
+                                stroke,
+                            );
+                        }
+                        x = seg_end;
+                        i += 1;
+                    }
+                }
+            }
+        }
+        Sample::Arrow(kind) => {
+            if let Some((_unit, parts)) = dc::svg::arrow_sample(kind as i64, 2.0, 0.0) {
+                paint_head_glyph(ui, g, parts, ink);
+            }
+        }
+    }
+}
+
+/// One parsed subpath of an arrow gallery `d` string (the renderer's
+/// paths are absolute `M`/`L`/`C`/`Z` only): the polyline through the
+/// `M`/`L` anchors, the `C` segments in order, and whether `Z`
+/// closed it. Unit space, y-up (SVG); mapped to the strip by
+/// [`paint_head_glyph`].
+struct GlyphSub {
+    anchors: Vec<egui::Pos2>,
+    cubics: Vec<[egui::Pos2; 4]>,
+    closed: bool,
+}
+
+/// Split a gallery `d` into its `(command, numbers)` runs — the
+/// grammar is absolute `M`/`L`/`C`/`Z` with `,-` and space/glue
+/// separators (`M-2,-1 C…`).
+fn head_commands(d: &str) -> Vec<(char, Vec<f64>)> {
+    fn take(buf: &mut String, nums: &mut Vec<f64>) {
+        if !buf.is_empty() {
+            if let Ok(v) = buf.parse::<f64>() {
+                nums.push(v);
+            }
+            buf.clear();
+        }
+    }
+    let mut out: Vec<(char, Vec<f64>)> = Vec::new();
+    let mut cmd: Option<char> = None;
+    let mut buf = String::new();
+    let mut nums: Vec<f64> = Vec::new();
+    for c in d.chars() {
+        match c {
+            'M' | 'L' | 'C' | 'Z' => {
+                take(&mut buf, &mut nums);
+                if let Some(prev) = cmd.replace(c) {
+                    out.push((prev, std::mem::take(&mut nums)));
+                }
+            }
+            ',' | ' ' | '\t' => take(&mut buf, &mut nums),
+            _ => buf.push(c),
+        }
+    }
+    take(&mut buf, &mut nums);
+    if let Some(prev) = cmd {
+        out.push((prev, nums));
+    }
+    out
+}
+
+/// Parse an arrow gallery path's `d` (absolute M/L/C/Z, multiple
+/// subpaths). A `C`'s first point is the SVG current position, so
+/// each cubic carries it explicitly. Anything unparseable drops to
+/// no subpaths — the glyph paints nothing rather than wrong (every
+/// GALLERY entry today parses; unit-tested).
+fn parse_head_path(d: &str) -> Vec<GlyphSub> {
+    let mut subs: Vec<GlyphSub> = Vec::new();
+    // The current position across the whole walk (SVG semantics).
+    let mut cur = egui::Pos2::ZERO;
+    for (cmd, nums) in head_commands(d) {
+        let pt = |k: usize| egui::pos2(nums[k] as f32, nums[k + 1] as f32);
+        match cmd {
+            'M' if nums.len() >= 2 => {
+                cur = pt(0);
+                subs.push(GlyphSub {
+                    anchors: vec![cur],
+                    cubics: Vec::new(),
+                    closed: false,
+                });
+            }
+            'L' if nums.len() >= 2 => {
+                cur = pt(0);
+                if let Some(sub) = subs.last_mut() {
+                    sub.anchors.push(cur);
+                }
+            }
+            'C' if nums.len() >= 6 => {
+                let quad = [cur, pt(0), pt(2), pt(4)];
+                cur = quad[3];
+                if let Some(sub) = subs.last_mut() {
+                    sub.cubics.push(quad);
+                }
+            }
+            'Z' => {
+                if let Some(sub) = subs.last_mut() {
+                    sub.closed = true;
+                }
+                // Z returns to the subpath's first anchor.
+                if let Some(sub) = subs.last() {
+                    if let Some(first) = sub.anchors.first() {
+                        cur = *first;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    subs
+}
+
+/// Paint the arrow gallery glyph: unit space (y-up, tip at the
+/// origin, extending −x) mapped into the strip with the tip at the
+/// label edge, mirrored under RTL so it points into the reading
+/// direction. Filled parts fill (the print shows no pen inflation on
+/// filled glyphs, #185); stroked parts take the sample pen.
+fn paint_head_glyph(ui: &Ui, g: egui::Rect, parts: &[dc::svg::HeadPart], ink: egui::Color32) {
+    let px = (g.width() - 2.0) / dc::svg::ARROW_MAX_REACH_UNITS as f32;
+    let rtl = ui.layout().prefer_right_to_left();
+    let tip = egui::pos2(
+        if rtl { g.left() + 1.0 } else { g.right() - 1.0 },
+        g.center().y,
+    );
+    let map = |x: f64, y: f64| {
+        let dx = x as f32 * px;
+        egui::pos2(tip.x + if rtl { dx } else { -dx }, tip.y - y as f32 * px)
+    };
+    let pen = egui::Stroke::new(HEAD_PEN_PX, ink);
+    for part in parts {
+        if let Some((cx, cy, r)) = part.circle {
+            let c = map(cx, cy);
+            if part.filled {
+                ui.painter().circle_filled(c, r as f32 * px, ink);
+            } else {
+                ui.painter().circle_stroke(c, r as f32 * px, pen);
+            }
+            continue;
+        }
+        for sub in parse_head_path(part.d) {
+            // Fold the cubics into the anchor walk so the fill
+            // polygon approximates the curve and the stroke keeps
+            // its true beziers.
+            if part.filled {
+                let mut poly: Vec<egui::Pos2> = sub.anchors.clone();
+                for cb in &sub.cubics {
+                    poly.extend(cubic_points(cb, 8));
+                }
+                if sub.closed {
+                    poly.push(poly[0]);
+                }
+                if poly.len() >= 3 {
+                    ui.painter().add(egui::Shape::Path(egui::epaint::PathShape {
+                        points: poly,
+                        closed: true,
+                        fill: ink,
+                        stroke: Default::default(),
+                    }));
+                }
+            } else {
+                if sub.anchors.len() >= 2 {
+                    ui.painter()
+                        .add(egui::Shape::line(sub.anchors.clone(), pen));
+                }
+                for cb in &sub.cubics {
+                    ui.painter().add(egui::Shape::CubicBezier(
+                        egui::epaint::CubicBezierShape::from_points_stroke(
+                            *cb,
+                            false,
+                            egui::Color32::TRANSPARENT,
+                            pen,
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Flatten one cubic (de Casteljau) into `n` points INCLUDING the
+/// endpoints' interior — the polygon fill approximation.
+fn cubic_points(cb: &[egui::Pos2; 4], n: usize) -> Vec<egui::Pos2> {
+    (1..=n)
+        .map(|k| {
+            let t = k as f32 / n as f32;
+            let u = 1.0 - t;
+            let b0 = u * u * u;
+            let b1 = 3.0 * u * u * t;
+            let b2 = 3.0 * u * t * t;
+            let b3 = t * t * t;
+            egui::Pos2::ZERO
+                + (cb[0].to_vec2() * b0
+                    + cb[1].to_vec2() * b1
+                    + cb[2].to_vec2() * b2
+                    + cb[3].to_vec2() * b3)
+        })
+        .collect()
 }
 
 /// Elide `text` with a trailing ellipsis past `cap` px (the
@@ -508,5 +757,56 @@ mod tests {
             assert!(cut.len() < long.len());
         });
         h.run();
+    }
+
+    /// A11: the gallery grammar parses — a `C`'s first point is the
+    /// SVG current position, `Z` closes, multi-`M` starts a new
+    /// subpath. The three shapes below are the renderer's own kind 7,
+    /// 5 and 25 paths.
+    #[test]
+    fn head_paths_parse_the_gallery_grammar() {
+        let fork = parse_head_path("M-2,-1 C-1.5,-0.3 -0.7,0 0,0 C-0.7,0 -1.5,0.3 -2,1");
+        assert_eq!(fork.len(), 1);
+        assert_eq!(fork[0].anchors, vec![egui::pos2(-2.0, -1.0)]);
+        assert_eq!(fork[0].cubics.len(), 2);
+        assert_eq!(
+            fork[0].cubics[0][0],
+            egui::pos2(-2.0, -1.0),
+            "C starts at the current point"
+        );
+        assert_eq!(
+            fork[0].cubics[1][0],
+            egui::pos2(0.0, 0.0),
+            "the second C chains off the first's end"
+        );
+
+        let dart = parse_head_path("M0,0 L-2,-1 C-1.68524,-0.37049 -1.68524,0.37049 -2,1 Z");
+        assert_eq!(dart.len(), 1);
+        assert!(dart[0].closed);
+        assert_eq!(dart[0].anchors.len(), 2, "M + L");
+        assert_eq!(dart[0].cubics[0][3], egui::pos2(-2.0, 1.0));
+
+        let ticks = parse_head_path("M-1.5,-0.75 L-1.5,0.75 M-2.25,-0.75 L-2.25,0.75");
+        assert_eq!(ticks.len(), 2);
+        assert_eq!(
+            ticks[1].anchors,
+            vec![egui::pos2(-2.25, -0.75), egui::pos2(-2.25, 0.75)]
+        );
+        assert!(!ticks[0].closed);
+    }
+
+    /// The cubic flattener lands on its endpoints exactly — the fill
+    /// polygons close without a seam.
+    #[test]
+    fn cubic_flatten_hits_the_endpoints() {
+        let cb = [
+            egui::pos2(0.0, 0.0),
+            egui::pos2(1.0, 0.0),
+            egui::pos2(1.0, 1.0),
+            egui::pos2(0.0, 1.0),
+        ];
+        let pts = cubic_points(&cb, 8);
+        assert_eq!(*pts.last().unwrap(), cb[3]);
+        assert!(pts.iter().all(|p| (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)));
     }
 }

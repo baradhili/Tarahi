@@ -44,7 +44,7 @@ pub use page::{
 pub use shape_layer::{
     arrow_sample, dasharray_geometry, layer_render_floored_a_stroke, layer_render_min_stroke_in,
     render_shape_layer, render_shape_layer_opts, render_shape_layer_opts_culled, sample_stroke_in,
-    stroke_floor_in, HeadPart,
+    stroke_floor_in, ARROW_MAX_REACH_UNITS, HeadPart,
 };
 pub use text::{
     greeked_count, paragraph_base_rtl, text_block, text_block_page_rect, text_first_baseline,
