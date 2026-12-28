@@ -138,6 +138,7 @@ impl App {
             reorder_open: false,
             hyperlink_open: None,
             spell: crate::spellcheck::SpellState::headless(),
+            arrow_popups: std::collections::HashMap::new(),
             // #452 A16: attach to the ONE background enumeration —
             // the first font_db() load happens on that thread, never
             // on a UI frame.

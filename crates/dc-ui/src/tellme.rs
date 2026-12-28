@@ -59,6 +59,11 @@ pub struct CommandEntry {
     /// The command's keyboard accelerator where the app already binds
     /// one (`app/keys.rs`).
     pub shortcut: Option<&'static str>,
+    /// #452 A17 (I2): this is a zoned control's ARROW entry — running
+    /// it opens the control's flyout (the shell keys it by the
+    /// entry's label, the control's dropdown-suffixed a11y name)
+    /// instead of dispatching `action`.
+    pub flyout: bool,
 }
 
 /// Flatten EVERY tab's tree — the fixed [`ribbon::TABS`] plus the
@@ -89,6 +94,12 @@ pub fn registry(ctx: &TabCtx) -> Vec<CommandEntry> {
                 b.enabled,
                 b.action,
             ));
+            // #452 A17 (I2): a zoned control's arrow is its own entry —
+            // face = the command above, arrow = "open the dropdown",
+            // running it opens the flyout instead of dispatching.
+            if b.split_zoned() {
+                out.push(arrow_entry(tab, &b, &eb));
+            }
             // The Select dropdown's owner ruling (#456/#418) demoted
             // wired commands (Select All, Select by Type, Lasso) into
             // a button's menu — Tell Me walks the rows too, so they
@@ -97,36 +108,78 @@ pub fn registry(ctx: &TabCtx) -> Vec<CommandEntry> {
             // #257 invariant), so the positional zip pairs each row
             // with its own English anchor.
             for (m, em) in b.menu.iter().zip(eb.menu.iter()) {
-                // The parent command is already indexed — an identical
-                // child row (Refresh All's own first row) would show
-                // twice in the results and consume two slots (PR
-                // #630's CodeRabbit round 3). Identical means label,
-                // English anchor AND action all equal: a same-action
-                // row with a DISTINCT label keeps — the Developer
-                // dropdown's "Shape" row is separately searchable from
-                // its parent (round 4).
-                if m.action == b.action && m.label == b.a11y_label() && em.label == eb.a11y_label()
-                {
-                    continue;
-                }
-                out.push(entry(
+                flatten_row(
+                    &mut out,
                     tab,
-                    b.icon,
-                    &m.label,
-                    &em.label,
-                    m.tip.as_deref().unwrap_or(""),
-                    // The row rides its parent's availability too: a
-                    // disabled split cannot open its flyout, so the
-                    // snapshot the ribbon renders from disables the
-                    // whole control (the no-document Select stack;
-                    // CodeRabbit round on this branch).
-                    b.enabled && m.enabled,
-                    m.action,
-                ));
+                    &b,
+                    m,
+                    em,
+                    b.enabled,
+                    (b.action, b.a11y_label(), eb.a11y_label()),
+                );
             }
         }
     }
     out
+}
+
+/// The arrow zone's registry entry (#452 A17, I2): dropdown-suffixed
+/// label, `flyout` set — running it opens the control's dropdown
+/// instead of dispatching the nominal action.
+fn arrow_entry(
+    tab: Tab,
+    b: &ribbon::RibbonButton,
+    eb: &ribbon::RibbonButton,
+) -> CommandEntry {
+    let mut e = entry(
+        tab,
+        b.icon,
+        &b.arrow_label(),
+        &ribbon::RibbonButton::arrow_label_en(eb.a11y_label()),
+        &b.tip,
+        b.enabled,
+        b.action,
+    );
+    e.flyout = true;
+    e
+}
+
+/// Index one menu row AND its submenu rows (#452 A17): the parent
+/// (button for level 1, row for deeper levels) is already indexed —
+/// an identical child (Refresh All's own first row) would show twice
+/// in the results and consume two slots (PR #630's CodeRabbit round
+/// 3). Identical means label, English anchor AND action all equal: a
+/// same-action row with a DISTINCT label keeps — the Developer
+/// dropdown's "Shape" row is separately searchable from its parent
+/// (round 4). Rows ride their whole ancestor chain's availability (a
+/// disabled split cannot open its flyout; CodeRabbit round on this
+/// branch).
+fn flatten_row(
+    out: &mut Vec<CommandEntry>,
+    tab: Tab,
+    b: &ribbon::RibbonButton,
+    m: &ribbon::MenuEntry,
+    em: &ribbon::MenuEntry,
+    avail: bool,
+    // The immediate parent's identity — (action, label, English
+    // label) — for the identical-child dedup.
+    parent: (Action, &str, &str),
+) {
+    if m.action == parent.0 && m.label == parent.1 && em.label == parent.2 {
+        return;
+    }
+    out.push(entry(
+        tab,
+        b.icon,
+        &m.label,
+        &em.label,
+        m.tip.as_deref().unwrap_or(""),
+        avail && m.enabled,
+        m.action,
+    ));
+    for (c, ec) in m.submenu.iter().zip(em.submenu.iter()) {
+        flatten_row(out, tab, b, c, ec, avail && m.enabled, (m.action, &m.label, &em.label));
+    }
 }
 
 /// Flatten a tab's group tree into its buttons, in content order
@@ -169,6 +222,7 @@ fn entry(
         action,
         keywords,
         shortcut,
+        flyout: false,
     }
 }
 
@@ -489,6 +543,7 @@ mod tests {
             action,
             keywords,
             shortcut: None,
+            flyout: false,
         }
     }
 
@@ -540,6 +595,86 @@ mod tests {
         assert!(find(&working, Action::NewPage).enabled);
         assert!(find(&working, Action::Group).enabled);
         assert!(find(&working, Action::ContainerDisband).enabled);
+    }
+
+    /// #452 A17 (I2): a zoned control's ARROW zone carries its own
+    /// registry entry — the dropdown-suffixed label, flagged to open
+    /// the flyout instead of dispatching. Driven synthetically (the
+    /// shipped tree carries no zoned split today — Select stayed
+    /// Menu+Rows whole-face, the #456 deviation); the registry itself
+    /// therefore indexes no flyout entries yet, which the second
+    /// half asserts.
+    #[test]
+    fn arrow_zones_carry_flyout_entries() {
+        crate::i18n::pin_english();
+        let b = ribbon::RibbonButton::new(Icon::Shapes, "Shapes", Action::Macros)
+            .split()
+            .menu(vec![ribbon::MenuEntry::new("Row", true, Action::Macros)]);
+        let eb = ribbon::RibbonButton::new(Icon::Shapes, "Shapes", Action::Macros)
+            .split()
+            .menu(vec![ribbon::MenuEntry::new("Row", true, Action::Macros)]);
+        assert!(b.split_zoned(), "the synthetic control is zoned");
+        let e = arrow_entry(Tab::Home, &b, &eb);
+        assert!(e.flyout, "the arrow entry is flagged");
+        // Fluent wraps the interpolated label in bidi isolation
+        // marks — match the suffix, not the exact bytes.
+        assert!(e.label.ends_with("(dropdown)"), "labeled: {}", e.label);
+        assert_eq!(e.anchor, "Shapes (dropdown)");
+        // The shipped tree indexes no flyout entries today (no zoned
+        // control ships; the combos are rowless placeholders).
+        let reg = registry(&ctx());
+        assert!(
+            reg.iter().all(|e| !e.flyout),
+            "no shipped control is zoned yet"
+        );
+    }
+
+    /// #452 A17: nested submenu rows flatten — deep rows index, ride
+    /// their ancestors' availability, and the identical-parent dedup
+    /// holds at every level (driven synthetically; the shipped trees
+    /// carry no submenu rows until #453's galleries land).
+    #[test]
+    fn nested_submenu_rows_flatten() {
+        crate::i18n::pin_english();
+        let deep = ribbon::MenuEntry::new("Deep", true, Action::ToggleGrid)
+            .submenu(vec![ribbon::MenuEntry::new(
+                "Deeper",
+                true,
+                Action::ToggleRulers,
+            )]);
+        let twin = ribbon::MenuEntry::new("Deep", true, Action::ToggleGrid)
+            .submenu(vec![ribbon::MenuEntry::new(
+                "Deeper",
+                true,
+                Action::ToggleRulers,
+            )]);
+        let b = ribbon::RibbonButton::new(Icon::Shapes, "Parent", Action::Macros)
+            .menu(vec![deep, ribbon::MenuEntry::new("Same", true, Action::Macros)]);
+        let mut out: Vec<CommandEntry> = Vec::new();
+        for (m, em) in b
+            .menu
+            .iter()
+            .zip([twin, ribbon::MenuEntry::new("Same", true, Action::Macros)].iter())
+        {
+            flatten_row(&mut out, Tab::Home, &b, m, em, true, (b.action, "Parent", "Parent"));
+        }
+        let labels: Vec<&str> = out.iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(labels, vec!["Deep", "Deeper", "Same"], "the nested rows flatten in order");
+        assert!(out.iter().all(|e| e.enabled), "an available chain keeps rows available");
+        // The identical-parent dedup at depth: a child identical to
+        // its own parent row drops.
+        let echo = ribbon::MenuEntry::new("Deep", true, Action::ToggleGrid);
+        let mut out2: Vec<CommandEntry> = Vec::new();
+        flatten_row(
+            &mut out2,
+            Tab::Home,
+            &b,
+            &echo.clone(),
+            &echo,
+            false,
+            (Action::ToggleGrid, "Deep", "Deep"),
+        );
+        assert!(out2.is_empty(), "the identical child drops");
     }
 
     /// #452 A3: the control-kind → registry mapping. Menu+Rows
