@@ -267,7 +267,11 @@ impl App {
             // unglues all ends of every selected connector in one
             // undo step (MS Learn, Glue or unglue connectors; its
             // Ctrl is multi-SELECT, not a modifier on the key).
-            if !kb_owned && self.sel.is_some() {
+            // An open flyout owns the arrows (the Esc rule): egui's
+            // menus navigate with them, and a split dropdown opened
+            // through its arrow keytip must not nudge the selection
+            // under the open menu (CodeRabbit round on this branch).
+            if !kb_owned && !self.popup_open_last_frame && self.sel.is_some() {
                 let arrow = [
                     egui::Key::ArrowLeft,
                     egui::Key::ArrowRight,
