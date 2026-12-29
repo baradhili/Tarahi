@@ -157,6 +157,7 @@ close-stencil = Fechar Stencil...
 closed-switched-to-name = fechado; alternado para { $name }
 closed-title = fechado { $title }
 code = Código
+combo-font-substituted = { $family } não é um tipo de letra padrão; o desenho mostra Calibri
 combo-name-invalid = Introduza um nome do tipo de letra
 combo-pick-or-type = Escolha na lista pendente ou clique na caixa para escrever
 combo-size-invalid = O tamanho tem de ser um número de 4 a 200 pt

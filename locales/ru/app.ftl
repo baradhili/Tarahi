@@ -162,6 +162,7 @@ close-stencil = Закрыть набор элементов...
 closed-switched-to-name = закрыт; выполнен переход к { $name }
 closed-title = закрыт { $title }
 code = Код
+combo-font-substituted = { $family } не является стандартным шрифтом; рисунок отображается шрифтом Calibri
 combo-name-invalid = Введите имя шрифта
 combo-pick-or-type = Выберите из раскрывающегося списка или щёлкните поле, чтобы ввести текст
 combo-size-invalid = Размер должен быть числом от 4 до 200 пт

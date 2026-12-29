@@ -171,6 +171,7 @@ closed-switched-to-name = cerrado; se cambió a { $name }
 # $title - argumento
 closed-title = se cerró { $title }
 code = Código
+combo-font-substituted = { $family } no es una fuente estándar; el dibujo muestra Calibri
 combo-name-invalid = Escriba un nombre de fuente
 combo-pick-or-type = Elija de la lista desplegable o haga clic en el cuadro para escribir
 combo-size-invalid = El tamaño debe ser un número entre 4 y 200 pt

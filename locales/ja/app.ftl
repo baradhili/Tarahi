@@ -149,6 +149,7 @@ close-stencil = ステンシルを閉じる...
 closed-switched-to-name = 閉じました; { $name } に切り替えました
 closed-title = { $title } を閉じました
 code = コード
+combo-font-substituted = { $family } は標準フォントではないため、図面は Calibri で表示されます
 combo-name-invalid = フォント名を入力してください
 combo-pick-or-type = ドロップダウンから選択するか、ボックスをクリックして入力してください
 combo-size-invalid = サイズは 4～200 ポイントの数値を指定してください

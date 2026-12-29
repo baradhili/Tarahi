@@ -182,6 +182,8 @@ closed-switched-to-name = closed; switched to { $name }
 # $title (String) - argument
 closed-title = closed { $title }
 code = Code
+# $family (String) - the committed family name
+combo-font-substituted = { $family } is not a stock font; the drawing shows Calibri
 combo-name-invalid = Enter a font name
 combo-pick-or-type = Pick from the dropdown, or click the box to type
 combo-size-invalid = Size must be a number from 4 to 200 pt

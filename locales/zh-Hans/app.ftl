@@ -147,6 +147,7 @@ close-stencil = 关闭模具...
 closed-switched-to-name = 已关闭；已切换到 { $name }
 closed-title = 已关闭 { $title }
 code = 代码
+combo-font-substituted = { $family } 不是内置字体；绘图将以 Calibri 显示
 combo-name-invalid = 请输入字体名称
 combo-pick-or-type = 从下拉列表中选择，或单击文本框进行键入
 combo-size-invalid = 大小必须是 4 到 200 磅之间的数字

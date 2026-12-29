@@ -21,15 +21,21 @@ impl App {
     /// instance-source row → text-style stylesheet chain, PER CELL),
     /// never `effective_sheet`, which is either/or and would hide the
     /// master's `Style` behind an instance row that holds only `Size`
-    /// (CodeRabbit on PR #716). `None` when the cell resolves nowhere
-    /// (the toggle then starts from 0).
+    /// (CodeRabbit on PR #716). Paragraph cells SKIP inherited
+    /// (`F="Inh"`) snapshots exactly like the renderer's `para_cell`
+    /// walk — their cached V can be stale against the parent, so an
+    /// `IndLeft=0, F="Inh"` instance over a master `IndLeft=1` must
+    /// read 1 or Increase Indent writes from the wrong base
+    /// (CodeRabbit round 2 on PR #716); Character cells keep their
+    /// cached V, matching `char_cell`. `None` when the cell resolves
+    /// nowhere (the toggle then starts from 0).
     fn textfmt_row_num(&self, page_id: i64, sid: i64, section: &str, cell: &str) -> Option<f64> {
         let ed = self.ed.as_ref()?;
         let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
         let sh = vsdx::model::find_shape_by_id(&page.shapes, sid)?;
         let chain = shape_chain(&ed.doc, page_id, sid).ok()?;
         ed.doc
-            .cascade_row_cell(sh, &chain, section, cell, false)
+            .cascade_row_cell(sh, &chain, section, cell, section == "Paragraph")
             .and_then(|c| c.numeric())
     }
 
@@ -325,7 +331,19 @@ impl App {
                 match canonical {
                     Some(name) => {
                         let label = strs.msg_undo_text_font().to_string();
+                        // The pick commits verbatim (the file carries
+                        // the family Visio itself would honor), but a
+                        // NON-STOCK family never paints as itself —
+                        // the #232 rule substitutes the Calibri chain
+                        // — so the note discloses that instead of the
+                        // box presenting the pick as applied
+                        // (CodeRabbit round 2 on PR #716).
+                        let substituted = !dc::svg::family_renders_named(&name);
+                        let display = name.clone();
                         self.textfmt_macro(label, vec![("Character", "Font", name)]);
+                        if substituted {
+                            self.status = strs.msg_combo_font_substituted(display);
+                        }
                     }
                     None => self.status = strs.msg_combo_name_invalid(),
                 }
@@ -362,11 +380,14 @@ impl App {
         // One shape's effective first-row cell, as a number — through
         // the RENDER cascade (`cascade_row_cell`), per cell, never
         // `effective_sheet` (either/or, hides the master's cells).
+        // Paragraph cells skip inherited snapshots like the
+        // renderer's `para_cell`; Character cells keep them like
+        // `char_cell` (CodeRabbit round 2 on PR #716).
         let eff = |sh: &vsdx::model::Shape, section: &str, cell: &str| -> Option<f64> {
             let Ok(chain) = shape_chain(doc, page_id, sh.id) else {
                 return None;
             };
-            doc.cascade_row_cell(sh, &chain, section, cell, false)
+            doc.cascade_row_cell(sh, &chain, section, cell, section == "Paragraph")
                 .and_then(|c| c.numeric())
         };
         // A shape whose chain resolves is READABLE: its absent cells
@@ -414,16 +435,24 @@ impl App {
             (Some(0.0), Some(true)) => Some(TextCaseKind::SmallCaps),
             _ => None,
         };
+        // A readable shape with NO resolvable family classifies as
+        // the EMPTY name, not a skip — one shape with an explicit
+        // family beside one without reads blank (mixed), never the
+        // explicit family as uniform; a uniform empty reads back as
+        // `None` (the blank box). Only chains that fail to resolve
+        // skip (CodeRabbit round 2 on PR #716).
         let font = match super::selvalue::SelValue::classify(shapes, |sh| {
             let Ok(chain) = shape_chain(doc, page_id, sh.id) else {
                 return None;
             };
-            doc.cascade_row_cell(sh, &chain, "Character", "Font", false)
+            let named = doc
+                .cascade_row_cell(sh, &chain, "Character", "Font", false)
                 .and_then(|c| c.v.clone())
                 .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty() && v.parse::<f64>().is_err())
+                .filter(|v| !v.is_empty() && v.parse::<f64>().is_err());
+            Some(named.unwrap_or_default())
         }) {
-            super::selvalue::SelValue::Uniform(name) => Some(name),
+            super::selvalue::SelValue::Uniform(name) if !name.is_empty() => Some(name),
             _ => None,
         };
         TextFmtCtx {
@@ -710,5 +739,102 @@ mod tests {
             "one styled shape beside one bare shape is mixed"
         );
         assert_eq!(ctx.align, Some(1), "both read the center default");
+    }
+
+    /// Paragraph reads SKIP inherited snapshots like the renderer's
+    /// `para_cell`: an instance's cached `Bullet=1, F="Inh"` (or
+    /// `IndLeft`, the stepper's base) is a stale marker — the live
+    /// master value is what the ribbon must read, or a toggle writes
+    /// from a base the renderer never paints (CodeRabbit round 2 on
+    /// PR #716).
+    #[test]
+    fn paragraph_reads_skip_inherited_snapshots() {
+        let mut doc = Document::default();
+        // The master: Bullet=0.
+        let mut master_shape = Shape {
+            id: 1,
+            ..Shape::default()
+        };
+        let mut m_para = Section {
+            name: "Paragraph".into(),
+            ..Section::default()
+        };
+        let mut m_row = Row {
+            ix: 0,
+            ..Row::default()
+        };
+        m_row.cells.push(("Bullet".into(), Cell::value("0")));
+        m_para.rows.push(m_row);
+        master_shape
+            .sheet
+            .children
+            .push(SheetChild::Section(m_para));
+        doc.masters.push(vsdx::model::Master {
+            id: 0,
+            shapes: vec![master_shape],
+            ..vsdx::model::Master::default()
+        });
+        // The instance: a Paragraph row whose Bullet cell carries a
+        // STALE cached V of 1 flagged inherited.
+        let mut sh = Shape {
+            id: 1,
+            master: Some(0),
+            master_shape: Some(1),
+            ..Shape::default()
+        };
+        sh.sheet.text = Some("label".into());
+        let mut i_para = Section {
+            name: "Paragraph".into(),
+            ..Section::default()
+        };
+        let mut i_row = Row {
+            ix: 0,
+            ..Row::default()
+        };
+        i_row.cells.push((
+            "Bullet".into(),
+            Cell {
+                v: Some("1".into()),
+                f: Some("Inh".into()),
+                ..Cell::default()
+            },
+        ));
+        i_para.rows.push(i_row);
+        sh.sheet.children.push(SheetChild::Section(i_para));
+        doc.pages.push(Page {
+            id: 0,
+            shapes: vec![sh],
+            ..Page::default()
+        });
+        let ctx = ctx_for(&doc, &[1]);
+        assert_eq!(
+            ctx.bullets,
+            ToggleState::Off,
+            "the stale inherited V=1 never marks the chip; the master's 0 rules"
+        );
+    }
+
+    /// A shape with an explicit Font beside a readable shape with
+    /// NONE classifies Mixed — the combo paints blank, never the
+    /// explicit family as uniform (CodeRabbit round 2 on PR #716).
+    #[test]
+    fn absent_font_beside_named_font_reads_mixed() {
+        let mut doc = doc_with_shapes(vec![vec![("Character", "Font", "Calibri")]]);
+        let mut bare = Shape {
+            id: 2,
+            ..Shape::default()
+        };
+        bare.sheet.text = Some("bare".into());
+        doc.pages[0].shapes.push(bare);
+        // One named: uniform.
+        assert_eq!(ctx_for(&doc, &[1]).font.as_deref(), Some("Calibri"));
+        // Named beside absent: blank.
+        assert_eq!(
+            ctx_for(&doc, &[1, 2]).font,
+            None,
+            "a named family beside an absent family reads blank"
+        );
+        // Both absent: blank too (uniform empty maps back to None).
+        assert_eq!(ctx_for(&doc, &[2]).font, None);
     }
 }

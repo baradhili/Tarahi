@@ -157,6 +157,7 @@ close-stencil = Fechar Estêncil...
 closed-switched-to-name = fechado; alternado para { $name }
 closed-title = fechado { $title }
 code = Código
+combo-font-substituted = { $family } não é uma fonte padrão; o desenho mostra Calibri
 combo-name-invalid = Digite um nome de fonte
 combo-pick-or-type = Escolha na lista suspensa ou clique na caixa para digitar
 combo-size-invalid = O tamanho deve ser um número de 4 a 200 pt

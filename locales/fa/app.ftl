@@ -157,6 +157,7 @@ close-stencil = بستن شابلون…
 closed-switched-to-name = بسته شد؛ به { $name } تغییر یافت
 closed-title = بسته شد: { $title }
 code = کد
+combo-font-substituted = { $family } قلم استاندارد نیست؛ نقش به‌صورت Calibri نمایش داده می‌شود
 combo-name-invalid = نام یک قلم را وارد کنید
 combo-pick-or-type = از فهرست کشویی انتخاب کنید یا برای تایپ روی کادر کلیک کنید
 combo-size-invalid = اندازه باید عددی بین ۴ تا ۲۰۰ نقطه باشد

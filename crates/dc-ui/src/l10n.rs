@@ -968,6 +968,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "combo-font-substituted",
+        attribute: None,
+        vars: &["family"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "combo-name-invalid",
         attribute: None,
         vars: &[],
@@ -8879,16 +8886,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..66108,
-            Self::En => 66108..130605,
-            Self::Es => 130605..199706,
-            Self::Fa => 199706..282650,
-            Self::Ja => 282650..353849,
-            Self::Ko => 353849..419354,
-            Self::PtBR => 419354..484033,
-            Self::PtPT => 484033..548825,
-            Self::Ru => 548825..643599,
-            Self::ZhHans => 643599..699813,
+            Self::De => 0..66203,
+            Self::En => 66203..130831,
+            Self::Es => 130831..200023,
+            Self::Fa => 200023..283106,
+            Self::Ja => 283106..354424,
+            Self::Ko => 354424..420041,
+            Self::PtBR => 420041..484809,
+            Self::PtPT => 484809..549697,
+            Self::Ru => 549697..644632,
+            Self::ZhHans => 644632..700932,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9496,6 +9503,12 @@ impl L10nLanguage {
     }
     pub fn msg_code(&self) -> String {
         self.0.msg("code", None).unwrap()
+    }
+    /// $family (String) - the committed family name
+    pub fn msg_combo_font_substituted<F0: AsRef<str>>(&self, family: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("family", family.as_ref());
+        self.0.msg("combo-font-substituted", Some(_args)).unwrap()
     }
     pub fn msg_combo_name_invalid(&self) -> String {
         self.0.msg("combo-name-invalid", None).unwrap()

@@ -150,6 +150,7 @@ close-stencil = 스텐실 닫기...
 closed-switched-to-name = 닫았습니다; { $name }(으)로 전환했습니다
 closed-title = { $title }을(를) 닫았습니다
 code = 코드
+combo-font-substituted = { $family }은(는) 기본 글꼴이 아니므로 도면이 Calibri로 표시됩니다
 combo-name-invalid = 글꼴 이름을 입력하세요
 combo-pick-or-type = 드롭다운에서 선택하거나 상자를 클릭하여 입력하세요
 combo-size-invalid = 크기는 4~200pt 사이의 숫자여야 합니다

@@ -164,6 +164,7 @@ close-stencil = Schablone schließen ...
 closed-switched-to-name = geschlossen; gewechselt zu { $name }
 closed-title = { $title } geschlossen
 code = Code
+combo-font-substituted = { $family } ist keine Standardschriftart; die Zeichnung zeigt Calibri
 combo-name-invalid = Geben Sie einen Schriftartnamen ein
 combo-pick-or-type = Wählen Sie aus der Dropdownliste oder klicken Sie zum Eingeben in das Feld
 combo-size-invalid = Die Größe muss eine Zahl zwischen 4 und 200 pt sein
