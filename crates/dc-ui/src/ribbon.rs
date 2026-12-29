@@ -2289,7 +2289,7 @@ impl RibbonButton {
             self.label.clone()
         };
         let gal = ui.painter().layout_no_wrap(
-            box_text,
+            box_text.clone(),
             egui::FontId::proportional(11.5),
             self.label_color(ui),
         );
@@ -2311,6 +2311,24 @@ impl RibbonButton {
                 Sense::click()
             },
         );
+        // #453 B17: a fixed-width Combo ELIDES its value — a long
+        // family name trails off with an ellipsis inside the box
+        // border, never overflowing into the neighbor (the German
+        // length audit; the inline edit still gets the full text).
+        let gal = if self.kind == ControlKind::Combo && self.width.is_some() {
+            // icon column (18 + 1 left + 4 gap) and the caret strip
+            // (~8 + padding) own the rest of the box.
+            let avail = (r.width() - 31.0).max(8.0);
+            elided_galley(
+                ui,
+                &box_text,
+                egui::FontId::proportional(11.5),
+                self.label_color(ui),
+                avail,
+            )
+        } else {
+            gal
+        };
         on_rect(self, r, ControlZone::Face, None);
         let (resp, arrow, popup_id) = self.zoned_interacts(ui, r, false, cell, on_rect);
         // Painted galley caption — name the control (GitHub #56); the
@@ -2642,6 +2660,32 @@ impl RibbonButton {
             Some(_) => click_kind(resp, self.enabled),
         }
     }
+}
+
+/// #453 B17: lay `text` out single-line, elided with an ellipsis to
+/// fit `avail` — the combo box's long-value law (a long family name
+/// trails off inside the border, never overflows the box). Short
+/// texts lay out verbatim.
+fn elided_galley(
+    ui: &Ui,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    avail: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let full = ui.painter().layout_no_wrap(text.to_string(), font.clone(), color);
+    if full.size().x <= avail || text.is_empty() {
+        return full;
+    }
+    let mut shown = text.to_string();
+    while !shown.is_empty() {
+        shown.pop();
+        let g = ui.painter().layout_no_wrap(format!("{shown}…"), font.clone(), color);
+        if g.size().x <= avail {
+            return g;
+        }
+    }
+    full
 }
 
 /// Classify a button response (#110): a multi-click (double or triple

@@ -963,6 +963,45 @@ fn combo_without_a_value_paints_blank() {
     );
 }
 
+/// #453 B17: a long combo value ELIDES inside the box — the German
+/// length audit's law. A family name longer than the box trails off
+/// with an ellipsis inside the border; the control's full name stays
+/// its accessibility label.
+#[test]
+fn combo_elides_a_long_value_inside_the_box() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let long = "Liberation Sans Narrow";
+    let b = RibbonButton::new(Icon::FontA, "Font", Action::Macros)
+        .combo()
+        .width(96.0)
+        .value(long);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(200.0, 60.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
+        });
+    h.run();
+    assert!(
+        h.query_by_label("Font").is_some(),
+        "the control answers to its name, not its value"
+    );
+    // The golden pins the pixels: "Liberation S…" inside the border.
+    h.snapshot_options(
+        "dc_ui_ribbon_combo_elide",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
+
 /// #452 A15: the combo's inline edit — a face click arms the edit
 /// seeded with the box text, typing edits, Enter validates and
 /// commits through `on_combo`, an INVALID input routes the note and
