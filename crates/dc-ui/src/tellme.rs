@@ -627,13 +627,16 @@ mod tests {
         // marks — match the suffix, not the exact bytes.
         assert!(e.label.ends_with("(dropdown)"), "labeled: {}", e.label);
         assert_eq!(e.anchor, "Shapes (dropdown)");
-        // The shipped tree indexes no flyout entries today (no zoned
-        // control ships; the combos are rowless placeholders).
+        // #453 B10/B11: the shipped tree's zoned controls are the two
+        // Home combos — their arrow entries are the indexed flyouts.
         let reg = registry(&ctx());
-        assert!(
-            reg.iter().all(|e| !e.flyout),
-            "no shipped control is zoned yet"
-        );
+        let flyouts: Vec<&CommandEntry> = reg.iter().filter(|e| e.flyout).collect();
+        assert_eq!(flyouts.len(), 2, "the Font and Size combos' arrows");
+        assert!(flyouts.iter().all(|e| e.label.ends_with("(dropdown)")));
+        assert!(flyouts
+            .iter()
+            .any(|e| e.action == Action::TextFontFamily));
+        assert!(flyouts.iter().any(|e| e.action == Action::TextFontSize));
     }
 
     /// #452 A17: nested submenu rows flatten — deep rows index, ride
@@ -1010,11 +1013,12 @@ mod tests {
 
     /// The acceptance walk against the real tree: typing "align"
     /// (with a multi-selection live, so the commands are usable)
-    /// surfaces To Page and the six align commands — the bare
-    /// direction-word labels match via their keyword — with the
-    /// first disabled Home text-align stub taking the last row
-    /// under the cap. Distribute does not match "align" (owner
-    /// call, 2026-11-27); "distribute" is its query.
+    /// surfaces the Home paragraph alignment family FIRST (#453 B7
+    /// made them live — their labels carry "Align"), then To Page
+    /// and the Arrange align commands — the bare direction-word
+    /// labels match via their keyword — filling the search cap at
+    /// eight rows. Distribute does not match "align" (owner call,
+    /// 2026-11-27); "distribute" is its query.
     #[test]
     fn align_walk_surfaces_the_align_commands() {
         let working = TabCtx {
@@ -1029,17 +1033,17 @@ mod tests {
         assert_eq!(
             out.iter().map(|e| e.action).collect::<Vec<_>>(),
             [
-                Action::AlignToPage,  // "To Page" via keyword
-                Action::AlignLeft,    // "Left" via keyword
-                Action::AlignHCenter, // "Center" via keyword
-                Action::AlignRight,   // "Right" via keyword
-                Action::AlignTop,     // "Top" via keyword
-                Action::AlignVCenter, // "Middle" via keyword
-                Action::AlignBottom,  // "Bottom" via keyword
-                Action::Macros,       // the disabled "Align Left" text stub
+                Action::TextAlign(0), // the Home paragraph family
+                Action::TextAlign(1),
+                Action::TextAlign(2),
+                Action::AlignToPage, // "To Page" via keyword
+                Action::AlignLeft,   // "Left" via keyword
+                Action::AlignHCenter,// "Center" via keyword
+                Action::AlignRight,  // "Right" via keyword
+                Action::AlignTop,    // "Top" via keyword — the cap's last row
             ]
         );
-        assert!(!out[7].enabled); // the stub renders faded
+        assert!(out.iter().all(|e| e.enabled), "all live under a selection");
         let dist = search(&reg, "distribute");
         assert_eq!(
             dist.iter().map(|e| e.action).collect::<Vec<_>>(),
