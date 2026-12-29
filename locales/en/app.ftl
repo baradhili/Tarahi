@@ -120,7 +120,6 @@ blank-drawing = Blank drawing
 builtin-template-tip = Start a new untitled drawing from this built-in template — no download needed.
 builtin-templates = Built-in templates
 bold = Bold
-bold-planned = Bold — planned
 boolean-shape-operations-planned = Boolean shape operations — planned
 border-title = Border & Title
 borders-titles-planned = Borders & titles — planned
@@ -759,7 +758,6 @@ insert-page = Insert Page…
 insert-pages = Pages
 inspect-drawing = Inspect Drawing…
 italic = Italic
-italic-planned = Italic — planned
 justify = Justify
 justify-planned = Justify — planned
 # $key (String) - keytip key

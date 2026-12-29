@@ -632,13 +632,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "bold-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "boolean-shape-operations-planned",
         attribute: None,
         vars: &[],
@@ -4217,13 +4210,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "italic",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "italic-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8914,16 +8900,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..66350,
-            Self::En => 66350..131116,
-            Self::Es => 131116..200490,
-            Self::Fa => 200490..284030,
-            Self::Ja => 284030..355421,
-            Self::Ko => 355421..421162,
-            Self::PtBR => 421162..486149,
-            Self::PtPT => 486149..551211,
-            Self::Ru => 551211..646576,
-            Self::ZhHans => 646576..703058,
+            Self::De => 0..66282,
+            Self::En => 66282..130980,
+            Self::Es => 130980..200280,
+            Self::Fa => 200280..283700,
+            Self::Ja => 283700..355023,
+            Self::Ko => 355023..420690,
+            Self::PtBR => 420690..485600,
+            Self::PtPT => 485600..550587,
+            Self::Ru => 550587..645824,
+            Self::ZhHans => 645824..702232,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9336,9 +9322,6 @@ impl L10nLanguage {
     }
     pub fn msg_bold(&self) -> String {
         self.0.msg("bold", None).unwrap()
-    }
-    pub fn msg_bold_planned(&self) -> String {
-        self.0.msg("bold-planned", None).unwrap()
     }
     pub fn msg_boolean_shape_operations_planned(&self) -> String {
         self.0
@@ -11236,9 +11219,6 @@ impl L10nLanguage {
     }
     pub fn msg_italic(&self) -> String {
         self.0.msg("italic", None).unwrap()
-    }
-    pub fn msg_italic_planned(&self) -> String {
-        self.0.msg("italic-planned", None).unwrap()
     }
     pub fn msg_justify(&self) -> String {
         self.0.msg("justify", None).unwrap()

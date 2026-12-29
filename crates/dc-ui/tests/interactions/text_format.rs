@@ -179,3 +179,33 @@ fn textfmt_indent_steps_one_tab_stop_per_click() {
     run(&mut h, dc_ui::ribbon::Action::TextIndentLess);
     assert!((ind_left(&h).unwrap() - 0.0).abs() < 1e-9, "floored at 0");
 }
+
+/// B4: Bold and Italic are LIVE ribbon buttons — a click on the real
+/// button commits the toggle (set, then clear) through the ribbon's
+/// own dispatch, and a mixed multi-selection's click flips each shape
+/// against its own effective bit (the outline-chip state A12 paints
+/// from B3's Mixed read).
+#[test]
+fn bold_and_italic_buttons_commit_through_the_ribbon() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = place_master(&mut h, 2);
+    h.state_mut().debug_set_shape_text_for_test(shape, "label");
+    h.run();
+    let style = |h: &Harness<'_, App>| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Character", "Style")
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    h.get_by_label("Bold").click();
+    h.run();
+    assert_eq!(style(&h), Some(1.0), "the ribbon click set Style bit 1");
+    h.get_by_label("Italic").click();
+    h.run();
+    assert_eq!(style(&h), Some(3.0), "italic composed onto the bits");
+    h.get_by_label("Bold").click();
+    h.run();
+    assert_eq!(style(&h), Some(2.0), "the second bold click cleared bit 1");
+}

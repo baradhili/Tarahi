@@ -104,7 +104,6 @@ blank-drawing = Leere Zeichnung
 builtin-template-tip = Beginnt eine neue unbenannte Zeichnung aus dieser mitgelieferten Vorlage — ohne Download.
 builtin-templates = Mitgelieferte Vorlagen
 bold = Fett
-bold-planned = Fett — geplant
 boolean-shape-operations-planned = Boolesche Formoperationen — geplant
 border-title = Rahmen & Titel
 borders-titles-planned = Rahmen & Titel — geplant
@@ -699,7 +698,6 @@ insert-page = Seite einfügen …
 insert-pages = Seiten
 inspect-drawing = Zeichnung prüfen …
 italic = Kursiv
-italic-planned = Kursiv — geplant
 justify = Blocksatz
 justify-planned = Blocksatz — geplant
 # $key - Tastenkürzel

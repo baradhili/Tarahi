@@ -1926,6 +1926,13 @@ impl RibbonButton {
         self.check = ToggleState::Mixed;
         self
     }
+    /// #453 (FS-051): the chip state straight from a
+    /// [`TextFmtCtx`](control::TextFmtCtx) toggle — On fills, Mixed
+    /// outlines, Off paints nothing.
+    pub fn toggle(mut self, state: ToggleState) -> Self {
+        self.check = state;
+        self
+    }
     /// #452 A14: a Combo's live value text (empty falls back to the
     /// label).
     pub fn value(mut self, value: impl Into<String>) -> Self {

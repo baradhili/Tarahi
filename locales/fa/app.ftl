@@ -97,7 +97,6 @@ blank-drawing = نقاشی خالی
 builtin-template-tip = یک نقاشی جدید بی‌نام از این قالب داخلی آغاز می‌کند — بدون نیاز به دانلود.
 builtin-templates = قالب‌های داخلی
 bold = درشت
-bold-planned = درشت — برنامه‌ریزی شده
 boolean-shape-operations-planned = عملیات بولی شکل‌ها — برنامه‌ریزی شده
 border-title = کادر و عنوان
 borders-titles-planned = کادرها و عنوان‌ها — برنامه‌ریزی شده
@@ -692,7 +691,6 @@ insert-page = درج صفحه…
 insert-pages = صفحه‌ها
 inspect-drawing = بازرسی نقاشی…
 italic = مورب
-italic-planned = مورب — برنامه‌ریزی شده
 justify = هم‌تراز از دو سو
 justify-planned = هم‌ترازی از دو سو — برنامه‌ریزی شده
 # $key - کلید میان‌بر

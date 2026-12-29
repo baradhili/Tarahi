@@ -109,7 +109,6 @@ blank-drawing = Dibujo en blanco
 builtin-template-tip = Inicia un dibujo nuevo sin título desde esta plantilla integrada, sin descarga.
 builtin-templates = Plantillas integradas
 bold = Negrita
-bold-planned = Negrita — planeado
 boolean-shape-operations-planned = Operaciones booleanas de formas — planeado
 border-title = Bordes y títulos
 borders-titles-planned = Bordes y títulos — planeado
@@ -728,7 +727,6 @@ insert-page = Insertar página…
 insert-pages = Páginas
 inspect-drawing = Inspeccionar dibujo…
 italic = Cursiva
-italic-planned = Cursiva — planeado
 justify = Justificar
 justify-planned = Justificar — planeado
 # $key - tecla del acceso de teclado

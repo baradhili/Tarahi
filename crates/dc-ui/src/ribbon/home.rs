@@ -18,7 +18,7 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
     let tri_sel = ctx.tri_sel;
     vec![
         Group::new(s.msg_clipboard(), clipboard_cols(s, ctx, has_sel)),
-        Group::new(s.msg_font(), vec![font_grid(s, has_sel)]).with_launcher(),
+        Group::new(s.msg_font(), vec![font_grid(s, ctx)]).with_launcher(),
         Group::new(s.msg_paragraph(), paragraph_grid(s)).with_launcher(),
         Group::new(s.msg_tools(), tools_cols(s, ctx)),
         Group::new(s.msg_shape_styles(), shape_styles_cols(s, has_sel)),
@@ -128,7 +128,8 @@ fn clipboard_cols(
     ]
 }
 
-fn font_grid(s: &'static crate::l10n::L10nLanguage, has_sel: bool) -> super::Col {
+fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col {
+    let has_sel = ctx.has_sel;
     grid(vec![
         vec![
             RibbonButton::new(Icon::FontA, s.msg_calibri(), Action::Macros)
@@ -151,14 +152,21 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, has_sel: bool) -> super::Col
                 .tip(s.msg_font_decrease_tip()),
         ],
         vec![
-            RibbonButton::new(Icon::Bold, "", Action::Macros)
+            // #453 B4: Bold/Italic live — plain toggles whose chip
+            // fills on a uniform-on selection and outlines on a mixed
+            // one (B3's ctx through A13). Tips are Visio's wording;
+            // no accelerator is bound in app/keys.rs, so none is
+            // claimed.
+            RibbonButton::new(Icon::Bold, "", Action::TextBold)
                 .alt(s.msg_bold())
-                .enabled(false)
-                .tip(s.msg_bold_planned()),
-            RibbonButton::new(Icon::Italic, "", Action::Macros)
+                .enabled(has_sel)
+                .toggle(ctx.text.bold)
+                .tip(s.msg_bold()),
+            RibbonButton::new(Icon::Italic, "", Action::TextItalic)
                 .alt(s.msg_italic())
-                .enabled(false)
-                .tip(s.msg_italic_planned()),
+                .enabled(has_sel)
+                .toggle(ctx.text.italic)
+                .tip(s.msg_italic()),
             RibbonButton::new(Icon::Underline, "", Action::Macros)
                 .alt(s.msg_underline())
                 .enabled(false)
