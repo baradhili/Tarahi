@@ -436,6 +436,41 @@ const OFFICE_CLR_SCHEME: &str = r#"<a:theme><a:themeElements><a:clrScheme name="
 <vt:bkgnd><a:srgbClr val="FFFFFF"/></vt:bkgnd></a:ext></a:extLst>
 </a:clrScheme></a:themeElements></a:theme>"#;
 
+/// Variant colors are read as XML attributes, so any legal spelling of
+/// `val` (single quotes, whitespace around `=`) yields the color, not
+/// an empty list (GitHub #685).
+#[test]
+fn theme_variant_colors_accept_any_legal_attribute_spelling() {
+    let doc = doc_with_theme_xml(
+        r#"<a:theme><vt:varColor1><a:srgbClr val = 'AABBCC'/></vt:varColor1><vt:varColor2><a:srgbClr
+            val="112233"/></vt:varColor2></a:theme>"#,
+    );
+    assert_eq!(
+        doc.theme_variant_colors(),
+        vec!["#AABBCC".to_string(), "#112233".to_string()]
+    );
+}
+
+/// The first `srgbClr` in a variant decides it: a later valid one in the
+/// same variant does not fill the slot, and the invalid first value ends
+/// the list.
+#[test]
+fn theme_variant_first_srgb_clr_decides_the_variant() {
+    let doc = doc_with_theme_xml(
+        r#"<a:theme><vt:varColor1><a:srgbClr val="ZZ"/><a:srgbClr val="112233"/></vt:varColor1><vt:varColor2><a:srgbClr val="445566"/></vt:varColor2></a:theme>"#,
+    );
+    assert_eq!(doc.theme_variant_colors(), Vec::<String>::new());
+}
+
+/// Malformed markup outside the variants does not hide them.
+#[test]
+fn theme_variant_colors_survive_unrelated_malformed_xml() {
+    let doc = doc_with_theme_xml(
+        r#"<a:theme><a:broken attr=></a:x><vt:varColor1><a:srgbClr val="AABBCC"/></vt:varColor1></a:theme>"#,
+    );
+    assert_eq!(doc.theme_variant_colors(), vec!["#AABBCC".to_string()]);
+}
+
 #[test]
 fn theme_scheme_colors_reads_the_office_scheme() {
     let doc = doc_with_theme_xml(OFFICE_CLR_SCHEME);

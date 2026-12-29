@@ -879,25 +879,88 @@ impl Document {
         let Some(raw) = pkg.part("visio/theme/theme1.xml") else {
             return Vec::new();
         };
-        let xml = String::from_utf8_lossy(raw).into_owned();
-        let mut out = Vec::new();
-        // <vt:varColorN><a:srgbClr val="RRGGBB"/>...</vt:varColorN>
-        for n in 1..=8 {
-            let tag = format!("varColor{n}");
-            let Some(pos) = xml.find(&tag) else { continue };
-            let window = &xml[pos..(pos + 300).min(xml.len())];
-            if let Some(vpos) = window.find("srgbClr val=\"") {
-                let rest = &window[vpos + 13..];
-                if let Some(end) = rest.find('"') {
-                    if end == 6 {
-                        out.push(format!("#{}", &rest[..end]));
-                        continue;
+        // <vt:varColorN><a:srgbClr val="RRGGBB"/>...</vt:varColorN>,
+        // read structurally so any legal spelling of `val` counts (GitHub
+        // #685). The first `srgbClr` inside each N decides that variant:
+        // a non-6-char value is recorded as invalid and ends the list, and
+        // later `srgbClr` elements in the same variant are ignored. A
+        // missing N also ends the list.
+        // `found[i]`: None = no srgbClr seen yet; Some(None) = first one
+        // was invalid; Some(Some(v)) = valid 6-char value.
+        fn open(
+            e: &quick_xml::events::BytesStart<'_>,
+            is_start: bool,
+            current: &mut Option<usize>,
+            found: &mut [Option<Option<String>>; 8],
+        ) {
+            let full = e.name().as_ref().to_string();
+            let name = full.rsplit(':').next().unwrap_or_default();
+            if let Some(n) = name
+                .strip_prefix("varColor")
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                if is_start && (1..=8).contains(&n) && current.is_none() {
+                    *current = Some(n - 1);
+                }
+            } else if name == "srgbClr" {
+                if let Some(i) = *current {
+                    if found[i].is_none() {
+                        found[i] = Some(
+                            e.attributes()
+                                .flatten()
+                                .find(|a| a.key.as_ref() == "val")
+                                .and_then(|a| {
+                                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok()
+                                })
+                                .map(|v| v.into_owned())
+                                .filter(|v| v.len() == 6),
+                        );
                     }
                 }
             }
-            break;
         }
-        out
+        let xml = String::from_utf8_lossy(raw).into_owned();
+        let mut r = quick_xml::Reader::from_str(&xml);
+        let mut buf = Vec::new();
+        let mut found: [Option<Option<String>>; 8] = Default::default();
+        let mut current: Option<usize> = None;
+        let mut last_err_pos = None;
+        loop {
+            use quick_xml::events::Event;
+            match r.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) => open(&e, true, &mut current, &mut found),
+                Ok(Event::Empty(e)) => open(&e, false, &mut current, &mut found),
+                Ok(Event::End(e)) => {
+                    let full = e.name().as_ref().to_string();
+                    if full
+                        .rsplit(':')
+                        .next()
+                        .unwrap_or_default()
+                        .starts_with("varColor")
+                    {
+                        current = None;
+                    }
+                }
+                Ok(Event::Eof) => break,
+                Ok(_) => {}
+                Err(_) => {
+                    // Malformed markup elsewhere in the part must not hide
+                    // the variants: keep reading past it, and stop only if
+                    // the reader makes no progress.
+                    let pos = r.error_position();
+                    if last_err_pos == Some(pos) {
+                        break;
+                    }
+                    last_err_pos = Some(pos);
+                }
+            }
+            buf.clear();
+        }
+        // A missing variant or an invalid first value ends the list.
+        found
+            .into_iter()
+            .map_while(|c| c.flatten().map(|v| format!("#{v}")))
+            .collect()
     }
 
     /// A Themed `THEMEVAL("VariantColorN")` cell that this document's
