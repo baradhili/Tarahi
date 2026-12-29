@@ -16,6 +16,12 @@ on:
         description: "Run only the linux jobs (glibc-floor verification)"
         type: boolean
         default: false
+      ppa_upload:
+        # #715: manual PPA publish without a tag (a Launchpad-side
+        # test publish, or re-uploading a bumped Debian revision).
+        description: "Upload the PPA source packages (needs LAUNCHPAD_GPG_* secrets)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -683,3 +689,82 @@ jobs:
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ steps.pre.outputs.pre }}
+
+  ppa:
+    # #715: the Launchpad PPA leg. PPAs accept only signed SOURCE
+    # packages (Launchpad builds the binaries per series itself), so
+    # this stages debian/ + a vendored orig tarball through
+    # packaging/ppa/build-source.sh and dputs the result to
+    # ppa:baradhili/tarahi for each target Ubuntu series.
+    #
+    # Series: stonking (26.10) only — an empirical floor, not a
+    # choice. The locked dependency set needs rustc 1.95 (the egui
+    # 0.38.1 stack declares it), so noble's cargo 1.75 cannot even
+    # parse the version-4 Cargo.lock, questing's rustc 1.85.1 and
+    # resolute's 1.93.1 fail the build (all verified in containers;
+    # series_version() in build-source.sh rejects them with this
+    # evidence). stonking's rustc 1.97.1 clears it; the LTS catches up
+    # with the 27.04/28.04 wave — then re-add resolute's successor to
+    # the matrix AND to series_version() (a series in one but not the
+    # other fails loudly).
+    #
+    # Like the release job it waits for every build leg — the PPA
+    # publishes only from a fully green pipeline — but unlike it, the
+    # weekly dry-run exercises the whole source-package path (vendoring
+    # included) and stops before dput, so PPA-path rot surfaces the
+    # same Tuesday a release-path break would (#461's rationale).
+    # Tags and an explicit ppa_upload dispatch are the only uploaders;
+    # a missing LAUNCHPAD_GPG_PRIVATE_KEY secret downgrades to the
+    # dry-run with a warning instead of failing the tag (the
+    # sign-release.sh rule).
+    if: ${{ !inputs.linux_only }}
+    needs: [linux, windows, macos, arch, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # No `environment:` on purpose (unlike the release job): this leg
+    # also runs on the weekly schedule, and an environment with
+    # protection rules would stall the dry-run on an approval that
+    # never comes. The LAUNCHPAD_GPG_* secrets are read at repo level;
+    # scoping them into an environment later means adding the reference
+    # here AND accepting that a protected environment gates the Tuesday
+    # dry-run too (#517's environment note cuts both ways).
+    strategy:
+      fail-fast: false
+      matrix:
+        series: [stonking]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install source-package tools
+        # dpkg-buildpackage/debsign (dpkg-dev, devscripts) and dput;
+        # debhelper for debian/rules clean during dpkg-source -S. No
+        # rust toolchain — the source build compiles nothing here.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev devscripts dput debhelper fakeroot
+      - name: Version
+        id: ver
+        run: |
+          # The grammar lives in packaging/release-version.sh (#528): a
+          # tag's vX.Y.Z[.<letter>], or 0.1.0 for any other ref.
+          VER="$(bash packaging/release-version.sh)"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Build source package and upload
+        env:
+          LAUNCHPAD_GPG_PRIVATE_KEY: ${{ secrets.LAUNCHPAD_GPG_PRIVATE_KEY }}
+          LAUNCHPAD_GPG_PASSPHRASE: ${{ secrets.LAUNCHPAD_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          args=(--version "${{ steps.ver.outputs.version }}" --series "${{ matrix.series }}")
+          # Upload on release tags and on an explicit dispatch request;
+          # the weekly schedule and plain dispatches stay dry-runs.
+          if [ "${{ startsWith(github.ref, 'refs/tags/') || inputs.ppa_upload }}" != true ]; then
+            args+=(--no-upload)
+          fi
+          bash packaging/ppa/build-source.sh "${args[@]}"
+      - name: Keep the source packages
+        # The .dsc/.changes/.tar.xz set per series — for inspection
+        # when a Launchpad build fails and the runner is already gone.
+        uses: actions/upload-artifact@v7
+        with:
+          name: ppa-${{ matrix.series }}
+          path: dist/ppa/*

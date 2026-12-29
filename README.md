@@ -143,6 +143,27 @@ Packaging metadata lives in the `dc-ui` manifest (`[package.metadata.deb]`,
 `[package.metadata.generate-rpm]`), `packaging/installer.nsi` for the NSIS installer, and
 `packaging/` for the desktop entry, icons, and macOS Info.plist.
 
+**Ubuntu PPA (#715):** the same release pipeline also publishes signed Debian
+source packages to [ppa:baradhili/tarahi](https://launchpad.net/~baradhili/+archive/ubuntu/tarahi)
+(`debian/` + `packaging/ppa/build-source.sh`), which Launchpad builds for
+**Ubuntu 26.10 (stonking), amd64 and arm64**. The series set is a toolchain
+floor, not a choice: the locked dependencies need rustc 1.95 (the egui 0.38.1
+stack), which only stonking's archive rustc 1.97.1 clears — noble's cargo
+1.75 cannot even parse the version-4 Cargo.lock, and questing (1.85.1) and
+resolute (1.93.1) fail the build, each verified in containers. On older
+Ubuntu, use the release .deb/AppImage, which run on 22.04+. Install with apt:
+
+```sh
+sudo add-apt-repository ppa:baradhili/tarahi
+sudo apt update && sudo apt install tarahi
+```
+
+The PPA package and the GitHub-release `.deb` are the same `tarahi` package
+with the same file set, so they upgrade into each other; `apt upgrade` picks
+up new PPA releases after `apt update`. Ops notes — signing secrets, the
+series matrix, re-upload versioning — live in
+[docs/ppa.md](docs/ppa.md).
+
 **Linux compatibility floor (by design, #281):** the whole Linux job builds
 inside an `ubuntu:22.04` container, so the Linux artifacts run on **glibc 2.35
 or newer — Ubuntu 22.04+, Debian 12+, Fedora 36+** (the oldest still-supported

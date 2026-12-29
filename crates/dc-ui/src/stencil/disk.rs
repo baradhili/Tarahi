@@ -114,8 +114,11 @@ pub fn scan_my_shapes(my_shapes: Option<&Path>) -> MyShapesScan {
             scan.root.push(path);
         }
     }
+    // map_or_default is unstable on rustc 1.97 (the PPA's Ubuntu
+    // 26.10 toolchain, #715) — map + unwrap_or_default is the same
+    // expression on every rustc.
     scan.root
-        .sort_by_key(|p| p.file_name().map_or_default(name_sort_key));
+        .sort_by_key(|p| p.file_name().map(name_sort_key).unwrap_or_default());
     folders.sort_by_key(|(name, _)| name_sort_key(name));
     scan.folders = folders
         .into_iter()
@@ -130,7 +133,7 @@ pub fn scan_my_shapes(my_shapes: Option<&Path>) -> MyShapesScan {
                         .collect()
                 })
                 .unwrap_or_default();
-            files.sort_by_key(|p| p.file_name().map_or_default(name_sort_key));
+            files.sort_by_key(|p| p.file_name().map(name_sort_key).unwrap_or_default());
             (!files.is_empty()).then_some(MyShapesFolder {
                 name: name.to_string_lossy().into_owned(),
                 files,

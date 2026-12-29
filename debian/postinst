@@ -1,0 +1,13 @@
+#!/bin/sh
+# #424: refresh the desktop metadata after install — a stale hicolor
+# cache is why an installed Tarahi showed no icon on Ubuntu. The dpkg
+# trigger (see `triggers`) usually covers the icon cache; this explicit
+# call is the fallback for systems where the trigger does not fire, and
+# update-desktop-database has no trigger equivalent.
+set -e
+if [ -x /usr/bin/gtk-update-icon-cache ]; then
+    /usr/bin/gtk-update-icon-cache -qtf /usr/share/icons/hicolor || true
+fi
+if [ -x /usr/bin/update-desktop-database ]; then
+    /usr/bin/update-desktop-database -q /usr/share/applications || true
+fi

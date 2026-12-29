@@ -20,11 +20,13 @@ on:
     branches: [main]
     paths:
       - "packaging/**"
+      - "debian/**"
       - ".github/workflows/release.yml"
       - ".github/workflows/packaging.yml"
   pull_request:
     paths:
       - "packaging/**"
+      - "debian/**"
       - ".github/workflows/release.yml"
       - ".github/workflows/packaging.yml"
   workflow_dispatch:
@@ -93,6 +95,40 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: packaging/release-version.sh --self-test
+
+  ppa-source:
+    # #715: the PPA source-package path (packaging/ppa/build-source.sh
+    # + the debian/ directory) first runs for real on a tagged release
+    # — this builds a stand-in source package on every PR that touches
+    # it, the #526 build-pkg rule. The full pipeline is exercised:
+    # version/series resolution, git-archive staging, cargo vendoring,
+    # the orig tarball, and dpkg-buildpackage -S (which runs
+    # debian/rules clean, so control/rules breakage is caught here
+    # too). The binary build is Launchpad's job; release.yml's weekly
+    # dry-run covers the same path end-to-end on main.
+    if: ${{ !startsWith(github.head_ref, 'renovate/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: packaging/ppa/build-source.sh --self-test
+      - name: Build a stand-in source package
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev devscripts debhelper fakeroot
+          bash packaging/ppa/build-source.sh \
+            --version 0.0.0 --series stonking --no-sign --no-upload \
+            --output dist/ppa-gate
+          # The output contract: the four files dput would carry, under
+          # the version the series maps to.
+          for f in \
+            tarahi_0.0.0-1~ubuntu26.10.1_source.changes \
+            tarahi_0.0.0-1~ubuntu26.10.1.dsc \
+            tarahi_0.0.0-1~ubuntu26.10.1.debian.tar.xz \
+            tarahi_0.0.0.orig.tar.xz; do
+            test -s "dist/ppa-gate/$f" || { echo "::error::missing $f"; exit 1; }
+          done
 
   sign-release:
     # #517: sign-release.sh first runs for real on the first tagged

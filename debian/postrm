@@ -1,0 +1,7 @@
+#!/bin/sh
+# #424: drop the cached icon data so a removed Tarahi leaves no stale
+# menu icon; harmless when the package's icons are already gone.
+set -e
+if [ -x /usr/bin/gtk-update-icon-cache ]; then
+    /usr/bin/gtk-update-icon-cache -qtf /usr/share/icons/hicolor || true
+fi
