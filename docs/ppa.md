@@ -68,13 +68,17 @@ with today's single-series set, `0.2.26-1~ubuntu26.10.1` for stonking.
   upstream version; branch dispatches are refused outright by the job
   (a version-named branch would otherwise publish an untagged snapshot
   under a version it does not own). The orig tarball is built
-  reproducibly (sorted names, epoch mtimes, normalized modes,
-  single-threaded xz), so a re-upload from the same tag presents the
-  byte-identical orig Launchpad may already hold — required, because
-  Launchpad rejects a same-named orig with different content. That
-  also draws the line for when a revision bump is ENOUGH: the fix may
-  touch `debian/` only. Anything outside `debian/` changes the orig
-  and needs the next release version, not a revision bump.
+  reproducibly (sorted names, epoch mtimes, normalized modes, xz with
+  the thread count pinned), so a re-upload from the same tag presents
+  the byte-identical orig Launchpad may already hold — required,
+  because Launchpad rejects a same-named orig with different content.
+  A post-**tag** packaging fix rides the re-upload through
+  `ppa_debian_ref`: the tag dispatch checks out the tag (keeping the
+  version and the orig right), so the fix — committed to a branch —
+  is where the script takes `debian/` from:
+  `-f ppa_debian_ref=ppa-hotfix-0.2.26`. The overlay must stay
+  `debian/`-only: anything outside `debian/` changes the orig and
+  needs the next release version, not a revision bump.
 
 ## Series
 
@@ -130,11 +134,16 @@ nothing has replaced it.
   survive without it, all 579 with it). If it comes back, something
   rewrote that override.
 - **Launchpad rejects the upload over the orig tarball** (same name,
-  different content): the re-upload's tree differs from the accepted
-  upload's — the orig is reproducible per tag, so this means the fix
-  touched something outside `debian/`. That fix belongs in the next
-  release version, not a Debian-revision bump (see the version
-  convention above).
+  different content): do not assume a source change first. The orig is
+  reproducible per tag, but the bytes also depend on the build
+  environment — an xz update on the runners can recompress an
+  unchanged tree differently (the script logs its xz version beside
+  the package line; compare it with the accepted upload's log).
+  Compare the uncompressed contents (`tar -tJvf`) before concluding:
+  identical contents mean toolchain drift (pin or note the new
+  baseline); different contents mean the tree outside `debian/`
+  changed, and that fix belongs in the next release version, not a
+  Debian-revision bump (see the version convention above).
 - **dput fails with a signature/permission error**: the key is not on
   the Launchpad account, or the secret is the wrong key — the script's
   pre-flight passphrase check catches the second case only.

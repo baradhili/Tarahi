@@ -34,6 +34,16 @@ on:
         description: "Debian revision for a PPA re-upload, e.g. 1~ubuntu26.10.2 (blank = default)"
         type: string
         default: ""
+      ppa_debian_ref:
+        # The post-tag packaging-fix overlay: the tag dispatch checks
+        # out the tag (which is what keeps the version and the orig
+        # right), so a debian/ fix committed after the tag would never
+        # ride the re-upload. This ref is where build-source.sh takes
+        # debian/ from — a branch or SHA carrying the fix; blank = the
+        # tag's own packaging (docs/ppa.md's re-upload recipe).
+        description: "git ref the PPA packaging (debian/) is taken from for a re-upload (blank = the tag's own)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -746,7 +756,12 @@ jobs:
       matrix:
         series: [stonking]
     steps:
+      # Full history: the ppa_debian_ref overlay stages debian/ from an
+      # arbitrary ref (a post-tag packaging-fix branch), which a
+      # depth-1 checkout of the dispatch ref cannot see.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Install source-package tools
         # dpkg-buildpackage/debsign (dpkg-dev, devscripts) and dput;
         # debhelper for debian/rules clean during dpkg-source -S. No
@@ -775,6 +790,7 @@ jobs:
           PPA_VERSION: ${{ steps.ver.outputs.version }}
           PPA_SERIES: ${{ matrix.series }}
           PPA_DEBREVISION: ${{ inputs.ppa_debrevision }}
+          PPA_DEBIAN_REF: ${{ inputs.ppa_debian_ref }}
           PPA_IS_TAG: ${{ github.ref_type == 'tag' }}
           PPA_UPLOAD_REQUESTED: ${{ inputs.ppa_upload }}
         run: |
@@ -782,6 +798,9 @@ jobs:
           args=(--version "$PPA_VERSION" --series "$PPA_SERIES")
           if [ -n "$PPA_DEBREVISION" ]; then
             args+=(--debrevision "$PPA_DEBREVISION")
+          fi
+          if [ -n "$PPA_DEBIAN_REF" ]; then
+            args+=(--debian-ref "$PPA_DEBIAN_REF")
           fi
           # Uploads come only from TAG refs. A branch dispatch asking
           # for one is refused outright — even a version-named branch

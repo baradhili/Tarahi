@@ -68,6 +68,13 @@
 #   --version V       upstream version or tag (v0.2.26, 0.2.26.a, …)
 #   --series NAME     Ubuntu codename (stonking)
 #   --debrevision R   override the default Debian revision
+#   --debian-ref REF  git ref the packaging (debian/) is taken from —
+#                     HEAD by default. The re-upload overlay: dispatch
+#                     on the tag for the version and the byte-identical
+#                     orig, while a post-tag debian/-only fix rides in
+#                     from a branch or SHA (the orig excludes debian/,
+#                     so its identity is untouched; CodeRabbit round 3
+#                     on #718)
 #   --no-sign         leave .dsc/.changes unsigned (local dry run)
 #   --no-upload       build (and sign) but skip dput
 #   --output DIR      where the source package lands (default dist/ppa)
@@ -172,13 +179,14 @@ fi
 
 # --- argument parsing ----------------------------------------------------
 
-version="" series="" debrevision="" sign=yes upload=yes
+version="" series="" debrevision="" debian_ref="HEAD" sign=yes upload=yes
 output="dist/ppa"
 while [ $# -gt 0 ]; do
   case "$1" in
     --version)     version="${2:?}"; shift 2 ;;
     --series)      series="${2:?}"; shift 2 ;;
     --debrevision) debrevision="${2:?}"; shift 2 ;;
+    --debian-ref)  debian_ref="${2:?}"; shift 2 ;;
     --no-sign)     sign=no; shift ;;
     --no-upload)   upload=no; shift ;;
     --output)      output="${2:?}"; shift 2 ;;
@@ -211,6 +219,10 @@ if [ "$upload" = yes ] && [ "$sign" = no ]; then
 fi
 
 echo "source package: tarahi ${full} for ${series} (Ubuntu ${sv})"
+# The compressor version rides the log next to the package line: an
+# orig that changed with an unchanged tree is a toolchain drift, and
+# this is the first thing to check (CodeRabbit round 3 on #718).
+xz --version | head -1
 
 # --- staging ---------------------------------------------------------------
 
@@ -237,26 +249,31 @@ sed -n '/^\[source/,$p' "$work/vendor-config.toml" > "$srcdir/.cargo/config.toml
 
 # The orig tarball: the staged tree (vendored, without debian/), built
 # REPRODUCIBLY — sorted names, epoch mtimes, numeric root ownership,
-# single-threaded xz (threaded xz is not guaranteed byte-identical
-# across thread counts), and group/other write bits normalized so the
-# runner's umask cannot leak into vendored file modes. The same commit
-# plus the same lockfile must yield byte-identical bytes forever: a
-# Debian-revision re-upload after a failed Launchpad binary build must
-# present the SAME orig Launchpad already accepted — it rejects a
-# same-named orig with different content (CodeRabbit round 2 on #718).
-# It lands in the build tree's PARENT — where dpkg-source requires it
-# for '3.0 (quilt)' — and rides the final copy-out into $output (the
-# .changes references it; dput uploads it).
+# xz -T1 (the thread count is pinned: xz's own default flipped from
+# one thread to automatic multi-threading across versions, and the two
+# encoders produce different bytes — a runner's xz update must not
+# change the orig of an unchanged tree; CodeRabbit round 3 on #718),
+# and group/other write bits normalized so the runner's umask cannot
+# leak into vendored file modes. The same commit plus the same lockfile
+# must yield byte-identical bytes forever: a Debian-revision re-upload
+# after a failed Launchpad binary build must present the SAME orig
+# Launchpad already accepted — it rejects a same-named orig with
+# different content (CodeRabbit round 2 on #718). It lands in the build
+# tree's PARENT — where dpkg-source requires it for '3.0 (quilt)' —
+# and rides the final copy-out into $output (the .changes references
+# it; dput uploads it).
 chmod -R go-w "$srcdir"
 tar -C "$work/stage" --sort=name --mtime="@0" --owner=0 --group=0 \
-  --numeric-owner --use-compress-program=xz \
+  --numeric-owner --use-compress-program='xz -T1' \
   -cf "$work/build/tarahi_${up}.orig.tar.xz" "tarahi-$up"
 
-# The build tree: the same content plus a pristine debian/ whose
-# changelog carries this upload's entry. The committed changelog is
-# never touched — this file is the whole of the per-series mutation.
+# The build tree: the same content plus a pristine debian/ (taken from
+# --debian-ref, HEAD by default — the overlay that lets a post-tag
+# packaging fix ride a tag dispatch) whose changelog carries this
+# upload's entry. The committed changelog is never touched — the
+# staged copy is the whole of the per-series mutation.
 cp -a "$srcdir" "$work/build/tarahi-$up"
-cp -a "$repo_root/debian" "$work/build/tarahi-$up/debian"
+git archive "$debian_ref" -- debian | tar -x -C "$work/build/tarahi-$up"
 {
   echo "tarahi (${full}) ${series}; urgency=medium"
   echo
