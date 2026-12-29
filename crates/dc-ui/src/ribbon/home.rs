@@ -161,7 +161,12 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col 
                 .tip(s.msg_font()),
             RibbonButton::new(Icon::FontA, s.msg_font_size_tip(), Action::TextFontSize)
                 .combo()
-                .width(40.0)
+                // Wide enough for the largest two-digit size text
+                // ("12" ≈ 13 px) plus the combo chrome (border, value
+                // inset, caret strip ≈ 31 px) — at 40 the text budget
+                // could not fit a single digit + ellipsis
+                // (CodeRabbit on PR #716).
+                .width(52.0)
                 .enabled(has_sel)
                 .value(
                     ctx.text

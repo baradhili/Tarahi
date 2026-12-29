@@ -2032,6 +2032,16 @@ impl RibbonButton {
             && !self.menu.is_empty()
     }
 
+    /// A Combo's `menu` rows are VALUES (font families, sizes), not
+    /// commands — their nominal action is the `Macros` placeholder,
+    /// so walking them into the Tell Me registry would list every
+    /// installed family as a no-op command (CodeRabbit on PR #716).
+    /// The caret's flyout entry (`split_zoned` → `arrow_entry`) is
+    /// how Tell Me reaches the list.
+    pub(crate) fn is_combo(&self) -> bool {
+        matches!(self.kind, ControlKind::Combo)
+    }
+
     /// The arrow zone's a11y label (#452 A4): the control's name plus
     /// the dropdown suffix — the two zones publish DISTINCT names so
     /// screen readers, kittest and the keytip anchor zip can tell
@@ -2689,7 +2699,11 @@ fn elided_galley(
             return g;
         }
     }
-    full
+    // Nothing fits — not even one character plus the ellipsis (a
+    // too-narrow box): the ellipsis alone respects the budget; the
+    // FULL text would overflow the border it was elided for
+    // (CodeRabbit on PR #716).
+    ui.painter().layout_no_wrap("…".to_string(), font, color)
 }
 
 /// Classify a button response (#110): a multi-click (double or triple

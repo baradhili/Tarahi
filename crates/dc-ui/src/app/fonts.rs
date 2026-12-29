@@ -91,10 +91,30 @@ pub(crate) struct FontFamilies {
 impl FontFamilies {
     /// Attach to the ONE background enumeration.
     pub(crate) fn spawn() -> Self {
+        // No threads and no system-font walk on wasm (see
+        // `enumerated`) — and a machine that stayed Loading forever
+        // would leave the combo empty and reject EVERY typed name
+        // (CodeRabbit on PR #716). The wasm "installed" set is the
+        // vendored database itself, so enumerate it synchronously:
+        // a handful of embedded faces, no directory walk. The
+        // vendored complex-script drop registers the same way the
+        // native thread does, BEFORE the database's one-time build.
+        #[cfg(target_arch = "wasm32")]
+        {
+            dc::register_complex_script_faces();
+            let db = dc::raster::font_db();
+            let names: Vec<String> = db
+                .faces()
+                .flat_map(|face| face.families.iter().map(|(n, _)| n.clone()))
+                .collect();
+            return Self {
+                state: Some(Arc::new(canonical_families(names))),
+                rx: None,
+            };
+        }
         // Attaching runs the get_or_init — the thread starts here,
         // after the app is up, never on the first frame's critical
-        // path. On wasm this is a no-op and the machine stays
-        // Loading (see `enumerated`).
+        // path.
         #[cfg(not(target_arch = "wasm32"))]
         let _ = enumerated();
         Self {

@@ -16,20 +16,20 @@ const BULLET_IND_LEFT: f64 = 0.25;
 const BULLET_IND_FIRST: f64 = -0.25;
 
 impl App {
-    /// The selected shapes' effective first-row cell of a section, as
-    /// a number — `None` when the cell resolves nowhere (the toggle
-    /// then starts from 0).
+    /// The selected shapes' first-row cell of a section, as a number —
+    /// through the RENDER cascade (`cascade_row_cell`: instance row →
+    /// instance-source row → text-style stylesheet chain, PER CELL),
+    /// never `effective_sheet`, which is either/or and would hide the
+    /// master's `Style` behind an instance row that holds only `Size`
+    /// (CodeRabbit on PR #716). `None` when the cell resolves nowhere
+    /// (the toggle then starts from 0).
     fn textfmt_row_num(&self, page_id: i64, sid: i64, section: &str, cell: &str) -> Option<f64> {
         let ed = self.ed.as_ref()?;
         let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
         let sh = vsdx::model::find_shape_by_id(&page.shapes, sid)?;
         let chain = shape_chain(&ed.doc, page_id, sid).ok()?;
         ed.doc
-            .effective_sheet(sh, &chain)
-            .sections_named(section)
-            .first()
-            .and_then(|sec| sec.rows.first())
-            .and_then(|r| r.cell(cell))
+            .cascade_row_cell(sh, &chain, section, cell, false)
             .and_then(|c| c.numeric())
     }
 
@@ -54,9 +54,63 @@ impl App {
                 )));
             }
         }
-        if !cmds.is_empty() {
-            self.apply(Macro::new(label, cmds));
+        self.apply_with_text_refreshes(label, cmds);
+    }
+
+    /// A formatting write changes what the text PAINTS like, so the
+    /// text-derived block caches (TxtWidth/TxtHeight under
+    /// TEXTWIDTH/TEXTHEIGHT formulas) must refresh in the SAME macro
+    /// — the renderer trusts the cached values over their formulas
+    /// (CodeRabbit on PR #716). The refresh measures the POST-write
+    /// shape: clone the document, apply the pending writes, and
+    /// measure each target against the clone. The clone is skipped
+    /// when no target carries a text-derived formula cell.
+    fn apply_with_text_refreshes(
+        &mut self,
+        label: String,
+        mut cmds: Vec<Box<dyn dc_core::Command>>,
+    ) {
+        if cmds.is_empty() {
+            return;
         }
+        let targets = self.sel_set.clone();
+        let needs_refresh = self.ed.as_ref().is_some_and(|ed| {
+            targets.iter().any(|(page_id, sid)| {
+                let Some(page) = ed.doc.pages.iter().find(|p| p.id == *page_id) else {
+                    return false;
+                };
+                let Some(sh) = vsdx::model::find_shape_by_id(&page.shapes, *sid) else {
+                    return false;
+                };
+                let Ok(chain) = shape_chain(&ed.doc, *page_id, *sid) else {
+                    return false;
+                };
+                dc::textfunc::TEXT_DERIVED_CELLS.iter().any(|name| {
+                    dc_core::effective_formula(&ed.doc, sh, &chain, name).is_some_and(|f| {
+                        let up = f.to_ascii_uppercase();
+                        up.contains("TEXTWIDTH") || up.contains("TEXTHEIGHT")
+                    })
+                })
+            })
+        });
+        if needs_refresh {
+            if let Some(ed) = self.ed.as_ref() {
+                let mut post = ed.doc.clone();
+                for c in cmds.iter_mut() {
+                    let _ = c.apply(&mut post);
+                }
+                for (page_id, sid) in &targets {
+                    cmds.extend(dc::textfunc::format_cache_refreshes(
+                        &post,
+                        &Scope::Shape {
+                            page: *page_id,
+                            shape: *sid,
+                        },
+                    ));
+                }
+            }
+        }
+        self.apply(Macro::new(label, cmds));
     }
 
     /// #453 B4/B6: toggle one `Character.Style` bit (1 bold, 2
@@ -89,7 +143,7 @@ impl App {
             )));
         }
         if !cmds.is_empty() {
-            self.apply(Macro::new(label, cmds));
+            self.apply_with_text_refreshes(label, cmds);
         }
     }
 
@@ -119,7 +173,7 @@ impl App {
             let label = crate::i18n::strs()
                 .msg_undo_text_strikethrough()
                 .to_string();
-            self.apply(Macro::new(label, cmds));
+            self.apply_with_text_refreshes(label, cmds);
         }
     }
 
@@ -156,7 +210,7 @@ impl App {
         }
         if !cmds.is_empty() {
             let label = crate::i18n::strs().msg_undo_text_case().to_string();
-            self.apply(Macro::new(label, cmds));
+            self.apply_with_text_refreshes(label, cmds);
         }
     }
 
@@ -206,7 +260,7 @@ impl App {
         }
         if !cmds.is_empty() {
             let label = crate::i18n::strs().msg_undo_text_bullets().to_string();
-            self.apply(Macro::new(label, cmds));
+            self.apply_with_text_refreshes(label, cmds);
         }
     }
 
@@ -245,7 +299,7 @@ impl App {
         }
         if !cmds.is_empty() {
             let label = crate::i18n::strs().msg_undo_text_indent().to_string();
-            self.apply(Macro::new(label, cmds));
+            self.apply_with_text_refreshes(label, cmds);
         }
     }
 
@@ -305,27 +359,35 @@ impl App {
     ) -> crate::ribbon::control::TextFmtCtx {
         use crate::ribbon::control::TextFmtCtx;
         use crate::ribbon::TextCaseKind;
-        // One shape's effective first-row cell, as a number.
+        // One shape's effective first-row cell, as a number — through
+        // the RENDER cascade (`cascade_row_cell`), per cell, never
+        // `effective_sheet` (either/or, hides the master's cells).
         let eff = |sh: &vsdx::model::Shape, section: &str, cell: &str| -> Option<f64> {
             let Ok(chain) = shape_chain(doc, page_id, sh.id) else {
                 return None;
             };
-            doc.effective_sheet(sh, &chain)
-                .sections_named(section)
-                .first()
-                .and_then(|sec| sec.rows.first())
-                .and_then(|r| r.cell(cell))
+            doc.cascade_row_cell(sh, &chain, section, cell, false)
                 .and_then(|c| c.numeric())
         };
+        // A shape whose chain resolves is READABLE: its absent cells
+        // classify as their RENDERER defaults (Style 0 — not bold, no
+        // strike, no bullet), never as an unreadable shape to skip —
+        // one styled shape beside one bare shape reads Mixed, not
+        // uniform-on (CodeRabbit on PR #716).
+        let readable = |sh: &vsdx::model::Shape| shape_chain(doc, page_id, sh.id).is_ok();
         let style_bit = |bit: u32| {
             let v = super::selvalue::SelValue::classify(shapes, |sh| {
-                eff(sh, "Character", "Style").map(|s| (s as u32 & bit) != 0)
+                eff(sh, "Character", "Style")
+                    .map(|s| (s as u32 & bit) != 0)
+                    .or_else(|| readable(sh).then_some(false))
             });
             sel_to_toggle(v)
         };
         let toggle = |section: &str, cell: &str| {
             sel_to_toggle(super::selvalue::SelValue::classify(shapes, |sh| {
-                eff(sh, section, cell).map(|v| v != 0.0)
+                eff(sh, section, cell)
+                    .map(|v| v != 0.0)
+                    .or_else(|| readable(sh).then_some(false))
             }))
         };
         // The uniform values: None when nothing is selected or the
@@ -344,7 +406,7 @@ impl App {
         // The Change Case row: (Case, small-caps bit) both uniform.
         let case = match (
             uniform("Character", "Case", Some(0.0)),
-            style_bit_quiet(&eff, 8, shapes),
+            style_bit_quiet(&eff, &readable, 8, shapes),
         ) {
             (Some(0.0), Some(false)) => Some(TextCaseKind::Normal),
             (Some(1.0), _) => Some(TextCaseKind::AllCaps),
@@ -356,11 +418,7 @@ impl App {
             let Ok(chain) = shape_chain(doc, page_id, sh.id) else {
                 return None;
             };
-            doc.effective_sheet(sh, &chain)
-                .sections_named("Character")
-                .first()
-                .and_then(|sec| sec.rows.first())
-                .and_then(|r| r.cell("Font"))
+            doc.cascade_row_cell(sh, &chain, "Character", "Font", false)
                 .and_then(|c| c.v.clone())
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty() && v.parse::<f64>().is_err())
@@ -398,11 +456,16 @@ fn sel_to_toggle(v: super::selvalue::SelValue<bool>) -> crate::ribbon::control::
 /// (the case row needs uniform-vs-mixed, not a chip).
 fn style_bit_quiet(
     eff: &dyn Fn(&vsdx::model::Shape, &str, &str) -> Option<f64>,
+    readable: &dyn Fn(&vsdx::model::Shape) -> bool,
     bit: u32,
     shapes: &[&vsdx::model::Shape],
 ) -> Option<bool> {
     match super::selvalue::SelValue::classify(shapes, |sh| {
-        eff(sh, "Character", "Style").map(|s| (s as u32 & bit) != 0)
+        // Same default law as the toggle reads: an absent Style cell
+        // is bit-off, not an unreadable shape (CodeRabbit on PR #716).
+        eff(sh, "Character", "Style")
+            .map(|s| (s as u32 & bit) != 0)
+            .or_else(|| readable(sh).then_some(false))
     }) {
         super::selvalue::SelValue::Uniform(v) => Some(v),
         _ => None,
@@ -553,5 +616,99 @@ mod tests {
             vec![("Character", "Style", "0")],
         ]);
         assert_eq!(ctx_for(&doc, &[1, 2]).case, None);
+    }
+
+    /// The reads are PER CELL through the render cascade: an instance
+    /// whose own Character row holds only `Size` still reads the
+    /// master's `Style`/`Font`. The old `effective_sheet` walk is
+    /// either/or — its any-section rule would pick the instance sheet
+    /// and hide the master cells entirely (CodeRabbit on PR #716).
+    #[test]
+    fn instance_size_only_still_reads_the_master_style_and_font() {
+        // The master: bold + Calibri, no Size of its own.
+        let mut master_shape = Shape {
+            id: 1,
+            ..Shape::default()
+        };
+        let mut m_char = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        let mut m_row = Row {
+            ix: 0,
+            ..Row::default()
+        };
+        m_row.cells.push(("Style".into(), Cell::value("1")));
+        m_row.cells.push(("Font".into(), Cell::value("Calibri")));
+        m_char.rows.push(m_row);
+        master_shape
+            .sheet
+            .children
+            .push(SheetChild::Section(m_char));
+        let mut doc = Document::default();
+        doc.masters.push(vsdx::model::Master {
+            id: 0,
+            shapes: vec![master_shape],
+            ..vsdx::model::Master::default()
+        });
+        // The instance: a Character row holding ONLY Size (0.152778 in
+        // = 11 pt) — a row that exists, so either/or stops here.
+        let mut sh = Shape {
+            id: 1,
+            master: Some(0),
+            master_shape: Some(1),
+            ..Shape::default()
+        };
+        sh.sheet.text = Some("label".into());
+        let mut i_char = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        let mut i_row = Row {
+            ix: 0,
+            ..Row::default()
+        };
+        i_row.cells.push(("Size".into(), Cell::value("0.152778")));
+        i_char.rows.push(i_row);
+        sh.sheet.children.push(SheetChild::Section(i_char));
+        doc.pages.push(Page {
+            id: 0,
+            shapes: vec![sh],
+            ..Page::default()
+        });
+        // Bold and Font come from the MASTER, Size from the instance
+        // — the same mix the renderer draws.
+        let ctx = ctx_for(&doc, &[1]);
+        assert_eq!(
+            ctx.bold,
+            ToggleState::On,
+            "the master's Style is read per cell"
+        );
+        assert_eq!(ctx.font.as_deref(), Some("Calibri"));
+        assert!((ctx.size_pt.unwrap() - 11.0).abs() < 0.01);
+    }
+
+    /// A readable shape's ABSENT cells classify as their renderer
+    /// defaults, never as unreadable: one bold shape beside one bare
+    /// shape reads Mixed bold (not uniform-on) and the shared
+    /// HorzAlign default (CodeRabbit on PR #716).
+    #[test]
+    fn bare_shape_beside_styled_shape_classifies_defaults() {
+        let mut doc = doc_with_shapes(vec![vec![("Character", "Style", "1")]]);
+        // A bare sibling: text, no Character/Paragraph sections at
+        // all — every read falls to its default.
+        let mut bare = Shape {
+            id: 2,
+            ..Shape::default()
+        };
+        bare.sheet.text = Some("bare".into());
+        doc.pages[0].shapes.push(bare);
+        let ctx = ctx_for(&doc, &[1, 2]);
+        assert_eq!(
+            ctx.bold,
+            ToggleState::Mixed,
+            "one styled shape beside one bare shape is mixed"
+        );
+        assert_eq!(ctx.align, Some(1), "both read the center default");
     }
 }

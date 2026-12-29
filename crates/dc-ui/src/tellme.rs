@@ -106,7 +106,13 @@ pub fn registry(ctx: &TabCtx) -> Vec<CommandEntry> {
             // stay findable the way Visio's Tell Me surfaces dropdown
             // rows. The dual builds stay structurally identical (the
             // #257 invariant), so the positional zip pairs each row
-            // with its own English anchor.
+            // with its own English anchor. A COMBO's rows are values,
+            // not commands — they are skipped (the caret's flyout
+            // entry above is how Tell Me reaches the list; CodeRabbit
+            // on PR #716).
+            if b.is_combo() {
+                continue;
+            }
             for (m, em) in b.menu.iter().zip(eb.menu.iter()) {
                 flatten_row(
                     &mut out,
@@ -635,6 +641,40 @@ mod tests {
         assert!(flyouts.iter().all(|e| e.label.ends_with("(dropdown)")));
         assert!(flyouts.iter().any(|e| e.action == Action::TextFontFamily));
         assert!(flyouts.iter().any(|e| e.action == Action::TextFontSize));
+    }
+
+    /// #453 B10/B11: a Combo's rows are VALUES, not commands — the
+    /// registry indexes the Font and Size commands and their flyout
+    /// arrows, never the value rows themselves (a family name or size
+    /// text would flatten to a no-op `Macros` entry; CodeRabbit on
+    /// PR #716).
+    #[test]
+    fn combo_value_rows_stay_out_of_the_registry() {
+        crate::i18n::pin_english();
+        let mut c = ctx();
+        c.has_doc = true;
+        c.has_sel = true;
+        c.fonts_loading = false;
+        c.font_families =
+            std::sync::Arc::new(vec!["Calibri".to_string(), "DejaVu Sans".to_string()]);
+        let reg = registry(&c);
+        // The commands and their flyout arrows index.
+        assert!(reg
+            .iter()
+            .any(|e| e.action == Action::TextFontFamily && !e.flyout));
+        assert!(reg
+            .iter()
+            .any(|e| e.action == Action::TextFontSize && !e.flyout));
+        assert_eq!(reg.iter().filter(|e| e.flyout).count(), 2);
+        // The VALUE rows do not: no family name, no size text.
+        assert!(
+            !reg.iter().any(|e| e.label.contains("Calibri")),
+            "family values are not commands"
+        );
+        assert!(
+            !reg.iter().any(|e| e.label.trim() == "12"),
+            "size values are not commands"
+        );
     }
 
     /// #452 A17: nested submenu rows flatten — deep rows index, ride

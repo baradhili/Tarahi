@@ -955,11 +955,14 @@ fn combo_without_a_value_paints_blank() {
         "the control still answers to its name"
     );
     // The blank box is the golden: no painted text beside the icon.
+    // The painted control is ~2000 px of the 200×60 canvas — the
+    // allowance is a quarter of it (CodeRabbit on PR #716: 10_000
+    // would pass a repaint of the whole box).
     h.snapshot_options(
         "dc_ui_ribbon_combo_blank",
         &egui_kittest::SnapshotOptions::new()
             .threshold(3.0)
-            .max_failed_pixels(10_000),
+            .max_failed_pixels(500),
     );
 }
 
@@ -994,11 +997,52 @@ fn combo_elides_a_long_value_inside_the_box() {
         "the control answers to its name, not its value"
     );
     // The golden pins the pixels: "Liberation S…" inside the border.
+    // Same quarter-control allowance as the blank golden
+    // (CodeRabbit on PR #716).
     h.snapshot_options(
         "dc_ui_ribbon_combo_elide",
         &egui_kittest::SnapshotOptions::new()
             .threshold(3.0)
-            .max_failed_pixels(10_000),
+            .max_failed_pixels(500),
+    );
+}
+
+/// #453 B17 (CodeRabbit on PR #716): a box too narrow for even one
+/// character plus the ellipsis elides to the ELLIPSIS ALONE — the
+/// elision respects the budget at every width; the old fallback
+/// returned the FULL text and overflowed exactly when it mattered.
+#[test]
+fn combo_too_narrow_elides_to_the_ellipsis_alone() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    // 36 px box: the icon column and caret strip own ~31 px, so the
+    // text budget is ~5 px — no glyph plus "…" fits.
+    let b = RibbonButton::new(Icon::FontA, "Font", Action::Macros)
+        .combo()
+        .width(36.0)
+        .value("Liberation Sans Narrow");
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(200.0, 60.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
+        });
+    h.run();
+    assert!(
+        h.query_by_label("Font").is_some(),
+        "the control answers to its name, not its value"
+    );
+    h.snapshot_options(
+        "dc_ui_ribbon_combo_ellipsis_only",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(500),
     );
 }
 

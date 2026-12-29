@@ -101,11 +101,16 @@ pub fn standard_size_rows(current_pt: Option<f64>) -> Vec<super::MenuEntry> {
         8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0,
         72.0,
     ];
+    // A whole-point size lands in the cell as its 6-decimal inch
+    // text (11 pt → "0.152778") and reads back a hair off
+    // (11.000016 pt), so the current mark matches within a small
+    // tolerance — well inside the half-point gap between rows.
+    const PT_TOLERANCE: f64 = 0.01;
     SIZES
         .iter()
         .map(|&pt| {
             let mut e = super::MenuEntry::new(size_text(pt), true, super::Action::Macros);
-            if current_pt.is_some_and(|c| (c - pt).abs() < 1e-9) {
+            if current_pt.is_some_and(|c| (c - pt).abs() < PT_TOLERANCE) {
                 e = e.current();
             }
             e
@@ -234,5 +239,15 @@ mod tests {
         // A size off the standard list marks nothing.
         let none = standard_size_rows(Some(13.0));
         assert!(none.iter().all(|e| !e.current));
+        // A whole-point size written through the cell's 6-decimal
+        // inch text reads back a hair off (11 pt → 0.152778 in →
+        // 11.000016 pt) and still marks its row (CodeRabbit, PR
+        // #716).
+        let round_tripped = standard_size_rows(Some(11.000016));
+        assert!(
+            round_tripped[3].current,
+            "the round-tripped size still marks its row"
+        );
+        assert!(round_tripped.iter().filter(|e| e.current).count() == 1);
     }
 }
