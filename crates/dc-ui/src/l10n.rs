@@ -7835,7 +7835,28 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "text-case-planned",
+        message: "text-case-all-caps",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "text-case-capitalize-each-word",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "text-case-normal",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "text-case-small-caps",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8844,16 +8865,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65934,
-            Self::En => 65934..130265,
-            Self::Es => 130265..199195,
-            Self::Fa => 199195..281983,
-            Self::Ja => 281983..352985,
-            Self::Ko => 352985..418314,
-            Self::PtBR => 418314..482838,
-            Self::PtPT => 482838..547466,
-            Self::Ru => 547466..642037,
-            Self::ZhHans => 642037..698073,
+            Self::De => 0..66039,
+            Self::En => 66039..130470,
+            Self::Es => 130470..199504,
+            Self::Fa => 199504..282383,
+            Self::Ja => 282383..353511,
+            Self::Ko => 353511..418951,
+            Self::PtBR => 418951..483562,
+            Self::PtPT => 483562..548278,
+            Self::Ru => 548278..642979,
+            Self::ZhHans => 642979..699128,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -13215,8 +13236,17 @@ impl L10nLanguage {
     pub fn msg_text_case(&self) -> String {
         self.0.msg("text-case", None).unwrap()
     }
-    pub fn msg_text_case_planned(&self) -> String {
-        self.0.msg("text-case-planned", None).unwrap()
+    pub fn msg_text_case_all_caps(&self) -> String {
+        self.0.msg("text-case-all-caps", None).unwrap()
+    }
+    pub fn msg_text_case_capitalize_each_word(&self) -> String {
+        self.0.msg("text-case-capitalize-each-word", None).unwrap()
+    }
+    pub fn msg_text_case_normal(&self) -> String {
+        self.0.msg("text-case-normal", None).unwrap()
+    }
+    pub fn msg_text_case_small_caps(&self) -> String {
+        self.0.msg("text-case-small-caps", None).unwrap()
     }
     pub fn msg_text_color(&self) -> String {
         self.0.msg("text-color", None).unwrap()

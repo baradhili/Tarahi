@@ -1207,8 +1207,11 @@ text-align-left = 左揃え
 text-align-right = 右揃え
 text-box = テキスト ボックス
 text-case = 文字種の変更
+text-case-all-caps = すべて大文字
+text-case-capitalize-each-word = 各単語の先頭を大文字
+text-case-normal = 標準
 
-text-case-planned = 文字種の変更 — 計画中
+text-case-small-caps = スモール キャップ
 
 text-color = 文字の色
 text-color-tip = 選択範囲の文字色

@@ -1293,8 +1293,11 @@ text-align-left = Linksbündig
 text-align-right = Rechtsbündig
 text-box = Textfeld
 text-case = Groß-/Kleinschreibung
+text-case-all-caps = Großbuchstaben
+text-case-capitalize-each-word = Jedes Wort großgeschrieben
+text-case-normal = Normal
 
-text-case-planned = Groß-/Kleinschreibung — geplant
+text-case-small-caps = Kapitälchen
 
 text-color = Textfarbe
 text-color-tip = Textfarbe der Auswahl
@@ -2898,8 +2901,11 @@ text-align-left = Align Left
 text-align-right = Align Right
 text-box = Text Box
 text-case = Change Case
+text-case-all-caps = All Caps
+text-case-capitalize-each-word = Capitalize Each Word
+text-case-normal = Normal
 
-text-case-planned = Change Case — planned
+text-case-small-caps = Small Caps
 
 text-color = Text Color
 text-color-tip = Text color of the selection
@@ -4450,8 +4456,11 @@ text-align-left = Alinear a la izquierda
 text-align-right = Alinear a la derecha
 text-box = Cuadro de texto
 text-case = Cambiar mayús./minús.
+text-case-all-caps = Todo en mayúsculas
+text-case-capitalize-each-word = Mayúscula en cada palabra
+text-case-normal = Normal
 
-text-case-planned = Cambiar mayús./minús. — previsto
+text-case-small-caps = Versalitas
 
 text-color = Color de texto
 text-color-tip = Color de texto de la selección
@@ -5920,8 +5929,11 @@ text-align-left = تراز چپ
 text-align-right = تراز راست
 text-box = جعبهٔ متن
 text-case = تغییر بزرگی و کوچکی حروف
+text-case-all-caps = تمام بزرگ
+text-case-capitalize-each-word = بزرگ‌نویسی اول هر واژه
+text-case-normal = عادی
 
-text-case-planned = تغییر بزرگی و کوچکی حروف — برنامه‌ریزی‌شده
+text-case-small-caps = بزرگ‌های کوچک
 
 text-color = رنگ متن
 text-color-tip = رنگ متن انتخاب
@@ -7316,8 +7328,11 @@ text-align-left = 左揃え
 text-align-right = 右揃え
 text-box = テキスト ボックス
 text-case = 文字種の変更
+text-case-all-caps = すべて大文字
+text-case-capitalize-each-word = 各単語の先頭を大文字
+text-case-normal = 標準
 
-text-case-planned = 文字種の変更 — 計画中
+text-case-small-caps = スモール キャップ
 
 text-color = 文字の色
 text-color-tip = 選択範囲の文字色
@@ -8680,8 +8695,11 @@ text-align-left = 왼쪽 맞춤
 text-align-right = 오른쪽 맞춤
 text-box = 텍스트 상자
 text-case = 대/소문자 변경
+text-case-all-caps = 모두 대문자
+text-case-capitalize-each-word = 각 단어 첫 글자 대문자
+text-case-normal = 표준
 
-text-case-planned = 대/소문자 변경 — 계획됨
+text-case-small-caps = 스몰 캡스
 
 text-color = 글자 색
 text-color-tip = 선택 영역의 글자 색
@@ -10073,8 +10091,11 @@ text-align-left = Alinhar à Esquerda
 text-align-right = Alinhar à Direita
 text-box = Caixa de Texto
 text-case = Alterar Maiúsculas e Minúsculas
+text-case-all-caps = Tudo em maiúsculas
+text-case-capitalize-each-word = Iniciais maiúsculas
+text-case-normal = Normal
 
-text-case-planned = Alterar maiúsculas e minúsculas — planejado
+text-case-small-caps = Versaletes
 
 text-color = Cor do Texto
 text-color-tip = Cor do texto da seleção
@@ -11471,8 +11492,11 @@ text-align-left = Alinhar à Esquerda
 text-align-right = Alinhar à Direita
 text-box = Caixa de Texto
 text-case = Alterar Maiúsculas e Minúsculas
+text-case-all-caps = Tudo em maiúsculas
+text-case-capitalize-each-word = Iniciais maiúsculas
+text-case-normal = Normal
 
-text-case-planned = Alterar maiúsculas e minúsculas — planeado
+text-case-small-caps = Versaletes
 
 text-color = Cor do Texto
 text-color-tip = Cor do texto da seleção
@@ -12894,8 +12918,11 @@ text-align-left = По левому краю
 text-align-right = По правому краю
 text-box = Текстовое поле
 text-case = Изменить регистр
+text-case-all-caps = Все прописные
+text-case-capitalize-each-word = Начинать слова с прописной
+text-case-normal = Обычный
 
-text-case-planned = Изменение регистра — запланировано
+text-case-small-caps = Малые прописные
 
 text-color = Цвет текста
 text-color-tip = Цвет текста выделения
@@ -14274,8 +14301,11 @@ text-align-left = 文本左对齐
 text-align-right = 文本右对齐
 text-box = 文本框
 text-case = 更改大小写
+text-case-all-caps = 全部大写
+text-case-capitalize-each-word = 每个单词首字母大写
+text-case-normal = 正常
 
-text-case-planned = 更改大小写 — 已计划
+text-case-small-caps = 小型大写字母
 
 text-color = 文本颜色
 text-color-tip = 选定内容的文本颜色

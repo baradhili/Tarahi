@@ -1211,8 +1211,11 @@ text-align-left = 文本左对齐
 text-align-right = 文本右对齐
 text-box = 文本框
 text-case = 更改大小写
+text-case-all-caps = 全部大写
+text-case-capitalize-each-word = 每个单词首字母大写
+text-case-normal = 正常
 
-text-case-planned = 更改大小写 — 已计划
+text-case-small-caps = 小型大写字母
 
 text-color = 文本颜色
 text-color-tip = 选定内容的文本颜色

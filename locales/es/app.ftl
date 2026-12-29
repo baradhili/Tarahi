@@ -1362,8 +1362,11 @@ text-align-left = Alinear a la izquierda
 text-align-right = Alinear a la derecha
 text-box = Cuadro de texto
 text-case = Cambiar mayús./minús.
+text-case-all-caps = Todo en mayúsculas
+text-case-capitalize-each-word = Mayúscula en cada palabra
+text-case-normal = Normal
 
-text-case-planned = Cambiar mayús./minús. — previsto
+text-case-small-caps = Versalitas
 
 text-color = Color de texto
 text-color-tip = Color de texto de la selección

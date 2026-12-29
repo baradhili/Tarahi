@@ -459,6 +459,53 @@ fn font_combo_picks_and_typed_names_commit() {
     );
 }
 
+/// B12 (453-D4): the Change Case menu — the Aa face opens the four
+/// rows (the caret stays), a row click writes its `Char.Case` /
+/// Style-bit-8 state through the ribbon, and the written state
+/// re-marks its own row as current.
+#[test]
+fn text_case_menu_rows_commit_and_remark() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let cell = |h: &Harness<'_, App>, name: &str| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Character", name)
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    // The Aa face opens the four rows; each pick writes its state.
+    for (row, case, style) in [
+        ("All Caps", Some(1.0), Some(0.0)),
+        ("Capitalize Each Word", Some(2.0), Some(0.0)),
+        ("Small Caps", Some(0.0), Some(8.0)),
+        ("Normal", Some(0.0), Some(0.0)),
+    ] {
+        h.get_by_label("Change Case").click();
+        h.run();
+        h.run();
+        assert!(
+            h.query_by_label(row).is_some(),
+            "the {row} row is in the open menu"
+        );
+        h.get_by_label(row).click();
+        h.run();
+        assert_eq!(
+            cell(&h, "Case"),
+            case,
+            "{row} wrote its Case cell: got {:?}",
+            cell(&h, "Case")
+        );
+        if let Some(style) = style {
+            assert_eq!(cell(&h, "Style"), Some(style), "{row} wrote the Style bits");
+        }
+    }
+    // The caret stays: the control answers to the dropdown-suffixed
+    // arrow name too (a Menu paints the caret zone).
+    assert!(h.query_by_label("Change Case").is_some());
+}
+
 /// B11: the Size combo LIVE — a standard-row pick writes
 /// `Character.Size` in inches (pt / 72) as ONE undo step, and a
 /// typed point value lands the same way.

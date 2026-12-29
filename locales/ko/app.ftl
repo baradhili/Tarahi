@@ -1209,8 +1209,11 @@ text-align-left = 왼쪽 맞춤
 text-align-right = 오른쪽 맞춤
 text-box = 텍스트 상자
 text-case = 대/소문자 변경
+text-case-all-caps = 모두 대문자
+text-case-capitalize-each-word = 각 단어 첫 글자 대문자
+text-case-normal = 표준
 
-text-case-planned = 대/소문자 변경 — 계획됨
+text-case-small-caps = 스몰 캡스
 
 text-color = 글자 색
 text-color-tip = 선택 영역의 글자 색

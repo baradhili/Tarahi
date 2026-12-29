@@ -1416,8 +1416,11 @@ text-align-left = Align Left
 text-align-right = Align Right
 text-box = Text Box
 text-case = Change Case
+text-case-all-caps = All Caps
+text-case-capitalize-each-word = Capitalize Each Word
+text-case-normal = Normal
 
-text-case-planned = Change Case — planned
+text-case-small-caps = Small Caps
 
 text-color = Text Color
 text-color-tip = Text color of the selection

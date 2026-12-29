@@ -1290,8 +1290,11 @@ text-align-left = Linksbündig
 text-align-right = Rechtsbündig
 text-box = Textfeld
 text-case = Groß-/Kleinschreibung
+text-case-all-caps = Großbuchstaben
+text-case-capitalize-each-word = Jedes Wort großgeschrieben
+text-case-normal = Normal
 
-text-case-planned = Groß-/Kleinschreibung — geplant
+text-case-small-caps = Kapitälchen
 
 text-color = Textfarbe
 text-color-tip = Textfarbe der Auswahl

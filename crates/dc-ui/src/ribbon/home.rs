@@ -199,11 +199,37 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col 
                 .enabled(has_sel)
                 .toggle(ctx.text.strike)
                 .tip(s.msg_strikethrough()),
-            RibbonButton::new(Icon::TextCase, "", Action::Macros)
-                .alt(s.msg_text_case())
-                .enabled(false)
-                .split()
-                .tip(s.msg_text_case_planned()),
+            // #453 B12 (453-D4): Change Case — a Menu whose four
+            // rows write `Char.Case` 0/1/2 and Style bit 8 (small
+            // caps, #700); the uniform case's row carries the
+            // current-value mark (DS-024). The nominal action is
+            // the first row's (the ShowShapeSheet pattern).
+            RibbonButton::new(
+                Icon::TextCase,
+                "",
+                Action::TextCase(super::TextCaseKind::Normal),
+            )
+            .alt(s.msg_text_case())
+            .enabled(has_sel)
+            .menu({
+                use super::TextCaseKind as K;
+                [
+                    (K::Normal, s.msg_text_case_normal()),
+                    (K::AllCaps, s.msg_text_case_all_caps()),
+                    (K::InitialCaps, s.msg_text_case_capitalize_each_word()),
+                    (K::SmallCaps, s.msg_text_case_small_caps()),
+                ]
+                .into_iter()
+                .map(|(kind, label)| {
+                    let mut e = super::MenuEntry::new(label, true, Action::TextCase(kind));
+                    if ctx.text.case == Some(kind) {
+                        e = e.current();
+                    }
+                    e
+                })
+                .collect::<Vec<_>>()
+            })
+            .tip(s.msg_text_case()),
             // #150: wired to the shared palette like Fill/Line — a
             // pick writes the Character row-0 Color cell across the
             // selection (#73's ColorTarget::Text path).

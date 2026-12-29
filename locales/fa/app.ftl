@@ -1280,8 +1280,11 @@ text-align-left = تراز چپ
 text-align-right = تراز راست
 text-box = جعبهٔ متن
 text-case = تغییر بزرگی و کوچکی حروف
+text-case-all-caps = تمام بزرگ
+text-case-capitalize-each-word = بزرگ‌نویسی اول هر واژه
+text-case-normal = عادی
 
-text-case-planned = تغییر بزرگی و کوچکی حروف — برنامه‌ریزی‌شده
+text-case-small-caps = بزرگ‌های کوچک
 
 text-color = رنگ متن
 text-color-tip = رنگ متن انتخاب

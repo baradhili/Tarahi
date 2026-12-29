@@ -1238,8 +1238,11 @@ text-align-left = Alinhar à Esquerda
 text-align-right = Alinhar à Direita
 text-box = Caixa de Texto
 text-case = Alterar Maiúsculas e Minúsculas
+text-case-all-caps = Tudo em maiúsculas
+text-case-capitalize-each-word = Iniciais maiúsculas
+text-case-normal = Normal
 
-text-case-planned = Alterar maiúsculas e minúsculas — planeado
+text-case-small-caps = Versaletes
 
 text-color = Cor do Texto
 text-color-tip = Cor do texto da seleção

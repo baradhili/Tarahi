@@ -1263,8 +1263,11 @@ text-align-left = По левому краю
 text-align-right = По правому краю
 text-box = Текстовое поле
 text-case = Изменить регистр
+text-case-all-caps = Все прописные
+text-case-capitalize-each-word = Начинать слова с прописной
+text-case-normal = Обычный
 
-text-case-planned = Изменение регистра — запланировано
+text-case-small-caps = Малые прописные
 
 text-color = Цвет текста
 text-color-tip = Цвет текста выделения
