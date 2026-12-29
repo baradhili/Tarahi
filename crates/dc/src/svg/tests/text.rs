@@ -817,6 +817,235 @@ fn small_caps_measurement_uses_the_reduced_sizes() {
     );
 }
 
+/// Initial caps + small caps (Case=2, Style bit 8 — Style 9): the
+/// word-initial letters draw full size, every OTHER letter draws as
+/// a small capital whatever it was authored as — "hello world" is
+/// `H` `ELLO` `W` `ORLD`, not full-size lowercase `ello`/`orld`
+/// (CodeRabbit round 2 on PR #716).
+#[test]
+fn initial_caps_with_small_caps_reduces_non_initial_letters() {
+    let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+    s.sheet.set_cell("Width", Cell::value("2.0"));
+    s.sheet.set_cell("TxtWidth", Cell::value("2.0"));
+    s.sheet.text = Some("hello world".into());
+    let mut sec = Section {
+        name: "Character".into(),
+        ..Section::default()
+    };
+    sec.rows.push(Row {
+        ix: 0,
+        cells: vec![
+            ("Case".to_string(), Cell::value("2")),
+            ("Style".to_string(), Cell::value("9")),
+        ],
+        ..Row::default()
+    });
+    s.sheet.children.push(SheetChild::Section(sec));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        svg.contains(r#"font-size="0.1111">ELLO</tspan>"#),
+        "the non-initial letters draw as reduced capitals: {svg}"
+    );
+    assert!(
+        svg.contains(r#"font-size="0.1111">ORLD</tspan>"#),
+        "the second word's non-initial letters too: {svg}"
+    );
+    assert!(
+        !svg.contains(">ello</tspan>"),
+        "no full-size lowercase survives: {svg}"
+    );
+}
+
+/// The synthetic small-caps runs rebuild from the measurement
+/// ARGUMENT (CodeRabbit round 2 on PR #716): an "ill"-shaped block
+/// measuring "ILL" composes the authored-uppercase letters FULL
+/// size, and CRLF paragraph offsets keep SOURCE indices — the run
+/// map keeps both break characters, so "a\r\nb…" and "a\nb…"
+/// measure the same (a normalized "+1" drifted the second paragraph
+/// onto the line feed's full-size slot).
+#[test]
+fn measurement_arguments_rebuild_runs_and_keep_crlf_indices() {
+    use vsdx::formula::TextMeasure as _;
+    let doc = Document::default();
+    let mk = |style: &str| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("2.0"));
+        s.sheet.set_cell("TxtWidth", Cell::value("2.0"));
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: vec![("Style".to_string(), Cell::value(style))],
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let sc = mk("8");
+    let m = crate::textfunc::SheetTextMeasure::new(&doc, &sc, &[&sc], "ill");
+    // Authored uppercase composes full size — wider than the same
+    // letters authored lowercase (the constructor's factors must not
+    // style the argument).
+    assert!(
+        m.text_width("ILL").unwrap() > m.text_width("ill").unwrap(),
+        "the ARGUMENT's case governs its own runs"
+    );
+    // CRLF: the second paragraph's letters sit at their own slots —
+    // the separator's width never leaks into a paragraph's styling.
+    let w_crlf = m.text_width("a\r\nbbbb").unwrap();
+    let w_lf = m.text_width("a\nbbbb").unwrap();
+    assert_eq!(w_crlf, w_lf, "CRLF and LF breaks measure the same text");
+}
+
+/// The text-EDIT refresh lane builds its synthetic small-caps runs
+/// from the SUPPLIED text, ignoring the pre-edit `<cp>` markers the
+/// edit removes (CodeRabbit round 2 on PR #716): a marker-carrying
+/// small-caps block whose label is edited to plain "ill" refreshes
+/// TxtWidth to the SAME reduced measure a marker-free block does —
+/// not the nominal size the stale-marker guard used to leave behind.
+#[test]
+fn text_edits_measure_past_pre_edit_markers() {
+    let mk = |text_raw: Option<&str>| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("2.0"));
+        s.sheet.set_cell(
+            "TxtWidth",
+            Cell {
+                v: Some("2.0".into()),
+                f: Some("TEXTWIDTH(TheText)".into()),
+                ..Cell::default()
+            },
+        );
+        s.sheet.text = Some("ill".into());
+        s.sheet.text_raw = text_raw.map(str::to_string);
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: vec![
+                ("Style".to_string(), Cell::value("8")),
+                ("Size".to_string(), Cell::value("0.1389")),
+            ],
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let refresh = |s: Shape| {
+        let mut doc = Document::default();
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![s],
+            ..vsdx::model::Page::default()
+        });
+        let scope = dc_core::scope::Scope::Shape { page: 0, shape: 1 };
+        let mut cmds = crate::textfunc::text_cache_refreshes(&doc, &scope, "ill");
+        for c in cmds.iter_mut() {
+            c.apply(&mut doc).unwrap();
+        }
+        doc.pages[0].shapes[0]
+            .sheet
+            .cell("TxtWidth")
+            .and_then(|c| c.v.clone())
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap()
+    };
+    let plain = refresh(mk(None));
+    let marked = refresh(mk(Some("<cp IX='0'/>ill")));
+    assert_eq!(
+        plain, marked,
+        "the edit's plain text measures the same whatever the sheet carried"
+    );
+}
+
+/// The FORMAT-only refresh lane measures the PAINTED text with the
+/// sheet's character runs attached (CodeRabbit round 2 on PR #716):
+/// formatting does not remove the markers, so a 30 pt run keeps
+/// measuring 30 pt — a refresh that measured every character at the
+/// row-0 size would replace a correct cache with one that does not
+/// describe the rendered text.
+#[test]
+fn format_refreshes_measure_the_painted_runs() {
+    let mk = |second_size: &str| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("4.0"));
+        s.sheet.set_cell(
+            "TxtWidth",
+            Cell {
+                v: Some("4.0".into()),
+                f: Some("TEXTWIDTH(TheText)".into()),
+                ..Cell::default()
+            },
+        );
+        s.sheet.text = Some("ABBBB".into());
+        s.sheet.text_raw = Some("<cp IX='0'/>A<cp IX='1'/>BBBB".into());
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: vec![("Size".to_string(), Cell::value("0.1389"))],
+            ..Row::default()
+        });
+        sec.rows.push(Row {
+            ix: 1,
+            cells: vec![("Size".to_string(), Cell::value(second_size))],
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let refresh = |s: Shape| {
+        let mut doc = Document::default();
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![s],
+            ..vsdx::model::Page::default()
+        });
+        let scope = dc_core::scope::Scope::Shape { page: 0, shape: 1 };
+        let mut cmds = crate::textfunc::format_cache_refreshes(&doc, &scope);
+        assert!(!cmds.is_empty(), "the TEXTWIDTH formula refreshes");
+        for c in cmds.iter_mut() {
+            c.apply(&mut doc).unwrap();
+        }
+        doc.pages[0].shapes[0]
+            .sheet
+            .cell("TxtWidth")
+            .and_then(|c| c.v.clone())
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap()
+    };
+    let big = refresh(mk("0.4166")); // 30 pt row
+    let small = refresh(mk("0.1389")); // both rows 10 pt
+    assert!(
+        big > small * 1.5,
+        "the 30 pt run keeps its size in the refreshed cache: {big} vs {small}"
+    );
+}
+
+/// #232's stock-font rule, as the Font combo consumes it
+/// (`family_renders_named` — CodeRabbit round 2 on PR #716): stock
+/// Visio families and the app's own infrastructure faces render as
+/// themselves; anything else resolves to the Calibri chain and the
+/// pick discloses that.
+#[test]
+fn family_renders_named_is_the_stock_rule() {
+    assert!(crate::svg::family_renders_named("Arial"));
+    assert!(crate::svg::family_renders_named("arial"));
+    assert!(crate::svg::family_renders_named("Calibri"));
+    assert!(crate::svg::family_renders_named("Carlito"));
+    assert!(crate::svg::family_renders_named("Liberation Sans"));
+    assert!(!crate::svg::family_renders_named("Roboto"));
+    assert!(!crate::svg::family_renders_named("Helvetica"));
+    assert!(!crate::svg::family_renders_named("Zapf Chancery"));
+}
+
 /// A run set in a smaller size measures at that size when the line
 /// wraps (the network LLD's P2MP labels: 10 pt + 8 pt fit the
 /// 3.58 in block on one line in Visio; measured all at 10 pt they

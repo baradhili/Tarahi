@@ -2042,6 +2042,7 @@ impl RunStyle {
 
 /// A block's character runs: the style index of every layout-text
 /// character (tabs count four, like the layout) and the styles.
+#[derive(Clone)]
 pub(crate) struct TextRuns {
     per_char: Vec<usize>,
     styles: Vec<RunStyle>,
@@ -2189,11 +2190,13 @@ fn case_char(tb: &TextBlock, ch: char, word_start: bool) -> (String, Vec<bool>) 
                 // One leading uppercase char; a multi-char expansion
                 // takes the full-size style.
                 push(ch.to_uppercase().collect(), false)
+            } else if tb.small_caps {
+                // Initial caps + small caps: non-initial letters
+                // draw as small capitals, whatever they were
+                // authored as (CodeRabbit round 2 on PR #716).
+                push(ch.to_uppercase().collect(), true)
             } else {
-                push(
-                    ch.to_lowercase().collect(),
-                    tb.small_caps && ch.is_uppercase(),
-                )
+                push(ch.to_lowercase().collect(), false)
             }
         }
         // Case-2 non-letters pass through as authored.
@@ -3015,6 +3018,17 @@ fn quote_family(name: &str) -> String {
 /// chain, so a Helvetica or Roboto label lays out exactly where Visio
 /// would draw it (Carlito = Calibri metrics) instead of drifting onto
 /// a wider look-alike.
+///
+/// Whether `name` renders as ITSELF under that rule — a stock Visio
+/// family or one of the app's own infrastructure faces. The Font
+/// combo commits an installed non-stock family verbatim (the file
+/// carries what Visio would honor) but discloses the canvas
+/// substitution instead of presenting the pick as an applied font
+/// change (CodeRabbit round 2 on PR #716).
+pub fn family_renders_named(name: &str) -> bool {
+    is_stock_visio_font(name) || is_app_font(name)
+}
+
 pub(crate) fn family_chain(font: Option<&str>) -> Vec<String> {
     let name = match font.map(str::trim) {
         Some(f) if !f.is_empty() => f,
