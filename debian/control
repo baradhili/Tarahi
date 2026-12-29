@@ -1,0 +1,42 @@
+# The cargo floor is the hard one, not a nicety: the workspace ships a
+# version-4 Cargo.lock, which cargo only reads from 1.78 — noble's
+# archive cargo is 1.75, and the locked dependency set needs rustc 1.95
+# (the egui 0.38.1 stack), above even resolute's 1.93.1 — so the PPA
+# targets stonking (26.10, rustc 1.97.1) only (#715; see
+# packaging/ppa/build-source.sh for the verified evidence). rustfmt is
+# a real build dependency, not dressing: dc-ui's fluent-typed codegen
+# pipes its generated l10n.rs through rustfmt and fails the build
+# without it (release.yml installs the component for the same reason,
+# #246/#271). The binary relationships mirror the cargo-deb metadata
+# in crates/dc-ui/Cargo.toml (the GitHub-release .deb) so the two
+# `tarahi` packages upgrade into each other.
+Source: tarahi
+Section: graphics
+Priority: optional
+Maintainer: bret watson <666900+baradhili@users.noreply.github.com>
+Build-Depends:
+ cargo (>= 1.78~),
+ debhelper-compat (= 13),
+ gcc,
+ rustc,
+ rustfmt
+Standards-Version: 4.6.2
+Homepage: https://github.com/baradhili/Tarahi
+Vcs-Git: https://github.com/baradhili/Tarahi.git
+Vcs-Browser: https://github.com/baradhili/Tarahi
+
+Package: tarahi
+Architecture: any
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+Replaces: diagramcraft
+Breaks: diagramcraft
+Description: Native diagram editor for Visio files
+ Native Linux diagram editor for Visio files: read, render, edit and
+ write .vsdx/.vstx/.vssx packages losslessly, with a Visio-style ribbon
+ GUI, stencils and a ShapeSheet inspector.
+ .
+ This package ships the Tarahi GUI and the tarahi-cli command-line
+ renderer/editor (the `dc` crate under its shipped name — /usr/bin/dc
+ is the desk calculator on Debian and Arch).

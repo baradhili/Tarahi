@@ -16,6 +16,34 @@ on:
         description: "Run only the linux jobs (glibc-floor verification)"
         type: boolean
         default: false
+      ppa_upload:
+        # #715: manual PPA publish — a re-upload with a bumped Debian
+        # revision on an existing tag (a Launchpad-side test publish
+        # uses the same path). Uploads only ever run on tag refs; a
+        # branch dispatch asking for one is refused by the job.
+        description: "Upload the PPA source packages (tag refs only; signed with the release GPG key)"
+        type: boolean
+        default: false
+      ppa_debrevision:
+        # The re-upload knob from docs/ppa.md: bump the Debian revision
+        # (e.g. 1~ubuntu26.10.2) when Launchpad rejected or failed the
+        # previous upload of the same version. Blank = the default
+        # 1~ubuntu<series>.1. Run the dispatch ON THE TAG so the upload
+        # carries a real release version and the identical orig
+        # tarball Launchpad may already hold.
+        description: "Debian revision for a PPA re-upload, e.g. 1~ubuntu26.10.2 (blank = default)"
+        type: string
+        default: ""
+      ppa_debian_ref:
+        # The post-tag packaging-fix overlay: the tag dispatch checks
+        # out the tag (which is what keeps the version and the orig
+        # right), so a debian/ fix committed after the tag would never
+        # ride the re-upload. This ref is where build-source.sh takes
+        # debian/ from — a branch or SHA carrying the fix; blank = the
+        # tag's own packaging (docs/ppa.md's re-upload recipe).
+        description: "git ref the PPA packaging (debian/) is taken from for a re-upload (blank = the tag's own)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -683,3 +711,121 @@ jobs:
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ steps.pre.outputs.pre }}
+
+  ppa:
+    # #715: the Launchpad PPA leg. PPAs accept only signed SOURCE
+    # packages (Launchpad builds the binaries per series itself), so
+    # this stages debian/ + a vendored orig tarball through
+    # packaging/ppa/build-source.sh and dputs the result to
+    # ppa:baradhili/tarahi for each target Ubuntu series.
+    #
+    # Series: stonking (26.10) only — an empirical floor, not a
+    # choice. The locked dependency set needs rustc 1.95 (the egui
+    # 0.38.1 stack declares it), so noble's cargo 1.75 cannot even
+    # parse the version-4 Cargo.lock, questing's rustc 1.85.1 and
+    # resolute's 1.93.1 fail the build (all verified in containers;
+    # series_version() in build-source.sh rejects them with this
+    # evidence). stonking's rustc 1.97.1 clears it; the LTS catches up
+    # with the 27.04/28.04 wave — then re-add resolute's successor to
+    # the matrix AND to series_version() (a series in one but not the
+    # other fails loudly).
+    #
+    # Like the release job it waits for every build leg — the PPA
+    # publishes only from a fully green pipeline — but unlike it, the
+    # weekly dry-run exercises the whole source-package path (vendoring
+    # included) and stops before dput, so PPA-path rot surfaces the
+    # same Tuesday a release-path break would (#461's rationale).
+    # Tags and an explicit ppa_upload dispatch are the only uploaders;
+    # a missing GPG_PRIVATE_KEY secret downgrades to the dry-run with a
+    # warning instead of failing the tag (the sign-release.sh rule).
+    if: ${{ !inputs.linux_only }}
+    needs: [linux, windows, macos, arch, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # No `environment:` on purpose (unlike the release job): this leg
+    # also runs on the weekly schedule, and an environment with
+    # protection rules would stall the dry-run on an approval that
+    # never comes. The GPG_PRIVATE_KEY secret is read at repo level —
+    # the same secret, same level, the release job below signs the
+    # assets with; scoping it into an environment later means adding
+    # the reference here AND accepting that a protected environment
+    # gates the Tuesday dry-run too (#517's environment note cuts both
+    # ways).
+    strategy:
+      fail-fast: false
+      matrix:
+        series: [stonking]
+    steps:
+      # Full history: the ppa_debian_ref overlay stages debian/ from an
+      # arbitrary ref (a post-tag packaging-fix branch), which a
+      # depth-1 checkout of the dispatch ref cannot see.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install source-package tools
+        # dpkg-buildpackage/debsign (dpkg-dev, devscripts) and dput;
+        # debhelper for debian/rules clean during dpkg-source -S. No
+        # rust toolchain — the source build compiles nothing here.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev devscripts dput debhelper fakeroot
+      - name: Version
+        id: ver
+        run: |
+          # The grammar lives in packaging/release-version.sh (#528): a
+          # tag's vX.Y.Z[.<letter>], or 0.1.0 for any other ref.
+          VER="$(bash packaging/release-version.sh)"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Build source package and upload
+        env:
+          # The same release signing secret sign-release.sh uses below
+          # — the PPA upload key IS the release key, pinned against
+          # packaging/release-signing-key.asc inside the script. The
+          # version/series/revision and the ref facts reach the script
+          # through the environment, never inline template expansion
+          # (the zizmor rule; the version is already confined to
+          # release-version.sh's grammar anyway).
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          PPA_VERSION: ${{ steps.ver.outputs.version }}
+          PPA_SERIES: ${{ matrix.series }}
+          PPA_DEBREVISION: ${{ inputs.ppa_debrevision }}
+          PPA_DEBIAN_REF: ${{ inputs.ppa_debian_ref }}
+          PPA_IS_TAG: ${{ github.ref_type == 'tag' }}
+          PPA_UPLOAD_REQUESTED: ${{ inputs.ppa_upload }}
+        run: |
+          set -euo pipefail
+          args=(--version "$PPA_VERSION" --series "$PPA_SERIES")
+          if [ -n "$PPA_DEBREVISION" ]; then
+            args+=(--debrevision "$PPA_DEBREVISION")
+          fi
+          if [ -n "$PPA_DEBIAN_REF" ]; then
+            args+=(--debian-ref "$PPA_DEBIAN_REF")
+          fi
+          # Uploads come only from TAG refs. A branch dispatch asking
+          # for one is refused outright — even a version-named branch
+          # (refs/heads/v0.2.26 resolves to a real-looking version and
+          # would publish an untagged snapshot under it; CodeRabbit
+          # round 2 on #718). The weekly schedule and plain branch
+          # dispatches stay dry-runs.
+          if [ "$PPA_IS_TAG" != true ]; then
+            if [ "$PPA_UPLOAD_REQUESTED" = true ]; then
+              echo "::error::ppa_upload needs a tag ref — a branch dispatch would publish an untagged snapshot under a version it does not own. Dispatch on the tag itself (docs/ppa.md's re-upload recipe)."
+              exit 1
+            fi
+            args+=(--no-upload)
+          elif [ "$PPA_VERSION" = "0.1.0" ]; then
+            # A tag that misses release-version.sh's grammar still
+            # resolves to the 0.1.0 fallback — never publishable to
+            # the public PPA.
+            echo "::error::a PPA upload needs a release version; tag $GITHUB_REF_NAME resolves to the 0.1.0 fallback and is refused."
+            exit 1
+          fi
+          bash packaging/ppa/build-source.sh "${args[@]}"
+      - name: Keep the source packages
+        # The .dsc/.changes/.tar.xz set per series — for inspection
+        # when a Launchpad build fails and the runner is already gone.
+        uses: actions/upload-artifact@v7
+        with:
+          name: ppa-${{ matrix.series }}
+          path: dist/ppa/*

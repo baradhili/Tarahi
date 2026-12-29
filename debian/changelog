@@ -1,0 +1,14 @@
+tarahi (0.1.0-1) UNRELEASED; urgency=medium
+
+  * Placeholder entry. packaging/ppa/build-source.sh rewrites this file
+    in its staging tree for every PPA upload (release version and
+    target Ubuntu series), so what Launchpad builds and shows carries
+    the real per-release entry; the committed file exists so the
+    packaging tools reading this tree have something valid to parse.
+    A direct binary build needs an extracted, staged source package
+    (dpkg-source -x of what build-source.sh produces): the staged tree
+    carries the vendor/ directory and .cargo/config.toml that
+    debian/rules' offline build requires, and a plain checkout has
+    neither.
+
+ -- bret watson <666900+baradhili@users.noreply.github.com>  Tue, 29 Dec 2026 12:24:45 +0800

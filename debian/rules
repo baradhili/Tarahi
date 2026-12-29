@@ -1,0 +1,81 @@
+#!/usr/bin/make -f
+# #715: the Launchpad source build. Launchpad builders have no network
+# access, so the orig tarball carries every crates.io dependency under
+# vendor/ and .cargo/config.toml redirects crates.io there (written by
+# packaging/ppa/build-source.sh when the orig is staged) — the build is
+# fully offline, which --offline then asserts instead of assuming.
+#
+# The installed file set mirrors [package.metadata.deb] in
+# crates/dc-ui/Cargo.toml (the cargo-deb binary package on the GitHub
+# release) path for path, so the PPA's `tarahi` and the release .deb
+# are drop-in upgrades of each other.
+export CARGO_HOME := $(CURDIR)/debian/cargo-home
+
+%:
+	dh $@
+
+# dh_clean's quilt-backup sweep deletes every *.orig in the tree —
+# including the 579 vendor/<crate>/Cargo.toml.orig manifests that cargo
+#'s vendored-source layout requires at build time (the pristine
+# manifest beside the registry-patched one). Without this exclusion
+# the Launchpad binary build dies on the first vendored crate with
+# "failed to open file vendor/anyhow/Cargo.toml.orig" between
+# dpkg-source -x and cargo build. Keep the exclusion tight to paths
+# under vendor/ so real quilt backups elsewhere still get swept.
+override_dh_clean:
+	dh_clean -Xvendor/
+
+override_dh_auto_build:
+	cargo build --release --locked --offline -p dc-ui -p dc
+
+# Nothing to configure; the cargo invocation above is the whole build.
+override_dh_auto_configure:
+
+# The test suites are headless-GUI pixel tests (ci.yml runs them with a
+# software renderer); a Launchpad builder has no display and should not
+# spend its build on them.
+override_dh_auto_test:
+
+# Install directly into debian/tarahi (not debian/tmp): with no
+# *.install files, dh_missing then compares an empty debian/tmp and
+# stays quiet about the manually installed set.
+override_dh_auto_install:
+	set -eu; \
+	install -Dm755 target/release/tarahi debian/tarahi/usr/bin/tarahi; \
+	install -Dm755 target/release/dc debian/tarahi/usr/bin/tarahi-cli; \
+	install -Dm644 packaging/tarahi.desktop \
+		debian/tarahi/usr/share/applications/tarahi.desktop; \
+	for size in 16 24 32 48 64 96 128 256 512; do \
+		install -Dm644 "packaging/icons/hicolor/$${size}x$${size}/apps/tarahi.png" \
+			"debian/tarahi/usr/share/icons/hicolor/$${size}x$${size}/apps/tarahi.png"; \
+	done; \
+	install -Dm644 LICENSE-MIT debian/tarahi/usr/share/doc/tarahi/LICENSE-MIT; \
+	install -Dm644 LICENSE-APACHE debian/tarahi/usr/share/doc/tarahi/LICENSE-APACHE; \
+	install -Dm644 crates/dc/assets/fonts/LICENSE-Carlito \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-font-Carlito; \
+	install -Dm644 crates/dc/assets/fonts/LICENSE-Liberation \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-font-Liberation; \
+	install -Dm644 crates/dc/assets/fonts/vazirmatn/OFL.txt \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-font-Vazirmatn-OFL; \
+	install -Dm644 crates/dc/assets/fonts/noto-sc/OFL.txt \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-font-NotoSansSC-OFL; \
+	install -Dm644 crates/dc/assets/fonts/noto-jp/OFL.txt \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-font-NotoSansJP-OFL; \
+	install -Dm644 crates/dc/assets/fonts/noto-kr/OFL.txt \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-font-NotoSansKR-OFL; \
+	install -Dm644 crates/dc-ui/assets/fonts/opensans/OFL.txt \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-font-OpenSans-OFL; \
+	install -Dm644 crates/dc/assets/dictionaries/en_US/LICENSE-en_US.txt \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-dict-en-US; \
+	install -Dm644 crates/dc/assets/dictionaries/en_US/README.txt \
+		debian/tarahi/usr/share/doc/tarahi/README-dict-en_US; \
+	install -Dm644 crates/dc/assets/dictionaries/en_US/README_en_US.txt \
+		debian/tarahi/usr/share/doc/tarahi/README-dict-en_US-wordlist; \
+	install -Dm644 crates/dc/assets/dictionaries/de_DE/COPYING.GPLv2 \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-dict-de-DE-GPLv2; \
+	install -Dm644 crates/dc/assets/dictionaries/de_DE/COPYING.GPLv3 \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-dict-de-DE-GPLv3; \
+	install -Dm644 crates/dc/assets/dictionaries/de_DE/README_de_DE_frami.txt \
+		debian/tarahi/usr/share/doc/tarahi/README-dict-de-DE-frami; \
+	install -Dm644 crates/dc/assets/dictionaries/fa_IR/LICENSE \
+		debian/tarahi/usr/share/doc/tarahi/LICENSE-dict-fa-IR
