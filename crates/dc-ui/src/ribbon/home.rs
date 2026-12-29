@@ -281,10 +281,13 @@ fn paragraph_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<su
                     .enabled(has_sel)
                     .selected(align(3))
                     .tip(s.msg_justify()),
+                // #453 B14 (453-D7): Numbering stays a placeholder —
+                // no witnessed cells, no renderer support (the B0
+                // note) — and no caret: 453-D1's plain-control rule
+                // (the rasters show none).
                 RibbonButton::new(Icon::Numbering, "", Action::Macros)
                     .alt(s.msg_numbering())
                     .enabled(false)
-                    .split()
                     .tip(s.msg_numbering_planned()),
                 // #453 B9 (453-D6): one DefaultTabStop step per click,
                 // floored at 0 — chosen, unwitnessed (B0's note).
