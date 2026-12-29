@@ -171,7 +171,11 @@ fn textfmt_indent_steps_one_tab_stop_per_click() {
     assert!((ind_left(&h).unwrap() - 0.5).abs() < 1e-9);
     run(&mut h, dc_ui::ribbon::Action::TextIndentMore);
     assert!((ind_left(&h).unwrap() - 1.0).abs() < 1e-9);
-    assert_eq!(h.state().debug_undo_len(), undo0 + 2, "two clicks, two steps");
+    assert_eq!(
+        h.state().debug_undo_len(),
+        undo0 + 2,
+        "two clicks, two steps"
+    );
     run(&mut h, dc_ui::ribbon::Action::TextIndentLess);
     run(&mut h, dc_ui::ribbon::Action::TextIndentLess);
     assert!((ind_left(&h).unwrap() - 0.0).abs() < 1e-9);
@@ -245,7 +249,11 @@ fn underline_and_strike_buttons_commit_and_paint() {
     h.get_by_label("Strikethrough").click();
     h.run();
     let plain = h.state().debug_page_svg().expect("renders");
-    assert_eq!(plain.matches(r#"<line x1="#).count(), 0, "rules gone: {plain}");
+    assert_eq!(
+        plain.matches(r#"<line x1="#).count(),
+        0,
+        "rules gone: {plain}"
+    );
 }
 
 /// B7: the alignment family — the ribbon buttons commit HorzAlign as

@@ -2673,14 +2673,18 @@ fn elided_galley(
     color: egui::Color32,
     avail: f32,
 ) -> std::sync::Arc<egui::Galley> {
-    let full = ui.painter().layout_no_wrap(text.to_string(), font.clone(), color);
+    let full = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), color);
     if full.size().x <= avail || text.is_empty() {
         return full;
     }
     let mut shown = text.to_string();
     while !shown.is_empty() {
         shown.pop();
-        let g = ui.painter().layout_no_wrap(format!("{shown}…"), font.clone(), color);
+        let g = ui
+            .painter()
+            .layout_no_wrap(format!("{shown}…"), font.clone(), color);
         if g.size().x <= avail {
             return g;
         }

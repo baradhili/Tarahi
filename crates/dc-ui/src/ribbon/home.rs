@@ -163,7 +163,12 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col 
                 .combo()
                 .width(40.0)
                 .enabled(has_sel)
-                .value(ctx.text.size_pt.map(super::combo::size_text).unwrap_or_default())
+                .value(
+                    ctx.text
+                        .size_pt
+                        .map(super::combo::size_text)
+                        .unwrap_or_default(),
+                )
                 .validator(super::combo::ComboValidate::SizePt)
                 .menu(super::combo::standard_size_rows(ctx.text.size_pt))
                 .tip(s.msg_font_size_tip()),

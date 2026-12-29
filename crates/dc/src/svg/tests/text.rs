@@ -629,15 +629,14 @@ fn case_cells_transform_the_laid_out_text() {
     // Case 1 — all caps.
     let caps = render("mixed Case", &[("Case", "1")]);
     assert!(caps.contains(">MIXED CASE</tspan>"), "{caps}");
-    assert!(!caps.contains("mixed"), "the painted text is transformed: {caps}");
+    assert!(
+        !caps.contains("mixed"),
+        "the painted text is transformed: {caps}"
+    );
     // Case 2 — initial caps: the first cased letter of each word
     // uppercases, the rest lowercase (Office's Change Case behavior).
-    assert!(
-        render("mixed Case", &[("Case", "2")]).contains(">Mixed Case</tspan>"),
-    );
-    assert!(
-        render("hELLO wORLD", &[("Case", "2")]).contains(">Hello World</tspan>"),
-    );
+    assert!(render("mixed Case", &[("Case", "2")]).contains(">Mixed Case</tspan>"),);
+    assert!(render("hELLO wORLD", &[("Case", "2")]).contains(">Hello World</tspan>"),);
     // Small caps (Style bit 8): everything uppercases; the chars that
     // were lowercase draw at the reduced size — the "IXED" chunk
     // carries its own 0.8× font-size (10 pt nominal → 0.1111) while

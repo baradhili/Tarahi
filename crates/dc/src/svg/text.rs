@@ -2228,12 +2228,7 @@ pub(crate) fn case_applied<'a>(tb: &TextBlock, text: &'a str) -> std::borrow::Co
 /// underline/strike (#699) rides both styles. `text` is the sheet's
 /// plain text; the per-char map indexes its CASE-TRANSFORMED form
 /// (tabs expanded to four slots, mirroring [`layout_text`]).
-fn small_caps_runs(
-    tb: &TextBlock,
-    text: &str,
-    underline: bool,
-    strike: bool,
-) -> Option<TextRuns> {
+fn small_caps_runs(tb: &TextBlock, text: &str, underline: bool, strike: bool) -> Option<TextRuns> {
     if !tb.small_caps {
         return None;
     }

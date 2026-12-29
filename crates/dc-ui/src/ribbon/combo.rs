@@ -104,8 +104,7 @@ pub fn standard_size_rows(current_pt: Option<f64>) -> Vec<super::MenuEntry> {
     SIZES
         .iter()
         .map(|&pt| {
-            let mut e =
-                super::MenuEntry::new(size_text(pt), true, super::Action::Macros);
+            let mut e = super::MenuEntry::new(size_text(pt), true, super::Action::Macros);
             if current_pt.is_some_and(|c| (c - pt).abs() < 1e-9) {
                 e = e.current();
             }
@@ -203,13 +202,19 @@ mod tests {
         let loading = font_family_rows(true, &[], None);
         assert_eq!(loading.len(), 1);
         assert!(!loading[0].enabled, "the loading row is disabled");
-        let ready =
-            font_family_rows(false, &["Arial".to_string(), "Carlito".to_string()], Some("carlito"));
+        let ready = font_family_rows(
+            false,
+            &["Arial".to_string(), "Carlito".to_string()],
+            Some("carlito"),
+        );
         assert_eq!(ready.len(), 2);
         assert_eq!(ready[0].label, "Arial");
         assert!(ready.iter().all(|e| e.enabled));
         assert!(!ready[0].current, "the non-current family is unmarked");
-        assert!(ready[1].current, "the uniform family carries the current mark");
+        assert!(
+            ready[1].current,
+            "the uniform family carries the current mark"
+        );
     }
 
     /// #453 B11: the size list is Office's standard sizes with the

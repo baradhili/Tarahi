@@ -633,9 +633,7 @@ mod tests {
         let flyouts: Vec<&CommandEntry> = reg.iter().filter(|e| e.flyout).collect();
         assert_eq!(flyouts.len(), 2, "the Font and Size combos' arrows");
         assert!(flyouts.iter().all(|e| e.label.ends_with("(dropdown)")));
-        assert!(flyouts
-            .iter()
-            .any(|e| e.action == Action::TextFontFamily));
+        assert!(flyouts.iter().any(|e| e.action == Action::TextFontFamily));
         assert!(flyouts.iter().any(|e| e.action == Action::TextFontSize));
     }
 
@@ -1036,11 +1034,11 @@ mod tests {
                 Action::TextAlign(0), // the Home paragraph family
                 Action::TextAlign(1),
                 Action::TextAlign(2),
-                Action::AlignToPage, // "To Page" via keyword
-                Action::AlignLeft,   // "Left" via keyword
-                Action::AlignHCenter,// "Center" via keyword
-                Action::AlignRight,  // "Right" via keyword
-                Action::AlignTop,    // "Top" via keyword — the cap's last row
+                Action::AlignToPage,  // "To Page" via keyword
+                Action::AlignLeft,    // "Left" via keyword
+                Action::AlignHCenter, // "Center" via keyword
+                Action::AlignRight,   // "Right" via keyword
+                Action::AlignTop,     // "Top" via keyword — the cap's last row
             ]
         );
         assert!(out.iter().all(|e| e.enabled), "all live under a selection");

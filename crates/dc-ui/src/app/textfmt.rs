@@ -19,13 +19,7 @@ impl App {
     /// The selected shapes' effective first-row cell of a section, as
     /// a number — `None` when the cell resolves nowhere (the toggle
     /// then starts from 0).
-    fn textfmt_row_num(
-        &self,
-        page_id: i64,
-        sid: i64,
-        section: &str,
-        cell: &str,
-    ) -> Option<f64> {
+    fn textfmt_row_num(&self, page_id: i64, sid: i64, section: &str, cell: &str) -> Option<f64> {
         let ed = self.ed.as_ref()?;
         let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
         let sh = vsdx::model::find_shape_by_id(&page.shapes, sid)?;
@@ -42,11 +36,7 @@ impl App {
     /// One `Macro` carrying `cells` (name → value) written as row-0
     /// `SetRowCell`s on every selected shape — the whole-selection
     /// single undo step every #453 command commits through.
-    fn textfmt_macro(
-        &mut self,
-        label: String,
-        cells: Vec<(&'static str, &'static str, String)>,
-    ) {
+    fn textfmt_macro(&mut self, label: String, cells: Vec<(&'static str, &'static str, String)>) {
         let targets = self.sel_set.clone();
         let mut cmds: Vec<Box<dyn dc_core::Command>> = Vec::new();
         for (page_id, sid) in targets {
@@ -126,7 +116,9 @@ impl App {
             )));
         }
         if !cmds.is_empty() {
-            let label = crate::i18n::strs().msg_undo_text_strikethrough().to_string();
+            let label = crate::i18n::strs()
+                .msg_undo_text_strikethrough()
+                .to_string();
             self.apply(Macro::new(label, cmds));
         }
     }
@@ -147,11 +139,7 @@ impl App {
             let style = self
                 .textfmt_row_num(page_id, sid, "Character", "Style")
                 .unwrap_or(0.0) as u32;
-            let style = if small_caps {
-                style | 8
-            } else {
-                style & !8
-            };
+            let style = if small_caps { style | 8 } else { style & !8 };
             for (cell, value) in [("Case", format!("{case}")), ("Style", format!("{style}"))] {
                 cmds.push(Box::new(SetRowCell::new(
                     Scope::Shape {
@@ -176,7 +164,10 @@ impl App {
     /// right / 3 justify) across the selection.
     pub(super) fn set_para_horz_align(&mut self, v: u8) {
         let label = crate::i18n::strs().msg_undo_text_align().to_string();
-        self.textfmt_macro(label, vec![("Paragraph", "HorzAlign", format!("{}", v as i32))]);
+        self.textfmt_macro(
+            label,
+            vec![("Paragraph", "HorzAlign", format!("{}", v as i32))],
+        );
     }
 
     /// #453 B8 (453-D1): toggle the #437 bullet row — on writes
@@ -394,8 +385,8 @@ impl App {
 /// `SelValue<bool>` → the chip's tri-state (A12): uniform-on paints
 /// the filled chip, mixed the outline, none/uniform-off nothing.
 fn sel_to_toggle(v: super::selvalue::SelValue<bool>) -> crate::ribbon::control::ToggleState {
-    use crate::ribbon::control::ToggleState;
     use super::selvalue::SelValue;
+    use crate::ribbon::control::ToggleState;
     match v {
         SelValue::None | SelValue::Uniform(false) => ToggleState::Off,
         SelValue::Uniform(true) => ToggleState::On,
@@ -460,9 +451,7 @@ mod tests {
                     } else {
                         &mut para_row
                     };
-                    target
-                        .cells
-                        .push((cell.to_string(), Cell::value(value)));
+                    target.cells.push((cell.to_string(), Cell::value(value)));
                 }
                 char_sec.rows.push(char_row);
                 para_sec.rows.push(para_row);
