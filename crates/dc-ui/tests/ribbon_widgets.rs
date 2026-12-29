@@ -927,13 +927,14 @@ fn combo_picks_carry_their_value() {
     );
 }
 
-/// #452 A14: with no live value the box falls back to the label —
-/// the shipped placeholder combos' pixels.
+/// #453 B10: with no live value the box paints BLANK — the mixed
+/// selection clears the box (the reference behavior the plan pins);
+/// the label stays the control's accessibility name only.
 #[test]
-fn combo_without_a_value_falls_back_to_the_label() {
+fn combo_without_a_value_paints_blank() {
     use egui_kittest::kittest::Queryable;
     dc_ui::i18n::pin_english();
-    let b = RibbonButton::new(Icon::FontA, "Calibri", Action::Macros)
+    let b = RibbonButton::new(Icon::FontA, "Font", Action::Macros)
         .combo()
         .enabled(false);
     let mut h = common::kittest_harness()
@@ -950,8 +951,15 @@ fn combo_without_a_value_falls_back_to_the_label() {
         });
     h.run();
     assert!(
-        h.query_by_label("Calibri").is_some(),
-        "the label paints as the box text"
+        h.query_by_label("Font").is_some(),
+        "the control still answers to its name"
+    );
+    // The blank box is the golden: no painted text beside the icon.
+    h.snapshot_options(
+        "dc_ui_ribbon_combo_blank",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
     );
 }
 

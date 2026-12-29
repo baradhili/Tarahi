@@ -5,7 +5,7 @@
 //! and the app polls its answer per frame.
 
 use std::sync::mpsc::Receiver;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Sort, dedupe, and canonically order a family-name stream — the
 /// pure core behind the enumeration (unit-tested hermetically; the
@@ -79,16 +79,17 @@ fn drain_answer() {
 fn drain_answer() {}
 
 /// The enumeration's state machine: `Loading` until the background
-/// task's answer arrives, then `Ready` with the canonical names.
+/// task's answer arrives, then `Ready` with the canonical names. The
+/// answer is an `Arc` so the per-frame [`TabCtx`](crate::ribbon::TabCtx)
+/// snapshot carries it by reference (#453 B10), never a copy.
 pub(crate) struct FontFamilies {
-    state: Option<Vec<String>>,
+    state: Option<Arc<Vec<String>>>,
     /// The test seam's channel; `None` reads the process-global one.
     rx: Option<Receiver<Vec<String>>>,
 }
 
 impl FontFamilies {
     /// Attach to the ONE background enumeration.
-    #[allow(dead_code)] // no caller until #453's B-wave wires the font combo
     pub(crate) fn spawn() -> Self {
         // Attaching runs the get_or_init — the thread starts here,
         // after the app is up, never on the first frame's critical
@@ -125,14 +126,19 @@ impl FontFamilies {
             }
         };
         if let Some(names) = answer {
-            self.state = Some(names);
+            self.state = Some(Arc::new(names));
         }
     }
 
     /// The families once the enumeration answered; `None` = Loading.
-    #[cfg_attr(not(test), allow(dead_code))] // the A16 interaction test drives it
     pub(crate) fn ready(&self) -> Option<&[String]> {
-        self.state.as_deref()
+        self.state.as_ref().map(|a| a.as_slice())
+    }
+
+    /// #453 B10: the shared answer for the per-frame `TabCtx`
+    /// snapshot — a cheap Arc clone, `None` while Loading.
+    pub(crate) fn ready_arc(&self) -> Option<Arc<Vec<String>>> {
+        self.state.clone()
     }
 }
 

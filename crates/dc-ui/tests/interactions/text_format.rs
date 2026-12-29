@@ -347,3 +347,159 @@ fn indent_buttons_step_through_the_ribbon() {
     h.run();
     assert!((ind(&h).unwrap() - 0.5).abs() < 1e-9);
 }
+
+/// One combo key-press helper: a Backspace into the focused inline
+/// edit (clearing the seed takes a few).
+fn combo_backspace(h: &Harness<'_, App>) {
+    h.event(egui::Event::Key {
+        key: egui::Key::Backspace,
+        physical_key: Some(egui::Key::Backspace),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+/// Click a combo's CARET zone by its command name — the arrow-zone
+/// label is fluent-formatted, so the substituted name carries
+/// Fluent's bidi isolates (FSI/PDI); strip them and match exactly.
+fn open_combo_caret(h: &Harness<'_, App>, name: &str) {
+    let want = format!("{name} (dropdown)");
+    h.get_by(|n| {
+        n.label().is_some_and(|l| {
+            l.chars()
+                .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
+                .collect::<String>()
+                == want
+        })
+    })
+    .click();
+}
+
+/// B10: the Font combo LIVE — the caret opens the installed-family
+/// list (the vendored Noto faces guarantee a row on every machine),
+/// a pick writes `Character.Font` as ONE undo step, and a TYPED name
+/// commits only when it resolves to an installed family: wrong
+/// casing resolves to the canonical spelling, an unknown name routes
+/// the note and writes nothing.
+#[test]
+fn font_combo_picks_and_typed_names_commit() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let undo0 = h.state().debug_undo_len();
+    let font = |h: &Harness<'_, App>| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Character", "Font")
+    };
+    // The caret opens the list; wait out the background enumeration
+    // (its disabled loading row until the answer lands — the list
+    // repaints open while it polls).
+    open_combo_caret(&h, "Font");
+    h.run();
+    for _ in 0..600 {
+        if h.query_by_label("Loading fonts…").is_none() {
+            break;
+        }
+        h.run();
+    }
+    assert!(
+        h.query_by_label("Loading fonts…").is_none(),
+        "the enumeration answered"
+    );
+    // The pick: the vendored JP face ships in every native build
+    // (#282's one-drop) — a machine-independent row. The font list
+    // is a TALL scrolling menu (hundreds of families, 24 visible
+    // rows) — scroll the target row into view before clicking it.
+    h.get_by_label("Noto Sans JP").scroll_to_me();
+    h.run();
+    h.get_by_label("Noto Sans JP").click();
+    h.run();
+    assert_eq!(font(&h).as_deref(), Some("Noto Sans JP"));
+    assert_eq!(h.state().debug_undo_len(), undo0 + 1, "one undo step");
+    // A typed name in the WRONG CASING resolves to the canonical
+    // installed spelling.
+    h.get_by_label("Font").click();
+    h.run();
+    for _ in 0..20 {
+        combo_backspace(&h);
+    }
+    h.run();
+    h.get_by_label("Font").type_text("noto sans jp");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(
+        font(&h).as_deref(),
+        Some("Noto Sans JP"),
+        "the typed name committed in its canonical casing"
+    );
+    // A typed name that resolves to NOTHING: the note routes, the
+    // cell keeps its value, no undo step.
+    let undo1 = h.state().debug_undo_len();
+    h.get_by_label("Font").click();
+    h.run();
+    for _ in 0..20 {
+        combo_backspace(&h);
+    }
+    h.run();
+    h.get_by_label("Font").type_text("NoSuchFamily");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(
+        font(&h).as_deref(),
+        Some("Noto Sans JP"),
+        "the unknown name committed nothing"
+    );
+    assert_eq!(h.state().debug_undo_len(), undo1);
+    assert!(
+        h.state().debug_status().contains("font name"),
+        "the invalid-name note routed: {}",
+        h.state().debug_status()
+    );
+}
+
+/// B11: the Size combo LIVE — a standard-row pick writes
+/// `Character.Size` in inches (pt / 72) as ONE undo step, and a
+/// typed point value lands the same way.
+#[test]
+fn size_combo_picks_and_typed_values_commit() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let undo0 = h.state().debug_undo_len();
+    let size = |h: &Harness<'_, App>| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Character", "Size")
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    open_combo_caret(&h, "Font size");
+    h.run();
+    h.run();
+    h.get_by_label("36").click();
+    h.run();
+    assert!(
+        (size(&h).unwrap() - 36.0 / 72.0).abs() < 1e-9,
+        "36 pt landed as 0.5 in: got {:?}",
+        size(&h)
+    );
+    assert_eq!(h.state().debug_undo_len(), undo0 + 1, "one undo step");
+    // A typed value: the widget validated it against the clamp; the
+    // shell writes the inches form.
+    h.get_by_label("Font size").click();
+    h.run();
+    for _ in 0..10 {
+        combo_backspace(&h);
+    }
+    h.run();
+    h.get_by_label("Font size").type_text("14");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(
+        (size(&h).unwrap() - 14.0 / 72.0).abs() < 1e-6,
+        "14 pt landed as 14/72 in: got {:?}",
+        size(&h)
+    );
+}

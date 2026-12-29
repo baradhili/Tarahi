@@ -314,6 +314,13 @@ impl App {
             Action::TextBullets => self.toggle_bullets(),
             Action::TextIndentLess => self.nudge_indent(true),
             Action::TextIndentMore => self.nudge_indent(false),
+            // #453 B10/B11: the combos' nominal commands — the mouse
+            // path commits through on_combo; the command-activation
+            // route (a keytip/Tell Me hit on the box) notes the real
+            // affordance.
+            Action::TextFontFamily | Action::TextFontSize => {
+                self.status = crate::i18n::strs().msg_combo_pick_or_type();
+            }
             Action::RotateLeft => self.rotate_selection(90.0),
             Action::RotateRight => self.rotate_selection(-90.0),
             Action::Group => self.group_selection(),
@@ -1305,6 +1312,11 @@ impl App {
         let ctx = self.ribbon_ctx();
         let groups = crate::ribbon::groups(self.tab, &ctx);
         let mut launcher: Option<String> = None;
+        // #453 B10/B11: a combo commit (pick or validated typed
+        // input) and a combo's invalid-input note arrive as
+        // post-frame work — same pattern as `act`.
+        let mut combo: Option<crate::ribbon::ComboPick> = None;
+        let mut note: Option<String> = None;
         // #184: every content-row control captures its rect for the
         // keytip badges (letters assigned at paint time). #257: under
         // an RTL language the badges also carry the control's ENGLISH
@@ -1324,14 +1336,13 @@ impl App {
             ui,
             &groups,
             &mut |a| dispatch(a, &mut act),
-            // #452 A14: combo picks arrive with their String value —
-            // no combo is live until #453's B-wave wires the font and
-            // size application, so the channel is observed only.
-            &mut |_pick: crate::ribbon::ComboPick| {},
+            // #452 A14/#453 B10–B11: a combo commit arrives with its
+            // nominal action (which combo) and the picked/typed
+            // String value.
+            &mut |pick: crate::ribbon::ComboPick| combo = Some(pick),
             // #452 A15: a combo's invalid inline edit routes its
-            // status note here — the shell wiring lands with #453's
-            // live combos (B10–B11).
-            &mut |_note: &str| {},
+            // localized status note.
+            &mut |n: &str| note = Some(n.to_string()),
             &mut |label: &str| launcher = Some(label.to_string()),
             &mut |b, r, zone, popup_id| {
                 let anchor = anchors.get(anchor_ix).cloned();
@@ -1377,6 +1388,12 @@ impl App {
         self.keytips.content_rect = Some(ui.max_rect());
         if let Some(label) = launcher {
             self.status = crate::i18n::strs().msg_label_dialog_planned_for_a_later(label);
+        }
+        if let Some(n) = note {
+            self.status = n;
+        }
+        if let Some(pick) = combo {
+            self.apply_combo_pick(pick);
         }
         if let Some(a) = act {
             self.dispatch(a);
@@ -1478,6 +1495,10 @@ impl App {
             .iter()
             .filter(|(p, _)| Some(*p) == self.page_id())
             .count();
+        // #453 B10: the Font combo's list from the enumeration —
+        // `draw` drains it per frame; the snapshot reads the answer.
+        let font_families = self.fonts.ready_arc();
+        let fonts_loading = font_families.is_none();
         crate::ribbon::TabCtx {
             has_doc: self.ed.is_some(),
             has_recordsets: self
@@ -1518,6 +1539,8 @@ impl App {
             sel_container: self.sel_is_container(),
             container_highlight: self.container_highlight_on(),
             text,
+            fonts_loading,
+            font_families: font_families.unwrap_or_default(),
         }
     }
 

@@ -132,16 +132,34 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col 
     let has_sel = ctx.has_sel;
     grid(vec![
         vec![
-            RibbonButton::new(Icon::FontA, s.msg_calibri(), Action::Macros)
+            // #453 B10/B11: the Font and Size combos live — the box
+            // carries the selection's uniform value (blank on mixed,
+            // the reference's cleared box), the caret opens the real
+            // list (installed families / the standard sizes) with the
+            // current value marked, and a face click arms the inline
+            // edit: a typed name commits only when it resolves to an
+            // installed family (the shell's law), a typed size rides
+            // the existing clamp.
+            RibbonButton::new(Icon::FontA, s.msg_font(), Action::TextFontFamily)
                 .combo()
                 .width(96.0)
-                .enabled(false)
-                .tip(s.msg_font_family_planned()),
-            RibbonButton::new(Icon::FontA, "11", Action::Macros)
+                .enabled(has_sel)
+                .value(ctx.text.font.clone().unwrap_or_default())
+                .validator(super::combo::ComboValidate::NonEmpty)
+                .menu(super::combo::font_family_rows(
+                    ctx.fonts_loading,
+                    &ctx.font_families,
+                    ctx.text.font.as_deref(),
+                ))
+                .tip(s.msg_font()),
+            RibbonButton::new(Icon::FontA, s.msg_font_size_tip(), Action::TextFontSize)
                 .combo()
                 .width(40.0)
-                .enabled(false)
-                .tip(s.msg_font_size_planned()),
+                .enabled(has_sel)
+                .value(ctx.text.size_pt.map(super::combo::size_text).unwrap_or_default())
+                .validator(super::combo::ComboValidate::SizePt)
+                .menu(super::combo::standard_size_rows(ctx.text.size_pt))
+                .tip(s.msg_font_size_tip()),
             RibbonButton::new(Icon::Grow, "", Action::FontGrow)
                 .alt(s.msg_font_increase())
                 .enabled(has_sel)

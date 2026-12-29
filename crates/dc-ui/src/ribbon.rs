@@ -76,6 +76,14 @@ pub struct TabCtx {
     /// values, computed through A13 once per selection/version
     /// change (`App::ribbon_ctx` caches it against the `SelKey`).
     pub text: control::TextFmtCtx,
+    /// #453 B10: the font enumeration's state — `true` while the
+    /// background answer is pending (the combo's list then carries
+    /// the disabled loading row).
+    pub fonts_loading: bool,
+    /// #453 B10: the installed families for the Font combo's list —
+    /// the enumeration's SHARED answer (an Arc clone per frame,
+    /// never a copy); empty while loading.
+    pub font_families: std::sync::Arc<Vec<String>>,
 }
 
 /// The tab-strip content dispatcher: the fixed tabs' layouts plus the
@@ -338,6 +346,13 @@ pub enum Action {
     /// #453 B9 (453-D6): indent one `DefaultTabStop` step in/out.
     TextIndentLess,
     TextIndentMore,
+    /// #453 B10/B11: the Font and Size combos' NOMINAL commands —
+    /// the picks ride `ComboPick` through the `on_combo` channel;
+    /// these dispatch only on the command-activation route (a keytip
+    /// or Tell Me activation of the box), where they note the real
+    /// affordance (the box types, the caret picks).
+    TextFontFamily,
+    TextFontSize,
     FontGrow,
     FontShrink,
     RotateLeft,
@@ -2265,9 +2280,10 @@ impl RibbonButton {
         on_note: &mut dyn FnMut(&str),
     ) -> ButtonClick {
         let h = 22.0;
-        // A14: a Combo's box carries its live VALUE — empty falls
-        // back to the label (the shipped placeholder combos' pixels).
-        let box_text = if self.kind == ControlKind::Combo && !self.value.is_empty() {
+        // A14/#453 B10: a Combo's box carries its live VALUE — blank
+        // on empty (the mixed-selection box the reference clears; the
+        // label stays the control's accessibility name only).
+        let box_text = if self.kind == ControlKind::Combo {
             self.value.clone()
         } else {
             self.label.clone()
@@ -2328,14 +2344,12 @@ impl RibbonButton {
         let resp = resp.on_hover_text(&self.tip);
         // #452 A15: a Combo's box IS its edit — a face click arms
         // the inline edit seeded with the current box text; the
-        // caret zone keeps opening the list (A14).
+        // caret zone keeps opening the list (A14). #453 B10: a blank
+        // box seeds a blank edit (the label is the control's name,
+        // never seed text).
         if self.kind == ControlKind::Combo && self.enabled && resp.clicked() {
             let key = self.combo_edit_key(ui);
-            let seed = if self.value.is_empty() {
-                self.label.clone()
-            } else {
-                self.value.clone()
-            };
+            let seed = self.value.clone();
             ui.data_mut(|d| {
                 d.insert_temp(
                     key,

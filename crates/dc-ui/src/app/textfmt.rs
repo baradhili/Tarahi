@@ -258,6 +258,50 @@ impl App {
         }
     }
 
+    /// #453 B10/B11: a combo commit — a picked row or a validated
+    /// typed value, identified by its nominal action. The Font law:
+    /// the value (picked or typed) commits only when it resolves to
+    /// an INSTALLED family, case-insensitively, and the canonical
+    /// casing is what lands in the cell; anything else routes the
+    /// name note and commits nothing. The Size law: the widget's
+    /// `SizePt` validation already ran, so the value parses inside
+    /// the clamp — it lands as inches (`pt / 72`).
+    pub(super) fn apply_combo_pick(&mut self, pick: crate::ribbon::ComboPick) {
+        let strs = crate::i18n::strs();
+        match pick.action {
+            crate::ribbon::Action::TextFontFamily => {
+                let want = pick.value.trim();
+                let canonical = self.fonts.ready().and_then(|families| {
+                    families
+                        .iter()
+                        .find(|f| f.eq_ignore_ascii_case(want))
+                        .cloned()
+                });
+                match canonical {
+                    Some(name) => {
+                        let label = strs.msg_undo_text_font().to_string();
+                        self.textfmt_macro(label, vec![("Character", "Font", name)]);
+                    }
+                    None => self.status = strs.msg_combo_name_invalid(),
+                }
+            }
+            crate::ribbon::Action::TextFontSize => match pick.value.trim().parse::<f64>() {
+                // The widget validated against the same clamp; parse
+                // and clamp again at the commit boundary anyway.
+                Ok(pt) if (super::CHAR_SIZE_PT.0..=super::CHAR_SIZE_PT.1).contains(&pt) => {
+                    let label = strs.msg_undo_text_size().to_string();
+                    self.textfmt_macro(
+                        label,
+                        vec![("Character", "Size", format!("{:.6}", pt / 72.0))],
+                    );
+                }
+                _ => self.status = strs.msg_combo_size_invalid(),
+            },
+            // No other combo is live; a stray pick is observed only.
+            _ => {}
+        }
+    }
+
     /// #453 B3: the selection's Font/Paragraph snapshot — A13's
     /// `SelValue` classification over the selected shapes' effective
     /// (instance → master → style) first-row cells. No document or

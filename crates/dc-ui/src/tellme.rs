@@ -519,6 +519,8 @@ mod tests {
             sel_container: false,
             container_highlight: false,
             text: Default::default(),
+            fonts_loading: true,
+            font_families: Default::default(),
         }
     }
 

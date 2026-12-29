@@ -709,13 +709,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "calibri",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "callout",
         attribute: None,
         vars: &[],
@@ -976,6 +969,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "combo-name-invalid",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "combo-pick-or-type",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3677,13 +3677,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "font-family-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "font-increase",
         attribute: None,
         vars: &[],
@@ -3712,7 +3705,7 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "font-size-planned",
+        message: "font-size-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8353,6 +8346,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "undo-text-font",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "undo-text-indent",
         attribute: None,
         vars: &[],
@@ -8361,6 +8361,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "undo-text-italic",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-size",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8837,16 +8844,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65840,
-            Self::En => 65840..130124,
-            Self::Es => 130124..198972,
-            Self::Fa => 198972..281686,
-            Self::Ja => 281686..352568,
-            Self::Ko => 352568..417816,
-            Self::PtBR => 417816..482279,
-            Self::PtPT => 482279..546835,
-            Self::Ru => 546835..641293,
-            Self::ZhHans => 641293..697272,
+            Self::De => 0..65934,
+            Self::En => 65934..130265,
+            Self::Es => 130265..199195,
+            Self::Fa => 199195..281983,
+            Self::Ja => 281983..352985,
+            Self::Ko => 352985..418314,
+            Self::PtBR => 418314..482838,
+            Self::PtPT => 482838..547466,
+            Self::Ru => 547466..642037,
+            Self::ZhHans => 642037..698073,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9316,9 +9323,6 @@ impl L10nLanguage {
             .msg("cad-drawing-import-planned-later", None)
             .unwrap()
     }
-    pub fn msg_calibri(&self) -> String {
-        self.0.msg("calibri", None).unwrap()
-    }
     pub fn msg_callout(&self) -> String {
         self.0.msg("callout", None).unwrap()
     }
@@ -9460,6 +9464,9 @@ impl L10nLanguage {
     }
     pub fn msg_combo_name_invalid(&self) -> String {
         self.0.msg("combo-name-invalid", None).unwrap()
+    }
+    pub fn msg_combo_pick_or_type(&self) -> String {
+        self.0.msg("combo-pick-or-type", None).unwrap()
     }
     pub fn msg_combo_size_invalid(&self) -> String {
         self.0.msg("combo-size-invalid", None).unwrap()
@@ -10871,9 +10878,6 @@ impl L10nLanguage {
     pub fn msg_font_decrease_tip(&self) -> String {
         self.0.msg("font-decrease-tip", None).unwrap()
     }
-    pub fn msg_font_family_planned(&self) -> String {
-        self.0.msg("font-family-planned", None).unwrap()
-    }
     pub fn msg_font_increase(&self) -> String {
         self.0.msg("font-increase", None).unwrap()
     }
@@ -10886,8 +10890,8 @@ impl L10nLanguage {
     pub fn msg_font_size(&self) -> String {
         self.0.msg("font-size", None).unwrap()
     }
-    pub fn msg_font_size_planned(&self) -> String {
-        self.0.msg("font-size-planned", None).unwrap()
+    pub fn msg_font_size_tip(&self) -> String {
+        self.0.msg("font-size-tip", None).unwrap()
     }
     pub fn msg_foreground(&self) -> String {
         self.0.msg("foreground", None).unwrap()
@@ -13526,11 +13530,17 @@ impl L10nLanguage {
     pub fn msg_undo_text_case(&self) -> String {
         self.0.msg("undo-text-case", None).unwrap()
     }
+    pub fn msg_undo_text_font(&self) -> String {
+        self.0.msg("undo-text-font", None).unwrap()
+    }
     pub fn msg_undo_text_indent(&self) -> String {
         self.0.msg("undo-text-indent", None).unwrap()
     }
     pub fn msg_undo_text_italic(&self) -> String {
         self.0.msg("undo-text-italic", None).unwrap()
+    }
+    pub fn msg_undo_text_size(&self) -> String {
+        self.0.msg("undo-text-size", None).unwrap()
     }
     pub fn msg_undo_text_strikethrough(&self) -> String {
         self.0.msg("undo-text-strikethrough", None).unwrap()
