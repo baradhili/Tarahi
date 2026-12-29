@@ -40,6 +40,15 @@ fn enumerated() -> &'static Mutex<Receiver<Vec<String>>> {
         std::thread::Builder::new()
             .name("dc-font-enumeration".into())
             .spawn(move || {
+                // The vendored complex-script faces must reach the
+                // pending list BEFORE the database's one-time build:
+                // this thread can beat the UI side's theme setup to
+                // the first `font_db()` call, and a database built
+                // without them never sees them again (the OnceLock
+                // reads pending faces only once — CodeRabbit on
+                // #452). Idempotent, so the theme's own call stacks
+                // nothing.
+                dc::register_complex_script_faces();
                 // The ONE first touch of the font database — off the
                 // UI thread by construction.
                 let db = dc::raster::font_db();

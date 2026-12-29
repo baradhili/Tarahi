@@ -285,7 +285,29 @@ fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_pick: &mut dyn FnMu
             }
             _ => false,
         };
-        let open = e.enabled && (btn.hovered() || bridged);
+        // KEYBOARD activation (URS-1217 — no mouse-only gesture):
+        // Enter/Space on the focused row fires the button's
+        // `clicked` (egui synthesizes it for keyboard activation),
+        // opening the cascade; it stays open while the row — or
+        // anything inside the child — holds keyboard focus (the
+        // keyboard twin of the pointer bridge; CodeRabbit on #452).
+        let kb_key = sub_id.with("kb-open");
+        let mut kb_open = ui.data_mut(|d| d.get_temp::<bool>(kb_key)).unwrap_or(false);
+        if btn.clicked() {
+            kb_open = true;
+        }
+        let focus_in_child = ui.ctx().memory(|mem| mem.focused()).is_some_and(|fid| {
+            sub_rect.is_some_and(|sr| {
+                ui.ctx()
+                    .read_response(fid)
+                    .is_some_and(|fr| sr.contains(fr.rect.center()))
+            })
+        });
+        if kb_open && !btn.has_focus() && !focus_in_child {
+            kb_open = false;
+        }
+        ui.data_mut(|d| d.insert_temp(kb_key, kb_open));
+        let open = e.enabled && (btn.hovered() || bridged || kb_open);
         if open {
             // Register the open cascade with the parent menu's state
             // (egui's own submenu rule): the parent then knows a
@@ -513,6 +535,46 @@ fn parse_head_path(d: &str) -> Vec<GlyphSub> {
     subs
 }
 
+/// How a STROKED subpath closes (CodeRabbit on #452): SVG's `Z`
+/// strokes a final edge from the path's true end back to its first
+/// anchor — the diamond's fourth side — so the painter must draw it,
+/// not just the fill. A pure-line path folds the edge into its one
+/// line shape (the corner keeps its join); a curved path rides it as
+/// its own segment after the beziers.
+enum StrokedClose {
+    /// Append the first anchor to the polyline points.
+    FoldIntoLine,
+    /// Draw `[end, first]` as its own segment after the cubics.
+    Segment(egui::Pos2, egui::Pos2),
+    /// Open subpath, no anchors — or the path already returns to its
+    /// anchor (the parser's `Z` walk), so there is no edge to add.
+    None,
+}
+
+fn stroked_close(anchors: &[egui::Pos2], cubics: &[[egui::Pos2; 4]], closed: bool) -> StrokedClose {
+    if !closed {
+        return StrokedClose::None;
+    }
+    let Some(first) = anchors.first() else {
+        return StrokedClose::None;
+    };
+    let end = match cubics.last() {
+        Some(cb) => cb[3],
+        None => match anchors.last() {
+            Some(a) => *a,
+            None => return StrokedClose::None,
+        },
+    };
+    if end == *first {
+        return StrokedClose::None;
+    }
+    if cubics.is_empty() {
+        StrokedClose::FoldIntoLine
+    } else {
+        StrokedClose::Segment(end, *first)
+    }
+}
+
 /// Paint the arrow gallery glyph: unit space (y-up, tip at the
 /// origin, extending −x) mapped into the strip with the tip at the
 /// label edge, mirrored under RTL so it points into the reading
@@ -576,8 +638,13 @@ fn paint_head_glyph(ui: &Ui, g: egui::Rect, parts: &[dc::svg::HeadPart], ink: eg
                     }));
                 }
             } else {
+                let close = stroked_close(&anchors, &cubics, sub.closed);
                 if anchors.len() >= 2 {
-                    ui.painter().add(egui::Shape::line(anchors.clone(), pen));
+                    let mut pts = anchors.clone();
+                    if matches!(close, StrokedClose::FoldIntoLine) {
+                        pts.push(pts[0]);
+                    }
+                    ui.painter().add(egui::Shape::line(pts, pen));
                 }
                 for cb in &cubics {
                     ui.painter().add(egui::Shape::CubicBezier(
@@ -588,6 +655,10 @@ fn paint_head_glyph(ui: &Ui, g: egui::Rect, parts: &[dc::svg::HeadPart], ink: eg
                             pen,
                         ),
                     ));
+                }
+                if let StrokedClose::Segment(end, first) = close {
+                    ui.painter()
+                        .add(egui::Shape::line_segment([end, first], pen));
                 }
             }
         }
@@ -867,5 +938,78 @@ mod tests {
         assert!(pts
             .iter()
             .all(|p| (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)));
+    }
+
+    /// A closed STROKED subpath gets its closing edge — the diamond's
+    /// fourth side — and open or self-returning paths get none
+    /// (CodeRabbit on #452).
+    #[test]
+    fn stroked_close_adds_the_closing_edge() {
+        let diamond = [
+            egui::pos2(0.0, 0.0),
+            egui::pos2(-1.0, -0.4),
+            egui::pos2(-2.0, 0.0),
+            egui::pos2(-1.0, 0.4),
+        ];
+        assert!(matches!(
+            stroked_close(&diamond, &[], true),
+            StrokedClose::FoldIntoLine
+        ));
+        // Open paths never close.
+        assert!(matches!(
+            stroked_close(&diamond, &[], false),
+            StrokedClose::None
+        ));
+        // A `Z` that already returned to the anchor adds nothing.
+        let returned = [
+            egui::pos2(0.0, 0.0),
+            egui::pos2(-2.0, 0.0),
+            egui::pos2(0.0, 0.0),
+        ];
+        assert!(matches!(
+            stroked_close(&returned, &[], true),
+            StrokedClose::None
+        ));
+        // A closed CURVED subpath closes from the last cubic's end.
+        let cb = [
+            egui::pos2(0.0, 0.0),
+            egui::pos2(-1.0, 0.0),
+            egui::pos2(-1.0, 1.0),
+            egui::pos2(-2.0, 1.0),
+        ];
+        assert!(matches!(
+            stroked_close(&diamond[..1], &[cb], true),
+            StrokedClose::Segment(e, f) if e == cb[3] && f == diamond[0]
+        ));
+    }
+
+    /// The gallery's real closed STROKED kinds demand a closing edge:
+    /// the diamond (22) parses closed with an end away from its
+    /// first anchor — without the fix it painted three sides
+    /// (CodeRabbit on #452).
+    #[test]
+    fn gallery_diamond_demands_its_closing_edge() {
+        let (_, parts) =
+            dc::svg::arrow_sample(22, 0.25, 0.02).expect("the diamond's gallery parts");
+        let stroked = parts
+            .iter()
+            .filter(|p| !p.filled && p.circle.is_none())
+            .flat_map(|p| parse_head_path(p.d));
+        let mut any = false;
+        for sub in stroked {
+            if !sub.closed || sub.anchors.is_empty() {
+                continue;
+            }
+            any = true;
+            let end = sub
+                .cubics
+                .last()
+                .map_or(*sub.anchors.last().unwrap(), |cb| cb[3]);
+            assert_ne!(
+                end, sub.anchors[0],
+                "the diamond's closed subpath needs its closing edge stroked"
+            );
+        }
+        assert!(any, "the diamond carries a closed stroked subpath");
     }
 }

@@ -1048,3 +1048,64 @@ fn combo_inline_edit_commits_valid_and_rejects_invalid() {
     assert_eq!(picked.borrow().len(), 1, "a non-number committed nothing");
     assert_eq!(notes.borrow().len(), 2, "a non-number routed its note");
 }
+
+/// #452: the cascade opens by KEYBOARD too — Enter on the focused
+/// row opens the child (URS-1217: no mouse-only gesture), the chain
+/// holds while keyboard focus works inside the child, and it closes
+/// again once focus leaves the row and its child.
+#[test]
+fn submenu_opens_from_the_keyboard() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let b = cascade_button();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    // Keyboard-only: focus the cascade row — the pointer stays on
+    // the Cascade button, far from the row — and press Enter.
+    h.get_by_label("More").focus();
+    h.run();
+    h.event(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: Some(egui::Key::Enter),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_some(),
+        "Enter on the focused row opens the cascade"
+    );
+    // Focus moves into the child — the chain holds with no pointer
+    // anywhere near it.
+    h.get_by_label("Child B").focus();
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_some(),
+        "the cascade holds while focus is inside the child"
+    );
+    // Focus leaves the row and the child — the cascade closes.
+    h.get_by_label("Top").focus();
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_none(),
+        "the cascade closes once focus leaves the row and its child"
+    );
+}
