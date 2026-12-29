@@ -108,7 +108,9 @@ jobs:
     # dry-run covers the same path end-to-end on main.
     if: ${{ !startsWith(github.head_ref, 'renovate/') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Two full script invocations (unsigned stand-in + signed run), each
+    # vendoring the dependency tree.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: packaging/ppa/build-source.sh --self-test
@@ -128,6 +130,31 @@ jobs:
             tarahi_0.0.0-1~ubuntu26.10.1.debian.tar.xz \
             tarahi_0.0.0.orig.tar.xz; do
             test -s "dist/ppa-gate/$f" || { echo "::error::missing $f"; exit 1; }
+          done
+      - name: Sign a stand-in source package
+        # The release job signs with the real GPG_PRIVATE_KEY; this
+        # exercises build-source.sh's signing path — the
+        # release-signing-key.asc pin check, the debsign loopback
+        # wrapper, and the pinned-public-half-only verification — with
+        # a throwaway key pinned by its own public half, the
+        # sign-release harness pattern above.
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"; chmod 700 "$home"
+          GNUPGHOME="$home" gpg --batch --pinentry-mode loopback --passphrase 'ci-secret' \
+            --quick-gen-key "Tarahi PPA CI <ppa@invalid>" ed25519 sign never >/dev/null 2>&1
+          key="$(GNUPGHOME="$home" gpg --batch --pinentry-mode loopback \
+            --passphrase 'ci-secret' --armor --export-secret-keys)"
+          GNUPGHOME="$home" gpg --batch --armor --export >ppa-pin.asc
+          GPG_PRIVATE_KEY="$key" GPG_PASSPHRASE='ci-secret' RELEASE_SIGNING_PUBKEY=ppa-pin.asc \
+            bash packaging/ppa/build-source.sh \
+            --version 0.0.0 --series stonking --no-upload \
+            --output dist/ppa-signed >/dev/null
+          for f in \
+            tarahi_0.0.0-1~ubuntu26.10.1.dsc \
+            tarahi_0.0.0-1~ubuntu26.10.1_source.changes; do
+            grep -q "BEGIN PGP SIGNATURE" "dist/ppa-signed/$f" \
+              || { echo "::error::$f came out unsigned — the signing path broke"; exit 1; }
           done
 
   sign-release:

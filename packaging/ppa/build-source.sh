@@ -4,8 +4,8 @@
 # signed SOURCE packages — it builds the binaries itself on each
 # series' builders — so this converts the release pipeline's binary
 # .deb step into a `3.0 (quilt)` source package: orig tarball plus
-# debian/, a .dsc and a *_source.changes, GPG-signed with the
-# LAUNCHPAD_GPG_* secrets.
+# debian/, a .dsc and a *_source.changes, GPG-signed with the RELEASE
+# signing key (the same secret that signs the release assets).
 #
 #   bash packaging/ppa/build-source.sh --version 0.2.26 --series stonking
 #
@@ -31,8 +31,10 @@
 #      git state because it never touches tracked files);
 #   5. dpkg-buildpackage -S -sa, then signs .dsc/.changes via debsign
 #      through a loopback-pinentry gpg wrapper (the sign-release.sh
-#      pattern — CI has no terminal) and verifies both signatures
-#      against a keyring holding only the key's public half;
+#      pattern — CI has no terminal) with the RELEASE signing key —
+#      the same GPG_PRIVATE_KEY secret that signs the release assets —
+#      pinned against packaging/release-signing-key.asc, and verifies
+#      both signatures against that pinned public half alone;
 #   6. dputs the .changes to the PPA.
 #
 # Series: stonking (26.10) only. The choice is empirical, not taste —
@@ -72,13 +74,20 @@
 #   --self-test       table-check the version/series logic, build nothing
 #
 # Environment:
-#   LAUNCHPAD_GPG_PRIVATE_KEY  armored secret key. Empty behaves like
-#                              --no-sign plus a warning, so a tag pushed
-#                              before the secret exists still releases
-#                              (the sign-release.sh rule: never block a
-#                              tag on a missing secret).
-#   LAUNCHPAD_GPG_PASSPHRASE   the key's passphrase, if it has one
-#   LAUNCHPAD_PPA               override the default ppa:baradhili/tarahi
+#   GPG_PRIVATE_KEY   the armored RELEASE signing key — the same secret
+#                     sign-release.sh signs the release assets with
+#                     (#517). Empty behaves like --no-sign plus a
+#                     warning, so a tag pushed before the secret exists
+#                     still releases (the sign-release.sh rule: never
+#                     block a tag on a missing secret). The key's public
+#                     half is pinned at packaging/release-signing-key.asc
+#                     and must also live on the Launchpad account —
+#                     Launchpad rejects uploads signed by a key the
+#                     account does not carry.
+#   GPG_PASSPHRASE    the key's passphrase, if it has one
+#   RELEASE_SIGNING_PUBKEY  override the pin path (the packaging.yml
+#                     harness pins throwaway keys there)
+#   LAUNCHPAD_PPA     override the default ppa:baradhili/tarahi
 #
 # The release job runs this per series from a matrix; the uploads are
 # independent (one leg failing dput does not take the others down).
@@ -189,11 +198,11 @@ sv="$(series_version "$series")"
 rev="${debrevision:-1~ubuntu${sv}.1}"
 full="${up}-${rev}"
 
-key="${LAUNCHPAD_GPG_PRIVATE_KEY:-}"
-pass="${LAUNCHPAD_GPG_PASSPHRASE:-}"
+key="${GPG_PRIVATE_KEY:-}"
+pass="${GPG_PASSPHRASE:-}"
 ppa="${LAUNCHPAD_PPA:-baradhili/tarahi}"
 if [ -z "$key" ]; then
-  echo "::warning::LAUNCHPAD_GPG_PRIVATE_KEY is empty — building the source package UNSIGNED and not uploading. Provision the secret (see docs/ppa.md) to publish (#715)."
+  echo "::warning::GPG_PRIVATE_KEY is empty — building the source package UNSIGNED and not uploading. The same secret signs the release assets (sign-release.sh); it signs PPA uploads too once its public half is on the Launchpad account (see docs/ppa.md, #715)."
   sign=no upload=no
 fi
 if [ "$upload" = yes ] && [ "$sign" = no ]; then
@@ -283,13 +292,33 @@ if [ "$sign" = yes ]; then
     gpg --homedir "$home" --batch --with-colons --list-secret-keys \
       | awk -F: '$1 == "sec" || $1 == "ssb" { usable = ($2 !~ /[erd]/ && ($12 ~ /s/ || $12 ~ /S/)) } $1 == "fpr" && usable { f = $10 } END { print f }'
   )"
-  [ -n "$fpr" ] || { echo "::error::LAUNCHPAD_GPG_PRIVATE_KEY holds no secret key that can sign." >&2; exit 1; }
+  [ -n "$fpr" ] || { echo "::error::GPG_PRIVATE_KEY holds no secret key that can sign." >&2; exit 1; }
+
+  # The pin: packaging/release-signing-key.asc — the same public half
+  # the release assets pin to (#517), because the PPA upload key IS the
+  # release key. The secret must sign with an identity that pinned key
+  # carries: a rotated or wrongly pasted GPG_PRIVATE_KEY fails here
+  # instead of shipping uploads the repo's own published key cannot
+  # verify (the sign-release.sh rule; RELEASE_SIGNING_PUBKEY overrides
+  # the path for the packaging.yml harness's throwaway keys).
+  pin="${RELEASE_SIGNING_PUBKEY:-$(dirname "$(readlink -f "$0")")/../release-signing-key.asc}"
+  pin="$(readlink -f "$pin")"
+  if [ ! -f "$pin" ]; then
+    echo "::error::The pinned release signing key is missing: $pin" >&2
+    exit 1
+  fi
+  gpg --homedir "$verify" --batch --quiet --import "$pin"
+  if ! gpg --homedir "$verify" --batch --with-colons --list-keys \
+      | awk -F: -v want="$fpr" '$1 == "fpr" && $10 == want { found = 1 } END { exit !found }'; then
+    echo "::error::The signing key does not match the pinned public key $pin — update it (and release-signing-key.asc on the release) when rotating GPG_PRIVATE_KEY." >&2
+    exit 1
+  fi
 
   # Loopback covers protected and bare keys alike; a passphrase that
   # does not unlock the key fails here, before anything is signed.
   if ! printf 'check' | gpg --homedir "$home" --batch --pinentry-mode loopback \
       --passphrase "$pass" --local-user "$fpr" --detach-sign -o /dev/null 2>/dev/null; then
-    echo "::error::the signing key cannot sign — LAUNCHPAD_GPG_PASSPHRASE does not unlock LAUNCHPAD_GPG_PRIVATE_KEY (or the key cannot sign)." >&2
+    echo "::error::the signing key cannot sign — GPG_PASSPHRASE does not unlock GPG_PRIVATE_KEY (or the key cannot sign)." >&2
     exit 1
   fi
 
@@ -305,10 +334,9 @@ if [ "$sign" = yes ]; then
   export GNUPGHOME="$home"
   debsign -k"$fpr" -p"$wrapper" "$changes"
 
-  # Verify what was signed against a keyring holding ONLY the public
-  # half — never the private signing keyring (the sign-release.sh rule).
-  gpg --homedir "$home" --batch --export "$fpr" \
-    | gpg --homedir "$verify" --batch --quiet --import
+  # Verify what was signed against the PINNED public key alone — the
+  # verify home was seeded with it above and nothing else (the
+  # sign-release.sh rule: never verify against the private keyring).
   gpg --homedir "$verify" --batch --verify "$dsc" </dev/null
   gpg --homedir "$verify" --batch --verify "$changes" </dev/null
   echo "signed tarahi_${full} with $fpr"

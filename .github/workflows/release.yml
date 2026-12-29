@@ -19,7 +19,7 @@ on:
       ppa_upload:
         # #715: manual PPA publish without a tag (a Launchpad-side
         # test publish, or re-uploading a bumped Debian revision).
-        description: "Upload the PPA source packages (needs LAUNCHPAD_GPG_* secrets)"
+        description: "Upload the PPA source packages (signed with the release GPG key)"
         type: boolean
         default: false
 
@@ -714,9 +714,8 @@ jobs:
     # included) and stops before dput, so PPA-path rot surfaces the
     # same Tuesday a release-path break would (#461's rationale).
     # Tags and an explicit ppa_upload dispatch are the only uploaders;
-    # a missing LAUNCHPAD_GPG_PRIVATE_KEY secret downgrades to the
-    # dry-run with a warning instead of failing the tag (the
-    # sign-release.sh rule).
+    # a missing GPG_PRIVATE_KEY secret downgrades to the dry-run with a
+    # warning instead of failing the tag (the sign-release.sh rule).
     if: ${{ !inputs.linux_only }}
     needs: [linux, windows, macos, arch, web]
     runs-on: ubuntu-latest
@@ -724,10 +723,12 @@ jobs:
     # No `environment:` on purpose (unlike the release job): this leg
     # also runs on the weekly schedule, and an environment with
     # protection rules would stall the dry-run on an approval that
-    # never comes. The LAUNCHPAD_GPG_* secrets are read at repo level;
-    # scoping them into an environment later means adding the reference
-    # here AND accepting that a protected environment gates the Tuesday
-    # dry-run too (#517's environment note cuts both ways).
+    # never comes. The GPG_PRIVATE_KEY secret is read at repo level —
+    # the same secret, same level, the release job below signs the
+    # assets with; scoping it into an environment later means adding
+    # the reference here AND accepting that a protected environment
+    # gates the Tuesday dry-run too (#517's environment note cuts both
+    # ways).
     strategy:
       fail-fast: false
       matrix:
@@ -750,8 +751,11 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build source package and upload
         env:
-          LAUNCHPAD_GPG_PRIVATE_KEY: ${{ secrets.LAUNCHPAD_GPG_PRIVATE_KEY }}
-          LAUNCHPAD_GPG_PASSPHRASE: ${{ secrets.LAUNCHPAD_GPG_PASSPHRASE }}
+          # The same release signing secret sign-release.sh uses below
+          # — the PPA upload key IS the release key, pinned against
+          # packaging/release-signing-key.asc inside the script.
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
           args=(--version "${{ steps.ver.outputs.version }}" --series "${{ matrix.series }}")

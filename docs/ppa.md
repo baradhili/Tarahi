@@ -16,10 +16,10 @@ Tuesday dry-run (#461), and manual dispatches — and uploads only on:
 - **manual dispatch with `ppa_upload: true`** — for a Launchpad-side
   test publish or a re-upload without cutting a tag.
 
-Everything else stops before `dput` (dry-run). If the
-`LAUNCHPAD_GPG_PRIVATE_KEY` secret is missing, even a tag downgrades to
-the dry-run with a warning instead of failing the release — the
-`sign-release.sh` rule: a tag is never blocked on a missing secret.
+Everything else stops before `dput` (dry-run). If the `GPG_PRIVATE_KEY`
+secret is missing, even a tag downgrades to the dry-run with a warning
+instead of failing the release — the `sign-release.sh` rule: a tag is
+never blocked on a missing secret.
 
 ## The pipeline
 
@@ -38,9 +38,11 @@ the dry-run with a warning instead of failing the release — the
    `dpkg-buildpackage -S -sa` in a copy carrying a regenerated
    `debian/changelog` — the committed changelog is never touched, so
    the matrix loop cannot dirty git state;
-5. signs `.dsc` + `.changes` with the `LAUNCHPAD_GPG_*` secret through
-   `debsign` (loopback pinentry) and verifies both signatures against
-   the key's public half alone;
+5. signs `.dsc` + `.changes` with the **release signing key** — the
+   same `GPG_PRIVATE_KEY` secret `sign-release.sh` signs the release
+   assets with — through `debsign` (loopback pinentry), pinned against
+   `packaging/release-signing-key.asc` and verified against that
+   pinned public half alone;
 6. `dput`s to `ppa:baradhili/tarahi` (ftp to `ppa.launchpad.net`,
    incoming `~baradhili/tarahi/ubuntu/`).
 
@@ -93,16 +95,18 @@ nothing has replaced it.
 - [x] PPA created and activated: `ppa:baradhili/tarahi`.
 - [x] `debian/` source packaging; CI in `release.yml` +
       `packaging.yml` gates.
-- [ ] **Owner:** upload a signing key to Launchpad — a dedicated
-      signing subkey is ideal (the CI never needs the primary). Import
-      its public half into your Launchpad account (PGP keys page);
-      Launchpad only accepts uploads signed by a key the account
-      carries.
-- [ ] **Owner:** provision repo (or `release` environment) secrets:
-      `LAUNCHPAD_GPG_PRIVATE_KEY` (armored secret key or
-      export-secret-subkeys bundle) and `LAUNCHPAD_GPG_PASSPHRASE`.
+- [x] Signing: the PPA upload key IS the release signing key
+      (`GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`, pinned at
+      `packaging/release-signing-key.asc`, #517) — no new secrets to
+      provision.
+- [ ] **Owner:** import `packaging/release-signing-key.asc` (the
+      pinned public half of the existing release key) into your
+      Launchpad account's PGP keys page — Launchpad only accepts
+      uploads signed by a key the account carries. If the key is ever
+      rotated, Launchpad needs the new public half the same day the
+      pin is updated.
 - [ ] First tagged publish → watch the PPA build log until **Published**
-      for both series; then the acceptance test: clean container/VM,
+      for the series; then the acceptance test: clean container/VM,
       `add-apt-repository`, `apt install tarahi`, run it.
 
 ## Failure triage
