@@ -98,6 +98,15 @@ fn find_harness_with_width(w: f32) -> Harness<'static, App> {
         .with_max_steps(16)
         .build_ui_state(
             |ui, app: &mut App| {
+                // The NATIVE missing-glyph policy: egui_kittest defaults
+                // to Panic, but the shell is a native app whose default
+                // is Tofu — a test that paints arbitrary SYSTEM content
+                // (the font combo lists every installed family, and
+                // hosted macOS carries family names in scripts the
+                // shell's font stack cannot draw) must not panic where
+                // the product draws a box (PR #716's macOS CI round).
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
                 dc_ui::theme::install(ui.ctx());
                 app.draw(ui);
             },
@@ -119,6 +128,15 @@ fn dblclick_harness_with_blank() -> Harness<'static, App> {
         // #203 review: settle-gate repaint budget (see harness_with_blank).
         .build_ui_state(
             |ui, app: &mut App| {
+                // The NATIVE missing-glyph policy: egui_kittest defaults
+                // to Panic, but the shell is a native app whose default
+                // is Tofu — a test that paints arbitrary SYSTEM content
+                // (the font combo lists every installed family, and
+                // hosted macOS carries family names in scripts the
+                // shell's font stack cannot draw) must not panic where
+                // the product draws a box (PR #716's macOS CI round).
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
                 dc_ui::theme::install(ui.ctx());
                 app.draw(ui);
             },
