@@ -63,14 +63,27 @@ pub struct SheetTextMeasure {
 impl SheetTextMeasure {
     /// Resolve the measurement context for `shape` with `text` as the
     /// text the formulas will see. A text edit drops the run markers,
-    /// so it measures in the block's style.
+    /// so it measures in the block's style — except SMALL CAPS
+    /// (#700, CodeRabbit on PR #716): a marker-free small-caps block
+    /// carries its SYNTHETIC run set built from THIS text (an edit's
+    /// new text is not on the sheet yet), so the reduced letters wrap
+    /// and slot at the size they paint.
     pub fn new(doc: &Document, shape: &Shape, chain: &[&Shape], text: impl Into<String>) -> Self {
         let (w, h) = crate::svg::shape_size(doc, shape, chain);
-        SheetTextMeasure {
-            text: text.into(),
-            tb: crate::svg::resolve_text_block(doc, shape, chain, w, h),
-            runs: None,
-        }
+        let text = text.into();
+        let tb = crate::svg::resolve_text_block(doc, shape, chain, w, h);
+        let runs = if tb.small_caps {
+            let sheet = crate::fields::text_sheet(doc, shape, chain);
+            if !sheet.text_raw.as_deref().is_some_and(|r| r.contains("<cp")) {
+                let (underline, strike) = crate::svg::block_level_rules(doc, shape, chain);
+                crate::svg::small_caps_runs_for_measure(&tb, &text, underline, strike)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        SheetTextMeasure { text, tb, runs }
     }
 
     /// [`SheetTextMeasure::new`] for the text the shape carries now,
@@ -394,17 +407,51 @@ impl TextMeasure for SheetTextMeasure {
             ));
         }
         let fb_chain: Vec<&crate::textmetrics::ResolvedFace> = fallbacks.iter().collect();
+        // #700 (CodeRabbit on PR #716): with a run set attached (a
+        // small-caps block), TEXTWIDTH composes each paragraph PER
+        // CHARACTER at its run's size — the same stretch measurement
+        // the wrap and the paint use — instead of the nominal size
+        // (the reduced letters were measuring oversized).
+        let runs = self
+            .runs
+            .as_ref()
+            .map(|r| r.wrap_runs(&self.tb, text.as_ref()));
         let mut best = 0.0;
+        let mut base = 0usize;
         for para in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
-            let w = if crate::svg::paragraph_base_rtl(para) {
-                let q = crate::textmetrics::quantize18(size_r);
-                cs_face.composed_width_in_runs(&fb_chain, para, size_r)
-                    + cs_face.final_run_face(&fb_chain, para).space_advance_in(q)
+            let rtl = crate::svg::paragraph_base_rtl(para);
+            let (f, z) = if rtl {
+                (&cs_face, size_r)
             } else {
-                let q = crate::textmetrics::quantize18(size_l);
-                face.composed_width_in_runs(&fb_chain, para, size_l)
-                    + face.final_run_face(&fb_chain, para).space_advance_in(q)
+                (&face, size_l)
             };
+            let w = match &runs {
+                Some(r) => {
+                    let chars: Vec<char> = para.chars().collect();
+                    let width = crate::svg::stretches_width(
+                        &chars,
+                        |i| r.key(base + i, rtl),
+                        |k, seg| {
+                            r.own_face(k, rtl)
+                                .unwrap_or(f)
+                                .width_in_runs(&fb_chain, seg, z * k.0)
+                        },
+                    );
+                    // The terminal space rides the LAST char's run
+                    // (its own size), like the nominal path's
+                    // final-run face.
+                    let last = base + chars.len().saturating_sub(1);
+                    let k = r.key(last, rtl);
+                    let q = crate::textmetrics::quantize18(z * k.0);
+                    r.own_face(k, rtl).unwrap_or(f).space_advance_in(q) + width
+                }
+                None => {
+                    let q = crate::textmetrics::quantize18(z);
+                    f.composed_width_in_runs(&fb_chain, para, z)
+                        + f.final_run_face(&fb_chain, para).space_advance_in(q)
+                }
+            };
+            base += para.chars().count() + 1; // + the consumed '\n'
             if w > best {
                 best = w;
             }

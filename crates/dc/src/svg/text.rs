@@ -1203,13 +1203,24 @@ pub(crate) fn emit_text(
     let runs = if substituted.is_none() {
         text_runs_for_page(doc, page, s, chain, &tb)
     } else {
-        None
+        // #699/#700 (CodeRabbit on PR #716): a substituted `<fld>`
+        // string cannot carry the `<cp>` run indices, but the
+        // BLOCK-level rules and the small-caps size split still
+        // apply — build them from the substituted text exactly like
+        // the marker-free branch does, instead of dropping the runs
+        // (a `Style=8` field block painted MIXED all full-size).
+        let (underline, strike) = block_level_rules(doc, s, chain);
+        small_caps_runs(&tb, text, underline, strike).or_else(|| {
+            (underline || strike).then(|| TextRuns {
+                per_char: Vec::new(),
+                styles: vec![RunStyle {
+                    underline,
+                    strike,
+                    ..RunStyle::default()
+                }],
+            })
+        })
     };
-    // #700: the block-level Case transform (all caps / initial caps /
-    // small caps) applies to whatever text paints — substituted field
-    // text included; the small-caps SIZE split rides the runs above
-    // (plain-text blocks only — per-row Case is unmodelled, zero
-    // corpus witnesses).
     let cased = case_applied(&tb, text);
     let text: &str = &cased;
     let layout = layout_text(text);
@@ -2152,62 +2163,72 @@ const SMALL_CAPS_FACTOR: f64 = 0.8;
 /// ß → SS marks each of its output chars). Tabs stay single chars —
 /// [`layout_text`] expands them the way the runs' per-char map must
 /// mirror (see [`small_caps_runs`]).
+/// One input char's case transform — the per-char stepper
+/// [`case_mapped`] walks (and the `<cp>` marker merge consumes, so
+/// the run map expands exactly like the painted text): the char's
+/// cased form and, per OUTPUT char, whether small caps draws it
+/// reduced. `word_start` is the Case-2 word state AT this char.
+fn case_char(tb: &TextBlock, ch: char, word_start: bool) -> (String, Vec<bool>) {
+    let push = |s: String, red: bool| -> (String, Vec<bool>) {
+        let n = s.chars().count();
+        (s, vec![red; n])
+    };
+    match tb.case {
+        // All caps: every char uppercases (small caps marks the
+        // chars that were lowercase).
+        1 => push(
+            ch.to_uppercase().collect(),
+            tb.small_caps && ch.is_lowercase(),
+        ),
+        // Initial caps: the first cased letter of each word
+        // uppercases, the rest lowercase (Office's Change Case
+        // behavior; unwitnessed at cell level — the corpus carries
+        // only Case 0/1).
+        2 if ch.is_alphabetic() => {
+            if word_start {
+                // One leading uppercase char; a multi-char expansion
+                // takes the full-size style.
+                push(ch.to_uppercase().collect(), false)
+            } else {
+                push(
+                    ch.to_lowercase().collect(),
+                    tb.small_caps && ch.is_uppercase(),
+                )
+            }
+        }
+        // Case-2 non-letters pass through as authored.
+        2 => (ch.to_string(), vec![tb.small_caps && ch.is_lowercase()]),
+        // Normal + small caps alone: everything uppercases, the
+        // chars that were lowercase draw small.
+        _ => push(
+            ch.to_uppercase().collect(),
+            tb.small_caps && ch.is_lowercase(),
+        ),
+    }
+}
+
+/// Advance the Case-2 word state past `ch` (a combining mark joins
+/// its base's word — no boundary; CodeRabbit on PR #716).
+fn case_word_advance(ch: char, word_start: &mut bool) {
+    if ch.is_alphabetic() {
+        *word_start = false;
+    } else if !unicode_normalization::char::is_combining_mark(ch) {
+        *word_start = !ch.is_alphanumeric();
+    }
+}
+
 fn case_mapped(tb: &TextBlock, text: &str) -> (String, Vec<bool>) {
     if tb.case == 0 && !tb.small_caps {
         return (text.to_string(), Vec::new());
     }
     let mut out = String::with_capacity(text.len());
     let mut reduced = Vec::new();
-    match tb.case {
-        // All caps: every char uppercases (small caps marks the
-        // chars that were lowercase).
-        1 => {
-            for ch in text.chars() {
-                let lower = ch.is_lowercase();
-                for up in ch.to_uppercase() {
-                    out.push(up);
-                    reduced.push(tb.small_caps && lower);
-                }
-            }
-        }
-        // Initial caps: the first cased letter of each word
-        // uppercases, the rest lowercase (Office's Change Case
-        // behavior; unwitnessed at cell level — the corpus carries
-        // only Case 0/1).
-        2 => {
-            let mut word_start = true;
-            for ch in text.chars() {
-                if ch.is_alphabetic() {
-                    let (c, lower) = if word_start {
-                        // One leading uppercase char; a multi-char
-                        // expansion takes the full-size style.
-                        (ch.to_uppercase().collect::<String>(), false)
-                    } else {
-                        (ch.to_lowercase().collect::<String>(), ch.is_uppercase())
-                    };
-                    for c in c.chars() {
-                        out.push(c);
-                        reduced.push(tb.small_caps && lower);
-                    }
-                    word_start = false;
-                } else {
-                    out.push(ch);
-                    reduced.push(tb.small_caps && ch.is_lowercase());
-                    word_start = !ch.is_alphanumeric();
-                }
-            }
-        }
-        // Normal + small caps alone: everything uppercases, the
-        // chars that were lowercase draw small.
-        _ => {
-            for ch in text.chars() {
-                let lower = ch.is_lowercase();
-                for up in ch.to_uppercase() {
-                    out.push(up);
-                    reduced.push(tb.small_caps && lower);
-                }
-            }
-        }
+    let mut word_start = true;
+    for ch in text.chars() {
+        let (cased, reds) = case_char(tb, ch, word_start);
+        case_word_advance(ch, &mut word_start);
+        out.push_str(&cased);
+        reduced.extend(reds);
     }
     (out, reduced)
 }
@@ -2228,6 +2249,19 @@ pub(crate) fn case_applied<'a>(tb: &TextBlock, text: &'a str) -> std::borrow::Co
 /// underline/strike (#699) rides both styles. `text` is the sheet's
 /// plain text; the per-char map indexes its CASE-TRANSFORMED form
 /// (tabs expanded to four slots, mirroring [`layout_text`]).
+///
+/// The measurement side builds the same set from the text IT was
+/// handed (an edit's new text, not yet on the sheet) — #700,
+/// CodeRabbit on PR #716.
+pub(crate) fn small_caps_runs_for_measure(
+    tb: &TextBlock,
+    text: &str,
+    underline: bool,
+    strike: bool,
+) -> Option<TextRuns> {
+    small_caps_runs(tb, text, underline, strike)
+}
+
 fn small_caps_runs(tb: &TextBlock, text: &str, underline: bool, strike: bool) -> Option<TextRuns> {
     if !tb.small_caps {
         return None;
@@ -2236,8 +2270,16 @@ fn small_caps_runs(tb: &TextBlock, text: &str, underline: bool, strike: bool) ->
     let mut per_char = Vec::with_capacity(reduced.len());
     for (ch, red) in cased.chars().zip(&reduced) {
         let n = if ch == '\t' { 4 } else { 1 };
-        // A tab's expansion slots are spaces — full size.
-        per_char.extend(std::iter::repeat_n((*red && ch != '\t') as usize, n));
+        // A combining mark takes its base's slot — set apart, its
+        // accent would shape without a base (the `<cp>` parser's
+        // law; CodeRabbit on PR #716). A tab's expansion slots are
+        // spaces — full size.
+        let slot = if unicode_normalization::char::is_combining_mark(ch) {
+            per_char.last().copied().unwrap_or(0)
+        } else {
+            (*red && ch != '\t') as usize
+        };
+        per_char.extend(std::iter::repeat_n(slot, n));
     }
     Some(TextRuns {
         per_char,
@@ -2251,6 +2293,11 @@ fn small_caps_runs(tb: &TextBlock, text: &str, underline: bool, strike: bool) ->
                 underline,
                 strike,
                 size: Some(tb.font_size * SMALL_CAPS_FACTOR),
+                // An RTL line takes the proportionally reduced
+                // complex-script size — the UNREDUCED base here,
+                // because `rtl_run_segs` applies the script
+                // reduction itself (CodeRabbit on PR #716).
+                cs_size: Some(tb.cs_size.unwrap_or(tb.font_size) * SMALL_CAPS_FACTOR),
                 ..RunStyle::default()
             },
         ],
@@ -2463,7 +2510,7 @@ pub(crate) fn text_runs_for_page(
         find(&s.sheet).or_else(|| doc.instance_source(s, chain).and_then(|m| find(&m.sheet)))
     };
     let row_cell = |ix: usize, name: &str| row_cell_with(ix, name, false);
-    let styles: Vec<RunStyle> = used
+    let mut styles: Vec<RunStyle> = used
         .iter()
         .map(|&ix| {
             // A run colored `THEMEVAL()` resolves like the block's own
@@ -2522,13 +2569,64 @@ pub(crate) fn text_runs_for_page(
             }
         })
         .collect();
-    if styles.iter().all(|st| *st == RunStyle::default()) {
+    if styles.iter().all(|st| *st == RunStyle::default()) && tb.case == 0 && !tb.small_caps {
         return None;
     }
-    Some(TextRuns {
-        per_char: idx,
-        styles,
-    })
+    // #700 (CodeRabbit on PR #716): a case-active block (Case 1/2 or
+    // small caps) paints its case-TRANSFORMED text, so the per-char
+    // map must expand the same way (ß→SS widens it), and a small-caps
+    // char that was lowercase takes a REDUCED copy of its run's style
+    // — the run's own Size (or the block's) at SMALL_CAPS_FACTOR —
+    // instead of painting full-size.
+    let per_char = if tb.case == 0 && !tb.small_caps {
+        idx
+    } else {
+        // Memoized reduced style per row: the row's style with both
+        // paint sizes taken to the small-caps factor (the CS base
+        // unreduced — `rtl_run_segs` applies the script reduction
+        // itself).
+        let mut reduced_of: Vec<Option<usize>> = vec![None; styles.len()];
+        let mut idx_it = idx.into_iter();
+        let mut per_char: Vec<usize> = Vec::new();
+        let mut word_start = true;
+        for ch in plain.chars() {
+            // The char's row: the first of its plain-text slots (a
+            // tab occupies four, all one row).
+            let n_slots = if ch == '\t' { 4 } else { 1 };
+            let row = idx_it.next().unwrap_or(0);
+            for _ in 1..n_slots {
+                idx_it.next();
+            }
+            let (cased, reds) = case_char(tb, ch, word_start);
+            case_word_advance(ch, &mut word_start);
+            for (c, red) in cased.chars().zip(reds) {
+                // A combining mark joins the previous output char's
+                // slot (the `<cp>` parser's law).
+                let slot = if unicode_normalization::char::is_combining_mark(c) {
+                    per_char.last().copied().unwrap_or(row)
+                } else if red {
+                    if reduced_of[row].is_none() {
+                        let base = styles[row].size.unwrap_or(tb.font_size);
+                        let cs_base = styles[row]
+                            .cs_size
+                            .unwrap_or(tb.cs_size.unwrap_or(tb.font_size));
+                        let mut d = styles[row].clone();
+                        d.size = Some(base * SMALL_CAPS_FACTOR);
+                        d.cs_size = Some(cs_base * SMALL_CAPS_FACTOR);
+                        styles.push(d);
+                        reduced_of[row] = Some(styles.len() - 1);
+                    }
+                    reduced_of[row].unwrap()
+                } else {
+                    row
+                };
+                let k = if c == '\t' { 4 } else { 1 };
+                per_char.extend(std::iter::repeat_n(slot, k));
+            }
+        }
+        per_char
+    };
+    Some(TextRuns { per_char, styles })
 }
 
 /// #699: the block-level (first Character row, through the instance →
@@ -2538,7 +2636,7 @@ pub(crate) fn text_runs_for_page(
 /// blocks already get; without either cell the block renders exactly
 /// as before (a uniform style carries no color/face/size delta, so
 /// measurement is untouched either way).
-fn block_level_rules(doc: &Document, s: &Shape, chain: &[&Shape]) -> (bool, bool) {
+pub(crate) fn block_level_rules(doc: &Document, s: &Shape, chain: &[&Shape]) -> (bool, bool) {
     let on = |name: &str| {
         char_cell(doc, s, chain, name)
             .and_then(|c| c.numeric())
@@ -2720,60 +2818,13 @@ fn char_cell_walk<'a>(
     name: &str,
     skip_inherited: bool,
 ) -> Option<&'a Cell> {
-    let take = |c: &'a Cell| (!skip_inherited || !c.is_inherited()).then_some(c);
-    let first_row = |sheet: &'a Sheet| {
-        sheet
-            .sections_named("Character")
-            .into_iter()
-            .next()
-            .and_then(|sec| sec.rows.first())
-    };
-    if let Some(c) = first_row(&s.sheet)
-        .and_then(|r| r.cell(name))
-        .and_then(take)
-    {
-        return Some(c);
-    }
-    let source = doc.instance_source(s, chain);
-    if let Some(src) = source {
-        if let Some(c) = first_row(&src.sheet)
-            .and_then(|r| r.cell(name))
-            .and_then(take)
-        {
-            return Some(c);
-        }
-    }
-    // Text-style stylesheet cascade. The instance usually leaves the
-    // style attributes to its master root; stylesheets reference their
-    // parents through a TextStyle attribute.
-    let style_id = s
-        .text_style
-        .or_else(|| source.and_then(|src| src.text_style))?;
-    let mut cur = doc.stylesheet(style_id)?;
-    for _ in 0..8 {
-        if let Some(c) = first_row(&cur.sheet)
-            .and_then(|r| r.cell(name))
-            .and_then(take)
-        {
-            return Some(c);
-        }
-        let next_id = cur
-            .attrs
-            .iter()
-            .find(|(k, _)| k == "TextStyle")
-            .and_then(|(_, v)| v.parse::<i64>().ok())
-            .or_else(|| {
-                cur.sheet
-                    .cell("TextStyle")
-                    .and_then(|c| c.numeric())
-                    .map(|v| v as i64)
-            })?;
-        if next_id == cur.id {
-            return None;
-        }
-        cur = doc.stylesheet(next_id)?;
-    }
-    None
+    // The shared render cascade (vsdx's `cascade_row_cell`, added for
+    // #453's formatting reads): instance row → instance-source row →
+    // text-style stylesheet chain, PER CELL. One implementation for
+    // the renderer and the ribbon's reads, so a toggle's pressed
+    // state and its committed value cannot drift from what paints
+    // (CodeRabbit on PR #716).
+    doc.cascade_row_cell(s, chain, "Character", name, skip_inherited)
 }
 
 /// First Character-section row's Size cell (inches), per-cell inherited
@@ -2995,4 +3046,27 @@ pub(crate) fn font_family_attr(font: Option<&str>) -> String {
     // Document-supplied family names land in an XML attribute — the
     // joined CSS list is attribute content like any other.
     format!(" font-family=\"{}\"", escape_attr(&chain.join(", ")))
+}
+
+#[cfg(test)]
+mod small_caps_tests {
+    use super::*;
+
+    /// #700 (CodeRabbit on PR #716): the small-caps reduced style
+    /// also carries a reduced complex-script size — an RTL line's
+    /// Latin letters otherwise painted full size (`rtl_run_segs`
+    /// applies the script reduction itself, so the base stays
+    /// unreduced here).
+    #[test]
+    fn reduced_style_carries_a_reduced_cs_size() {
+        let mut tb = TextBlock::default();
+        tb.small_caps = true;
+        tb.font_size = 0.1389;
+        tb.cs_size = Some(0.1389);
+        let runs = small_caps_runs(&tb, "Mixed", false, false).expect("the run set builds");
+        assert_eq!(runs.styles.len(), 2);
+        assert_eq!(runs.styles[1].size, Some(0.1389 * SMALL_CAPS_FACTOR));
+        assert_eq!(runs.styles[1].cs_size, Some(0.1389 * SMALL_CAPS_FACTOR));
+        assert_eq!(runs.styles[0].cs_size, None, "the full-size style inherits");
+    }
 }
