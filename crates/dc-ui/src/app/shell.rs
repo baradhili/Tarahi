@@ -302,6 +302,25 @@ impl App {
             }
             Action::FontGrow => self.nudge_char_size(1.0),
             Action::FontShrink => self.nudge_char_size(-1.0),
+            // #453 (FS-051): the Font/Paragraph command writes — each
+            // routes to its textfmt helper (one whole-selection Macro,
+            // one undo step).
+            Action::TextBold => self.toggle_char_style(1),
+            Action::TextItalic => self.toggle_char_style(2),
+            Action::TextUnderline => self.toggle_char_style(4),
+            Action::TextStrike => self.toggle_char_strike(),
+            Action::TextCase(kind) => self.set_char_case(kind),
+            Action::TextAlign(v) => self.set_para_horz_align(v),
+            Action::TextBullets => self.toggle_bullets(),
+            Action::TextIndentLess => self.nudge_indent(true),
+            Action::TextIndentMore => self.nudge_indent(false),
+            // #453 B10/B11: the combos' nominal commands — the mouse
+            // path commits through on_combo; the command-activation
+            // route (a keytip/Tell Me hit on the box) notes the real
+            // affordance.
+            Action::TextFontFamily | Action::TextFontSize => {
+                self.status = crate::i18n::strs().msg_combo_pick_or_type();
+            }
             Action::RotateLeft => self.rotate_selection(90.0),
             Action::RotateRight => self.rotate_selection(-90.0),
             Action::Group => self.group_selection(),
@@ -1293,6 +1312,11 @@ impl App {
         let ctx = self.ribbon_ctx();
         let groups = crate::ribbon::groups(self.tab, &ctx);
         let mut launcher: Option<String> = None;
+        // #453 B10/B11: a combo commit (pick or validated typed
+        // input) and a combo's invalid-input note arrive as
+        // post-frame work — same pattern as `act`.
+        let mut combo: Option<crate::ribbon::ComboPick> = None;
+        let mut note: Option<String> = None;
         // #184: every content-row control captures its rect for the
         // keytip badges (letters assigned at paint time). #257: under
         // an RTL language the badges also carry the control's ENGLISH
@@ -1312,14 +1336,13 @@ impl App {
             ui,
             &groups,
             &mut |a| dispatch(a, &mut act),
-            // #452 A14: combo picks arrive with their String value —
-            // no combo is live until #453's B-wave wires the font and
-            // size application, so the channel is observed only.
-            &mut |_pick: crate::ribbon::ComboPick| {},
+            // #452 A14/#453 B10–B11: a combo commit arrives with its
+            // nominal action (which combo) and the picked/typed
+            // String value.
+            &mut |pick: crate::ribbon::ComboPick| combo = Some(pick),
             // #452 A15: a combo's invalid inline edit routes its
-            // status note here — the shell wiring lands with #453's
-            // live combos (B10–B11).
-            &mut |_note: &str| {},
+            // localized status note.
+            &mut |n: &str| note = Some(n.to_string()),
             &mut |label: &str| launcher = Some(label.to_string()),
             &mut |b, r, zone, popup_id| {
                 let anchor = anchors.get(anchor_ix).cloned();
@@ -1365,6 +1388,12 @@ impl App {
         self.keytips.content_rect = Some(ui.max_rect());
         if let Some(label) = launcher {
             self.status = crate::i18n::strs().msg_label_dialog_planned_for_a_later(label);
+        }
+        if let Some(n) = note {
+            self.status = n;
+        }
+        if let Some(pick) = combo {
+            self.apply_combo_pick(pick);
         }
         if let Some(a) = act {
             self.dispatch(a);
@@ -1426,13 +1455,50 @@ impl App {
 
     /// The per-frame ribbon snapshot (#252): every fact a tab's group
     /// builder needs, computed once so the per-tab modules stay pure
-    /// layout.
-    pub(super) fn ribbon_ctx(&self) -> crate::ribbon::TabCtx {
+    /// layout. `&mut self` since #453 B3: the Font/Paragraph
+    /// sub-snapshot is cached against A13's `SelKey` — recomputed
+    /// only when the selection or the document version moves.
+    pub(super) fn ribbon_ctx(&mut self) -> crate::ribbon::TabCtx {
+        let key = self.sel_value_key();
+        let cached = self
+            .textfmt_cache
+            .as_ref()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone());
+        let text = match cached {
+            Some(v) => v,
+            None => {
+                // The same selected-shape walk `selection_value` uses.
+                let v = self
+                    .ed
+                    .as_ref()
+                    .and_then(|ed| {
+                        let page_id = self.page_id()?;
+                        let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
+                        let shapes: Vec<&vsdx::model::Shape> = self
+                            .sel_set
+                            .iter()
+                            .filter(|(p, _)| *p == page_id)
+                            .filter_map(|(_, sid)| {
+                                vsdx::model::find_shape_by_id(&page.shapes, *sid)
+                            })
+                            .collect();
+                        Some(Self::textfmt_ctx_for(&ed.doc, page_id, &shapes))
+                    })
+                    .unwrap_or_default();
+                self.textfmt_cache = Some((key, v.clone()));
+                v
+            }
+        };
         let sel_count = self
             .sel_set
             .iter()
             .filter(|(p, _)| Some(*p) == self.page_id())
             .count();
+        // #453 B10: the Font combo's list from the enumeration —
+        // `draw` drains it per frame; the snapshot reads the answer.
+        let font_families = self.fonts.ready_arc();
+        let fonts_loading = font_families.is_none();
         crate::ribbon::TabCtx {
             has_doc: self.ed.is_some(),
             has_recordsets: self
@@ -1472,6 +1538,9 @@ impl App {
             sel_group: self.selection_has_group(),
             sel_container: self.sel_is_container(),
             container_highlight: self.container_highlight_on(),
+            text,
+            fonts_loading,
+            font_families: font_families.unwrap_or_default(),
         }
     }
 

@@ -177,13 +177,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "align-center-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "align-horizontal-middles",
         attribute: None,
         vars: &[],
@@ -205,13 +198,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "align-left-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "align-right",
         attribute: None,
         vars: &[],
@@ -220,13 +206,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "align-right-edges",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "align-right-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -632,13 +611,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "bold-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "boolean-shape-operations-planned",
         attribute: None,
         vars: &[],
@@ -723,13 +695,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "bullets-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "cad-drawing",
         attribute: None,
         vars: &[],
@@ -738,13 +703,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "cad-drawing-import-planned-later",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "calibri",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -1010,7 +968,21 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "combo-font-substituted",
+        attribute: None,
+        vars: &["family"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "combo-name-invalid",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "combo-pick-or-type",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -1732,13 +1704,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "decrease-indent",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "decrease-indent-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3719,13 +3684,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "font-family-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "font-increase",
         attribute: None,
         vars: &[],
@@ -3734,6 +3692,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "font-increase-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "font-launcher-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3754,7 +3719,7 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "font-size-planned",
+        message: "font-size-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -4153,13 +4118,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "increase-indent-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "info",
         attribute: None,
         vars: &[],
@@ -4223,21 +4181,7 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "italic-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "justify",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "justify-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -5778,6 +5722,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "paragraph",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "paragraph-launcher-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -7660,13 +7611,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "strikethrough-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "style",
         attribute: None,
         vars: &[],
@@ -7912,7 +7856,28 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "text-case-planned",
+        message: "text-case-all-caps",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "text-case-capitalize-each-word",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "text-case-normal",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "text-case-small-caps",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8248,13 +8213,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "underline-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "undo-add-choice",
         attribute: None,
         vars: &["name", "v"],
@@ -8398,6 +8356,76 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "undo-set-section-cell",
         attribute: None,
         vars: &["section", "cell"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-align",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-bold",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-bullets",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-case",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-font",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-indent",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-italic",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-size",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-strikethrough",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-underline",
+        attribute: None,
+        vars: &[],
         bool_vars: &[],
         elements: &[],
     },
@@ -8858,16 +8886,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65991,
-            Self::En => 65991..130461,
-            Self::Es => 130461..199495,
-            Self::Fa => 199495..282570,
-            Self::Ja => 282570..353600,
-            Self::Ko => 353600..419025,
-            Self::PtBR => 419025..483666,
-            Self::PtPT => 483666..548383,
-            Self::Ru => 548383..643245,
-            Self::ZhHans => 643245..699432,
+            Self::De => 0..66203,
+            Self::En => 66203..130831,
+            Self::Es => 130831..200023,
+            Self::Fa => 200023..283106,
+            Self::Ja => 283106..354424,
+            Self::Ko => 354424..420041,
+            Self::PtBR => 420041..484809,
+            Self::PtPT => 484809..549697,
+            Self::Ru => 549697..644632,
+            Self::ZhHans => 644632..700932,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9023,9 +9051,6 @@ impl L10nLanguage {
     pub fn msg_align_center(&self) -> String {
         self.0.msg("align-center", None).unwrap()
     }
-    pub fn msg_align_center_planned(&self) -> String {
-        self.0.msg("align-center-planned", None).unwrap()
-    }
     pub fn msg_align_horizontal_middles(&self) -> String {
         self.0.msg("align-horizontal-middles", None).unwrap()
     }
@@ -9035,17 +9060,11 @@ impl L10nLanguage {
     pub fn msg_align_left_edges_first_selected(&self) -> String {
         self.0.msg("align-left-edges-first-selected", None).unwrap()
     }
-    pub fn msg_align_left_planned(&self) -> String {
-        self.0.msg("align-left-planned", None).unwrap()
-    }
     pub fn msg_align_right(&self) -> String {
         self.0.msg("align-right", None).unwrap()
     }
     pub fn msg_align_right_edges(&self) -> String {
         self.0.msg("align-right-edges", None).unwrap()
-    }
-    pub fn msg_align_right_planned(&self) -> String {
-        self.0.msg("align-right-planned", None).unwrap()
     }
     pub fn msg_align_top(&self) -> String {
         self.0.msg("align-top", None).unwrap()
@@ -9281,9 +9300,6 @@ impl L10nLanguage {
     pub fn msg_bold(&self) -> String {
         self.0.msg("bold", None).unwrap()
     }
-    pub fn msg_bold_planned(&self) -> String {
-        self.0.msg("bold-planned", None).unwrap()
-    }
     pub fn msg_boolean_shape_operations_planned(&self) -> String {
         self.0
             .msg("boolean-shape-operations-planned", None)
@@ -9341,9 +9357,6 @@ impl L10nLanguage {
     pub fn msg_bullets(&self) -> String {
         self.0.msg("bullets", None).unwrap()
     }
-    pub fn msg_bullets_planned(&self) -> String {
-        self.0.msg("bullets-planned", None).unwrap()
-    }
     pub fn msg_cad_drawing(&self) -> String {
         self.0.msg("cad-drawing", None).unwrap()
     }
@@ -9351,9 +9364,6 @@ impl L10nLanguage {
         self.0
             .msg("cad-drawing-import-planned-later", None)
             .unwrap()
-    }
-    pub fn msg_calibri(&self) -> String {
-        self.0.msg("calibri", None).unwrap()
     }
     pub fn msg_callout(&self) -> String {
         self.0.msg("callout", None).unwrap()
@@ -9494,8 +9504,17 @@ impl L10nLanguage {
     pub fn msg_code(&self) -> String {
         self.0.msg("code", None).unwrap()
     }
+    /// $family (String) - the committed family name
+    pub fn msg_combo_font_substituted<F0: AsRef<str>>(&self, family: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("family", family.as_ref());
+        self.0.msg("combo-font-substituted", Some(_args)).unwrap()
+    }
     pub fn msg_combo_name_invalid(&self) -> String {
         self.0.msg("combo-name-invalid", None).unwrap()
+    }
+    pub fn msg_combo_pick_or_type(&self) -> String {
+        self.0.msg("combo-pick-or-type", None).unwrap()
     }
     pub fn msg_combo_size_invalid(&self) -> String {
         self.0.msg("combo-size-invalid", None).unwrap()
@@ -9955,9 +9974,6 @@ impl L10nLanguage {
     }
     pub fn msg_decrease_indent(&self) -> String {
         self.0.msg("decrease-indent", None).unwrap()
-    }
-    pub fn msg_decrease_indent_planned(&self) -> String {
-        self.0.msg("decrease-indent-planned", None).unwrap()
     }
     /// $entry (String) - default stencil entry
     /// $e (String) - error text
@@ -10910,14 +10926,14 @@ impl L10nLanguage {
     pub fn msg_font_decrease_tip(&self) -> String {
         self.0.msg("font-decrease-tip", None).unwrap()
     }
-    pub fn msg_font_family_planned(&self) -> String {
-        self.0.msg("font-family-planned", None).unwrap()
-    }
     pub fn msg_font_increase(&self) -> String {
         self.0.msg("font-increase", None).unwrap()
     }
     pub fn msg_font_increase_tip(&self) -> String {
         self.0.msg("font-increase-tip", None).unwrap()
+    }
+    pub fn msg_font_launcher_tip(&self) -> String {
+        self.0.msg("font-launcher-tip", None).unwrap()
     }
     pub fn msg_fonts_loading(&self) -> String {
         self.0.msg("fonts-loading", None).unwrap()
@@ -10925,8 +10941,8 @@ impl L10nLanguage {
     pub fn msg_font_size(&self) -> String {
         self.0.msg("font-size", None).unwrap()
     }
-    pub fn msg_font_size_planned(&self) -> String {
-        self.0.msg("font-size-planned", None).unwrap()
+    pub fn msg_font_size_tip(&self) -> String {
+        self.0.msg("font-size-tip", None).unwrap()
     }
     pub fn msg_foreground(&self) -> String {
         self.0.msg("foreground", None).unwrap()
@@ -11147,9 +11163,6 @@ impl L10nLanguage {
     pub fn msg_increase_indent(&self) -> String {
         self.0.msg("increase-indent", None).unwrap()
     }
-    pub fn msg_increase_indent_planned(&self) -> String {
-        self.0.msg("increase-indent-planned", None).unwrap()
-    }
     pub fn msg_info(&self) -> String {
         self.0.msg("info", None).unwrap()
     }
@@ -11181,14 +11194,8 @@ impl L10nLanguage {
     pub fn msg_italic(&self) -> String {
         self.0.msg("italic", None).unwrap()
     }
-    pub fn msg_italic_planned(&self) -> String {
-        self.0.msg("italic-planned", None).unwrap()
-    }
     pub fn msg_justify(&self) -> String {
         self.0.msg("justify", None).unwrap()
-    }
-    pub fn msg_justify_planned(&self) -> String {
-        self.0.msg("justify-planned", None).unwrap()
     }
     /// $key (String) - keytip key
     pub fn msg_keytip_unavailable<F0: AsRef<str>>(&self, key: F0) -> String {
@@ -12122,6 +12129,9 @@ impl L10nLanguage {
     }
     pub fn msg_paragraph(&self) -> String {
         self.0.msg("paragraph", None).unwrap()
+    }
+    pub fn msg_paragraph_launcher_tip(&self) -> String {
+        self.0.msg("paragraph-launcher-tip", None).unwrap()
     }
     pub fn msg_paste(&self) -> String {
         self.0.msg("paste", None).unwrap()
@@ -13119,9 +13129,6 @@ impl L10nLanguage {
     pub fn msg_strikethrough(&self) -> String {
         self.0.msg("strikethrough", None).unwrap()
     }
-    pub fn msg_strikethrough_planned(&self) -> String {
-        self.0.msg("strikethrough-planned", None).unwrap()
-    }
     pub fn msg_style(&self) -> String {
         self.0.msg("style", None).unwrap()
     }
@@ -13262,8 +13269,17 @@ impl L10nLanguage {
     pub fn msg_text_case(&self) -> String {
         self.0.msg("text-case", None).unwrap()
     }
-    pub fn msg_text_case_planned(&self) -> String {
-        self.0.msg("text-case-planned", None).unwrap()
+    pub fn msg_text_case_all_caps(&self) -> String {
+        self.0.msg("text-case-all-caps", None).unwrap()
+    }
+    pub fn msg_text_case_capitalize_each_word(&self) -> String {
+        self.0.msg("text-case-capitalize-each-word", None).unwrap()
+    }
+    pub fn msg_text_case_normal(&self) -> String {
+        self.0.msg("text-case-normal", None).unwrap()
+    }
+    pub fn msg_text_case_small_caps(&self) -> String {
+        self.0.msg("text-case-small-caps", None).unwrap()
     }
     pub fn msg_text_color(&self) -> String {
         self.0.msg("text-color", None).unwrap()
@@ -13420,9 +13436,6 @@ impl L10nLanguage {
     pub fn msg_underline(&self) -> String {
         self.0.msg("underline", None).unwrap()
     }
-    pub fn msg_underline_planned(&self) -> String {
-        self.0.msg("underline-planned", None).unwrap()
-    }
     /// $name (String) - property name
     /// $v (String) - the added choice
     pub fn msg_undo_add_choice<F0: AsRef<str>, F1: AsRef<str>>(&self, name: F0, v: F1) -> String {
@@ -13567,6 +13580,36 @@ impl L10nLanguage {
         _args.set("section", section.as_ref());
         _args.set("cell", cell.as_ref());
         self.0.msg("undo-set-section-cell", Some(_args)).unwrap()
+    }
+    pub fn msg_undo_text_align(&self) -> String {
+        self.0.msg("undo-text-align", None).unwrap()
+    }
+    pub fn msg_undo_text_bold(&self) -> String {
+        self.0.msg("undo-text-bold", None).unwrap()
+    }
+    pub fn msg_undo_text_bullets(&self) -> String {
+        self.0.msg("undo-text-bullets", None).unwrap()
+    }
+    pub fn msg_undo_text_case(&self) -> String {
+        self.0.msg("undo-text-case", None).unwrap()
+    }
+    pub fn msg_undo_text_font(&self) -> String {
+        self.0.msg("undo-text-font", None).unwrap()
+    }
+    pub fn msg_undo_text_indent(&self) -> String {
+        self.0.msg("undo-text-indent", None).unwrap()
+    }
+    pub fn msg_undo_text_italic(&self) -> String {
+        self.0.msg("undo-text-italic", None).unwrap()
+    }
+    pub fn msg_undo_text_size(&self) -> String {
+        self.0.msg("undo-text-size", None).unwrap()
+    }
+    pub fn msg_undo_text_strikethrough(&self) -> String {
+        self.0.msg("undo-text-strikethrough", None).unwrap()
+    }
+    pub fn msg_undo_text_underline(&self) -> String {
+        self.0.msg("undo-text-underline", None).unwrap()
     }
     /// $n (Number) - group count
     pub fn msg_undo_ungroup_n<F0: Into<FluentNumber>>(&self, n: F0) -> String {

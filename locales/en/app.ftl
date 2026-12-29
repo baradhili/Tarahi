@@ -36,14 +36,11 @@ align-bottom = Bottom
 align-bottom-edges = Align bottom edges
 align-bottom-kind = bottom
 align-center = Align Center
-align-center-planned = Align center — planned
 align-horizontal-middles = Align horizontal middles
 align-left = Left
 align-left-edges-first-selected = Align left edges (first-selected or page)
-align-left-planned = Align left — planned
 align-right = Right
 align-right-edges = Align right edges
-align-right-planned = Align right — planned
 align-top = Top
 align-top-edges = Align top edges
 align-top-kind = top
@@ -120,7 +117,6 @@ blank-drawing = Blank drawing
 builtin-template-tip = Start a new untitled drawing from this built-in template — no download needed.
 builtin-templates = Built-in templates
 bold = Bold
-bold-planned = Bold — planned
 boolean-shape-operations-planned = Boolean shape operations — planned
 border-title = Border & Title
 borders-titles-planned = Borders & titles — planned
@@ -137,10 +133,8 @@ builtin-extracted-to = Extracted { $n } built-in stencil files to My Shapes/Buil
 # $title (String) - stencil title
 builtin-stencil-failed = built-in stencil failed to load: { $title }
 bullets = Bullets
-bullets-planned = Bullets — planned
 cad-drawing = CAD Drawing
 cad-drawing-import-planned-later = CAD drawing import — planned (later milestone)
-calibri = Calibri
 callout = Callout
 callouts-planned = Callouts — planned
 cancel = Cancel
@@ -188,7 +182,10 @@ closed-switched-to-name = closed; switched to { $name }
 # $title (String) - argument
 closed-title = closed { $title }
 code = Code
+# $family (String) - the committed family name
+combo-font-substituted = { $family } is not a stock font; the drawing shows Calibri
 combo-name-invalid = Enter a font name
+combo-pick-or-type = Pick from the dropdown, or click the box to type
 combo-size-invalid = Size must be a number from 4 to 200 pt
 color = Color
 color-fill-bkgnd-window = Fill Background
@@ -320,7 +317,6 @@ data-worksheet-label = Worksheet:
 date-time = Date & Time
 date-time-field-planned = Date & time field — planned
 decrease-indent = Decrease Indent
-decrease-indent-planned = Decrease indent — planned
 # $entry (String) - default stencil entry
 # $e (String) - error text
 default-stencil-failed = default stencil { $entry } failed to load: { $e }
@@ -669,12 +665,12 @@ flip-vertical = Flip Vertical
 font = Font
 font-decrease = Decrease Font Size
 font-decrease-tip = Decrease font size
-font-family-planned = Font family — planned
 font-increase = Increase Font Size
 font-increase-tip = Increase font size
+font-launcher-tip = Font (F11)
 fonts-loading = Loading fonts…
 font-size = font size
-font-size-planned = Font size — planned
+font-size-tip = Font size
 foreground = Foreground
 fork-ring = Fork + Ring
 format-painter = Format Painter
@@ -749,7 +745,6 @@ hyperlink-pages = Pages…
 hyperlinks = Hyperlinks
 illustrations = Illustrations
 increase-indent = Increase Indent
-increase-indent-planned = Increase indent — planned
 info = Info
 inherited = inherited
 inherited-from-the-shape-s-maste = Inherited from the shape's master — edit it to override it on this shape
@@ -759,9 +754,7 @@ insert-page = Insert Page…
 insert-pages = Pages
 inspect-drawing = Inspect Drawing…
 italic = Italic
-italic-planned = Italic — planned
 justify = Justify
-justify-planned = Justify — planned
 # $key (String) - keytip key
 keytip-unavailable = { $key } is unavailable
 # $label (String) - argument
@@ -1058,6 +1051,7 @@ pan-zoom = Pan & Zoom
 pan-zoom-tip = Page overview — drag the view rectangle to pan, click elsewhere to recenter
 
 paragraph = Paragraph
+paragraph-launcher-tip = Paragraph
 paste = Paste
 pick-an-output-file-first = Pick an output file first
 # $w (Number) - pixel width
@@ -1382,7 +1376,6 @@ stencil-fallback = stencil
 stencil-stem-is-already-open-exp = stencil { $stem } is already open — expanded
 straight-connector = Straight Connector
 strikethrough = Strikethrough
-strikethrough-planned = Strikethrough — planned
 style = Style
 style-gallery-planned = Style gallery — planned
 styles = Styles
@@ -1427,8 +1420,11 @@ text-align-left = Align Left
 text-align-right = Align Right
 text-box = Text Box
 text-case = Change Case
+text-case-all-caps = All Caps
+text-case-capitalize-each-word = Capitalize Each Word
+text-case-normal = Normal
 
-text-case-planned = Change Case — planned
+text-case-small-caps = Small Caps
 
 text-color = Text Color
 text-color-tip = Text color of the selection
@@ -1479,7 +1475,6 @@ try-grid = Turn the grid on or off
 try-whole-page = Zoom to the whole page
 try-connectors = Draw connectors between shapes
 underline = Underline
-underline-planned = Underline — planned
 # $name (String) - property name
 # $v (String) - the added choice
 undo-add-choice = add { $name } choice { $v }
@@ -1537,6 +1532,16 @@ undo-set-cell = set { $name }
 # $section (String) - section name
 # $cell (String) - cell name
 undo-set-section-cell = set { $section }.{ $cell }
+undo-text-align = set paragraph alignment
+undo-text-bold = toggle bold
+undo-text-bullets = toggle bullets
+undo-text-case = set text case
+undo-text-font = set font
+undo-text-indent = set paragraph indent
+undo-text-italic = toggle italic
+undo-text-size = set font size
+undo-text-strikethrough = toggle strikethrough
+undo-text-underline = toggle underline
 # $n (Number) - group count
 undo-ungroup-n =
     { $n ->

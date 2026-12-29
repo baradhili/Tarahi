@@ -535,6 +535,517 @@ fn character_runs_style_their_chunks() {
     );
 }
 
+/// #699: whole-shape text — no `<cp>` markers — whose first
+/// Character row carries underline (Style bit 4) or strike-through
+/// paints the rules at block level. Before #699 those cells were read
+/// nowhere: the rules only painted through the run machinery, which a
+/// marker-free block never entered.
+#[test]
+fn whole_shape_underline_and_strike_paint_their_rules() {
+    let render = |cells: &[(&str, &str)]| {
+        let mut s = rect_shape(1, (2.0, 2.0));
+        s.sheet.set_cell("Width", Cell::value("3"));
+        s.sheet.text = Some("whole shape".into());
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: cells
+                .iter()
+                .map(|(n, v)| (n.to_string(), Cell::value(*v)))
+                .collect(),
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        let (doc, page) = page_fixture(vec![s]);
+        render_page(&doc, &page).unwrap()
+    };
+    // The deco rules' y1 values, in document order (the emitted SVG is
+    // one long line — scan, don't split).
+    let rule_ys = |svg: &str| -> Vec<f64> {
+        svg.match_indices(r#"<line x1=""#)
+            .filter_map(|(at, _)| svg[at..].split(r#"y1=""#).nth(1))
+            .filter_map(|rest| rest.split('"').next())
+            .filter_map(|v| v.parse::<f64>().ok())
+            .collect()
+    };
+    // Underline only (Style bit 4): exactly one rule. The underline's
+    // dy is +0.11 em and the strike's −0.27 (SVG y grows downward).
+    let u = render(&[("Style", "4")]);
+    let uys = rule_ys(&u);
+    assert_eq!(uys.len(), 1, "one underline rule: {u}");
+    // Strike only: one rule, ABOVE the underline's height.
+    let st = render(&[("Strikethru", "1")]);
+    let sys = rule_ys(&st);
+    assert_eq!(sys.len(), 1, "one strike rule: {st}");
+    assert!(sys[0] < uys[0], "the strike sits above the underline: {st}");
+    // DoubleStrikethrough strikes too (the run path's second read).
+    assert_eq!(rule_ys(&render(&[("DoubleStrikethrough", "1")])).len(), 1);
+    // Both on: two rules.
+    assert_eq!(
+        rule_ys(&render(&[("Style", "4"), ("Strikethru", "1")])).len(),
+        2
+    );
+    // Neither on — and Style bits 1/2 (bold/italic) alone — paint no
+    // rule and keep the plain-text paint (no positioned chunks).
+    for cells in [&[][..], &[("Style", "1")][..], &[("Style", "2")][..]] {
+        let plain = render(cells);
+        assert_eq!(plain.matches("<line ").count(), 0, "{plain}");
+        assert!(
+            plain.contains(">whole shape</tspan>"),
+            "the plain block keeps its single-chunk paint: {plain}"
+        );
+    }
+}
+
+/// #700: `Char.Case` (1 all caps, 2 initial caps) and Style bit 8
+/// (small caps) transform the text at LAYOUT time — the wrap and the
+/// paint lay out the transformed string, and small caps splits the
+/// per-character sizes (a lowercase letter's uppercase at 0.8×).
+#[test]
+fn case_cells_transform_the_laid_out_text() {
+    let render = |text: &str, cells: &[(&str, &str)]| {
+        let mut s = rect_shape(1, (2.0, 2.0));
+        s.sheet.set_cell("Width", Cell::value("3"));
+        s.sheet.text = Some(text.into());
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: cells
+                .iter()
+                .map(|(n, v)| (n.to_string(), Cell::value(*v)))
+                .collect(),
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        let (doc, page) = page_fixture(vec![s]);
+        render_page(&doc, &page).unwrap()
+    };
+    // Case 1 — all caps.
+    let caps = render("mixed Case", &[("Case", "1")]);
+    assert!(caps.contains(">MIXED CASE</tspan>"), "{caps}");
+    assert!(
+        !caps.contains("mixed"),
+        "the painted text is transformed: {caps}"
+    );
+    // Case 2 — initial caps: the first cased letter of each word
+    // uppercases, the rest lowercase (Office's Change Case behavior).
+    assert!(render("mixed Case", &[("Case", "2")]).contains(">Mixed Case</tspan>"),);
+    assert!(render("hELLO wORLD", &[("Case", "2")]).contains(">Hello World</tspan>"),);
+    // Small caps (Style bit 8): everything uppercases; the chars that
+    // were lowercase draw at the reduced size — the "IXED" chunk
+    // carries its own 0.8× font-size (10 pt nominal → 0.1111) while
+    // the "M" chunk inherits the element's full size (no attr).
+    let sc = render("Mixed", &[("Style", "8")]);
+    assert!(sc.contains(">M</tspan>"), "uppercased: {sc}");
+    assert!(sc.contains(">IXED</tspan>"), "uppercased: {sc}");
+    assert!(
+        sc.contains(r#"font-size="0.1111">IXED"#),
+        "the small-caps chunk draws at 0.8×: {sc}"
+    );
+    assert!(
+        sc.contains(r#"text-anchor="start">M</tspan>"#),
+        "the originally-uppercase chunk inherits the full size: {sc}"
+    );
+    // Case 0 and no bit 8: the text paints as authored.
+    assert!(render("mixed Case", &[]).contains(">mixed Case</tspan>"));
+}
+
+/// #700: the measurement follows the case transform — TEXTWIDTH of a
+/// case-1 block composes the UPPERCASED display (wider than the
+/// as-authored text), so refreshed block caches match the laid-out
+/// lines.
+#[test]
+fn case_measurement_follows_the_transform() {
+    use vsdx::formula::TextMeasure as _;
+    let doc = Document::default();
+    let mk = |case: &str| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("2.0"));
+        s.sheet.set_cell("TxtWidth", Cell::value("2.0"));
+        if case != "0" {
+            let mut sec = Section {
+                name: "Character".into(),
+                ..Section::default()
+            };
+            sec.rows.push(Row {
+                ix: 0,
+                cells: vec![("Case".to_string(), Cell::value(case))],
+                ..Row::default()
+            });
+            s.sheet.children.push(SheetChild::Section(sec));
+        }
+        s
+    };
+    let cased = mk("1");
+    let m = crate::textfunc::SheetTextMeasure::new(&doc, &cased, &[&cased], "");
+    assert_eq!(
+        m.text_width("ill").unwrap(),
+        m.text_width("ILL").unwrap(),
+        "case-1 measures the uppercased display"
+    );
+    let plain = mk("0");
+    let mp = crate::textfunc::SheetTextMeasure::new(&doc, &plain, &[&plain], "");
+    assert!(
+        m.text_width("ill").unwrap() > mp.text_width("ill").unwrap(),
+        "the transformed display is wider than the as-authored text"
+    );
+}
+
+/// #700 (CodeRabbit on PR #716): combining marks follow their base
+/// through the case transforms — a decomposed `e\u{0301}cole`
+/// capitalizes like precomposed `école` under Case 2 (the mark is no
+/// word boundary), and under small caps the mark rides its base's
+/// reduced slot instead of shaping apart at full size.
+#[test]
+fn combining_marks_follow_their_base_through_the_case_transforms() {
+    let render = |text: &str, cells: &[(&str, &str)]| {
+        let mut s = rect_shape(1, (2.0, 2.0));
+        s.sheet.set_cell("Width", Cell::value("3"));
+        s.sheet.text = Some(text.into());
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: cells
+                .iter()
+                .map(|(n, v)| (n.to_string(), Cell::value(*v)))
+                .collect(),
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        let (doc, page) = page_fixture(vec![s]);
+        render_page(&doc, &page).unwrap()
+    };
+    // Case 2: ONE capital per word — the acute accent does not start
+    // a new word (the bug capitalized the `c`: `E\u{0301}Cole`).
+    assert!(
+        render("e\u{0301}cole", &[("Case", "2")]).contains(">E\u{0301}cole</tspan>"),
+        "decomposed and precomposed words capitalize alike"
+    );
+    assert!(
+        render("école", &[("Case", "2")]).contains(">École</tspan>"),
+        "the precomposed form is unchanged"
+    );
+    // Small caps: the accent rides the REDUCED chunk with its base
+    // (set apart it would shape without a base — the `<cp>` parser's
+    // law).
+    let sc = render("e\u{0301}mix", &[("Style", "8")]);
+    assert!(
+        sc.contains("font-size=\"0.1111\">E\u{0301}MIX</tspan>"),
+        "one reduced chunk carries base and accent together: {sc}"
+    );
+}
+
+/// #700 (CodeRabbit on PR #716): a marker-BEARING block under small
+/// caps sizes its runs too — the run map expands with the painted
+/// (case-transformed) text and a letter that was lowercase takes a
+/// reduced copy of its run's style.
+#[test]
+fn cp_run_blocks_size_their_small_caps() {
+    let mut s = rect_shape(1, (2.0, 2.0));
+    s.sheet.set_cell("Width", Cell::value("3"));
+    s.sheet.text = Some("Mixed".into());
+    s.sheet.text_raw = Some("<cp IX='0'/>Mixed".into());
+    let mut sec = Section {
+        name: "Character".into(),
+        ..Section::default()
+    };
+    sec.rows.push(Row {
+        ix: 0,
+        cells: vec![("Style".to_string(), Cell::value("8"))],
+        ..Row::default()
+    });
+    s.sheet.children.push(SheetChild::Section(sec));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        svg.contains(r#"font-size="0.1111">IXED</tspan>"#),
+        "the lowercase letters draw at the reduced size: {svg}"
+    );
+    assert!(
+        svg.contains(r#"text-anchor="start">M</tspan>"#),
+        "the originally-uppercase letter draws full size: {svg}"
+    );
+}
+
+/// #700 (CodeRabbit on PR #716): the measurement measures the
+/// synthetic small-caps sizes — TEXTWIDTH of a small-caps block
+/// composes the reduced letters at their drawn size (narrower than
+/// the all-caps display), and its TEXTHEIGHT slots the reduced line.
+#[test]
+fn small_caps_measurement_uses_the_reduced_sizes() {
+    use vsdx::formula::TextMeasure as _;
+    let doc = Document::default();
+    let mk = |style: &str| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("2.0"));
+        s.sheet.set_cell("TxtWidth", Cell::value("2.0"));
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: vec![("Style".to_string(), Cell::value(style))],
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let sc = mk("8");
+    let msc = crate::textfunc::SheetTextMeasure::new(&doc, &sc, &[&sc], "ill");
+    let caps = mk("0");
+    let mplain = crate::textfunc::SheetTextMeasure::new(&doc, &caps, &[&caps], "ill");
+    // TEXTWIDTH: the small-caps display ("ILL" at 0.8×) is narrower
+    // than the same block composing "ill" at the nominal size.
+    assert!(
+        msc.text_width("ill").unwrap() < mplain.text_width("ILL").unwrap(),
+        "the reduced letters compose at their drawn size"
+    );
+    // TEXTHEIGHT: a wholly-lowercase line slots at the reduced size.
+    assert!(
+        msc.text_height("ill", 2.0).unwrap() < mplain.text_height("ill", 2.0).unwrap(),
+        "the reduced line takes its reduced slot"
+    );
+}
+
+/// Initial caps + small caps (Case=2, Style bit 8 — Style 9): the
+/// word-initial letters draw full size, every OTHER letter draws as
+/// a small capital whatever it was authored as — "hello world" is
+/// `H` `ELLO` `W` `ORLD`, not full-size lowercase `ello`/`orld`
+/// (CodeRabbit round 2 on PR #716).
+#[test]
+fn initial_caps_with_small_caps_reduces_non_initial_letters() {
+    let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+    s.sheet.set_cell("Width", Cell::value("2.0"));
+    s.sheet.set_cell("TxtWidth", Cell::value("2.0"));
+    s.sheet.text = Some("hello world".into());
+    let mut sec = Section {
+        name: "Character".into(),
+        ..Section::default()
+    };
+    sec.rows.push(Row {
+        ix: 0,
+        cells: vec![
+            ("Case".to_string(), Cell::value("2")),
+            ("Style".to_string(), Cell::value("9")),
+        ],
+        ..Row::default()
+    });
+    s.sheet.children.push(SheetChild::Section(sec));
+    let (doc, page) = page_fixture(vec![s]);
+    let svg = render_page(&doc, &page).unwrap();
+    assert!(
+        svg.contains(r#"font-size="0.1111">ELLO</tspan>"#),
+        "the non-initial letters draw as reduced capitals: {svg}"
+    );
+    assert!(
+        svg.contains(r#"font-size="0.1111">ORLD</tspan>"#),
+        "the second word's non-initial letters too: {svg}"
+    );
+    assert!(
+        !svg.contains(">ello</tspan>"),
+        "no full-size lowercase survives: {svg}"
+    );
+}
+
+/// The synthetic small-caps runs rebuild from the measurement
+/// ARGUMENT (CodeRabbit round 2 on PR #716): an "ill"-shaped block
+/// measuring "ILL" composes the authored-uppercase letters FULL
+/// size, and CRLF paragraph offsets keep SOURCE indices — the run
+/// map keeps both break characters, so "a\r\nb…" and "a\nb…"
+/// measure the same (a normalized "+1" drifted the second paragraph
+/// onto the line feed's full-size slot).
+#[test]
+fn measurement_arguments_rebuild_runs_and_keep_crlf_indices() {
+    use vsdx::formula::TextMeasure as _;
+    let doc = Document::default();
+    let mk = |style: &str| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("2.0"));
+        s.sheet.set_cell("TxtWidth", Cell::value("2.0"));
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: vec![("Style".to_string(), Cell::value(style))],
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let sc = mk("8");
+    let m = crate::textfunc::SheetTextMeasure::new(&doc, &sc, &[&sc], "ill");
+    // Authored uppercase composes full size — wider than the same
+    // letters authored lowercase (the constructor's factors must not
+    // style the argument).
+    assert!(
+        m.text_width("ILL").unwrap() > m.text_width("ill").unwrap(),
+        "the ARGUMENT's case governs its own runs"
+    );
+    // CRLF: the second paragraph's letters sit at their own slots —
+    // the separator's width never leaks into a paragraph's styling.
+    let w_crlf = m.text_width("a\r\nbbbb").unwrap();
+    let w_lf = m.text_width("a\nbbbb").unwrap();
+    assert_eq!(w_crlf, w_lf, "CRLF and LF breaks measure the same text");
+}
+
+/// The text-EDIT refresh lane builds its synthetic small-caps runs
+/// from the SUPPLIED text, ignoring the pre-edit `<cp>` markers the
+/// edit removes (CodeRabbit round 2 on PR #716): a marker-carrying
+/// small-caps block whose label is edited to plain "ill" refreshes
+/// TxtWidth to the SAME reduced measure a marker-free block does —
+/// not the nominal size the stale-marker guard used to leave behind.
+#[test]
+fn text_edits_measure_past_pre_edit_markers() {
+    let mk = |text_raw: Option<&str>| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("2.0"));
+        s.sheet.set_cell(
+            "TxtWidth",
+            Cell {
+                v: Some("2.0".into()),
+                f: Some("TEXTWIDTH(TheText)".into()),
+                ..Cell::default()
+            },
+        );
+        s.sheet.text = Some("ill".into());
+        s.sheet.text_raw = text_raw.map(str::to_string);
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: vec![
+                ("Style".to_string(), Cell::value("8")),
+                ("Size".to_string(), Cell::value("0.1389")),
+            ],
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let refresh = |s: Shape| {
+        let mut doc = Document::default();
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![s],
+            ..vsdx::model::Page::default()
+        });
+        let scope = dc_core::scope::Scope::Shape { page: 0, shape: 1 };
+        let mut cmds = crate::textfunc::text_cache_refreshes(&doc, &scope, "ill");
+        for c in cmds.iter_mut() {
+            c.apply(&mut doc).unwrap();
+        }
+        doc.pages[0].shapes[0]
+            .sheet
+            .cell("TxtWidth")
+            .and_then(|c| c.v.clone())
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap()
+    };
+    let plain = refresh(mk(None));
+    let marked = refresh(mk(Some("<cp IX='0'/>ill")));
+    assert_eq!(
+        plain, marked,
+        "the edit's plain text measures the same whatever the sheet carried"
+    );
+}
+
+/// The FORMAT-only refresh lane measures the PAINTED text with the
+/// sheet's character runs attached (CodeRabbit round 2 on PR #716):
+/// formatting does not remove the markers, so a 30 pt run keeps
+/// measuring 30 pt — a refresh that measured every character at the
+/// row-0 size would replace a correct cache with one that does not
+/// describe the rendered text.
+#[test]
+fn format_refreshes_measure_the_painted_runs() {
+    let mk = |second_size: &str| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("4.0"));
+        s.sheet.set_cell(
+            "TxtWidth",
+            Cell {
+                v: Some("4.0".into()),
+                f: Some("TEXTWIDTH(TheText)".into()),
+                ..Cell::default()
+            },
+        );
+        s.sheet.text = Some("ABBBB".into());
+        s.sheet.text_raw = Some("<cp IX='0'/>A<cp IX='1'/>BBBB".into());
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: vec![("Size".to_string(), Cell::value("0.1389"))],
+            ..Row::default()
+        });
+        sec.rows.push(Row {
+            ix: 1,
+            cells: vec![("Size".to_string(), Cell::value(second_size))],
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        s
+    };
+    let refresh = |s: Shape| {
+        let mut doc = Document::default();
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![s],
+            ..vsdx::model::Page::default()
+        });
+        let scope = dc_core::scope::Scope::Shape { page: 0, shape: 1 };
+        let mut cmds = crate::textfunc::format_cache_refreshes(&doc, &scope);
+        assert!(!cmds.is_empty(), "the TEXTWIDTH formula refreshes");
+        for c in cmds.iter_mut() {
+            c.apply(&mut doc).unwrap();
+        }
+        doc.pages[0].shapes[0]
+            .sheet
+            .cell("TxtWidth")
+            .and_then(|c| c.v.clone())
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap()
+    };
+    let big = refresh(mk("0.4166")); // 30 pt row
+    let small = refresh(mk("0.1389")); // both rows 10 pt
+    assert!(
+        big > small * 1.5,
+        "the 30 pt run keeps its size in the refreshed cache: {big} vs {small}"
+    );
+}
+
+/// #232's stock-font rule, as the Font combo consumes it
+/// (`family_renders_named` — CodeRabbit round 2 on PR #716): stock
+/// Visio families and the app's own infrastructure faces render as
+/// themselves; anything else resolves to the Calibri chain and the
+/// pick discloses that.
+#[test]
+fn family_renders_named_is_the_stock_rule() {
+    assert!(crate::svg::family_renders_named("Arial"));
+    assert!(crate::svg::family_renders_named("arial"));
+    assert!(crate::svg::family_renders_named("Calibri"));
+    assert!(crate::svg::family_renders_named("Carlito"));
+    assert!(crate::svg::family_renders_named("Liberation Sans"));
+    assert!(!crate::svg::family_renders_named("Roboto"));
+    assert!(!crate::svg::family_renders_named("Helvetica"));
+    assert!(!crate::svg::family_renders_named("Zapf Chancery"));
+}
+
 /// A run set in a smaller size measures at that size when the line
 /// wraps (the network LLD's P2MP labels: 10 pt + 8 pt fit the
 /// 3.58 in block on one line in Visio; measured all at 10 pt they
@@ -2591,6 +3102,116 @@ fn field_marker_renders_the_substituted_value() {
     assert!(
         svg.contains("due Hello"),
         "the marker substitutes the evaluated field: {svg}"
+    );
+}
+
+/// #699/#700 (CodeRabbit on PR #716): a SUBSTITUTED field block
+/// carries the block-level rules and small caps too — the `<cp>`
+/// indices cannot survive substitution, but the block's own cells
+/// ride the synthetic run set built from the substituted text (a
+/// `Style=8` field block painted its uppercase all full-size
+/// before).
+#[test]
+fn substituted_field_blocks_carry_the_block_rules_and_small_caps() {
+    let mut doc = Document::default();
+    let mut m = vsdx::Master {
+        id: 2,
+        name_u: Some("Card".into()),
+        ..vsdx::Master::default()
+    };
+    let mut root = Shape {
+        id: 1,
+        ..Shape::default()
+    };
+    root.sheet.set_cell("Width", Cell::value("2.0"));
+    root.sheet.set_cell("Height", Cell::value("1.0"));
+    root.sheet.children.push(SheetChild::Section(Section {
+        name: "User".into(),
+        rows: vec![Row {
+            n: Some("Label".into()),
+            cells: vec![("Value".to_string(), Cell::value("hello"))],
+            ..Row::default()
+        }],
+        ..Section::default()
+    }));
+    root.sheet.children.push(SheetChild::Section(Section {
+        name: "Field".into(),
+        rows: vec![Row {
+            ix: 0,
+            cells: vec![
+                (
+                    "Value".to_string(),
+                    Cell {
+                        v: Some(String::new()),
+                        u: Some("STR".into()),
+                        f: Some("User.Label".into()),
+                        ..Cell::default()
+                    },
+                ),
+                (
+                    "Format".to_string(),
+                    Cell {
+                        v: Some("esc(0)".into()),
+                        u: Some("STR".into()),
+                        f: Some("FIELDPICTURE(0)".into()),
+                        ..Cell::default()
+                    },
+                ),
+            ],
+            ..Row::default()
+        }],
+        ..Section::default()
+    }));
+    root.sheet.text_raw = Some("<fld IX='0'/>".into());
+    root.sheet.text = Some(String::new());
+    m.shapes.push(root);
+    doc.masters.push(m);
+
+    let mut inst = Shape {
+        id: 5,
+        master: Some(2),
+        ..Shape::default()
+    };
+    inst.sheet.set_cell("Width", Cell::value("2.0"));
+    inst.sheet.set_cell("Height", Cell::value("1.0"));
+    inst.sheet.text_raw = Some("due <fld IX='0'/>".into());
+    inst.sheet.text = Some("due ".into());
+    // Small caps rides the block's Character row.
+    inst.sheet.children.push(SheetChild::Section(Section {
+        name: "Character".into(),
+        rows: vec![Row {
+            ix: 0,
+            cells: vec![("Style".to_string(), Cell::value("8"))],
+            ..Row::default()
+        }],
+        ..Section::default()
+    }));
+    let page_sheet = |w: &str, h: &str| {
+        let mut sheet = Sheet::default();
+        sheet.set_cell("PageWidth", Cell::value(w));
+        sheet.set_cell("PageHeight", Cell::value(h));
+        sheet
+    };
+    let mut page = vsdx::Page {
+        id: 0,
+        name: "Page-1".into(),
+        ..vsdx::Page::default()
+    };
+    page.children.push(IndexChild::Sheet {
+        tag: "PageSheet".into(),
+        sheet: page_sheet("8.5", "11.0"),
+    });
+    page.shapes.push(inst);
+    doc.pages.push(page);
+
+    let svg = render_page(&doc, &doc.pages[0]).unwrap();
+    // The words paint as their own reduced chunks (a space splits a
+    // stretch); every letter was lowercase, so nothing draws
+    // full-size.
+    assert!(
+        svg.contains("font-size=\"0.1111\">DUE</tspan>")
+            && svg.contains("font-size=\"0.1111\">HELLO</tspan>"),
+        "the substituted display draws its lowercase letters reduced: {svg}"
     );
 }
 

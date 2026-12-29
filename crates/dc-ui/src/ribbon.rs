@@ -31,7 +31,7 @@ pub mod view;
 /// computed per frame in `app.rs`, so the per-tab modules never borrow
 /// the app and stay pure layout. `pub` since #204 step 1: the Tell Me
 /// registry takes the same snapshot as its input.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TabCtx {
     pub has_doc: bool,
     /// The open document carries at least one data recordset (the
@@ -71,6 +71,19 @@ pub struct TabCtx {
     /// The selection is a container (Container Tools arms Disband).
     pub sel_container: bool,
     pub container_highlight: bool,
+    /// #453 B3 (FS-051): the Font/Paragraph commands' selection
+    /// snapshot — tri-state toggles and the uniform combo/one-of-N
+    /// values, computed through A13 once per selection/version
+    /// change (`App::ribbon_ctx` caches it against the `SelKey`).
+    pub text: control::TextFmtCtx,
+    /// #453 B10: the font enumeration's state — `true` while the
+    /// background answer is pending (the combo's list then carries
+    /// the disabled loading row).
+    pub fonts_loading: bool,
+    /// #453 B10: the installed families for the Font combo's list —
+    /// the enumeration's SHARED answer (an Arc clone per frame,
+    /// never a copy); empty while loading.
+    pub font_families: std::sync::Arc<Vec<String>>,
 }
 
 /// The tab-strip content dispatcher: the fixed tabs' layouts plus the
@@ -191,6 +204,21 @@ pub enum ShowFrom {
     Current,
 }
 
+/// #453 B12 (453-D4): one Change Case row and the Character row-0
+/// write it commits — `Case` 0/1/2 per the ShapeSheet reference,
+/// small caps as `Style` bit 8 (#700 renders both).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextCaseKind {
+    /// `Case = 0`, bit 8 cleared.
+    Normal,
+    /// `Case = 1`, bit 8 cleared.
+    AllCaps,
+    /// `Case = 2`, bit 8 cleared.
+    InitialCaps,
+    /// `Case = 0`, bit 8 set.
+    SmallCaps,
+}
+
 /// Everything the ribbon can ask the app to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -299,6 +327,32 @@ pub enum Action {
     /// palette on #73's `ColorTarget::Text` (the Character row-0
     /// Color cell, written across the whole selection).
     TextColorMenu,
+    /// #453 (FS-051): Home ▸ Font — toggle Character row-0 `Style`
+    /// bit 1 (Bold), 2 (Italic), 4 (Underline) across the selection,
+    /// one undo step.
+    TextBold,
+    TextItalic,
+    TextUnderline,
+    /// #453: toggle `Strikethru` (0/1).
+    TextStrike,
+    /// #453 B12 (453-D4): a Change Case row — `Char.Case` and/or
+    /// `Style` bit 8 per the kind.
+    TextCase(TextCaseKind),
+    /// #453 B7: `Para.HorzAlign` 0 left / 1 center / 2 right / 3
+    /// justify (radio behaviour — every pick writes the value).
+    TextAlign(u8),
+    /// #453 B8 (453-D1): toggle the #437 bullet row on/off.
+    TextBullets,
+    /// #453 B9 (453-D6): indent one `DefaultTabStop` step in/out.
+    TextIndentLess,
+    TextIndentMore,
+    /// #453 B10/B11: the Font and Size combos' NOMINAL commands —
+    /// the picks ride `ComboPick` through the `on_combo` channel;
+    /// these dispatch only on the command-activation route (a keytip
+    /// or Tell Me activation of the box), where they note the real
+    /// affordance (the box types, the caret picks).
+    TextFontFamily,
+    TextFontSize,
     FontGrow,
     FontShrink,
     RotateLeft,
@@ -1887,6 +1941,13 @@ impl RibbonButton {
         self.check = ToggleState::Mixed;
         self
     }
+    /// #453 (FS-051): the chip state straight from a
+    /// [`TextFmtCtx`](control::TextFmtCtx) toggle — On fills, Mixed
+    /// outlines, Off paints nothing.
+    pub fn toggle(mut self, state: ToggleState) -> Self {
+        self.check = state;
+        self
+    }
     /// #452 A14: a Combo's live value text (empty falls back to the
     /// label).
     pub fn value(mut self, value: impl Into<String>) -> Self {
@@ -1969,6 +2030,16 @@ impl RibbonButton {
         matches!(self.kind, ControlKind::Split | ControlKind::Combo)
             && self.menu_source == MenuSource::Rows
             && !self.menu.is_empty()
+    }
+
+    /// A Combo's `menu` rows are VALUES (font families, sizes), not
+    /// commands — their nominal action is the `Macros` placeholder,
+    /// so walking them into the Tell Me registry would list every
+    /// installed family as a no-op command (CodeRabbit on PR #716).
+    /// The caret's flyout entry (`split_zoned` → `arrow_entry`) is
+    /// how Tell Me reaches the list.
+    pub(crate) fn is_combo(&self) -> bool {
+        matches!(self.kind, ControlKind::Combo)
     }
 
     /// The arrow zone's a11y label (#452 A4): the control's name plus
@@ -2219,15 +2290,16 @@ impl RibbonButton {
         on_note: &mut dyn FnMut(&str),
     ) -> ButtonClick {
         let h = 22.0;
-        // A14: a Combo's box carries its live VALUE — empty falls
-        // back to the label (the shipped placeholder combos' pixels).
-        let box_text = if self.kind == ControlKind::Combo && !self.value.is_empty() {
+        // A14/#453 B10: a Combo's box carries its live VALUE — blank
+        // on empty (the mixed-selection box the reference clears; the
+        // label stays the control's accessibility name only).
+        let box_text = if self.kind == ControlKind::Combo {
             self.value.clone()
         } else {
             self.label.clone()
         };
         let gal = ui.painter().layout_no_wrap(
-            box_text,
+            box_text.clone(),
             egui::FontId::proportional(11.5),
             self.label_color(ui),
         );
@@ -2249,6 +2321,24 @@ impl RibbonButton {
                 Sense::click()
             },
         );
+        // #453 B17: a fixed-width Combo ELIDES its value — a long
+        // family name trails off with an ellipsis inside the box
+        // border, never overflowing into the neighbor (the German
+        // length audit; the inline edit still gets the full text).
+        let gal = if self.kind == ControlKind::Combo && self.width.is_some() {
+            // icon column (18 + 1 left + 4 gap) and the caret strip
+            // (~8 + padding) own the rest of the box.
+            let avail = (r.width() - 31.0).max(8.0);
+            elided_galley(
+                ui,
+                &box_text,
+                egui::FontId::proportional(11.5),
+                self.label_color(ui),
+                avail,
+            )
+        } else {
+            gal
+        };
         on_rect(self, r, ControlZone::Face, None);
         let (resp, arrow, popup_id) = self.zoned_interacts(ui, r, false, cell, on_rect);
         // Painted galley caption — name the control (GitHub #56); the
@@ -2282,14 +2372,12 @@ impl RibbonButton {
         let resp = resp.on_hover_text(&self.tip);
         // #452 A15: a Combo's box IS its edit — a face click arms
         // the inline edit seeded with the current box text; the
-        // caret zone keeps opening the list (A14).
+        // caret zone keeps opening the list (A14). #453 B10: a blank
+        // box seeds a blank edit (the label is the control's name,
+        // never seed text).
         if self.kind == ControlKind::Combo && self.enabled && resp.clicked() {
             let key = self.combo_edit_key(ui);
-            let seed = if self.value.is_empty() {
-                self.label.clone()
-            } else {
-                self.value.clone()
-            };
+            let seed = self.value.clone();
             ui.data_mut(|d| {
                 d.insert_temp(
                     key,
@@ -2584,6 +2672,40 @@ impl RibbonButton {
     }
 }
 
+/// #453 B17: lay `text` out single-line, elided with an ellipsis to
+/// fit `avail` — the combo box's long-value law (a long family name
+/// trails off inside the border, never overflows the box). Short
+/// texts lay out verbatim.
+fn elided_galley(
+    ui: &Ui,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    avail: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let full = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), color);
+    if full.size().x <= avail || text.is_empty() {
+        return full;
+    }
+    let mut shown = text.to_string();
+    while !shown.is_empty() {
+        shown.pop();
+        let g = ui
+            .painter()
+            .layout_no_wrap(format!("{shown}…"), font.clone(), color);
+        if g.size().x <= avail {
+            return g;
+        }
+    }
+    // Nothing fits — not even one character plus the ellipsis (a
+    // too-narrow box): the ellipsis alone respects the budget; the
+    // FULL text would overflow the border it was elided for
+    // (CodeRabbit on PR #716).
+    ui.painter().layout_no_wrap("…".to_string(), font, color)
+}
+
 /// Classify a button response (#110): a multi-click (double or triple
 /// — egui fires `clicked()` on the second click of the pair too, and
 /// a same-frame click pair counts the second as a triple) beats the
@@ -2651,6 +2773,11 @@ pub struct Group {
     pub cols: Vec<Col>,
     /// Whether to draw the group dialog launcher (pop-out arrow).
     pub launcher: bool,
+    /// #453 B15 (453-D2): the launcher's tooltip, named as the
+    /// reference names the dialog ("Font (F11)", "Paragraph") — the
+    /// dialog itself lands with #712; the click keeps the status
+    /// note until then.
+    pub launcher_tip: Option<String>,
     /// #212 (DS-017): a final vertical divider after this group's
     /// columns (the Show/Hide group closes the Developer ribbon off).
     pub tail_divider: bool,
@@ -2662,6 +2789,7 @@ impl Group {
             label: label.into(),
             cols,
             launcher: false,
+            launcher_tip: None,
             tail_divider: false,
         }
     }
@@ -2674,6 +2802,11 @@ impl Group {
     /// Paragraph groups open Format dialogs from theirs).
     pub fn with_launcher(mut self) -> Self {
         self.launcher = true;
+        self
+    }
+    /// Name the launcher's dialog as the reference does (B15).
+    pub fn launcher_tip(mut self, tip: impl Into<String>) -> Self {
+        self.launcher_tip = Some(tip.into());
         self
     }
 }
@@ -2743,7 +2876,7 @@ pub fn content_row(
     on_rect: OnRect,
 ) {
     let t = theme::shell_tokens(ui.visuals());
-    let mut spans: Vec<(String, f32, f32, bool)> = Vec::new();
+    let mut spans: Vec<(String, f32, f32, bool, Option<String>)> = Vec::new();
     // Narrow-width overflow (observed Visio 2016, owner ruling on
     // the #115 PR): once the window can no longer fit the tab's
     // groups, the row SCROLLS — chevron arrows at both ends walk it
@@ -2788,7 +2921,7 @@ pub fn content_row(
                     }
                 });
                 let x1 = ui.next_widget_position().x - ui.spacing().item_spacing.x;
-                spans.push((g.label.clone(), x0, x1, g.launcher));
+                spans.push((g.label.clone(), x0, x1, g.launcher, g.launcher_tip.clone()));
                 // #212 (DS-017): the group's own closing divider —
                 // only on the LAST group in processing order: under
                 // RTL the mirrored row already carries the separator
@@ -2899,7 +3032,7 @@ pub fn content_row(
             .data_mut(|d| d.insert_temp(scroll_key, (offset, content_w)));
         let (strip, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), LABEL_H), Sense::hover());
-        for (label, x0, x1, launcher) in &spans {
+        for (label, x0, x1, launcher, launcher_tip) in &spans {
             let gal = ui.painter().layout_no_wrap(
                 label.clone(),
                 egui::FontId::proportional(9.5),
@@ -2924,6 +3057,13 @@ pub fn content_row(
             let lr =
                 Rect::from_min_size(Pos2::new(x1 - 11.0, strip.top() + 2.0), Vec2::splat(11.0));
             let lresp = ui.interact(lr, ui.scope_id().with(("launcher", label)), Sense::click());
+            // #453 B15: the launcher names its dialog as the
+            // reference does — the click itself keeps the status
+            // note until the Text dialog (#712) lands.
+            let lresp = match launcher_tip {
+                Some(tip) => lresp.on_hover_text(tip.clone()),
+                None => lresp,
+            };
             let hot = lresp.hovered();
             ui.painter().rect_stroke(
                 lr,
