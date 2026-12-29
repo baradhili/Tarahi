@@ -1328,7 +1328,6 @@ stencil-fallback = galería
 stencil-stem-is-already-open-exp = la galería { $stem } ya está abierta — expandida
 straight-connector = Conector recto
 strikethrough = Tachado
-strikethrough-planned = Tachado — planeado
 style = Estilo
 style-gallery-planned = Galería de estilos — planeado
 styles = Estilos
@@ -1423,7 +1422,6 @@ try-grid = Activa o desactiva la cuadrícula
 try-whole-page = Zoom a la página completa
 try-connectors = Dibuja conectores entre formas
 underline = Subrayado
-underline-planned = Subrayado — planeado
 # $name - nombre de la propiedad
 # $v - la opción agregada
 undo-add-choice = agregar la opción { $name } { $v }

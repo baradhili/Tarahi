@@ -209,3 +209,41 @@ fn bold_and_italic_buttons_commit_through_the_ribbon() {
     h.run();
     assert_eq!(style(&h), Some(2.0), "the second bold click cleared bit 1");
 }
+
+/// B6: Underline and Strikethrough — plain toggles whose click
+/// commits Style bit 4 / the Strikethru cell through the ribbon, and
+/// the underlined text PAINTS its rule (#699's block-level render).
+#[test]
+fn underline_and_strike_buttons_commit_and_paint() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    h.get_by_label("Underline").click();
+    h.run();
+    assert_eq!(
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Character", "Style")
+            .as_deref(),
+        Some("4")
+    );
+    let svg = h.state().debug_page_svg().expect("renders");
+    assert!(
+        svg.matches(r#"<line x1="#).count() >= 1,
+        "the underlined whole-shape text paints its rule (#699): {svg}"
+    );
+    h.get_by_label("Strikethrough").click();
+    h.run();
+    assert_eq!(
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Character", "Strikethru")
+            .as_deref(),
+        Some("1")
+    );
+    // Toggling both off removes the rules again.
+    h.get_by_label("Underline").click();
+    h.get_by_label("Strikethrough").click();
+    h.run();
+    let plain = h.state().debug_page_svg().expect("renders");
+    assert_eq!(plain.matches(r#"<line x1="#).count(), 0, "rules gone: {plain}");
+}

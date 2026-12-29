@@ -7646,13 +7646,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "strikethrough-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "style",
         attribute: None,
         vars: &[],
@@ -8228,13 +8221,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "underline",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "underline-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8900,16 +8886,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..66282,
-            Self::En => 66282..130980,
-            Self::Es => 130980..200280,
-            Self::Fa => 200280..283700,
-            Self::Ja => 283700..355023,
-            Self::Ko => 355023..420690,
-            Self::PtBR => 420690..485600,
-            Self::PtPT => 485600..550587,
-            Self::Ru => 550587..645824,
-            Self::ZhHans => 645824..702232,
+            Self::De => 0..66184,
+            Self::En => 66184..130790,
+            Self::Es => 130790..200002,
+            Self::Fa => 200002..283279,
+            Self::Ja => 283279..354513,
+            Self::Ko => 354513..420097,
+            Self::PtBR => 420097..484916,
+            Self::PtPT => 484916..549813,
+            Self::Ru => 549813..644896,
+            Self::ZhHans => 644896..701212,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -13155,9 +13141,6 @@ impl L10nLanguage {
     pub fn msg_strikethrough(&self) -> String {
         self.0.msg("strikethrough", None).unwrap()
     }
-    pub fn msg_strikethrough_planned(&self) -> String {
-        self.0.msg("strikethrough-planned", None).unwrap()
-    }
     pub fn msg_style(&self) -> String {
         self.0.msg("style", None).unwrap()
     }
@@ -13455,9 +13438,6 @@ impl L10nLanguage {
     }
     pub fn msg_underline(&self) -> String {
         self.0.msg("underline", None).unwrap()
-    }
-    pub fn msg_underline_planned(&self) -> String {
-        self.0.msg("underline-planned", None).unwrap()
     }
     /// $name (String) - property name
     /// $v (String) - the added choice

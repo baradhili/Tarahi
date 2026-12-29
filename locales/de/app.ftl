@@ -1259,7 +1259,6 @@ stencil-fallback = Schablone
 stencil-stem-is-already-open-exp = Schablone { $stem } ist bereits geöffnet — ausgeklappt
 straight-connector = Gerader Verbinder
 strikethrough = Durchgestrichen
-strikethrough-planned = Durchgestrichen — geplant
 style = Format
 style-gallery-planned = Formatvorlagen-Galerie — geplant
 styles = Formatvorlagen
@@ -1351,7 +1350,6 @@ try-grid = Das Raster ein- oder ausblenden
 try-whole-page = Auf die ganze Seite zoomen
 try-connectors = Verbinder zwischen Formen zeichnen
 underline = Unterstrichen
-underline-planned = Unterstrichen — geplant
 # $name - Eigenschaftsname
 # $v - die hinzugefügte Wahl
 undo-add-choice = Wahl { $v } zu { $name } hinzugefügt

@@ -1249,7 +1249,6 @@ stencil-fallback = شابلون
 stencil-stem-is-already-open-exp = شابلون { $stem } از قبل باز است — بازشد
 straight-connector = اتصال‌دهندهٔ مستقیم
 strikethrough = خط‌خورده
-strikethrough-planned = خط‌خورده — برنامه‌ریزی شده
 style = قالب
 style-gallery-planned = گالری قالب — برنامه‌ریزی شده
 styles = قالب‌ها
@@ -1341,7 +1340,6 @@ try-grid = شبکه را روشن یا خاموش کنید
 try-whole-page = بزرگ‌نمایی به تمام صفحه
 try-connectors = کشیدن اتصال‌دهنده بین شکل‌ها
 underline = زیرخط
-underline-planned = زیرخط — برنامه‌ریزی شده
 # $name - نام ویژگی
 # $v - گزینهٔ افزوده‌شده
 undo-add-choice = افزودن گزینهٔ { $v } به { $name }

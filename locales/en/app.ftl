@@ -1380,7 +1380,6 @@ stencil-fallback = stencil
 stencil-stem-is-already-open-exp = stencil { $stem } is already open — expanded
 straight-connector = Straight Connector
 strikethrough = Strikethrough
-strikethrough-planned = Strikethrough — planned
 style = Style
 style-gallery-planned = Style gallery — planned
 styles = Styles
@@ -1477,7 +1476,6 @@ try-grid = Turn the grid on or off
 try-whole-page = Zoom to the whole page
 try-connectors = Draw connectors between shapes
 underline = Underline
-underline-planned = Underline — planned
 # $name (String) - property name
 # $v (String) - the added choice
 undo-add-choice = add { $name } choice { $v }

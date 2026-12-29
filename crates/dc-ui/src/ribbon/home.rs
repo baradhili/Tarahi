@@ -167,15 +167,20 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col 
                 .enabled(has_sel)
                 .toggle(ctx.text.italic)
                 .tip(s.msg_italic()),
-            RibbonButton::new(Icon::Underline, "", Action::Macros)
+            // #453 B6: Underline and Strikethrough live as PLAIN
+            // toggles — the 2016 rasters show no caret on U (the
+            // full-res strip: only Change Case and Text Color carry
+            // carets in this row; B0's note).
+            RibbonButton::new(Icon::Underline, "", Action::TextUnderline)
                 .alt(s.msg_underline())
-                .enabled(false)
-                .split()
-                .tip(s.msg_underline_planned()),
-            RibbonButton::new(Icon::Strike, "", Action::Macros)
+                .enabled(has_sel)
+                .toggle(ctx.text.underline)
+                .tip(s.msg_underline()),
+            RibbonButton::new(Icon::Strike, "", Action::TextStrike)
                 .alt(s.msg_strikethrough())
-                .enabled(false)
-                .tip(s.msg_strikethrough_planned()),
+                .enabled(has_sel)
+                .toggle(ctx.text.strike)
+                .tip(s.msg_strikethrough()),
             RibbonButton::new(Icon::TextCase, "", Action::Macros)
                 .alt(s.msg_text_case())
                 .enabled(false)
