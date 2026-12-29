@@ -802,17 +802,23 @@ jobs:
           if [ -n "$PPA_DEBIAN_REF" ]; then
             args+=(--debian-ref "$PPA_DEBIAN_REF")
           fi
-          # Uploads come only from TAG refs. A branch dispatch asking
-          # for one is refused outright — even a version-named branch
-          # (refs/heads/v0.2.26 resolves to a real-looking version and
-          # would publish an untagged snapshot under it; CodeRabbit
-          # round 2 on #718). The weekly schedule and plain branch
-          # dispatches stay dry-runs.
+          # Uploads come only from TAG refs, and a manual dispatch on a
+          # tag uploads only when ppa_upload opted in — tag PUSHES are
+          # the one automatic uploader (local CodeRabbit review on
+          # #718: a tag dispatch without the opt-in used to slip past
+          # every branch here and upload anyway). A branch dispatch
+          # asking for an upload is refused outright — even a
+          # version-named branch (refs/heads/v0.2.26 resolves to a
+          # real-looking version and would publish an untagged snapshot
+          # under it; CodeRabbit round 2 on #718). The weekly schedule
+          # and plain branch dispatches stay dry-runs.
           if [ "$PPA_IS_TAG" != true ]; then
             if [ "$PPA_UPLOAD_REQUESTED" = true ]; then
               echo "::error::ppa_upload needs a tag ref — a branch dispatch would publish an untagged snapshot under a version it does not own. Dispatch on the tag itself (docs/ppa.md's re-upload recipe)."
               exit 1
             fi
+            args+=(--no-upload)
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$PPA_UPLOAD_REQUESTED" != true ]; then
             args+=(--no-upload)
           elif [ "$PPA_VERSION" = "0.1.0" ]; then
             # A tag that misses release-version.sh's grammar still

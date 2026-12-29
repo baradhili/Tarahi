@@ -253,16 +253,20 @@ sed -n '/^\[source/,$p' "$work/vendor-config.toml" > "$srcdir/.cargo/config.toml
 # one thread to automatic multi-threading across versions, and the two
 # encoders produce different bytes — a runner's xz update must not
 # change the orig of an unchanged tree; CodeRabbit round 3 on #718),
-# and group/other write bits normalized so the runner's umask cannot
-# leak into vendored file modes. The same commit plus the same lockfile
-# must yield byte-identical bytes forever: a Debian-revision re-upload
+# and permissions normalized to canonical modes so the runner's umask
+# cannot leak into vendored file modes — go-w alone was not enough: a
+# umask 077 run creates 0600 files where 022 creates 0644, and X keeps
+# executables executable while giving directories their search bit
+# (local CodeRabbit review on #718).
+# The same commit plus the same lockfile must yield byte-identical
+# bytes forever: a Debian-revision re-upload
 # after a failed Launchpad binary build must present the SAME orig
 # Launchpad already accepted — it rejects a same-named orig with
 # different content (CodeRabbit round 2 on #718). It lands in the build
 # tree's PARENT — where dpkg-source requires it for '3.0 (quilt)' —
 # and rides the final copy-out into $output (the .changes references
 # it; dput uploads it).
-chmod -R go-w "$srcdir"
+chmod -R u+rwX,go+rX,go-w "$srcdir"
 tar -C "$work/stage" --sort=name --mtime="@0" --owner=0 --group=0 \
   --numeric-owner --use-compress-program='xz -T1' \
   -cf "$work/build/tarahi_${up}.orig.tar.xz" "tarahi-$up"
@@ -272,8 +276,24 @@ tar -C "$work/stage" --sort=name --mtime="@0" --owner=0 --group=0 \
 # packaging fix ride a tag dispatch) whose changelog carries this
 # upload's entry. The committed changelog is never touched — the
 # staged copy is the whole of the per-series mutation.
+#
+# Resolve --debian-ref first: SHAs, tags and remote-tracking refs work
+# as-is, but a bare BRANCH name does not — a tag checkout (what the
+# re-upload dispatch uses) holds the fix branch only as
+# refs/remotes/origin/<name>, and git never prepends origin/ itself
+# (local CodeRabbit review on #718).
+if ! git rev-parse --verify --quiet "$debian_ref^{commit}" >/dev/null \
+  && git rev-parse --verify --quiet "refs/remotes/origin/$debian_ref" >/dev/null; then
+  debian_ref="refs/remotes/origin/$debian_ref"
+fi
+git rev-parse --verify --quiet "$debian_ref^{commit}" >/dev/null \
+  || { echo "::error::--debian-ref '$debian_ref' resolves to no commit (tried as-is and as refs/remotes/origin/$debian_ref)" >&2; exit 1; }
 cp -a "$srcdir" "$work/build/tarahi-$up"
 git archive "$debian_ref" -- debian | tar -x -C "$work/build/tarahi-$up"
+# An overlay ref that predates this packaging carries no debian/ at all —
+# dpkg-buildpackage would die far from the cause, so say it here.
+test -d "$work/build/tarahi-$up/debian" \
+  || { echo "::error::--debian-ref '$debian_ref' carries no debian/ directory — an overlay branch must descend from a release that shipped this packaging." >&2; exit 1; }
 {
   echo "tarahi (${full}) ${series}; urgency=medium"
   echo

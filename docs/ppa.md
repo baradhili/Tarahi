@@ -139,11 +139,12 @@ nothing has replaced it.
   environment — an xz update on the runners can recompress an
   unchanged tree differently (the script logs its xz version beside
   the package line; compare it with the accepted upload's log).
-  Compare the uncompressed contents (`tar -tJvf`) before concluding:
-  identical contents mean toolchain drift (pin or note the new
-  baseline); different contents mean the tree outside `debian/`
-  changed, and that fix belongs in the next release version, not a
-  Debian-revision bump (see the version convention above).
+  Compare CONTENTS, not listings, before concluding: extract both
+  tarballs (`tar -xJf` into two directories) and `diff -r` them.
+  Identical trees mean toolchain drift (pin or note the new baseline);
+  different trees mean something outside `debian/` changed, and that
+  fix belongs in the next release version, not a Debian-revision bump
+  (see the version convention above).
 - **dput fails with a signature/permission error**: the key is not on
   the Launchpad account, or the secret is the wrong key — the script's
   pre-flight passphrase check catches the second case only.
