@@ -60,11 +60,13 @@ with today's single-series set, `0.2.26-1~ubuntu26.10.1` for stonking.
 - The `~ubuntu…` part sorts *below* a plain `-1`, leaving headroom if
   the package ever enters a distro verbatim.
 - **Re-upload after a rejected/failed build** (same upstream version):
-  bump with `--debrevision`, e.g.
-  `--debrevision '1~ubuntu26.10.2'` — Launchpad rejects a duplicate
-  version in the same series. Dispatch the workflow with
-  `ppa_upload: true` after fixing the cause; there is no need to move
-  the tag.
+  Launchpad rejects a duplicate version in the same series, so bump
+  the Debian revision through the workflow's `ppa_debrevision` input
+  and run the dispatch **on the tag itself** —
+  `gh workflow run release.yml --ref v0.2.26 -f ppa_upload=true
+  -f ppa_debrevision='1~ubuntu26.10.2'` — which keeps the real
+  upstream version. A dispatch on a branch builds the 0.1.0 fallback,
+  which the upload step refuses to publish. No need to move the tag.
 
 ## Series
 

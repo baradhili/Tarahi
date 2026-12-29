@@ -22,6 +22,16 @@ on:
         description: "Upload the PPA source packages (signed with the release GPG key)"
         type: boolean
         default: false
+      ppa_debrevision:
+        # The re-upload knob from docs/ppa.md: bump the Debian revision
+        # (e.g. 1~ubuntu26.10.2) when Launchpad rejected or failed the
+        # previous upload of the same version. Blank = the default
+        # 1~ubuntu<series>.1. Run the dispatch ON THE TAG so the upload
+        # carries a real release version — a branch dispatch builds the
+        # 0.1.0 fallback, which the job refuses to upload.
+        description: "Debian revision for a PPA re-upload, e.g. 1~ubuntu26.10.2 (blank = default)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -753,16 +763,33 @@ jobs:
         env:
           # The same release signing secret sign-release.sh uses below
           # — the PPA upload key IS the release key, pinned against
-          # packaging/release-signing-key.asc inside the script.
+          # packaging/release-signing-key.asc inside the script. The
+          # version/series/revision reach the script through the
+          # environment, never inline template expansion (the zizmor
+          # rule; the version is already confined to
+          # release-version.sh's grammar anyway).
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          PPA_VERSION: ${{ steps.ver.outputs.version }}
+          PPA_SERIES: ${{ matrix.series }}
+          PPA_DEBREVISION: ${{ inputs.ppa_debrevision }}
         run: |
           set -euo pipefail
-          args=(--version "${{ steps.ver.outputs.version }}" --series "${{ matrix.series }}")
+          args=(--version "$PPA_VERSION" --series "$PPA_SERIES")
+          if [ -n "$PPA_DEBREVISION" ]; then
+            args+=(--debrevision "$PPA_DEBREVISION")
+          fi
           # Upload on release tags and on an explicit dispatch request;
           # the weekly schedule and plain dispatches stay dry-runs.
           if [ "${{ startsWith(github.ref, 'refs/tags/') || inputs.ppa_upload }}" != true ]; then
             args+=(--no-upload)
+          elif [ "$PPA_VERSION" = "0.1.0" ]; then
+            # A dispatched upload on a non-tag ref carries the 0.1.0
+            # fallback — never publishable to the public PPA. Run the
+            # dispatch on the tag itself to re-upload a release
+            # version (docs/ppa.md's re-upload recipe).
+            echo "::error::a PPA upload needs a release version; the 0.1.0 fallback of a non-tag ref is refused (dispatch on the tag instead — docs/ppa.md)."
+            exit 1
           fi
           bash packaging/ppa/build-source.sh "${args[@]}"
       - name: Keep the source packages
