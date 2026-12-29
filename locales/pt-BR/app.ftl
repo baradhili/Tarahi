@@ -595,6 +595,7 @@ font-decrease = Diminuir Tamanho da Fonte
 font-decrease-tip = Diminui o tamanho da fonte
 font-increase = Aumentar Tamanho da Fonte
 font-increase-tip = Aumenta o tamanho da fonte
+font-launcher-tip = Fonte (F11)
 fonts-loading = Carregando fontes…
 font-size = tamanho da fonte
 font-size-tip = Tamanho da fonte
@@ -908,6 +909,7 @@ pan-zoom = Panorâmica e Zoom
 pan-zoom-tip = Visão geral da página — arraste o retângulo de exibição para mover, clique em outro lugar para recentrar
 
 paragraph = Parágrafo
+paragraph-launcher-tip = Parágrafo
 paste = Colar
 pick-an-output-file-first = Escolha um arquivo de saída primeiro
 picture-copied = imagem copiada ({ $w }×{ $h } px a { $factor }×)

@@ -2711,6 +2711,11 @@ pub struct Group {
     pub cols: Vec<Col>,
     /// Whether to draw the group dialog launcher (pop-out arrow).
     pub launcher: bool,
+    /// #453 B15 (453-D2): the launcher's tooltip, named as the
+    /// reference names the dialog ("Font (F11)", "Paragraph") — the
+    /// dialog itself lands with #712; the click keeps the status
+    /// note until then.
+    pub launcher_tip: Option<String>,
     /// #212 (DS-017): a final vertical divider after this group's
     /// columns (the Show/Hide group closes the Developer ribbon off).
     pub tail_divider: bool,
@@ -2722,6 +2727,7 @@ impl Group {
             label: label.into(),
             cols,
             launcher: false,
+            launcher_tip: None,
             tail_divider: false,
         }
     }
@@ -2734,6 +2740,11 @@ impl Group {
     /// Paragraph groups open Format dialogs from theirs).
     pub fn with_launcher(mut self) -> Self {
         self.launcher = true;
+        self
+    }
+    /// Name the launcher's dialog as the reference does (B15).
+    pub fn launcher_tip(mut self, tip: impl Into<String>) -> Self {
+        self.launcher_tip = Some(tip.into());
         self
     }
 }
@@ -2803,7 +2814,7 @@ pub fn content_row(
     on_rect: OnRect,
 ) {
     let t = theme::shell_tokens(ui.visuals());
-    let mut spans: Vec<(String, f32, f32, bool)> = Vec::new();
+    let mut spans: Vec<(String, f32, f32, bool, Option<String>)> = Vec::new();
     // Narrow-width overflow (observed Visio 2016, owner ruling on
     // the #115 PR): once the window can no longer fit the tab's
     // groups, the row SCROLLS — chevron arrows at both ends walk it
@@ -2848,7 +2859,7 @@ pub fn content_row(
                     }
                 });
                 let x1 = ui.next_widget_position().x - ui.spacing().item_spacing.x;
-                spans.push((g.label.clone(), x0, x1, g.launcher));
+                spans.push((g.label.clone(), x0, x1, g.launcher, g.launcher_tip.clone()));
                 // #212 (DS-017): the group's own closing divider —
                 // only on the LAST group in processing order: under
                 // RTL the mirrored row already carries the separator
@@ -2959,7 +2970,7 @@ pub fn content_row(
             .data_mut(|d| d.insert_temp(scroll_key, (offset, content_w)));
         let (strip, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), LABEL_H), Sense::hover());
-        for (label, x0, x1, launcher) in &spans {
+        for (label, x0, x1, launcher, launcher_tip) in &spans {
             let gal = ui.painter().layout_no_wrap(
                 label.clone(),
                 egui::FontId::proportional(9.5),
@@ -2984,6 +2995,13 @@ pub fn content_row(
             let lr =
                 Rect::from_min_size(Pos2::new(x1 - 11.0, strip.top() + 2.0), Vec2::splat(11.0));
             let lresp = ui.interact(lr, ui.scope_id().with(("launcher", label)), Sense::click());
+            // #453 B15: the launcher names its dialog as the
+            // reference does — the click itself keeps the status
+            // note until the Text dialog (#712) lands.
+            let lresp = match launcher_tip {
+                Some(tip) => lresp.on_hover_text(tip.clone()),
+                None => lresp,
+            };
             let hot = lresp.hovered();
             ui.painter().rect_stroke(
                 lr,

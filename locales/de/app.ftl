@@ -612,6 +612,7 @@ font-decrease = Schriftgröße verkleinern
 font-decrease-tip = Schriftgröße verkleinern
 font-increase = Schriftgröße vergrößern
 font-increase-tip = Schriftgröße vergrößern
+font-launcher-tip = Schriftart (F11)
 fonts-loading = Schriftarten werden geladen…
 font-size = Schriftgröße
 font-size-tip = Schriftgröße
@@ -947,6 +948,7 @@ pan-zoom = Verschieben & Zoomen
 pan-zoom-tip = Seitenübersicht — das Ansichtsrechteck ziehen, um zu verschieben; anderswo klicken, um zu zentrieren
 
 paragraph = Absatz
+paragraph-launcher-tip = Absatz
 paste = Einfügen
 pick-an-output-file-first = Zuerst eine Ausgabedatei wählen
 # $w - Pixelbreite

@@ -18,8 +18,15 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
     let tri_sel = ctx.tri_sel;
     vec![
         Group::new(s.msg_clipboard(), clipboard_cols(s, ctx, has_sel)),
-        Group::new(s.msg_font(), vec![font_grid(s, ctx)]).with_launcher(),
-        Group::new(s.msg_paragraph(), paragraph_grid(s, ctx)).with_launcher(),
+        // #453 B15 (453-D2): the launchers name their dialogs as the
+        // reference does; the Text dialog itself is #712 — the click
+        // keeps the status note until it lands.
+        Group::new(s.msg_font(), vec![font_grid(s, ctx)])
+            .with_launcher()
+            .launcher_tip(s.msg_font_launcher_tip()),
+        Group::new(s.msg_paragraph(), paragraph_grid(s, ctx))
+            .with_launcher()
+            .launcher_tip(s.msg_paragraph_launcher_tip()),
         Group::new(s.msg_tools(), tools_cols(s, ctx)),
         Group::new(s.msg_shape_styles(), shape_styles_cols(s, has_sel)),
         Group::new(s.msg_arrange(), arrange_cols(s, ctx, multi_sel, tri_sel)),

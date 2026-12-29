@@ -605,6 +605,7 @@ font-decrease = کاهش اندازهٔ قلم
 font-decrease-tip = کاهش اندازهٔ قلم
 font-increase = افزایش اندازهٔ قلم
 font-increase-tip = افزایش اندازهٔ قلم
+font-launcher-tip = قلم (F11)
 fonts-loading = در حال بارگذاری قلم‌ها…
 font-size = اندازهٔ قلم
 font-size-tip = اندازهٔ قلم
@@ -937,6 +938,7 @@ pan-zoom = پان و بزرگ‌نمایی
 pan-zoom-tip = نمای کلی صفحه — مستطیل نما را بکشید تا جابه‌جا شود؛ جای دیگر را کلیک کنید تا آنجا مرکز شود
 
 paragraph = بند
+paragraph-launcher-tip = بند
 paste = چسباندن
 pick-an-output-file-first = نخست یک پروندهٔ خروجی برگزینید
 # $w - پهنای پیکسلی

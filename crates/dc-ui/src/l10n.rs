@@ -3691,6 +3691,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "font-launcher-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "fonts-loading",
         attribute: None,
         vars: &[],
@@ -5708,6 +5715,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "paragraph",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "paragraph-launcher-tip",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8865,16 +8879,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..66039,
-            Self::En => 66039..130470,
-            Self::Es => 130470..199504,
-            Self::Fa => 199504..282383,
-            Self::Ja => 282383..353511,
-            Self::Ko => 353511..418951,
-            Self::PtBR => 418951..483562,
-            Self::PtPT => 483562..548278,
-            Self::Ru => 548278..642979,
-            Self::ZhHans => 642979..699128,
+            Self::De => 0..66108,
+            Self::En => 66108..130605,
+            Self::Es => 130605..199706,
+            Self::Fa => 199706..282650,
+            Self::Ja => 282650..353849,
+            Self::Ko => 353849..419354,
+            Self::PtBR => 419354..484033,
+            Self::PtPT => 484033..548825,
+            Self::Ru => 548825..643599,
+            Self::ZhHans => 643599..699813,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10905,6 +10919,9 @@ impl L10nLanguage {
     pub fn msg_font_increase_tip(&self) -> String {
         self.0.msg("font-increase-tip", None).unwrap()
     }
+    pub fn msg_font_launcher_tip(&self) -> String {
+        self.0.msg("font-launcher-tip", None).unwrap()
+    }
     pub fn msg_fonts_loading(&self) -> String {
         self.0.msg("fonts-loading", None).unwrap()
     }
@@ -12099,6 +12116,9 @@ impl L10nLanguage {
     }
     pub fn msg_paragraph(&self) -> String {
         self.0.msg("paragraph", None).unwrap()
+    }
+    pub fn msg_paragraph_launcher_tip(&self) -> String {
+        self.0.msg("paragraph-launcher-tip", None).unwrap()
     }
     pub fn msg_paste(&self) -> String {
         self.0.msg("paste", None).unwrap()

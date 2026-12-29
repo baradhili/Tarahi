@@ -607,6 +607,7 @@ font-decrease = Уменьшить размер шрифта
 font-decrease-tip = Уменьшить размер шрифта
 font-increase = Увеличить размер шрифта
 font-increase-tip = Увеличить размер шрифта
+font-launcher-tip = Шрифт (F11)
 fonts-loading = Загрузка шрифтов…
 font-size = размер шрифта
 font-size-tip = Размер шрифта
@@ -926,6 +927,7 @@ pan-zoom = Панорама и масштаб
 pan-zoom-tip = Обзор страницы — перетащите прямоугольник вида для панорамы, щелкните в другом месте для центрирования
 
 paragraph = Абзац
+paragraph-launcher-tip = Абзац
 paste = Вставить
 pick-an-output-file-first = Сначала выберите выходной файл
 picture-copied = изображение скопировано ({ $w }×{ $h } px при { $factor }×)

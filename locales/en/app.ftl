@@ -665,6 +665,7 @@ font-decrease = Decrease Font Size
 font-decrease-tip = Decrease font size
 font-increase = Increase Font Size
 font-increase-tip = Increase font size
+font-launcher-tip = Font (F11)
 fonts-loading = Loading fonts…
 font-size = font size
 font-size-tip = Font size
@@ -1048,6 +1049,7 @@ pan-zoom = Pan & Zoom
 pan-zoom-tip = Page overview — drag the view rectangle to pan, click elsewhere to recenter
 
 paragraph = Paragraph
+paragraph-launcher-tip = Paragraph
 paste = Paste
 pick-an-output-file-first = Pick an output file first
 # $w (Number) - pixel width

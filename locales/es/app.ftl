@@ -636,6 +636,7 @@ font-decrease = Reducir tamaño de fuente
 font-decrease-tip = Reducir el tamaño de la fuente
 font-increase = Aumentar tamaño de fuente
 font-increase-tip = Aumentar el tamaño de la fuente
+font-launcher-tip = Fuente (F11)
 fonts-loading = Cargando fuentes…
 font-size = tamaño de fuente
 font-size-tip = Tamaño de fuente
@@ -1001,6 +1002,7 @@ pan-zoom = Panorámica y zoom
 pan-zoom-tip = Vista general de la página: arrastre el rectángulo de vista para desplazarse; haga clic en otro lugar para centrar
 
 paragraph = Párrafo
+paragraph-launcher-tip = Párrafo
 paste = Pegar
 pick-an-output-file-first = Elija primero un archivo de salida
 # $w - ancho en píxeles
