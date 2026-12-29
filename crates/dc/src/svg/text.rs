@@ -3059,10 +3059,12 @@ mod small_caps_tests {
     /// unreduced here).
     #[test]
     fn reduced_style_carries_a_reduced_cs_size() {
-        let mut tb = TextBlock::default();
-        tb.small_caps = true;
-        tb.font_size = 0.1389;
-        tb.cs_size = Some(0.1389);
+        let tb = TextBlock {
+            small_caps: true,
+            font_size: 0.1389,
+            cs_size: Some(0.1389),
+            ..TextBlock::default()
+        };
         let runs = small_caps_runs(&tb, "Mixed", false, false).expect("the run set builds");
         assert_eq!(runs.styles.len(), 2);
         assert_eq!(runs.styles[1].size, Some(0.1389 * SMALL_CAPS_FACTOR));

@@ -496,7 +496,36 @@ impl TextMeasure for SheetTextMeasure {
 
 /// The text-block cells whose caches a text edit refreshes, in
 /// dependency order (`TxtHeight`'s formula references `TxtWidth`).
-const TEXT_DERIVED_CELLS: [&str; 2] = ["TxtWidth", "TxtHeight"];
+/// `pub` since #453's format writers pre-scan it in dc-ui (whether a
+/// clone-and-measure refresh pass is needed at all).
+pub const TEXT_DERIVED_CELLS: [&str; 2] = ["TxtWidth", "TxtHeight"];
+
+/// The `SetCellCache` refreshes for a shape whose FORMATTING changed
+/// (Size/Font/Case/bold — the text itself is untouched): measured
+/// against `post`, the document WITH the formatting writes applied,
+/// and the shape's own current display text. A format write that
+/// changes what the text paints like must refresh the text-derived
+/// caches in the same undo step — the renderer trusts the cached
+/// values over their formulas (CodeRabbit on PR #716). A no-op for
+/// shapes whose text-derived cells carry no TEXTWIDTH/TEXTHEIGHT
+/// formula.
+pub fn format_cache_refreshes(post: &Document, scope: &Scope) -> Vec<Box<dyn Command>> {
+    if let Scope::Shape { page, shape } = scope {
+        if let (Some(p), Ok(chain)) = (
+            post.pages.iter().find(|p| p.id == *page),
+            dc_core::shape_chain(post, *page, *shape),
+        ) {
+            if let Some(s) = vsdx::model::find_shape_by_id(&p.shapes, *shape) {
+                let text = crate::fields::text_sheet(post, s, &chain)
+                    .text
+                    .clone()
+                    .unwrap_or_default();
+                return text_cache_refreshes(post, scope, &text);
+            }
+        }
+    }
+    Vec::new()
+}
 
 /// One text edit, one undo step: the [`SetText`] plus refreshed
 /// cached `V`s for every text-derived block cell whose effective
@@ -927,6 +956,65 @@ mod tests {
             s.cell("TxtHeight").unwrap().v
         );
         assert_eq!(restored.text, None);
+    }
+
+    /// The UI's format-change lane (CodeRabbit on PR #716): a
+    /// Character/Paragraph edit never touches TheText, so the
+    /// text-edit macro does not run — `format_cache_refreshes`
+    /// measures the shape's EXISTING text and returns the cache
+    /// refreshes alone (no SetText), under the same V-only law.
+    #[test]
+    fn format_cache_refreshes_measure_the_existing_text() {
+        let mut doc = Document::default();
+        let mut shape = text_aware_shape();
+        shape.sheet.text = Some("a considerably longer label that cannot fit one line".into());
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape],
+            ..vsdx::model::Page::default()
+        });
+        let scope = Scope::Shape { page: 0, shape: 0 };
+        let mut cmds = format_cache_refreshes(&doc, &scope);
+        assert!(
+            !cmds.is_empty(),
+            "the TEXTWIDTH/TEXTHEIGHT formulas refresh without a text edit"
+        );
+        for c in cmds.iter_mut() {
+            c.apply(&mut doc).unwrap();
+        }
+        let after = &doc.pages[0].shapes[0].sheet;
+        let tw: f64 = after
+            .cell("TxtWidth")
+            .unwrap()
+            .v
+            .clone()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            tw > 2.0,
+            "the cached V follows the EXISTING text (MAX(Width, TEXTWIDTH)): {tw}"
+        );
+        assert_eq!(
+            after.cell("TxtWidth").unwrap().f,
+            Some("MAX(Width,TEXTWIDTH(TheText))".into()),
+            "V-only: the formula is untouched"
+        );
+        // The text itself was never edited.
+        assert_eq!(
+            after.text.as_deref(),
+            Some("a considerably longer label that cannot fit one line")
+        );
+        // A shape with no text-derived cells refreshes nothing.
+        let mut bare_doc = Document::default();
+        let mut bare = Shape::default();
+        bare.sheet.text = Some("label".into());
+        bare_doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![bare],
+            ..vsdx::model::Page::default()
+        });
+        assert!(format_cache_refreshes(&bare_doc, &scope).is_empty());
     }
 
     /// PR #284 review round 4: a finite zero measurement refreshes
