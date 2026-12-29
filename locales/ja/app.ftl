@@ -1301,6 +1301,14 @@ undo-move-vertex = 頂点 { $n } を移動
 undo-resize-shape = 図形 { $id } のサイズを変更
 undo-set-cell = { $name } を設定
 undo-set-section-cell = { $section }.{ $cell } を設定
+undo-text-align = 段落の配置を設定
+undo-text-bold = 太字の切り替え
+undo-text-bullets = 箇条書きの切り替え
+undo-text-case = 文字種の設定
+undo-text-indent = 段落のインデントを設定
+undo-text-italic = 斜体の切り替え
+undo-text-strikethrough = 取り消し線の切り替え
+undo-text-underline = 下線の切り替え
 undo-ungroup-n =
     { $n ->
        *[other] { $n } 個のグループを解除

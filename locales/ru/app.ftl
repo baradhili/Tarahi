@@ -1366,6 +1366,14 @@ undo-move-vertex = переместить вершину { $n }
 undo-resize-shape = изменить размер фигуры { $id }
 undo-set-cell = задать { $name }
 undo-set-section-cell = задать { $section }.{ $cell }
+undo-text-align = Задать выравнивание абзаца
+undo-text-bold = Переключить полужирный
+undo-text-bullets = Переключить маркеры
+undo-text-case = Задать регистр текста
+undo-text-indent = Задать отступ абзаца
+undo-text-italic = Переключить курсив
+undo-text-strikethrough = Переключить зачеркнутый
+undo-text-underline = Переключить подчеркивание
 undo-ungroup-n =
     { $n ->
         [one] разгруппировать { $n } группу

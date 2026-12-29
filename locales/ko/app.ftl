@@ -1303,6 +1303,14 @@ undo-move-vertex = 꼭짓점 { $n } 이동
 undo-resize-shape = 셰이프 { $id } 크기 조정
 undo-set-cell = { $name } 설정
 undo-set-section-cell = { $section }.{ $cell } 설정
+undo-text-align = 단락 맞춤 설정
+undo-text-bold = 굵게 전환
+undo-text-bullets = 글머리 기호 전환
+undo-text-case = 대/소문자 설정
+undo-text-indent = 단락 들여쓰기 설정
+undo-text-italic = 기울임꼴 전환
+undo-text-strikethrough = 취소선 전환
+undo-text-underline = 밑줄 전환
 undo-ungroup-n =
     { $n ->
        *[other] 그룹 { $n }개 해제

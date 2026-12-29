@@ -1336,6 +1336,14 @@ undo-move-vertex = mover vértice { $n }
 undo-resize-shape = redimensionar forma { $id }
 undo-set-cell = definir { $name }
 undo-set-section-cell = definir { $section }.{ $cell }
+undo-text-align = Definir alinhamento do parágrafo
+undo-text-bold = Alternar negrito
+undo-text-bullets = Alternar marcadores
+undo-text-case = Definir maiúsculas e minúsculas
+undo-text-indent = Definir recuo do parágrafo
+undo-text-italic = Alternar itálico
+undo-text-strikethrough = Alternar riscado
+undo-text-underline = Alternar sublinhado
 undo-ungroup-n =
     { $n ->
         [one] desagrupar um grupo

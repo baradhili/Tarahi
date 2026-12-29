@@ -1,0 +1,181 @@
+//! #453 (FS-051): the Home ▸ Font/Paragraph command writes — every
+//! toggle commits its Character/Paragraph row-0 cell(s) across the
+//! selection as ONE undo step, and undo restores the prior state.
+
+use super::*;
+
+/// A placed, selected rectangle with text — the fixture every
+/// text-format command writes against.
+fn selected_text_shape(h: &mut Harness<'_, App>) -> (i64, i64) {
+    let (page, shape) = place_master(h, 2); // Rectangle, placed selected
+    h.state_mut().debug_set_shape_text_for_test(shape, "label");
+    h.run();
+    (page, shape)
+}
+
+/// The toggles' write/undo round trips: each click flips its own
+/// cell(s), `debug_undo_len` advances by exactly one, and Ctrl+Z
+/// restores the previous value.
+#[test]
+fn textfmt_toggles_write_and_undo_as_single_steps() {
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let undo0 = h.state().debug_undo_len();
+    let row = |h: &Harness<'_, App>, sec: &str, cell: &str| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, sec, cell)
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    let run = |h: &mut Harness<'_, App>, a: dc_ui::ribbon::Action| {
+        h.state_mut().debug_dispatch_for_test(a);
+        h.run();
+    };
+
+    // Bold: Style 0 → 1, one undo step; toggle again → 0.
+    run(&mut h, dc_ui::ribbon::Action::TextBold);
+    assert_eq!(row(&h, "Character", "Style"), Some(1.0));
+    assert_eq!(h.state().debug_undo_len(), undo0 + 1, "one undo step");
+    run(&mut h, dc_ui::ribbon::Action::TextBold);
+    assert_eq!(row(&h, "Character", "Style"), Some(0.0));
+    // Italic composes onto the Style bits: 0 → 2, +bold → 3.
+    run(&mut h, dc_ui::ribbon::Action::TextItalic);
+    run(&mut h, dc_ui::ribbon::Action::TextBold);
+    assert_eq!(row(&h, "Character", "Style"), Some(3.0));
+    // Underline is Style bit 4: 3 → 7; back off → 3.
+    run(&mut h, dc_ui::ribbon::Action::TextUnderline);
+    assert_eq!(row(&h, "Character", "Style"), Some(7.0));
+    run(&mut h, dc_ui::ribbon::Action::TextUnderline);
+    assert_eq!(row(&h, "Character", "Style"), Some(3.0));
+    // Strikethru is its own cell.
+    run(&mut h, dc_ui::ribbon::Action::TextStrike);
+    assert_eq!(row(&h, "Character", "Strikethru"), Some(1.0));
+    run(&mut h, dc_ui::ribbon::Action::TextStrike);
+    assert_eq!(row(&h, "Character", "Strikethru"), Some(0.0));
+
+    // Ctrl+Z undoes ONE toggle at a time (the last: strike-off).
+    let before_undo = row(&h, "Character", "Strikethru");
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    assert_eq!(
+        row(&h, "Character", "Strikethru"),
+        Some(1.0),
+        "undo restored the strike-on step: {:?} → {before_undo:?}",
+        row(&h, "Character", "Strikethru")
+    );
+    // 8 toggles, one undone: the stack holds 7 above the fixture's.
+    assert_eq!(h.state().debug_undo_len(), undo0 + 7);
+}
+
+/// The Change Case rows (453-D4): Case 0/1/2 and Style bit 8, the
+/// other Style bits preserved.
+#[test]
+fn textfmt_case_rows_write_case_and_small_caps() {
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let run = |h: &mut Harness<'_, App>, a: dc_ui::ribbon::Action| {
+        h.state_mut().debug_dispatch_for_test(a);
+        h.run();
+    };
+    let row = |h: &Harness<'_, App>, cell: &str| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Character", cell)
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    use dc_ui::ribbon::TextCaseKind as K;
+    run(&mut h, dc_ui::ribbon::Action::TextCase(K::AllCaps));
+    assert_eq!(row(&h, "Case"), Some(1.0));
+    run(&mut h, dc_ui::ribbon::Action::TextCase(K::InitialCaps));
+    assert_eq!(row(&h, "Case"), Some(2.0));
+    // Small caps: Case back to 0, Style bit 8 set.
+    run(&mut h, dc_ui::ribbon::Action::TextCase(K::SmallCaps));
+    assert_eq!(row(&h, "Case"), Some(0.0));
+    assert_eq!(row(&h, "Style"), Some(8.0));
+    // Bold composes with small caps (bit 1 | 8 = 9) and clearing the
+    // case keeps it.
+    run(&mut h, dc_ui::ribbon::Action::TextBold);
+    assert_eq!(row(&h, "Style"), Some(9.0));
+    run(&mut h, dc_ui::ribbon::Action::TextCase(K::Normal));
+    assert_eq!(row(&h, "Case"), Some(0.0));
+    assert_eq!(row(&h, "Style"), Some(1.0), "bit 8 cleared, bit 1 kept");
+}
+
+/// Alignment (B7) and bullets (B8): HorzAlign writes the picked
+/// value; the bullet toggle writes the #437 row (Bullet=1 +
+/// IndLeft=0.25 + IndFirst=-0.25) and OFF writes Bullet=0 only.
+#[test]
+fn textfmt_align_and_bullets_write_their_rows() {
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let undo0 = h.state().debug_undo_len();
+    let run = |h: &mut Harness<'_, App>, a: dc_ui::ribbon::Action| {
+        h.state_mut().debug_dispatch_for_test(a);
+        h.run();
+    };
+    let para = |h: &Harness<'_, App>, cell: &str| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Paragraph", cell)
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    for v in [2u8, 0, 1, 3] {
+        run(&mut h, dc_ui::ribbon::Action::TextAlign(v));
+        assert_eq!(para(&h, "HorzAlign"), Some(v as f64));
+    }
+    assert_eq!(h.state().debug_undo_len(), undo0 + 4, "one step per pick");
+
+    run(&mut h, dc_ui::ribbon::Action::TextBullets);
+    assert_eq!(para(&h, "Bullet"), Some(1.0));
+    assert_eq!(para(&h, "IndLeft"), Some(0.25));
+    assert_eq!(para(&h, "IndFirst"), Some(-0.25));
+    // The rendered page carries the round-bullet glyph path (#437).
+    let svg = h.state().debug_page_svg().expect("page renders");
+    assert!(
+        svg.contains("a0.14 0.14 0 1 0 0.28 0"),
+        "the bullet glyph paints: {svg}"
+    );
+    // Toggle off: the glyph is gone, the indents stay as authored.
+    run(&mut h, dc_ui::ribbon::Action::TextBullets);
+    let plain = h.state().debug_page_svg().expect("page renders");
+    assert!(
+        !plain.contains("a0.14 0.14 0 1 0 0.28 0"),
+        "no bullet glyph: {plain}"
+    );
+    assert_eq!(para(&h, "Bullet"), Some(0.0));
+    assert_eq!(para(&h, "IndLeft"), Some(0.25), "OFF leaves the indents");
+}
+
+/// Indent ± (B9, 453-D6): one 0.5 in `DefaultTabStop` step per click,
+/// floored at 0, one undo each.
+#[test]
+fn textfmt_indent_steps_one_tab_stop_per_click() {
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let undo0 = h.state().debug_undo_len();
+    let run = |h: &mut Harness<'_, App>, a: dc_ui::ribbon::Action| {
+        h.state_mut().debug_dispatch_for_test(a);
+        h.run();
+    };
+    let ind_left = |h: &Harness<'_, App>| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Paragraph", "IndLeft")
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    run(&mut h, dc_ui::ribbon::Action::TextIndentMore);
+    assert!((ind_left(&h).unwrap() - 0.5).abs() < 1e-9);
+    run(&mut h, dc_ui::ribbon::Action::TextIndentMore);
+    assert!((ind_left(&h).unwrap() - 1.0).abs() < 1e-9);
+    assert_eq!(h.state().debug_undo_len(), undo0 + 2, "two clicks, two steps");
+    run(&mut h, dc_ui::ribbon::Action::TextIndentLess);
+    run(&mut h, dc_ui::ribbon::Action::TextIndentLess);
+    assert!((ind_left(&h).unwrap() - 0.0).abs() < 1e-9);
+    // Below the floor stays at 0.
+    run(&mut h, dc_ui::ribbon::Action::TextIndentLess);
+    assert!((ind_left(&h).unwrap() - 0.0).abs() < 1e-9, "floored at 0");
+}

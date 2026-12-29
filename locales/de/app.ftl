@@ -1410,6 +1410,14 @@ undo-set-cell = { $name } gesetzt
 # $section - Abschnittsname
 # $cell - Zellenname
 undo-set-section-cell = { $section }.{ $cell } gesetzt
+undo-text-align = Absatzausrichtung festlegen
+undo-text-bold = Fett umschalten
+undo-text-bullets = Aufzählungszeichen umschalten
+undo-text-case = Groß-/Kleinschreibung festlegen
+undo-text-indent = Absatzeinzug festlegen
+undo-text-italic = Kursiv umschalten
+undo-text-strikethrough = Durchgestrichen umschalten
+undo-text-underline = Unterstrichen umschalten
 # $n - Gruppenanzahl
 undo-ungroup-n =
     { $n ->

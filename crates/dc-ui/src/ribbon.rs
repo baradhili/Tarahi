@@ -191,6 +191,21 @@ pub enum ShowFrom {
     Current,
 }
 
+/// #453 B12 (453-D4): one Change Case row and the Character row-0
+/// write it commits — `Case` 0/1/2 per the ShapeSheet reference,
+/// small caps as `Style` bit 8 (#700 renders both).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextCaseKind {
+    /// `Case = 0`, bit 8 cleared.
+    Normal,
+    /// `Case = 1`, bit 8 cleared.
+    AllCaps,
+    /// `Case = 2`, bit 8 cleared.
+    InitialCaps,
+    /// `Case = 0`, bit 8 set.
+    SmallCaps,
+}
+
 /// Everything the ribbon can ask the app to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -299,6 +314,25 @@ pub enum Action {
     /// palette on #73's `ColorTarget::Text` (the Character row-0
     /// Color cell, written across the whole selection).
     TextColorMenu,
+    /// #453 (FS-051): Home ▸ Font — toggle Character row-0 `Style`
+    /// bit 1 (Bold), 2 (Italic), 4 (Underline) across the selection,
+    /// one undo step.
+    TextBold,
+    TextItalic,
+    TextUnderline,
+    /// #453: toggle `Strikethru` (0/1).
+    TextStrike,
+    /// #453 B12 (453-D4): a Change Case row — `Char.Case` and/or
+    /// `Style` bit 8 per the kind.
+    TextCase(TextCaseKind),
+    /// #453 B7: `Para.HorzAlign` 0 left / 1 center / 2 right / 3
+    /// justify (radio behaviour — every pick writes the value).
+    TextAlign(u8),
+    /// #453 B8 (453-D1): toggle the #437 bullet row on/off.
+    TextBullets,
+    /// #453 B9 (453-D6): indent one `DefaultTabStop` step in/out.
+    TextIndentLess,
+    TextIndentMore,
     FontGrow,
     FontShrink,
     RotateLeft,

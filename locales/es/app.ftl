@@ -1483,6 +1483,14 @@ undo-set-cell = establecer { $name }
 # $section - nombre de la sección
 # $cell - nombre de la celda
 undo-set-section-cell = establecer { $section }.{ $cell }
+undo-text-align = Establecer alineación de párrafo
+undo-text-bold = Alternar negrita
+undo-text-bullets = Alternar viñetas
+undo-text-case = Establecer mayús./minús.
+undo-text-indent = Establecer sangría de párrafo
+undo-text-italic = Alternar cursiva
+undo-text-strikethrough = Alternar tachado
+undo-text-underline = Alternar subrayado
 # $n - número de grupos
 undo-ungroup-n =
     { $n ->

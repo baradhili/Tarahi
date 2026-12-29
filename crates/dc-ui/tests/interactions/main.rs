@@ -535,3 +535,4 @@ mod pane_snapshots;
 mod panels_find_replace;
 mod snap_guides;
 mod stencil_pane;
+mod text_format;

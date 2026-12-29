@@ -1305,6 +1305,14 @@ undo-move-vertex = 移动顶点 { $n }
 undo-resize-shape = 调整形状 { $id } 的大小
 undo-set-cell = 设置 { $name }
 undo-set-section-cell = 设置 { $section }.{ $cell }
+undo-text-align = 设置段落对齐方式
+undo-text-bold = 切换加粗
+undo-text-bullets = 切换项目符号
+undo-text-case = 设置大小写
+undo-text-indent = 设置段落缩进
+undo-text-italic = 切换倾斜
+undo-text-strikethrough = 切换删除线
+undo-text-underline = 切换下划线
 undo-ungroup-n =
     { $n ->
        *[other] 取消组合 { $n } 个组合

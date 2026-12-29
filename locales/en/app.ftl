@@ -1537,6 +1537,14 @@ undo-set-cell = set { $name }
 # $section (String) - section name
 # $cell (String) - cell name
 undo-set-section-cell = set { $section }.{ $cell }
+undo-text-align = set paragraph alignment
+undo-text-bold = toggle bold
+undo-text-bullets = toggle bullets
+undo-text-case = set text case
+undo-text-indent = set paragraph indent
+undo-text-italic = toggle italic
+undo-text-strikethrough = toggle strikethrough
+undo-text-underline = toggle underline
 # $n (Number) - group count
 undo-ungroup-n =
     { $n ->

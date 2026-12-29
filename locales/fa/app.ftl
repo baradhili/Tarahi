@@ -1400,6 +1400,14 @@ undo-set-cell = تنظیم { $name }
 # $section - نام بخش
 # $cell - نام سلول
 undo-set-section-cell = تنظیم { $section }.{ $cell }
+undo-text-align = تنظیم ترازبندی پاراگراف
+undo-text-bold = تغییر حالت درشت
+undo-text-bullets = تغییر حالت فهرست نقطه‌ای
+undo-text-case = تنظیم بزرگی و کوچکی حروف
+undo-text-indent = تنظیم تورفتگی پاراگراف
+undo-text-italic = تغییر حالت مورب
+undo-text-strikethrough = تغییر حالت خط‌خورده
+undo-text-underline = تغییر حالت زیرخط
 # $n - تعداد گروه‌ها
 undo-ungroup-n =
     { $n ->

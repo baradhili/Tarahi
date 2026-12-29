@@ -302,6 +302,18 @@ impl App {
             }
             Action::FontGrow => self.nudge_char_size(1.0),
             Action::FontShrink => self.nudge_char_size(-1.0),
+            // #453 (FS-051): the Font/Paragraph command writes — each
+            // routes to its textfmt helper (one whole-selection Macro,
+            // one undo step).
+            Action::TextBold => self.toggle_char_style(1),
+            Action::TextItalic => self.toggle_char_style(2),
+            Action::TextUnderline => self.toggle_char_style(4),
+            Action::TextStrike => self.toggle_char_strike(),
+            Action::TextCase(kind) => self.set_char_case(kind),
+            Action::TextAlign(v) => self.set_para_horz_align(v),
+            Action::TextBullets => self.toggle_bullets(),
+            Action::TextIndentLess => self.nudge_indent(true),
+            Action::TextIndentMore => self.nudge_indent(false),
             Action::RotateLeft => self.rotate_selection(90.0),
             Action::RotateRight => self.rotate_selection(-90.0),
             Action::Group => self.group_selection(),

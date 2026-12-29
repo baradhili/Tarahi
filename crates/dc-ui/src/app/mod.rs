@@ -1479,6 +1479,7 @@ mod slideshow;
 mod snap;
 mod spell;
 mod tables;
+mod textfmt;
 mod tpl;
 
 #[cfg(test)]
