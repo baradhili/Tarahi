@@ -58,7 +58,15 @@ fn icon_paints_pixels_inside_content_row() {
     let mut h = common::kittest_harness()
         .with_size(egui::vec2(400.0, 120.0))
         .build_ui(|ui| {
-            content_row(ui, &groups, &mut |_a| {}, &mut |_| {}, &mut |_| {}, &mut |_| {}, &mut |_, _, _, _| {});
+            content_row(
+                ui,
+                &groups,
+                &mut |_a| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_, _, _, _| {},
+            );
         });
     h.run();
     let img = h.render().unwrap();
@@ -84,7 +92,15 @@ fn icon_paints_pixels_inside_content_row() {
                         .inner_margin(egui::Margin::symmetric(4, 3)),
                 )
                 .show(ui, |ui| {
-                    content_row(ui, &groups, &mut |_a| {}, &mut |_| {}, &mut |_| {}, &mut |_| {}, &mut |_, _, _, _| {})
+                    content_row(
+                        ui,
+                        &groups,
+                        &mut |_a| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                        &mut |_, _, _, _| {},
+                    )
                 });
         });
     h.run();

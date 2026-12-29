@@ -43,7 +43,8 @@ impl ComboValidate {
                 }
             }
             ComboValidate::SizePt => match raw.trim().parse::<f64>() {
-                Ok(pt) if (crate::app::CHAR_SIZE_PT.0..=crate::app::CHAR_SIZE_PT.1).contains(&pt) =>
+                Ok(pt)
+                    if (crate::app::CHAR_SIZE_PT.0..=crate::app::CHAR_SIZE_PT.1).contains(&pt) =>
                 {
                     Ok(format!("{pt}"))
                 }
@@ -112,15 +113,24 @@ mod tests {
                         fonts.ready().is_none(),
                         fonts.ready().unwrap_or(&[]),
                     ));
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |pick| {
-                    picked.borrow_mut().push(pick.value);
-                }, &mut |_| {});
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |pick| {
+                        picked.borrow_mut().push(pick.value);
+                    },
+                    &mut |_| {},
+                );
             }
         });
         h.run();
         // Before the answer: the caret opens the list with the
         // disabled loading row — no family rows yet.
-        h.get_all_by_label_contains("(dropdown)").next().unwrap().click();
+        h.get_all_by_label_contains("(dropdown)")
+            .next()
+            .unwrap()
+            .click();
         h.run();
         h.run();
         assert!(

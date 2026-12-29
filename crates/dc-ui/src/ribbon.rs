@@ -5,9 +5,9 @@
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
-use self::control::{arrow_strip, ControlKind, ControlZone, MenuSource};
-pub use self::control::ToggleState;
 pub use self::combo::{ComboPick, ComboValidate};
+pub use self::control::ToggleState;
+use self::control::{arrow_strip, ControlKind, ControlZone, MenuSource};
 pub use self::dropdown::{MenuEntry, Sample};
 use crate::theme;
 
@@ -18,10 +18,10 @@ use crate::theme;
 pub mod combo;
 pub mod container_tools;
 pub mod control;
-pub mod dropdown;
 pub mod data;
 pub mod design;
 pub mod developer;
+pub mod dropdown;
 pub mod home;
 pub mod insert;
 pub mod review;
@@ -1875,7 +1875,11 @@ impl RibbonButton {
         self
     }
     pub fn selected(mut self, on: bool) -> Self {
-        self.check = if on { ToggleState::On } else { ToggleState::Off };
+        self.check = if on {
+            ToggleState::On
+        } else {
+            ToggleState::Off
+        };
         self
     }
     /// #452: the "partially on" state — outline chip, no fill.
@@ -2027,11 +2031,7 @@ impl RibbonButton {
         // contract (face, then arrow) holds under RTL too — the zones
         // are physical, only the tree order flips.
         on_rect(self, strip, ControlZone::Arrow, Some(popup_id));
-        let arrow = ui.interact(
-            strip,
-            cell.id.with("dc-ribbon-split-arrow"),
-            Sense::click(),
-        );
+        let arrow = ui.interact(strip, cell.id.with("dc-ribbon-split-arrow"), Sense::click());
         arrow.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.arrow_label())
         });
@@ -2112,8 +2112,14 @@ impl RibbonButton {
         // A zoned Split allocates its cell inert and interacts the two
         // zones separately (A5); every other control keeps the exact
         // historic single-response path.
-        let (r, cell) =
-            ui.allocate_exact_size(size, if self.split_zoned() { Sense::hover() } else { Sense::click() });
+        let (r, cell) = ui.allocate_exact_size(
+            size,
+            if self.split_zoned() {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
         on_rect(self, r, ControlZone::Face, None);
         let (resp, arrow, popup_id) = self.zoned_interacts(ui, r, true, cell, on_rect);
         // The caption is a painted galley — attach its text for
@@ -2215,12 +2221,11 @@ impl RibbonButton {
         let h = 22.0;
         // A14: a Combo's box carries its live VALUE — empty falls
         // back to the label (the shipped placeholder combos' pixels).
-        let box_text =
-            if self.kind == ControlKind::Combo && !self.value.is_empty() {
-                self.value.clone()
-            } else {
-                self.label.clone()
-            };
+        let box_text = if self.kind == ControlKind::Combo && !self.value.is_empty() {
+            self.value.clone()
+        } else {
+            self.label.clone()
+        };
         let gal = ui.painter().layout_no_wrap(
             box_text,
             egui::FontId::proportional(11.5),
@@ -2238,7 +2243,11 @@ impl RibbonButton {
         });
         let (r, cell) = ui.allocate_exact_size(
             Vec2::new(w, h),
-            if self.split_zoned() { Sense::hover() } else { Sense::click() },
+            if self.split_zoned() {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
         );
         on_rect(self, r, ControlZone::Face, None);
         let (resp, arrow, popup_id) = self.zoned_interacts(ui, r, false, cell, on_rect);
@@ -2416,7 +2425,10 @@ impl RibbonButton {
                 let strip = arrow_strip(r, false);
                 let te_r = Rect::from_min_max(
                     Pos2::new(icon_r.right() + 3.0, r.top() + 2.0),
-                    Pos2::new((strip.left() - 2.0).max(icon_r.right() + 4.0), r.bottom() - 2.0),
+                    Pos2::new(
+                        (strip.left() - 2.0).max(icon_r.right() + 4.0),
+                        r.bottom() - 2.0,
+                    ),
                 );
                 let te = egui::TextEdit::singleline(&mut ed.buffer)
                     .frame(egui::Frame::NONE)

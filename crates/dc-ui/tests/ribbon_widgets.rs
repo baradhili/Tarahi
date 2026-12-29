@@ -16,7 +16,13 @@ fn small_button(b: RibbonButton) -> egui_kittest::Harness<'static, ()> {
         .with_size(egui::vec2(220.0, 60.0))
         .build_ui(move |ui| {
             dc_ui::theme::install(ui.ctx());
-            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
         });
     h.run();
     h
@@ -41,18 +47,14 @@ fn check_button_publishes_its_state() {
         // stable) — the classic Debug-adapter shim routes it through
         // `format!`.
         struct DebugFn<F: Fn(&mut std::fmt::Formatter<'_>) -> std::fmt::Result>(F);
-        impl<F: Fn(&mut std::fmt::Formatter<'_>) -> std::fmt::Result> std::fmt::Debug
-            for DebugFn<F>
-        {
+        impl<F: Fn(&mut std::fmt::Formatter<'_>) -> std::fmt::Result> std::fmt::Debug for DebugFn<F> {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 (self.0)(f)
             }
         }
         let s = format!(
             "{:?}",
-            DebugFn(|f| {
-                egui_kittest::kittest::debug_fmt_node(&node, f)
-            })
+            DebugFn(|f| { egui_kittest::kittest::debug_fmt_node(&node, f) })
         );
         assert!(s.contains(want), "accesskit node {s:?} lacks {want:?}");
     };
@@ -89,15 +91,33 @@ fn check_tri_state_paints_three_states() {
             ui.horizontal(|ui| {
                 RibbonButton::new(Icon::Grid, "Off", Action::ToggleGrid)
                     .check()
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+                    .show_small(
+                        ui,
+                        &mut |_, _, _, _| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                    );
                 RibbonButton::new(Icon::Rulers, "On", Action::ToggleRulers)
                     .check()
                     .selected(true)
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+                    .show_small(
+                        ui,
+                        &mut |_, _, _, _| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                    );
                 RibbonButton::new(Icon::Grid, "Mixed", Action::ToggleGrid)
                     .check()
                     .mixed()
-                    .show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+                    .show_small(
+                        ui,
+                        &mut |_, _, _, _| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                    );
             });
         });
     h.run();
@@ -131,9 +151,8 @@ fn every_kind_paints_one_labeled_face() {
         ),
         (
             "RowsMenu",
-            RibbonButton::new(Icon::ShapeSheet, "RowsMenu", Action::ShowShapeSheet).menu(vec![
-                MenuEntry::new("Row", true, Action::ShowPageSheet),
-            ]),
+            RibbonButton::new(Icon::ShapeSheet, "RowsMenu", Action::ShowShapeSheet)
+                .menu(vec![MenuEntry::new("Row", true, Action::ShowPageSheet)]),
         ),
     ];
     for (label, b) in cases {
@@ -178,7 +197,11 @@ fn zoned_split_publishes_two_labels_and_the_strip_geometry() {
     // The face registers over the FULL control (the strip rides on
     // top — the last-registered widget wins its clicks); the strip
     // hugs the control's right edge.
-    assert_eq!(strip.right(), face_r.right(), "the strip hugs the right edge");
+    assert_eq!(
+        strip.right(),
+        face_r.right(),
+        "the strip hugs the right edge"
+    );
     assert_eq!(strip.top(), face_r.top());
     assert_eq!(strip.bottom(), face_r.bottom());
     assert!(
@@ -202,7 +225,13 @@ fn zoned_split_reports_both_zones_in_paint_order() {
             .with_size(egui::vec2(220.0, 60.0))
             .build_ui(|ui| {
                 dc_ui::theme::install(ui.ctx());
-                b.show_small(ui, &mut |_btn, r, z, _id| zones.push((z, r.width())), &mut |_| {}, &mut |_| {}, &mut |_| {});
+                b.show_small(
+                    ui,
+                    &mut |_btn, r, z, _id| zones.push((z, r.width())),
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
             });
         h.run();
     }
@@ -251,7 +280,7 @@ fn live_zoned_split() -> (Fired, PopupIdCell, egui_kittest::Harness<'static, ()>
                     },
                     &mut |_a| picks += 1,
                     &mut |_| {},
-                    &mut |_| {}
+                    &mut |_| {},
                 );
                 if click != dc_ui::ribbon::ButtonClick::None {
                     picks += 1;
@@ -270,7 +299,10 @@ fn arrow_click_opens_rows_and_fires_nothing() {
     use egui_kittest::kittest::Queryable;
     let (fired, _pid, mut h) = live_zoned_split();
     // The arrow zone: click it.
-    h.get_all_by_label_contains("(dropdown)").next().unwrap().click();
+    h.get_all_by_label_contains("(dropdown)")
+        .next()
+        .unwrap()
+        .click();
     h.run();
     h.run(); // the popup paints one frame later
     assert!(
@@ -307,7 +339,9 @@ fn arrow_click_opens_rows_and_fires_nothing() {
 fn menu_hit_opens_the_popup_by_id() {
     use egui_kittest::kittest::Queryable;
     let (fired, popup_id, mut h) = live_zoned_split();
-    let id = popup_id.get().expect("the arrow zone reported its popup id");
+    let id = popup_id
+        .get()
+        .expect("the arrow zone reported its popup id");
     egui::Popup::open_id(&h.ctx, id);
     h.run();
     h.run();
@@ -336,9 +370,13 @@ fn big_zoned_split_caption_stays_the_face() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                let click = b.show_big(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
-                &mut |_| {}
-            );
+                let click = b.show_big(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
                 if click != dc_ui::ribbon::ButtonClick::None {
                     picks += 1;
                 }
@@ -401,12 +439,7 @@ fn furnished_rows_commit_and_close() {
     use std::cell::Cell;
     dc_ui::i18n::pin_english();
     let fired = std::rc::Rc::new(Cell::new(0u32));
-    let b = RibbonButton::new(
-        Icon::ShapeSheet,
-        "Furnished",
-        Action::ShowShapeSheet,
-    )
-    .menu(vec![
+    let b = RibbonButton::new(Icon::ShapeSheet, "Furnished", Action::ShowShapeSheet).menu(vec![
         MenuEntry::new("Grid", true, Action::ToggleGrid).check(ToggleState::On),
         MenuEntry::new("Rulers", true, Action::ToggleRulers)
             .check(ToggleState::Off)
@@ -420,9 +453,13 @@ fn furnished_rows_commit_and_close() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
-                &mut |_| {}
-            );
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
                 fired.set(fired.get() + picks);
             }
         });
@@ -475,9 +512,13 @@ fn submenu_opens_beside_and_commit_closes_the_chain() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
-                &mut |_| {}
-            );
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
                 fired.set(fired.get() + picks);
             }
         });
@@ -513,7 +554,10 @@ fn submenu_opens_beside_and_commit_closes_the_chain() {
     // bridge the last-frame popup rect provides).
     h.get_by_label("Child B").hover();
     h.run();
-    assert!(h.query_by_label("Top").is_some(), "the parent menu stays open over the child");
+    assert!(
+        h.query_by_label("Top").is_some(),
+        "the parent menu stays open over the child"
+    );
     // A commit inside the chain closes the WHOLE chain.
     h.get_by_label("Child A").click();
     h.run();
@@ -538,7 +582,13 @@ fn submenu_flips_side_at_a_narrow_window() {
             dc_ui::theme::install(ui.ctx());
             ui.horizontal(|ui| {
                 ui.add_space(370.0);
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
             });
         });
     h.run();
@@ -581,7 +631,13 @@ fn submenu_chain_survives_the_pointer_crossing() {
         .with_size(egui::vec2(520.0, 120.0))
         .build_ui(|ui| {
             dc_ui::theme::install(ui.ctx());
-            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
         });
     h.run();
     h.get_by_label("Cascade").click();
@@ -644,9 +700,13 @@ fn tall_menu_scrolls_to_the_last_row() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
-                &mut |_| {}
-            );
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
                 fired.set(fired.get() + picks);
             }
         });
@@ -733,20 +793,15 @@ fn sample_rows_paint_the_renderers_geometry() {
     dc_ui::i18n::pin_english();
     let fired = std::rc::Rc::new(Cell::new(0u32));
     let b = RibbonButton::new(Icon::Shapes, "Samples", dc_ui::ribbon::Action::Macros).menu(vec![
-        MenuEntry::new("Hairline", true, dc_ui::ribbon::Action::Macros)
-            .sample(Sample::Weight(0.0)),
-        MenuEntry::new("1 pt", true, dc_ui::ribbon::Action::Macros)
-            .sample(Sample::Weight(0.01389)),
-        MenuEntry::new("4 pt", true, dc_ui::ribbon::Action::Macros)
-            .sample(Sample::Weight(0.05556)),
+        MenuEntry::new("Hairline", true, dc_ui::ribbon::Action::Macros).sample(Sample::Weight(0.0)),
+        MenuEntry::new("1 pt", true, dc_ui::ribbon::Action::Macros).sample(Sample::Weight(0.01389)),
+        MenuEntry::new("4 pt", true, dc_ui::ribbon::Action::Macros).sample(Sample::Weight(0.05556)),
         MenuEntry::new("Dash", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(2)),
         MenuEntry::new("Dash Dot", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(4)),
         MenuEntry::new("Fine Dot", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(10)),
-        MenuEntry::new("Triangle", true, dc_ui::ribbon::Action::Macros)
-            .sample(Sample::Arrow(4)),
+        MenuEntry::new("Triangle", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(4)),
         MenuEntry::new("Open V", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(1)),
-        MenuEntry::new("Diamond", true, dc_ui::ribbon::Action::Macros)
-            .sample(Sample::Arrow(22)),
+        MenuEntry::new("Diamond", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(22)),
         MenuEntry::new("Ring", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(20)),
     ]);
     let mut h = common::kittest_harness()
@@ -756,9 +811,13 @@ fn sample_rows_paint_the_renderers_geometry() {
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
                 let mut picks = 0u32;
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| picks += 1, &mut |_| {},
-                &mut |_| {}
-            );
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
                 fired.set(fired.get() + picks);
             }
         });
@@ -766,8 +825,14 @@ fn sample_rows_paint_the_renderers_geometry() {
     h.get_by_label("Samples").click();
     h.run();
     h.run();
-    for row in ["Hairline", "1 pt", "4 pt", "Dash", "Dash Dot", "Fine Dot", "Triangle", "Open V", "Diamond", "Ring"] {
-        assert!(h.query_by_label(row).is_some(), "the {row} sample row renders");
+    for row in [
+        "Hairline", "1 pt", "4 pt", "Dash", "Dash Dot", "Fine Dot", "Triangle", "Open V",
+        "Diamond", "Ring",
+    ] {
+        assert!(
+            h.query_by_label(row).is_some(),
+            "the {row} sample row renders"
+        );
     }
     // A sample row commits and closes like any row.
     h.get_by_label("Dash").click();
@@ -812,20 +877,30 @@ fn combo_picks_carry_their_value() {
             let actions = actions.clone();
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_a| {
-                    actions.set(actions.get() + 1);
-                }, &mut |pick: ComboPick| picked.borrow_mut().push(pick),
-                    &mut |_| {}
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| {
+                        actions.set(actions.get() + 1);
+                    },
+                    &mut |pick: ComboPick| picked.borrow_mut().push(pick),
+                    &mut |_| {},
                 );
             }
         });
     h.run();
     // The control's a11y name is its label; the VALUE is painted in
     // the box (pinned by the golden below).
-    assert!(h.query_by_label("Font").is_some(), "the control answers to its name");
+    assert!(
+        h.query_by_label("Font").is_some(),
+        "the control answers to its name"
+    );
     // A15: the CARET zone opens the plain-row list — the box itself
     // arms the inline edit.
-    h.get_all_by_label_contains("(dropdown)").next().unwrap().click();
+    h.get_all_by_label_contains("(dropdown)")
+        .next()
+        .unwrap()
+        .click();
     h.run();
     h.run();
     assert!(h.query_by_label("Carlito").is_some(), "the row list opened");
@@ -838,7 +913,10 @@ fn combo_picks_carry_their_value() {
     assert_eq!(actions.get(), 0, "the Action channel did not fire");
     assert!(h.query_by_label("Noto Sans").is_none(), "the list closed");
     // The golden: the live value in the box, the caret beside it.
-    h.get_all_by_label_contains("(dropdown)").next().unwrap().click();
+    h.get_all_by_label_contains("(dropdown)")
+        .next()
+        .unwrap()
+        .click();
     h.run();
     h.run();
     h.snapshot_options(
@@ -862,10 +940,19 @@ fn combo_without_a_value_falls_back_to_the_label() {
         .with_size(egui::vec2(200.0, 60.0))
         .build_ui(|ui| {
             dc_ui::theme::install(ui.ctx());
-            b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
         });
     h.run();
-    assert!(h.query_by_label("Calibri").is_some(), "the label paints as the box text");
+    assert!(
+        h.query_by_label("Calibri").is_some(),
+        "the label paints as the box text"
+    );
 }
 
 /// #452 A15: the combo's inline edit — a face click arms the edit
@@ -892,9 +979,15 @@ fn combo_inline_edit_commits_valid_and_rejects_invalid() {
             let notes = notes.clone();
             move |ui| {
                 dc_ui::theme::install(ui.ctx());
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |pick: ComboPick| {
-                    picked.borrow_mut().push(pick.value);
-                }, &mut |note: &str| notes.borrow_mut().push(note.to_string()));
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |pick: ComboPick| {
+                        picked.borrow_mut().push(pick.value);
+                    },
+                    &mut |note: &str| notes.borrow_mut().push(note.to_string()),
+                );
             }
         });
     h.run();
@@ -928,7 +1021,11 @@ fn combo_inline_edit_commits_valid_and_rejects_invalid() {
     h.get_by_label("Size").type_text("999");
     h.key_press(egui::Key::Enter);
     h.run();
-    assert_eq!(picked.borrow().len(), 1, "the invalid edit committed nothing");
+    assert_eq!(
+        picked.borrow().len(),
+        1,
+        "the invalid edit committed nothing"
+    );
     assert_eq!(notes.borrow().len(), 1, "the invalid edit routed its note");
     assert!(
         notes.borrow()[0].contains("4"),
@@ -951,4 +1048,3 @@ fn combo_inline_edit_commits_valid_and_rejects_invalid() {
     assert_eq!(picked.borrow().len(), 1, "a non-number committed nothing");
     assert_eq!(notes.borrow().len(), 2, "a non-number routed its note");
 }
-

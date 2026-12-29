@@ -126,11 +126,7 @@ pub fn registry(ctx: &TabCtx) -> Vec<CommandEntry> {
 /// The arrow zone's registry entry (#452 A17, I2): dropdown-suffixed
 /// label, `flyout` set — running it opens the control's dropdown
 /// instead of dispatching the nominal action.
-fn arrow_entry(
-    tab: Tab,
-    b: &ribbon::RibbonButton,
-    eb: &ribbon::RibbonButton,
-) -> CommandEntry {
+fn arrow_entry(tab: Tab, b: &ribbon::RibbonButton, eb: &ribbon::RibbonButton) -> CommandEntry {
     let mut e = entry(
         tab,
         b.icon,
@@ -178,7 +174,15 @@ fn flatten_row(
         m.action,
     ));
     for (c, ec) in m.submenu.iter().zip(em.submenu.iter()) {
-        flatten_row(out, tab, b, c, ec, avail && m.enabled, (m.action, &m.label, &em.label));
+        flatten_row(
+            out,
+            tab,
+            b,
+            c,
+            ec,
+            avail && m.enabled,
+            (m.action, &m.label, &em.label),
+        );
     }
 }
 
@@ -636,31 +640,42 @@ mod tests {
     #[test]
     fn nested_submenu_rows_flatten() {
         crate::i18n::pin_english();
-        let deep = ribbon::MenuEntry::new("Deep", true, Action::ToggleGrid)
-            .submenu(vec![ribbon::MenuEntry::new(
-                "Deeper",
-                true,
-                Action::ToggleRulers,
-            )]);
-        let twin = ribbon::MenuEntry::new("Deep", true, Action::ToggleGrid)
-            .submenu(vec![ribbon::MenuEntry::new(
-                "Deeper",
-                true,
-                Action::ToggleRulers,
-            )]);
-        let b = ribbon::RibbonButton::new(Icon::Shapes, "Parent", Action::Macros)
-            .menu(vec![deep, ribbon::MenuEntry::new("Same", true, Action::Macros)]);
+        let deep = ribbon::MenuEntry::new("Deep", true, Action::ToggleGrid).submenu(vec![
+            ribbon::MenuEntry::new("Deeper", true, Action::ToggleRulers),
+        ]);
+        let twin = ribbon::MenuEntry::new("Deep", true, Action::ToggleGrid).submenu(vec![
+            ribbon::MenuEntry::new("Deeper", true, Action::ToggleRulers),
+        ]);
+        let b = ribbon::RibbonButton::new(Icon::Shapes, "Parent", Action::Macros).menu(vec![
+            deep,
+            ribbon::MenuEntry::new("Same", true, Action::Macros),
+        ]);
         let mut out: Vec<CommandEntry> = Vec::new();
         for (m, em) in b
             .menu
             .iter()
             .zip([twin, ribbon::MenuEntry::new("Same", true, Action::Macros)].iter())
         {
-            flatten_row(&mut out, Tab::Home, &b, m, em, true, (b.action, "Parent", "Parent"));
+            flatten_row(
+                &mut out,
+                Tab::Home,
+                &b,
+                m,
+                em,
+                true,
+                (b.action, "Parent", "Parent"),
+            );
         }
         let labels: Vec<&str> = out.iter().map(|e| e.label.as_str()).collect();
-        assert_eq!(labels, vec!["Deep", "Deeper", "Same"], "the nested rows flatten in order");
-        assert!(out.iter().all(|e| e.enabled), "an available chain keeps rows available");
+        assert_eq!(
+            labels,
+            vec!["Deep", "Deeper", "Same"],
+            "the nested rows flatten in order"
+        );
+        assert!(
+            out.iter().all(|e| e.enabled),
+            "an available chain keeps rows available"
+        );
         // The identical-parent dedup at depth: a child identical to
         // its own parent row drops.
         let echo = ribbon::MenuEntry::new("Deep", true, Action::ToggleGrid);

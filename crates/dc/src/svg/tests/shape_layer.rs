@@ -3548,7 +3548,9 @@ fn sample_primitives_match_the_renderer() {
     assert!(dasharray_geometry(24.0, w).is_none());
     // Weights scale every length.
     let light: Vec<f64> = dasharray_geometry(2.0, 0.01).unwrap();
-    assert!(light.iter().all(|v| (v / 0.01 - 7.0).abs() < 1e-6 || (v / 0.01 - 5.0).abs() < 1e-6));
+    assert!(light
+        .iter()
+        .all(|v| (v / 0.01 - 7.0).abs() < 1e-6 || (v / 0.01 - 5.0).abs() < 1e-6));
 
     // The stroke of a weight: the weight; hairline takes the nominal.
     assert_eq!(sample_stroke_in(w), w);

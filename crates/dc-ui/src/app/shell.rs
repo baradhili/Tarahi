@@ -1338,13 +1338,11 @@ impl App {
                 // opens the flyout through the popup id captured at
                 // paint time (A5). The face badge fires the command.
                 let hit = match zone {
-                    crate::ribbon::control::ControlZone::Face => {
-                        crate::keytips::Hit::Action {
-                            action: b.action,
-                            enabled: b.enabled,
-                            label: b.a11y_label().into(),
-                        }
-                    }
+                    crate::ribbon::control::ControlZone::Face => crate::keytips::Hit::Action {
+                        action: b.action,
+                        enabled: b.enabled,
+                        label: b.a11y_label().into(),
+                    },
                     crate::ribbon::control::ControlZone::Arrow => {
                         // The popup id is always Some for the Arrow
                         // zone (zoned_interacts captured it).

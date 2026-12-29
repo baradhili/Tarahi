@@ -103,7 +103,10 @@ fn scroll_focused_into_view(b: &egui::Response) {
     if b.gained_focus() {
         // No animation: an instant, deterministic jump (a menu row
         // is a navigation step, not a showcase).
-        b.scroll_to_me_animation(Some(egui::Align::Center), egui::style::ScrollAnimation::none());
+        b.scroll_to_me_animation(
+            Some(egui::Align::Center),
+            egui::style::ScrollAnimation::none(),
+        );
     }
 }
 
@@ -319,11 +322,7 @@ fn submenu_row(ui: &mut Ui, e: &MenuEntry, reserve: bool, on_pick: &mut dyn FnMu
 /// primitives; until then the slot reserves the column).
 fn paint_leading(ui: &Ui, g: egui::Rect, e: &MenuEntry) {
     let t = crate::theme::shell_tokens(ui.visuals());
-    let ink = if e.enabled {
-        t.label
-    } else {
-        t.label_disabled
-    };
+    let ink = if e.enabled { t.label } else { t.label_disabled };
     if let Some(icon) = e.icon {
         icon.paint(ui, g, e.enabled);
     } else if let Some(sample) = e.sample {
@@ -370,11 +369,13 @@ fn paint_sample(ui: &Ui, g: egui::Rect, sample: Sample, ink: egui::Color32) {
     let y = g.center().y;
     match sample {
         Sample::Weight(w) => {
-            let thick =
-                ((dc::svg::sample_stroke_in(w as f64) * WEIGHT_PX_PER_IN as f64) as f32)
-                    .clamp(1.0, g.height() - 2.0);
+            let thick = ((dc::svg::sample_stroke_in(w as f64) * WEIGHT_PX_PER_IN as f64) as f32)
+                .clamp(1.0, g.height() - 2.0);
             ui.painter().line_segment(
-                [egui::pos2(g.left() + 2.0, y), egui::pos2(g.right() - 2.0, y)],
+                [
+                    egui::pos2(g.left() + 2.0, y),
+                    egui::pos2(g.right() - 2.0, y),
+                ],
                 egui::Stroke::new(thick, ink),
             );
         }
@@ -384,7 +385,10 @@ fn paint_sample(ui: &Ui, g: egui::Rect, sample: Sample, ink: egui::Color32) {
                 None => {
                     // 0/1/out-of-gallery: solid, like the renderer.
                     ui.painter().line_segment(
-                        [egui::pos2(g.left() + 2.0, y), egui::pos2(g.right() - 2.0, y)],
+                        [
+                            egui::pos2(g.left() + 2.0, y),
+                            egui::pos2(g.right() - 2.0, y),
+                        ],
                         stroke,
                     );
                 }
@@ -396,10 +400,8 @@ fn paint_sample(ui: &Ui, g: egui::Rect, sample: Sample, ink: egui::Color32) {
                         let len = (vals[i % vals.len()] * DASH_PX_PER_IN as f64) as f32;
                         let seg_end = (x + len).min(end);
                         if i.is_multiple_of(2) && seg_end > x {
-                            ui.painter().line_segment(
-                                [egui::pos2(x, y), egui::pos2(seg_end, y)],
-                                stroke,
-                            );
+                            ui.painter()
+                                .line_segment([egui::pos2(x, y), egui::pos2(seg_end, y)], stroke);
                         }
                         x = seg_end;
                         i += 1;
@@ -862,6 +864,8 @@ mod tests {
         ];
         let pts = cubic_points(&cb, 8);
         assert_eq!(*pts.last().unwrap(), cb[3]);
-        assert!(pts.iter().all(|p| (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)));
+        assert!(pts
+            .iter()
+            .all(|p| (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)));
     }
 }

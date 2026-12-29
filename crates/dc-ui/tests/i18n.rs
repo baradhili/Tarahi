@@ -757,12 +757,10 @@ fn persian_shell_renders_the_open_flyout() {
         });
     harness.run();
     harness.run();
-    harness
-        .get_by_label_contains("نمایش ShapeSheet")
-        .click();
+    harness.get_by_label_contains("نمایش ShapeSheet").click();
     harness.run();
     harness.run(); // the popup paints one frame after the click
-    // The rows render, translated by the fa catalog …
+                   // The rows render, translated by the fa catalog …
     for row in ["صفحه", "سند"] {
         assert!(
             harness.query_by_label(row).is_some(),
@@ -776,9 +774,7 @@ fn persian_shell_renders_the_open_flyout() {
     // rows right-aligned — is pinned by the golden; under an RTL
     // context egui's accesskit bounds misreport x, so the assertion
     // sticks to the reliable axis).
-    let btn = harness
-        .get_by_label_contains("نمایش ShapeSheet")
-        .rect();
+    let btn = harness.get_by_label_contains("نمایش ShapeSheet").rect();
     let r = harness.get_by_label("صفحه").rect();
     assert!(
         r.top() >= btn.bottom() && r.top() < btn.bottom() + 60.0,
@@ -1516,7 +1512,13 @@ fn persian_chrome_mirrors_the_submenu_side() {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
             ui.horizontal(|ui| {
                 ui.add_space(240.0);
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
             });
         });
     h.run();
@@ -1571,7 +1573,13 @@ fn persian_submenu_bridge_holds_the_crossing() {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
             ui.horizontal(|ui| {
                 ui.add_space(240.0);
-                b.show_small(ui, &mut |_, _, _, _| {}, &mut |_| {}, &mut |_| {}, &mut |_| {});
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
             });
         });
     h.run();

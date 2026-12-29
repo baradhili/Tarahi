@@ -140,7 +140,8 @@ mod tests {
         assert!(f.ready().is_none(), "no answer yet: still loading");
         // The thread canonicalizes; the machine passes the answer
         // through verbatim.
-        tx.send(vec!["Alpha".to_string(), "Zeta".to_string()]).unwrap();
+        tx.send(vec!["Alpha".to_string(), "Zeta".to_string()])
+            .unwrap();
         f.poll();
         let want: Vec<String> = ["Alpha", "Zeta"].iter().map(|s| s.to_string()).collect();
         assert_eq!(f.ready(), Some(want.as_slice()), "sorted answer");
