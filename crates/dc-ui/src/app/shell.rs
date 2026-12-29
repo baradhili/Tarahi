@@ -1438,8 +1438,41 @@ impl App {
 
     /// The per-frame ribbon snapshot (#252): every fact a tab's group
     /// builder needs, computed once so the per-tab modules stay pure
-    /// layout.
-    pub(super) fn ribbon_ctx(&self) -> crate::ribbon::TabCtx {
+    /// layout. `&mut self` since #453 B3: the Font/Paragraph
+    /// sub-snapshot is cached against A13's `SelKey` — recomputed
+    /// only when the selection or the document version moves.
+    pub(super) fn ribbon_ctx(&mut self) -> crate::ribbon::TabCtx {
+        let key = self.sel_value_key();
+        let cached = self
+            .textfmt_cache
+            .as_ref()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone());
+        let text = match cached {
+            Some(v) => v,
+            None => {
+                // The same selected-shape walk `selection_value` uses.
+                let v = self
+                    .ed
+                    .as_ref()
+                    .and_then(|ed| {
+                        let page_id = self.page_id()?;
+                        let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
+                        let shapes: Vec<&vsdx::model::Shape> = self
+                            .sel_set
+                            .iter()
+                            .filter(|(p, _)| *p == page_id)
+                            .filter_map(|(_, sid)| {
+                                vsdx::model::find_shape_by_id(&page.shapes, *sid)
+                            })
+                            .collect();
+                        Some(Self::textfmt_ctx_for(&ed.doc, page_id, &shapes))
+                    })
+                    .unwrap_or_default();
+                self.textfmt_cache = Some((key, v.clone()));
+                v
+            }
+        };
         let sel_count = self
             .sel_set
             .iter()
@@ -1484,6 +1517,7 @@ impl App {
             sel_group: self.selection_has_group(),
             sel_container: self.sel_is_container(),
             container_highlight: self.container_highlight_on(),
+            text,
         }
     }
 

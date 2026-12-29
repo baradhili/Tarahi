@@ -8402,6 +8402,62 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "undo-text-align",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-bold",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-bullets",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-case",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-indent",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-italic",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-strikethrough",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-text-underline",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "undo-ungroup-n",
         attribute: None,
         vars: &["n"],
@@ -8858,16 +8914,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65991,
-            Self::En => 65991..130461,
-            Self::Es => 130461..199495,
-            Self::Fa => 199495..282570,
-            Self::Ja => 282570..353600,
-            Self::Ko => 353600..419025,
-            Self::PtBR => 419025..483666,
-            Self::PtPT => 483666..548383,
-            Self::Ru => 548383..643245,
-            Self::ZhHans => 643245..699432,
+            Self::De => 0..66350,
+            Self::En => 66350..131116,
+            Self::Es => 131116..200490,
+            Self::Fa => 200490..284030,
+            Self::Ja => 284030..355421,
+            Self::Ko => 355421..421162,
+            Self::PtBR => 421162..486149,
+            Self::PtPT => 486149..551211,
+            Self::Ru => 551211..646576,
+            Self::ZhHans => 646576..703058,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -13567,6 +13623,30 @@ impl L10nLanguage {
         _args.set("section", section.as_ref());
         _args.set("cell", cell.as_ref());
         self.0.msg("undo-set-section-cell", Some(_args)).unwrap()
+    }
+    pub fn msg_undo_text_align(&self) -> String {
+        self.0.msg("undo-text-align", None).unwrap()
+    }
+    pub fn msg_undo_text_bold(&self) -> String {
+        self.0.msg("undo-text-bold", None).unwrap()
+    }
+    pub fn msg_undo_text_bullets(&self) -> String {
+        self.0.msg("undo-text-bullets", None).unwrap()
+    }
+    pub fn msg_undo_text_case(&self) -> String {
+        self.0.msg("undo-text-case", None).unwrap()
+    }
+    pub fn msg_undo_text_indent(&self) -> String {
+        self.0.msg("undo-text-indent", None).unwrap()
+    }
+    pub fn msg_undo_text_italic(&self) -> String {
+        self.0.msg("undo-text-italic", None).unwrap()
+    }
+    pub fn msg_undo_text_strikethrough(&self) -> String {
+        self.0.msg("undo-text-strikethrough", None).unwrap()
+    }
+    pub fn msg_undo_text_underline(&self) -> String {
+        self.0.msg("undo-text-underline", None).unwrap()
     }
     /// $n (Number) - group count
     pub fn msg_undo_ungroup_n<F0: Into<FluentNumber>>(&self, n: F0) -> String {

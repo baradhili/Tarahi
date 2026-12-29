@@ -31,7 +31,7 @@ pub mod view;
 /// computed per frame in `app.rs`, so the per-tab modules never borrow
 /// the app and stay pure layout. `pub` since #204 step 1: the Tell Me
 /// registry takes the same snapshot as its input.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TabCtx {
     pub has_doc: bool,
     /// The open document carries at least one data recordset (the
@@ -71,6 +71,11 @@ pub struct TabCtx {
     /// The selection is a container (Container Tools arms Disband).
     pub sel_container: bool,
     pub container_highlight: bool,
+    /// #453 B3 (FS-051): the Font/Paragraph commands' selection
+    /// snapshot — tri-state toggles and the uniform combo/one-of-N
+    /// values, computed through A13 once per selection/version
+    /// change (`App::ribbon_ctx` caches it against the `SelKey`).
+    pub text: control::TextFmtCtx,
 }
 
 /// The tab-strip content dispatcher: the fixed tabs' layouts plus the

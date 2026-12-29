@@ -257,4 +257,268 @@ impl App {
             self.apply(Macro::new(label, cmds));
         }
     }
+
+    /// #453 B3: the selection's Font/Paragraph snapshot — A13's
+    /// `SelValue` classification over the selected shapes' effective
+    /// (instance → master → style) first-row cells. No document or
+    /// no selection reads as the all-`None` default. Pure over the
+    /// document so the unit tests construct fixtures directly.
+    pub(super) fn textfmt_ctx_for(
+        doc: &vsdx::model::Document,
+        page_id: i64,
+        shapes: &[&vsdx::model::Shape],
+    ) -> crate::ribbon::control::TextFmtCtx {
+        use crate::ribbon::control::TextFmtCtx;
+        use crate::ribbon::TextCaseKind;
+        // One shape's effective first-row cell, as a number.
+        let eff = |sh: &vsdx::model::Shape, section: &str, cell: &str| -> Option<f64> {
+            let Ok(chain) = shape_chain(doc, page_id, sh.id) else {
+                return None;
+            };
+            doc.effective_sheet(sh, &chain)
+                .sections_named(section)
+                .first()
+                .and_then(|sec| sec.rows.first())
+                .and_then(|r| r.cell(cell))
+                .and_then(|c| c.numeric())
+        };
+        let style_bit = |bit: u32| {
+            let v = super::selvalue::SelValue::classify(shapes, |sh| {
+                eff(sh, "Character", "Style").map(|s| (s as u32 & bit) != 0)
+            });
+            sel_to_toggle(v)
+        };
+        let toggle = |section: &str, cell: &str| {
+            sel_to_toggle(super::selvalue::SelValue::classify(shapes, |sh| {
+                eff(sh, section, cell).map(|v| v != 0.0)
+            }))
+        };
+        // The uniform values: None when nothing is selected or the
+        // selection disagrees. Cells whose ABSENCE has a documented
+        // default read it (the renderer's own `unwrap_or`) — a shape
+        // with no Paragraph section still marks the center row.
+        let uniform = |section: &str, cell: &str, default: Option<f64>| {
+            match super::selvalue::SelValue::classify(shapes, |sh| {
+                eff(sh, section, cell).or(default)
+            }) {
+                super::selvalue::SelValue::Uniform(v) => Some(v),
+                _ => None,
+            }
+        };
+        let align = uniform("Paragraph", "HorzAlign", Some(1.0)).map(|v| v.clamp(0.0, 3.0) as u8);
+        // The Change Case row: (Case, small-caps bit) both uniform.
+        let case = match (
+            uniform("Character", "Case", Some(0.0)),
+            style_bit_quiet(&eff, 8, shapes),
+        ) {
+            (Some(0.0), Some(false)) => Some(TextCaseKind::Normal),
+            (Some(1.0), _) => Some(TextCaseKind::AllCaps),
+            (Some(2.0), _) => Some(TextCaseKind::InitialCaps),
+            (Some(0.0), Some(true)) => Some(TextCaseKind::SmallCaps),
+            _ => None,
+        };
+        let font = match super::selvalue::SelValue::classify(shapes, |sh| {
+            let Ok(chain) = shape_chain(doc, page_id, sh.id) else {
+                return None;
+            };
+            doc.effective_sheet(sh, &chain)
+                .sections_named("Character")
+                .first()
+                .and_then(|sec| sec.rows.first())
+                .and_then(|r| r.cell("Font"))
+                .and_then(|c| c.v.clone())
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty() && v.parse::<f64>().is_err())
+        }) {
+            super::selvalue::SelValue::Uniform(name) => Some(name),
+            _ => None,
+        };
+        TextFmtCtx {
+            bold: style_bit(1),
+            italic: style_bit(2),
+            underline: style_bit(4),
+            strike: toggle("Character", "Strikethru"),
+            bullets: toggle("Paragraph", "Bullet"),
+            align,
+            case,
+            font,
+            size_pt: uniform("Character", "Size", None).map(|inches| inches * 72.0),
+        }
+    }
+}
+
+/// `SelValue<bool>` → the chip's tri-state (A12): uniform-on paints
+/// the filled chip, mixed the outline, none/uniform-off nothing.
+fn sel_to_toggle(v: super::selvalue::SelValue<bool>) -> crate::ribbon::control::ToggleState {
+    use crate::ribbon::control::ToggleState;
+    use super::selvalue::SelValue;
+    match v {
+        SelValue::None | SelValue::Uniform(false) => ToggleState::Off,
+        SelValue::Uniform(true) => ToggleState::On,
+        SelValue::Mixed => ToggleState::Mixed,
+    }
+}
+
+/// Like the style-bit toggle read but returning the plain SelValue
+/// (the case row needs uniform-vs-mixed, not a chip).
+fn style_bit_quiet(
+    eff: &dyn Fn(&vsdx::model::Shape, &str, &str) -> Option<f64>,
+    bit: u32,
+    shapes: &[&vsdx::model::Shape],
+) -> Option<bool> {
+    match super::selvalue::SelValue::classify(shapes, |sh| {
+        eff(sh, "Character", "Style").map(|s| (s as u32 & bit) != 0)
+    }) {
+        super::selvalue::SelValue::Uniform(v) => Some(v),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ribbon::control::ToggleState;
+    use crate::ribbon::TextCaseKind;
+    use vsdx::model::{Cell, Document, Page, Row, Section, Shape, SheetChild};
+
+    /// A page of shapes with the given Character/Paragraph row-0
+    /// cells, under one document.
+    fn doc_with_shapes(rows: Vec<Vec<(&'static str, &'static str, &'static str)>>) -> Document {
+        let mut doc = Document::default();
+        let shapes = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, cells)| {
+                let mut sh = Shape {
+                    id: i as i64 + 1,
+                    ..Shape::default()
+                };
+                sh.sheet.text = Some("label".into());
+                let mut char_sec = Section {
+                    name: "Character".into(),
+                    ..Section::default()
+                };
+                let mut para_sec = Section {
+                    name: "Paragraph".into(),
+                    ..Section::default()
+                };
+                let mut char_row = Row {
+                    ix: 0,
+                    ..Row::default()
+                };
+                let mut para_row = Row {
+                    ix: 0,
+                    ..Row::default()
+                };
+                for (section, cell, value) in cells {
+                    let target = if section == "Character" {
+                        &mut char_row
+                    } else {
+                        &mut para_row
+                    };
+                    target
+                        .cells
+                        .push((cell.to_string(), Cell::value(value)));
+                }
+                char_sec.rows.push(char_row);
+                para_sec.rows.push(para_row);
+                sh.sheet.children.push(SheetChild::Section(char_sec));
+                sh.sheet.children.push(SheetChild::Section(para_sec));
+                sh
+            })
+            .collect();
+        doc.pages.push(Page {
+            id: 0,
+            shapes,
+            ..Page::default()
+        });
+        doc
+    }
+
+    fn ctx_for(doc: &Document, ids: &[i64]) -> crate::ribbon::control::TextFmtCtx {
+        let shapes: Vec<&Shape> = ids
+            .iter()
+            .filter_map(|id| vsdx::model::find_shape_by_id(&doc.pages[0].shapes, *id))
+            .collect();
+        App::textfmt_ctx_for(doc, 0, &shapes)
+    }
+
+    /// B3's gate: no selection reads the all-Off/None default.
+    #[test]
+    fn no_selection_reads_all_off() {
+        let doc = doc_with_shapes(vec![vec![("Character", "Style", "1")]]);
+        let ctx = ctx_for(&doc, &[]);
+        assert_eq!(ctx.bold, ToggleState::Off);
+        assert_eq!(ctx.align, None);
+        assert_eq!(ctx.case, None);
+        assert_eq!(ctx.font, None);
+        assert_eq!(ctx.size_pt, None);
+    }
+
+    /// One shape: every read is its uniform value, through the
+    /// effective-sheet walk.
+    #[test]
+    fn single_selection_reads_uniform_values() {
+        let doc = doc_with_shapes(vec![vec![
+            ("Character", "Style", "11"), // bold + italic + small caps
+            ("Character", "Font", "Calibri"),
+            ("Character", "Size", "0.13888"),
+            ("Character", "Case", "1"),
+            ("Paragraph", "HorzAlign", "2"),
+            ("Paragraph", "Bullet", "1"),
+        ]]);
+        let ctx = ctx_for(&doc, &[1]);
+        assert_eq!(ctx.bold, ToggleState::On);
+        assert_eq!(ctx.italic, ToggleState::On);
+        assert_eq!(ctx.underline, ToggleState::Off);
+        assert_eq!(ctx.strike, ToggleState::Off);
+        assert_eq!(ctx.bullets, ToggleState::On);
+        assert_eq!(ctx.align, Some(2));
+        assert_eq!(ctx.case, Some(TextCaseKind::AllCaps));
+        assert_eq!(ctx.font.as_deref(), Some("Calibri"));
+        assert!((ctx.size_pt.unwrap() - 10.0).abs() < 1e-3);
+    }
+
+    /// A multi-selection that agrees reads uniform; one disagreement
+    /// flips exactly that read to Mixed/None.
+    #[test]
+    fn mixed_selection_reads_mixed() {
+        let doc = doc_with_shapes(vec![
+            vec![
+                ("Character", "Style", "1"),
+                ("Character", "Font", "Calibri"),
+                ("Paragraph", "HorzAlign", "0"),
+            ],
+            vec![
+                ("Character", "Style", "1"),
+                ("Character", "Font", "Calibri"),
+                ("Paragraph", "HorzAlign", "1"),
+            ],
+        ]);
+        let ctx = ctx_for(&doc, &[1, 2]);
+        assert_eq!(ctx.bold, ToggleState::On, "both agree on bold");
+        assert_eq!(ctx.font.as_deref(), Some("Calibri"));
+        assert_eq!(ctx.align, None, "align disagrees — no pressed row");
+        // Now disagree on bold: the outline chip.
+        let doc = doc_with_shapes(vec![
+            vec![("Character", "Style", "1")],
+            vec![("Character", "Style", "0")],
+        ]);
+        let ctx = ctx_for(&doc, &[1, 2]);
+        assert_eq!(ctx.bold, ToggleState::Mixed);
+    }
+
+    /// Small caps (bit 8) uniform reads the SmallCaps case row.
+    #[test]
+    fn small_caps_uniform_marks_the_case_row() {
+        let doc = doc_with_shapes(vec![vec![("Character", "Style", "8")]]);
+        let ctx = ctx_for(&doc, &[1]);
+        assert_eq!(ctx.case, Some(TextCaseKind::SmallCaps));
+        // Disagreeing bit 8: no marked row.
+        let doc = doc_with_shapes(vec![
+            vec![("Character", "Style", "8")],
+            vec![("Character", "Style", "0")],
+        ]);
+        assert_eq!(ctx_for(&doc, &[1, 2]).case, None);
+    }
 }

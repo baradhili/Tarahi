@@ -518,6 +518,7 @@ mod tests {
             sel_group: false,
             sel_container: false,
             container_highlight: false,
+            text: Default::default(),
         }
     }
 

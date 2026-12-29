@@ -1413,6 +1413,14 @@ undo-set-cell = { $name } gesetzt
 # $section - Abschnittsname
 # $cell - Zellenname
 undo-set-section-cell = { $section }.{ $cell } gesetzt
+undo-text-align = Absatzausrichtung festlegen
+undo-text-bold = Fett umschalten
+undo-text-bullets = Aufzählungszeichen umschalten
+undo-text-case = Groß-/Kleinschreibung festlegen
+undo-text-indent = Absatzeinzug festlegen
+undo-text-italic = Kursiv umschalten
+undo-text-strikethrough = Durchgestrichen umschalten
+undo-text-underline = Unterstrichen umschalten
 # $n - Gruppenanzahl
 undo-ungroup-n =
     { $n ->
@@ -3021,6 +3029,14 @@ undo-set-cell = set { $name }
 # $section (String) - section name
 # $cell (String) - cell name
 undo-set-section-cell = set { $section }.{ $cell }
+undo-text-align = set paragraph alignment
+undo-text-bold = toggle bold
+undo-text-bullets = toggle bullets
+undo-text-case = set text case
+undo-text-indent = set paragraph indent
+undo-text-italic = toggle italic
+undo-text-strikethrough = toggle strikethrough
+undo-text-underline = toggle underline
 # $n (Number) - group count
 undo-ungroup-n =
     { $n ->
@@ -4575,6 +4591,14 @@ undo-set-cell = establecer { $name }
 # $section - nombre de la sección
 # $cell - nombre de la celda
 undo-set-section-cell = establecer { $section }.{ $cell }
+undo-text-align = Establecer alineación de párrafo
+undo-text-bold = Alternar negrita
+undo-text-bullets = Alternar viñetas
+undo-text-case = Establecer mayús./minús.
+undo-text-indent = Establecer sangría de párrafo
+undo-text-italic = Alternar cursiva
+undo-text-strikethrough = Alternar tachado
+undo-text-underline = Alternar subrayado
 # $n - número de grupos
 undo-ungroup-n =
     { $n ->
@@ -6046,6 +6070,14 @@ undo-set-cell = تنظیم { $name }
 # $section - نام بخش
 # $cell - نام سلول
 undo-set-section-cell = تنظیم { $section }.{ $cell }
+undo-text-align = تنظیم ترازبندی پاراگراف
+undo-text-bold = تغییر حالت درشت
+undo-text-bullets = تغییر حالت فهرست نقطه‌ای
+undo-text-case = تنظیم بزرگی و کوچکی حروف
+undo-text-indent = تنظیم تورفتگی پاراگراف
+undo-text-italic = تغییر حالت مورب
+undo-text-strikethrough = تغییر حالت خط‌خورده
+undo-text-underline = تغییر حالت زیرخط
 # $n - تعداد گروه‌ها
 undo-ungroup-n =
     { $n ->
@@ -7418,6 +7450,14 @@ undo-move-vertex = 頂点 { $n } を移動
 undo-resize-shape = 図形 { $id } のサイズを変更
 undo-set-cell = { $name } を設定
 undo-set-section-cell = { $section }.{ $cell } を設定
+undo-text-align = 段落の配置を設定
+undo-text-bold = 太字の切り替え
+undo-text-bullets = 箇条書きの切り替え
+undo-text-case = 文字種の設定
+undo-text-indent = 段落のインデントを設定
+undo-text-italic = 斜体の切り替え
+undo-text-strikethrough = 取り消し線の切り替え
+undo-text-underline = 下線の切り替え
 undo-ungroup-n =
     { $n ->
        *[other] { $n } 個のグループを解除
@@ -8784,6 +8824,14 @@ undo-move-vertex = 꼭짓점 { $n } 이동
 undo-resize-shape = 셰이프 { $id } 크기 조정
 undo-set-cell = { $name } 설정
 undo-set-section-cell = { $section }.{ $cell } 설정
+undo-text-align = 단락 맞춤 설정
+undo-text-bold = 굵게 전환
+undo-text-bullets = 글머리 기호 전환
+undo-text-case = 대/소문자 설정
+undo-text-indent = 단락 들여쓰기 설정
+undo-text-italic = 기울임꼴 전환
+undo-text-strikethrough = 취소선 전환
+undo-text-underline = 밑줄 전환
 undo-ungroup-n =
     { $n ->
        *[other] 그룹 { $n }개 해제
@@ -10183,6 +10231,14 @@ undo-move-vertex = mover vértice { $n }
 undo-resize-shape = redimensionar forma { $id }
 undo-set-cell = definir { $name }
 undo-set-section-cell = definir { $section }.{ $cell }
+undo-text-align = Definir alinhamento do parágrafo
+undo-text-bold = Alternar negrito
+undo-text-bullets = Alternar marcadores
+undo-text-case = Definir maiúsculas e minúsculas
+undo-text-indent = Definir recuo do parágrafo
+undo-text-italic = Alternar itálico
+undo-text-strikethrough = Alternar riscado
+undo-text-underline = Alternar sublinhado
 undo-ungroup-n =
     { $n ->
         [one] desagrupar um grupo
@@ -11583,6 +11639,14 @@ undo-move-vertex = mover vértice { $n }
 undo-resize-shape = redimensionar forma { $id }
 undo-set-cell = definir { $name }
 undo-set-section-cell = definir { $section }.{ $cell }
+undo-text-align = Definir alinhamento do parágrafo
+undo-text-bold = Alternar negrito
+undo-text-bullets = Alternar marcas
+undo-text-case = Definir maiúsculas e minúsculas
+undo-text-indent = Definir avanço do parágrafo
+undo-text-italic = Alternar itálico
+undo-text-strikethrough = Alternar rasurado
+undo-text-underline = Alternar sublinhado
 undo-ungroup-n =
     { $n ->
         [one] desagrupar um grupo
@@ -13013,6 +13077,14 @@ undo-move-vertex = переместить вершину { $n }
 undo-resize-shape = изменить размер фигуры { $id }
 undo-set-cell = задать { $name }
 undo-set-section-cell = задать { $section }.{ $cell }
+undo-text-align = Задать выравнивание абзаца
+undo-text-bold = Переключить полужирный
+undo-text-bullets = Переключить маркеры
+undo-text-case = Задать регистр текста
+undo-text-indent = Задать отступ абзаца
+undo-text-italic = Переключить курсив
+undo-text-strikethrough = Переключить зачеркнутый
+undo-text-underline = Переключить подчеркивание
 undo-ungroup-n =
     { $n ->
         [one] разгруппировать { $n } группу
@@ -14386,6 +14458,14 @@ undo-move-vertex = 移动顶点 { $n }
 undo-resize-shape = 调整形状 { $id } 的大小
 undo-set-cell = 设置 { $name }
 undo-set-section-cell = 设置 { $section }.{ $cell }
+undo-text-align = 设置段落对齐方式
+undo-text-bold = 切换加粗
+undo-text-bullets = 切换项目符号
+undo-text-case = 设置大小写
+undo-text-indent = 设置段落缩进
+undo-text-italic = 切换倾斜
+undo-text-strikethrough = 切换删除线
+undo-text-underline = 切换下划线
 undo-ungroup-n =
     { $n ->
        *[other] 取消组合 { $n } 个组合

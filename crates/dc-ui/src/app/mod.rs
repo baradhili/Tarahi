@@ -516,6 +516,11 @@ pub struct App {
     /// background enumeration answers, then the sorted, deduped,
     /// canonical names. Polled once per frame in `draw`.
     fonts: fonts::FontFamilies,
+    /// #453 B3: the Font/Paragraph selection snapshot, cached against
+    /// A13's `SelKey` — recomputed only when the selection or the
+    /// document version moves, never per frame over a large
+    /// selection.
+    textfmt_cache: Option<(selvalue::SelKey, crate::ribbon::control::TextFmtCtx)>,
     /// #389: the last jump pass and what it was computed for — the
     /// document version (bumped by every edit, undo, redo and open),
     /// the page, the hidden layers and the hop radii. An idle frame
