@@ -65,8 +65,16 @@ with today's single-series set, `0.2.26-1~ubuntu26.10.1` for stonking.
   and run the dispatch **on the tag itself** —
   `gh workflow run release.yml --ref v0.2.26 -f ppa_upload=true
   -f ppa_debrevision='1~ubuntu26.10.2'` — which keeps the real
-  upstream version. A dispatch on a branch builds the 0.1.0 fallback,
-  which the upload step refuses to publish. No need to move the tag.
+  upstream version; branch dispatches are refused outright by the job
+  (a version-named branch would otherwise publish an untagged snapshot
+  under a version it does not own). The orig tarball is built
+  reproducibly (sorted names, epoch mtimes, normalized modes,
+  single-threaded xz), so a re-upload from the same tag presents the
+  byte-identical orig Launchpad may already hold — required, because
+  Launchpad rejects a same-named orig with different content. That
+  also draws the line for when a revision bump is ENOUGH: the fix may
+  touch `debian/` only. Anything outside `debian/` changes the orig
+  and needs the next release version, not a revision bump.
 
 ## Series
 
@@ -121,6 +129,12 @@ nothing has replaced it.
   precisely for this (verified against debhelper 13.14.1: 0 files
   survive without it, all 579 with it). If it comes back, something
   rewrote that override.
+- **Launchpad rejects the upload over the orig tarball** (same name,
+  different content): the re-upload's tree differs from the accepted
+  upload's — the orig is reproducible per tag, so this means the fix
+  touched something outside `debian/`. That fix belongs in the next
+  release version, not a Debian-revision bump (see the version
+  convention above).
 - **dput fails with a signature/permission error**: the key is not on
   the Launchpad account, or the secret is the wrong key — the script's
   pre-flight passphrase check catches the second case only.

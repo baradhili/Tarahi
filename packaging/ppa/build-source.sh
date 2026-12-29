@@ -235,11 +235,21 @@ mkdir -p "$srcdir/.cargo"
 # cargo adds around the TOML it prints (keep only the [source.*] part).
 sed -n '/^\[source/,$p' "$work/vendor-config.toml" > "$srcdir/.cargo/config.toml"
 
-# The orig tarball: the staged tree (vendored, without debian/). It
-# lands in the build tree's PARENT — where dpkg-source requires it for
-# '3.0 (quilt)' — and rides the final copy-out into $output with the
-# rest of the set (the .changes references it; dput uploads it).
-tar -C "$work/stage" --use-compress-program='xz -T0' \
+# The orig tarball: the staged tree (vendored, without debian/), built
+# REPRODUCIBLY — sorted names, epoch mtimes, numeric root ownership,
+# single-threaded xz (threaded xz is not guaranteed byte-identical
+# across thread counts), and group/other write bits normalized so the
+# runner's umask cannot leak into vendored file modes. The same commit
+# plus the same lockfile must yield byte-identical bytes forever: a
+# Debian-revision re-upload after a failed Launchpad binary build must
+# present the SAME orig Launchpad already accepted — it rejects a
+# same-named orig with different content (CodeRabbit round 2 on #718).
+# It lands in the build tree's PARENT — where dpkg-source requires it
+# for '3.0 (quilt)' — and rides the final copy-out into $output (the
+# .changes references it; dput uploads it).
+chmod -R go-w "$srcdir"
+tar -C "$work/stage" --sort=name --mtime="@0" --owner=0 --group=0 \
+  --numeric-owner --use-compress-program=xz \
   -cf "$work/build/tarahi_${up}.orig.tar.xz" "tarahi-$up"
 
 # The build tree: the same content plus a pristine debian/ whose
