@@ -535,9 +535,72 @@ fn character_runs_style_their_chunks() {
     );
 }
 
-/// A run set in a smaller size measures at that size when the line
-/// wraps (the network LLD's P2MP labels: 10 pt + 8 pt fit the
-/// 3.58 in block on one line in Visio; measured all at 10 pt they
+/// #699: whole-shape text — no `<cp>` markers — whose first
+/// Character row carries underline (Style bit 4) or strike-through
+/// paints the rules at block level. Before #699 those cells were read
+/// nowhere: the rules only painted through the run machinery, which a
+/// marker-free block never entered.
+#[test]
+fn whole_shape_underline_and_strike_paint_their_rules() {
+    let render = |cells: &[(&str, &str)]| {
+        let mut s = rect_shape(1, (2.0, 2.0));
+        s.sheet.set_cell("Width", Cell::value("3"));
+        s.sheet.text = Some("whole shape".into());
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: cells
+                .iter()
+                .map(|(n, v)| (n.to_string(), Cell::value(*v)))
+                .collect(),
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        let (doc, page) = page_fixture(vec![s]);
+        render_page(&doc, &page).unwrap()
+    };
+    // The deco rules' y1 values, in document order (the emitted SVG is
+    // one long line — scan, don't split).
+    let rule_ys = |svg: &str| -> Vec<f64> {
+        svg.match_indices(r#"<line x1=""#)
+            .filter_map(|(at, _)| svg[at..].split(r#"y1=""#).nth(1))
+            .filter_map(|rest| rest.split('"').next())
+            .filter_map(|v| v.parse::<f64>().ok())
+            .collect()
+    };
+    // Underline only (Style bit 4): exactly one rule. The underline's
+    // dy is +0.11 em and the strike's −0.27 (SVG y grows downward).
+    let u = render(&[("Style", "4")]);
+    let uys = rule_ys(&u);
+    assert_eq!(uys.len(), 1, "one underline rule: {u}");
+    // Strike only: one rule, ABOVE the underline's height.
+    let st = render(&[("Strikethru", "1")]);
+    let sys = rule_ys(&st);
+    assert_eq!(sys.len(), 1, "one strike rule: {st}");
+    assert!(sys[0] < uys[0], "the strike sits above the underline: {st}");
+    // DoubleStrikethrough strikes too (the run path's second read).
+    assert_eq!(rule_ys(&render(&[("DoubleStrikethrough", "1")])).len(), 1);
+    // Both on: two rules.
+    assert_eq!(
+        rule_ys(&render(&[("Style", "4"), ("Strikethru", "1")])).len(),
+        2
+    );
+    // Neither on — and Style bits 1/2 (bold/italic) alone — paint no
+    // rule and keep the plain-text paint (no positioned chunks).
+    for cells in [&[][..], &[("Style", "1")][..], &[("Style", "2")][..]] {
+        let plain = render(cells);
+        assert_eq!(plain.matches("<line ").count(), 0, "{plain}");
+        assert!(
+            plain.contains(">whole shape</tspan>"),
+            "the plain block keeps its single-chunk paint: {plain}"
+        );
+    }
+}
+
+
 /// wrapped).
 #[test]
 fn smaller_runs_measure_at_their_own_size_when_wrapping() {

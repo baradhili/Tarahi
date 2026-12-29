@@ -2218,6 +2218,9 @@ pub(crate) fn stretches_width(
 /// and underlined runs authored through the Characters object).
 /// `None` when no run differs (the block renders as before), when the
 /// raw text does not reproduce the plain text, or it carries fields.
+/// Whole-shape text (no `<cp>` markers) whose FIRST Character row
+/// carries underline or strike-through still takes the block-level
+/// run set (#699).
 pub(crate) fn text_runs(
     doc: &Document,
     s: &Shape,
@@ -2237,10 +2240,16 @@ pub(crate) fn text_runs_for_page(
     tb: &TextBlock,
 ) -> Option<TextRuns> {
     let tsheet = crate::fields::text_sheet(doc, s, chain);
-    let raw = tsheet.text_raw.as_deref()?;
-    if !raw.contains("<cp") {
-        return None;
+    let raw = tsheet.text_raw.as_deref();
+    if !raw.is_some_and(|r| r.contains("<cp")) {
+        // No `<cp>` runs: whole-shape text. #699: the block's own first
+        // Character row can still carry underline (Style bit 4) or
+        // strike-through, and the rules only paint through the run
+        // machinery — route the block through it as ONE uniform style
+        // instead of dropping the cells on the floor.
+        return block_level_runs(doc, s, chain);
     }
+    let raw = raw.unwrap();
     let mut plain = String::new();
     let mut idx: Vec<usize> = Vec::new();
     let mut cur = 0usize;
@@ -2361,6 +2370,35 @@ pub(crate) fn text_runs_for_page(
     Some(TextRuns {
         per_char: idx,
         styles,
+    })
+}
+
+/// #699: the block-level (first Character row, through the instance →
+/// master → text-style cascade [`char_cell`] walks) underline and
+/// strike-through state, as a ONE-style run set. `style_at`'s
+/// index-0 fallback gives every character the style, and the run
+/// machinery paints the rules per line at the measured segment widths
+/// — the same painting `<cp>`-run blocks already get. `None` when
+/// neither cell is on: the block renders exactly as before (the
+/// uniform style carries no color/face/size delta, so measurement is
+/// untouched either way).
+fn block_level_runs(doc: &Document, s: &Shape, chain: &[&Shape]) -> Option<TextRuns> {
+    let on = |name: &str| {
+        char_cell(doc, s, chain, name)
+            .and_then(|c| c.numeric())
+            .is_some_and(|v| v != 0.0)
+    };
+    let underline = char_cell(doc, s, chain, "Style")
+        .and_then(|c| c.numeric())
+        .is_some_and(|v| v as u32 & 4 != 0);
+    let strike = on("Strikethru") || on("DoubleStrikethrough");
+    (underline || strike).then(|| TextRuns {
+        per_char: Vec::new(),
+        styles: vec![RunStyle {
+            underline,
+            strike,
+            ..RunStyle::default()
+        }],
     })
 }
 
