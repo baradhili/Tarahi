@@ -35,14 +35,11 @@ align-bottom = Inferior
 align-bottom-edges = Alinear los bordes inferiores
 align-bottom-kind = inferior
 align-center = Alinear al centro
-align-center-planned = Alinear al centro — planeado
 align-horizontal-middles = Alinear los centros horizontales
 align-left = Izquierda
 align-left-edges-first-selected = Alinear los bordes izquierdos (primer seleccionado o página)
-align-left-planned = Alinear a la izquierda — planeado
 align-right = Derecha
 align-right-edges = Alinear los bordes derechos
-align-right-planned = Alinear a la derecha — planeado
 align-top = Superior
 align-top-edges = Alinear los bordes superiores
 align-top-kind = superior
@@ -728,7 +725,6 @@ insert-pages = Páginas
 inspect-drawing = Inspeccionar dibujo…
 italic = Cursiva
 justify = Justificar
-justify-planned = Justificar — planeado
 # $key - tecla del acceso de teclado
 keytip-unavailable = { $key } no está disponible
 # $label - argumento

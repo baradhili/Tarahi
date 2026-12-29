@@ -247,3 +247,48 @@ fn underline_and_strike_buttons_commit_and_paint() {
     let plain = h.state().debug_page_svg().expect("renders");
     assert_eq!(plain.matches(r#"<line x1="#).count(), 0, "rules gone: {plain}");
 }
+
+/// B7: the alignment family — the ribbon buttons commit HorzAlign as
+/// a radio (each pick rewrites the value), and B3's ctx keeps
+/// exactly the uniform value's chip pressed (a mixed selection
+/// presses none).
+#[test]
+fn align_buttons_commit_as_a_radio() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let ha = |h: &Harness<'_, App>| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Paragraph", "HorzAlign")
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    // The full radio cycle through the REAL buttons. The alt labels
+    // are the Text Align commands (the Arrange group's own Align
+    // Left is multi-select-only and paints no chip here).
+    // The Paragraph family's labels (the Arrange group's own
+    // Left/Center/Right are multi-select-only and stay disabled).
+    for (label, v) in [
+        ("Align Left", 0.0),
+        ("Align Center", 1.0),
+        ("Align Right", 2.0),
+        ("Justify", 3.0),
+    ] {
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(
+            ha(&h),
+            Some(v),
+            "{label} committed HorzAlign={v}: got {:?}",
+            ha(&h)
+        );
+    }
+    // Re-picking the pressed value is an idempotent write — still
+    // exactly one more undo step.
+    let undo0 = h.state().debug_undo_len();
+    h.get_by_label("Justify").click();
+    h.run();
+    assert_eq!(ha(&h), Some(3.0));
+    assert_eq!(h.state().debug_undo_len(), undo0 + 1);
+}

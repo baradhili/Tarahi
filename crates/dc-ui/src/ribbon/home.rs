@@ -19,7 +19,7 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
     vec![
         Group::new(s.msg_clipboard(), clipboard_cols(s, ctx, has_sel)),
         Group::new(s.msg_font(), vec![font_grid(s, ctx)]).with_launcher(),
-        Group::new(s.msg_paragraph(), paragraph_grid(s)).with_launcher(),
+        Group::new(s.msg_paragraph(), paragraph_grid(s, ctx)).with_launcher(),
         Group::new(s.msg_tools(), tools_cols(s, ctx)),
         Group::new(s.msg_shape_styles(), shape_styles_cols(s, has_sel)),
         Group::new(s.msg_arrange(), arrange_cols(s, ctx, multi_sel, tri_sel)),
@@ -197,25 +197,31 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col 
     ])
 }
 
-fn paragraph_grid(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
-    // The reference layout (#115 phase 4): top row Align Left /
-    // Center / Right / Bullets, bottom row Justify / Numbering /
-    // Decrease / Increase Indent, Text Direction at the far right.
+fn paragraph_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
+    let has_sel = ctx.has_sel;
+    // B7: the alignment family is a radio — exactly the uniform
+    // value's button paints its chip (a mixed or empty selection
+    // paints none). Justify ships against #701 (its render is flush
+    // left today); the commit and pressed state are correct.
+    let align = |v: u8| ctx.text.align == Some(v);
     vec![
         grid(vec![
             vec![
-                RibbonButton::new(Icon::Align, "", Action::Macros)
+                RibbonButton::new(Icon::Align, "", Action::TextAlign(0))
                     .alt(s.msg_text_align_left())
-                    .enabled(false)
-                    .tip(s.msg_align_left_planned()),
-                RibbonButton::new(Icon::AlignCenter, "", Action::Macros)
+                    .enabled(has_sel)
+                    .selected(align(0))
+                    .tip(s.msg_text_align_left()),
+                RibbonButton::new(Icon::AlignCenter, "", Action::TextAlign(1))
                     .alt(s.msg_align_center())
-                    .enabled(false)
-                    .tip(s.msg_align_center_planned()),
-                RibbonButton::new(Icon::AlignRight, "", Action::Macros)
+                    .enabled(has_sel)
+                    .selected(align(1))
+                    .tip(s.msg_align_center()),
+                RibbonButton::new(Icon::AlignRight, "", Action::TextAlign(2))
                     .alt(s.msg_text_align_right())
-                    .enabled(false)
-                    .tip(s.msg_align_right_planned()),
+                    .enabled(has_sel)
+                    .selected(align(2))
+                    .tip(s.msg_text_align_right()),
                 RibbonButton::new(Icon::Bullets, "", Action::Macros)
                     .alt(s.msg_bullets())
                     .enabled(false)
@@ -223,10 +229,11 @@ fn paragraph_grid(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
                     .tip(s.msg_bullets_planned()),
             ],
             vec![
-                RibbonButton::new(Icon::Justify, "", Action::Macros)
+                RibbonButton::new(Icon::Justify, "", Action::TextAlign(3))
                     .alt(s.msg_justify())
-                    .enabled(false)
-                    .tip(s.msg_justify_planned()),
+                    .enabled(has_sel)
+                    .selected(align(3))
+                    .tip(s.msg_justify()),
                 RibbonButton::new(Icon::Numbering, "", Action::Macros)
                     .alt(s.msg_numbering())
                     .enabled(false)

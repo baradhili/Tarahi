@@ -177,13 +177,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "align-center-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "align-horizontal-middles",
         attribute: None,
         vars: &[],
@@ -205,13 +198,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "align-left-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "align-right",
         attribute: None,
         vars: &[],
@@ -220,13 +206,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "align-right-edges",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "align-right-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -4217,13 +4196,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "justify",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "justify-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8886,16 +8858,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..66184,
-            Self::En => 66184..130790,
-            Self::Es => 130790..200002,
-            Self::Fa => 200002..283279,
-            Self::Ja => 283279..354513,
-            Self::Ko => 354513..420097,
-            Self::PtBR => 420097..484916,
-            Self::PtPT => 484916..549813,
-            Self::Ru => 549813..644896,
-            Self::ZhHans => 644896..701212,
+            Self::De => 0..66005,
+            Self::En => 66005..130435,
+            Self::Es => 130435..199438,
+            Self::Fa => 199438..282410,
+            Self::Ja => 282410..353464,
+            Self::Ko => 353464..418858,
+            Self::PtBR => 418858..483475,
+            Self::PtPT => 483475..548178,
+            Self::Ru => 548178..642886,
+            Self::ZhHans => 642886..699016,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9051,9 +9023,6 @@ impl L10nLanguage {
     pub fn msg_align_center(&self) -> String {
         self.0.msg("align-center", None).unwrap()
     }
-    pub fn msg_align_center_planned(&self) -> String {
-        self.0.msg("align-center-planned", None).unwrap()
-    }
     pub fn msg_align_horizontal_middles(&self) -> String {
         self.0.msg("align-horizontal-middles", None).unwrap()
     }
@@ -9063,17 +9032,11 @@ impl L10nLanguage {
     pub fn msg_align_left_edges_first_selected(&self) -> String {
         self.0.msg("align-left-edges-first-selected", None).unwrap()
     }
-    pub fn msg_align_left_planned(&self) -> String {
-        self.0.msg("align-left-planned", None).unwrap()
-    }
     pub fn msg_align_right(&self) -> String {
         self.0.msg("align-right", None).unwrap()
     }
     pub fn msg_align_right_edges(&self) -> String {
         self.0.msg("align-right-edges", None).unwrap()
-    }
-    pub fn msg_align_right_planned(&self) -> String {
-        self.0.msg("align-right-planned", None).unwrap()
     }
     pub fn msg_align_top(&self) -> String {
         self.0.msg("align-top", None).unwrap()
@@ -11208,9 +11171,6 @@ impl L10nLanguage {
     }
     pub fn msg_justify(&self) -> String {
         self.0.msg("justify", None).unwrap()
-    }
-    pub fn msg_justify_planned(&self) -> String {
-        self.0.msg("justify-planned", None).unwrap()
     }
     /// $key (String) - keytip key
     pub fn msg_keytip_unavailable<F0: AsRef<str>>(&self, key: F0) -> String {

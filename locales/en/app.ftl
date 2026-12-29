@@ -36,14 +36,11 @@ align-bottom = Bottom
 align-bottom-edges = Align bottom edges
 align-bottom-kind = bottom
 align-center = Align Center
-align-center-planned = Align center — planned
 align-horizontal-middles = Align horizontal middles
 align-left = Left
 align-left-edges-first-selected = Align left edges (first-selected or page)
-align-left-planned = Align left — planned
 align-right = Right
 align-right-edges = Align right edges
-align-right-planned = Align right — planned
 align-top = Top
 align-top-edges = Align top edges
 align-top-kind = top
@@ -759,7 +756,6 @@ insert-pages = Pages
 inspect-drawing = Inspect Drawing…
 italic = Italic
 justify = Justify
-justify-planned = Justify — planned
 # $key (String) - keytip key
 keytip-unavailable = { $key } is unavailable
 # $label (String) - argument
