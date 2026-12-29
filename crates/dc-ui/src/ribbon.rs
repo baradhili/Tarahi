@@ -5,16 +5,23 @@
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
+pub use self::combo::{ComboPick, ComboValidate};
+pub use self::control::ToggleState;
+use self::control::{arrow_strip, ControlKind, ControlZone, MenuSource};
+pub use self::dropdown::{MenuEntry, Sample};
 use crate::theme;
 
 /// Per-tab content modules (#252): each tab's group layout lives in
 /// its own file under `ribbon/`; `app.rs` keeps only the [`TabCtx`]
 /// snapshot and the dispatch glue (owner decomposition direction,
 /// 2026-10-26).
+pub mod combo;
 pub mod container_tools;
+pub mod control;
 pub mod data;
 pub mod design;
 pub mod developer;
+pub mod dropdown;
 pub mod home;
 pub mod insert;
 pub mod review;
@@ -133,22 +140,44 @@ pub(crate) fn build(s: &'static crate::l10n::L10nLanguage, tab: Tab, ctx: &TabCt
 /// unrelated command).
 pub(crate) fn anchor_labels(tab: Tab, ctx: &TabCtx) -> Vec<String> {
     let en = crate::i18n::strs_for(crate::l10n::L10n::En);
-    let mut out = Vec::new();
+    // One PER-CONTROL label list, so the RTL outer reversal below
+    // mirrors control order without flipping any zoned Split's
+    // [face, arrow] pair — the badges emit that pair in code order
+    // whatever the chrome direction (CodeRabbit round on this branch).
+    let mut per_control: Vec<Vec<String>> = Vec::new();
     for g in build(en, tab, ctx) {
         for col in g.cols {
             match col {
-                Col::Big(b) => out.push(b.a11y_label().to_string()),
-                Col::Stack(v) => out.extend(v.iter().map(|b| b.a11y_label().to_string())),
+                Col::Big(b) => per_control.push(control_labels(&b)),
+                Col::Stack(v) => {
+                    for b in &v {
+                        per_control.push(control_labels(b));
+                    }
+                }
                 Col::Grid(rows) => {
                     for row in rows {
-                        out.extend(row.iter().map(|b| b.a11y_label().to_string()));
+                        for b in &row {
+                            per_control.push(control_labels(b));
+                        }
                     }
                 }
             }
         }
     }
     if crate::i18n::rtl() {
-        out.reverse();
+        per_control.reverse();
+    }
+    per_control.into_iter().flatten().collect()
+}
+
+/// One control's anchor labels, in paint order: the face label, plus
+/// the arrow zone's label when the control is a zoned Split (#452
+/// A4) — the positional zip pairs each badge with its own zone's
+/// English name under RTL as well.
+fn control_labels(b: &RibbonButton) -> Vec<String> {
+    let mut out = vec![b.a11y_label().to_string()];
+    if b.split_zoned() {
+        out.push(RibbonButton::arrow_label_en(b.a11y_label()));
     }
     out
 }
@@ -1779,46 +1808,6 @@ impl Icon {
     }
 }
 
-/// One entry of a ribbon button's dropdown flyout (#212, DS-018): a
-/// plain label routing to an existing [`Action`]. Enablement is baked
-/// at build time from the same [`TabCtx`] snapshot the layout is a
-/// pure function of (FS-048's context-sensitivity — "Shape" requires
-/// a selection).
-#[derive(Clone, Debug)]
-pub struct MenuEntry {
-    pub label: String,
-    pub enabled: bool,
-    pub action: Action,
-    /// A rule above this entry — Visio's grouped menus (the Data tab's
-    /// Refresh All menu sets its option apart from its commands).
-    pub separator: bool,
-    /// The entry's tooltip — a disabled command says what it is and
-    /// what it is waiting for, the ribbon buttons' rule.
-    pub tip: Option<String>,
-}
-
-impl MenuEntry {
-    pub fn new(label: impl Into<String>, enabled: bool, action: Action) -> Self {
-        MenuEntry {
-            label: label.into(),
-            enabled,
-            action,
-            separator: false,
-            tip: None,
-        }
-    }
-    /// Draw a separator rule above this entry.
-    pub fn separator(mut self) -> Self {
-        self.separator = true;
-        self
-    }
-    /// Carry a tooltip (shown live, and on hover while disabled).
-    pub fn tip(mut self, tip: impl Into<String>) -> Self {
-        self.tip = Some(tip.into());
-        self
-    }
-}
-
 /// A ribbon button: icon + caption, hero- or compact-style.
 /// `Clone` only since #246: the label/tip translate per language.
 #[derive(Clone)]
@@ -1827,25 +1816,35 @@ pub struct RibbonButton {
     pub label: String,
     pub tip: String,
     pub enabled: bool,
-    pub selected: bool,
+    /// #452 (DS-023): the checked state — tri-state. `On` paints
+    /// today's chip, `Mixed` the outline "partially on" state (a
+    /// toggle on for only part of a multi-selection), `Off` nothing.
+    pub check: ToggleState,
     pub action: Action,
-    /// Render with a combo-box caret (font name / size controls).
-    pub combo: bool,
-    /// Render with a split-button dropdown arrow (Paste).
-    pub split: bool,
+    /// #452 (DS-023): the control's ONE kind — Button, Split, Menu,
+    /// Check or Combo — replacing the `combo`/`split`/`check` bools,
+    /// which could not express a real split (face fires, arrow opens).
+    pub kind: ControlKind,
+    /// #452: where the dropdown content lives — ribbon rows, an
+    /// app-owned popup, or nothing. `menu` carries the rows when
+    /// this is [`MenuSource::Rows`].
+    pub menu_source: MenuSource,
     /// Fixed control width (comboboxes: font 140 / size 52, Office-style).
     pub width: Option<f32>,
     /// Accessible name when the painted label is empty (#252): the
     /// compact icon-only tier keeps screen-reader and kittest label
     /// lookups working (e.g. the align buttons paint icons only).
     pub alt: Option<String>,
-    /// #212 (DS-016/DS-018): a non-empty list turns the button into a
-    /// dropdown — the click opens the flyout below it instead of
-    /// firing `action`, and the caret is painted.
+    /// #212 (DS-016/DS-018): the flyout rows — painted as a dropdown
+    /// below the control when `menu_source` is `Rows`.
     pub menu: Vec<MenuEntry>,
-    /// #212 (DS-017): render as a checkbox (the Show/Hide tier) — a
-    /// square box ticked by `selected` instead of an icon.
-    pub check: bool,
+    /// #452 A14: a Combo's live value — the text painted in the box.
+    /// Empty falls back to the label (the placeholder combos'
+    /// behavior until #453 wires live values in).
+    pub value: String,
+    /// #452 A15: the Combo's inline-edit validator — `None` accepts
+    /// any non-empty text.
+    pub validator: Option<combo::ComboValidate>,
 }
 
 impl RibbonButton {
@@ -1856,14 +1855,15 @@ impl RibbonButton {
             icon,
             label,
             enabled: true,
-            selected: false,
+            check: ToggleState::Off,
             action,
-            combo: false,
-            split: false,
+            kind: ControlKind::Button,
+            menu_source: MenuSource::None,
             width: None,
             alt: None,
             menu: Vec::new(),
-            check: false,
+            value: String::new(),
+            validator: None,
         }
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Self {
@@ -1875,15 +1875,35 @@ impl RibbonButton {
         self
     }
     pub fn selected(mut self, on: bool) -> Self {
-        self.selected = on;
+        self.check = if on {
+            ToggleState::On
+        } else {
+            ToggleState::Off
+        };
+        self
+    }
+    /// #452: the "partially on" state — outline chip, no fill.
+    pub fn mixed(mut self) -> Self {
+        self.check = ToggleState::Mixed;
+        self
+    }
+    /// #452 A14: a Combo's live value text (empty falls back to the
+    /// label).
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
+    /// #452 A15: the Combo's inline-edit validator.
+    pub fn validator(mut self, v: combo::ComboValidate) -> Self {
+        self.validator = Some(v);
         self
     }
     pub fn combo(mut self) -> Self {
-        self.combo = true;
+        self.kind = ControlKind::Combo;
         self
     }
     pub fn split(mut self) -> Self {
-        self.split = true;
+        self.kind = ControlKind::Split;
         self
     }
     /// Set the accessible name (#252 compact tier).
@@ -1891,16 +1911,31 @@ impl RibbonButton {
         self.alt = Some(a.into());
         self
     }
-    /// Attach a dropdown flyout (#212, DS-018): the click opens the
-    /// menu below the button; `action` stays the nominal command for
-    /// keytips/Tell Me routing.
+    /// Attach a dropdown flyout (#212, DS-018; #452 DS-023): a plain
+    /// control becomes a whole-face Menu; a `.split()` control keeps
+    /// its Split kind and gains the rows (the real split: face fires
+    /// the command, arrow opens these rows). `action` stays the
+    /// nominal command for keytips/Tell Me routing.
     pub fn menu(mut self, entries: Vec<MenuEntry>) -> Self {
         self.menu = entries;
+        self.menu_source = MenuSource::Rows;
+        if self.kind == ControlKind::Button {
+            self.kind = ControlKind::Menu;
+        }
+        self
+    }
+    /// #452: a Menu whose content the app owns — the click dispatches
+    /// the action and the app opens its popup at the pointer (the
+    /// Task Panes rule). Honest `Menu` under I1 instead of a Split
+    /// that never splits.
+    pub fn menu_app(mut self) -> Self {
+        self.kind = ControlKind::Menu;
+        self.menu_source = MenuSource::App;
         self
     }
     /// Render as a checkbox (#212, DS-017 — the Show/Hide tier).
     pub fn check(mut self) -> Self {
-        self.check = true;
+        self.kind = ControlKind::Check;
         self
     }
 
@@ -1911,28 +1946,140 @@ impl RibbonButton {
         self.alt.as_deref().unwrap_or(&self.label)
     }
 
+    /// The combo inline-edit state's persistent key (#452 A15) —
+    /// stable per control identity (the a11y name).
+    fn combo_edit_key(&self, _ui: &Ui) -> egui::Id {
+        // Identity-only (no ui scope): show_menu derives the SAME key
+        // without a Ui — the row-pick path clears the edit through
+        // it.
+        egui::Id::unique("dc-ribbon-combo-edit").with(self.a11y_label())
+    }
+
+    fn combo_edit(&self, ui: &Ui) -> Option<combo::ComboEdit> {
+        let key = self.combo_edit_key(ui);
+        ui.ctx().data_mut(|d| d.get_temp(key))
+    }
+
+    /// #452 (I2, A15): a Split with ribbon-owned rows is ZONED —
+    /// two hit rects, two a11y nodes, two keytip badges (face = the
+    /// command, arrow = open the dropdown). A15 zones a Combo with
+    /// rows the same way: the box edits, the caret opens the list.
+    /// Every other control is one zone.
+    pub(crate) fn split_zoned(&self) -> bool {
+        matches!(self.kind, ControlKind::Split | ControlKind::Combo)
+            && self.menu_source == MenuSource::Rows
+            && !self.menu.is_empty()
+    }
+
+    /// The arrow zone's a11y label (#452 A4): the control's name plus
+    /// the dropdown suffix — the two zones publish DISTINCT names so
+    /// screen readers, kittest and the keytip anchor zip can tell
+    /// them apart.
+    pub(crate) fn arrow_label(&self) -> String {
+        crate::i18n::strs().msg_ribbon_arrow_zone(self.a11y_label())
+    }
+
+    /// The ENGLISH arrow-zone label — the anchor form
+    /// [`anchor_labels`] emits for the arrow zone (the #257
+    /// non-Latin keytip scheme: letters key off English).
+    pub(crate) fn arrow_label_en(label: &str) -> String {
+        format!("{label} (dropdown)")
+    }
+
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
         self
     }
 
-    fn paint_frame(&self, ui: &Ui, r: Rect, resp: &egui::Response) {
+    /// #452 A4+A5: the two zones of a zoned Split. The layout cell is
+    /// allocated inert (hover sense); the FACE registers over the FULL
+    /// control rect and the ARROW STRIP registers ON TOP of it —
+    /// egui's same-layer tie-break gives a click to the
+    /// last-registered widget, so the strip owns its 12 px (I3) and
+    /// the face keeps everything else, the big button's caption strip
+    /// included (a face-minus-strip rect would leave that area dead —
+    /// CodeRabbit round on this branch). The full-rect face also
+    /// anchors the flyout below the WHOLE control (DS-018
+    /// below-left), not below a truncated rect. Both zones publish
+    /// their own `WidgetInfo` (I2). Returns the face response, the
+    /// arrow response, and the flyout's stable popup id (the one the
+    /// arrow keytip's `Hit::Menu` opens); unzoned controls pass their
+    /// cell through untouched.
+    fn zoned_interacts(
+        &self,
+        ui: &mut Ui,
+        r: Rect,
+        big: bool,
+        cell: egui::Response,
+        on_rect: OnRect,
+    ) -> (egui::Response, Option<egui::Response>, Option<egui::Id>) {
+        if !self.split_zoned() {
+            return (cell, None, None);
+        }
+        let strip = arrow_strip(r, big);
+        let popup_id = cell.id.with("dc-ribbon-split-menu");
+        // The zones take their OWN widget ids: the cell itself stays an
+        // inert hover-sense layout slot, and a re-used id would keep
+        // the cell's sense and swallow the zone's clicks.
+        let face = ui.interact(r, cell.id.with("dc-ribbon-split-face"), Sense::click());
+        face.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+        });
+        let face = face.on_hover_text(&self.tip);
+        // on_rect with the zone: the badge collector's second entry,
+        // carrying the popup id the arrow keytip opens. Paint-order
+        // contract (face, then arrow) holds under RTL too — the zones
+        // are physical, only the tree order flips.
+        on_rect(self, strip, ControlZone::Arrow, Some(popup_id));
+        let arrow = ui.interact(strip, cell.id.with("dc-ribbon-split-arrow"), Sense::click());
+        arrow.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.arrow_label())
+        });
+        let arrow = arrow.on_hover_text(&self.tip);
+        (face, Some(arrow), Some(popup_id))
+    }
+
+    fn paint_frame(&self, ui: &Ui, r: Rect, hovered: bool) {
         // Office 2016 states are flat neutral chips with a hairline
         // border (observed in Visio 2016 shots — no colored fills).
+        // `hovered` spans BOTH zones of a zoned Split (A5): the frame
+        // is the whole control's, whichever zone is under the pointer.
         if !self.enabled {
             return;
         }
         let t = theme::shell_tokens(ui.visuals());
-        let (fill, edge) = if self.selected {
-            (t.ribbon_selected, t.ribbon_selected_edge)
-        } else if resp.hovered() {
-            (t.ribbon_hover, t.ribbon_hover_edge)
-        } else {
-            return;
-        };
-        ui.painter().rect_filled(r, 2, fill);
-        ui.painter()
-            .rect_stroke(r, 2, Stroke::new(1.0, edge), egui::StrokeKind::Middle);
+        match self.check {
+            // Mixed = the outline "partially on" state — no fill
+            // (DS-023: a toggle on for only part of a
+            // multi-selection reads as outline, not filled).
+            ToggleState::Mixed => {
+                ui.painter().rect_stroke(
+                    r,
+                    2,
+                    Stroke::new(1.0, t.ribbon_selected_edge),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            ToggleState::On => {
+                ui.painter().rect_filled(r, 2, t.ribbon_selected);
+                ui.painter().rect_stroke(
+                    r,
+                    2,
+                    Stroke::new(1.0, t.ribbon_selected_edge),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            ToggleState::Off if hovered => {
+                ui.painter().rect_filled(r, 2, t.ribbon_hover);
+                ui.painter().rect_stroke(
+                    r,
+                    2,
+                    Stroke::new(1.0, t.ribbon_hover_edge),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            ToggleState::Off => {}
+        }
     }
 
     /// Button label color for the active visual mode (GitHub #52).
@@ -1947,23 +2094,46 @@ impl RibbonButton {
 
     /// Visio "hero" button: large icon above the label. `on_rect`
     /// observes the laid-out rect (the #184 keytip badge collector);
-    /// `on_action` receives the flyout entry picks (#212).
+    /// `on_action` receives the flyout entry picks (#212). #452 A4:
+    /// a zoned Split calls back for BOTH zones (face, then arrow) so
+    /// the badge/a11y tree carries two entries.
     pub fn show_big(
         &self,
         ui: &mut Ui,
-        on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+        on_rect: OnRect,
         on_action: &mut dyn FnMut(Action),
+        on_combo: &mut dyn FnMut(ComboPick),
+        // Combos are the small tier — the inline edit (the note's
+        // only source) lives there; the big tier keeps the channel
+        // for signature parity.
+        _on_note: &mut dyn FnMut(&str),
     ) -> ButtonClick {
         let size = Vec2::new(58.0, 72.0);
-        let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-        on_rect(self, r);
+        // A zoned Split allocates its cell inert and interacts the two
+        // zones separately (A5); every other control keeps the exact
+        // historic single-response path.
+        let (r, cell) = ui.allocate_exact_size(
+            size,
+            if self.split_zoned() {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
+        on_rect(self, r, ControlZone::Face, None);
+        let (resp, arrow, popup_id) = self.zoned_interacts(ui, r, true, cell, on_rect);
         // The caption is a painted galley — attach its text for
-        // screen readers and keyboard focus (GitHub #56).
-        resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
-        });
+        // screen readers and keyboard focus (GitHub #56). For a zoned
+        // Split this attaches to the FACE zone's response (inside
+        // zoned_interacts); the unzoned path is the historic one.
+        if arrow.is_none() {
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+            });
+        }
         let resp = resp.on_hover_text(&self.tip);
-        self.paint_frame(ui, r, &resp);
+        let zoned_hover = arrow.as_ref().is_some_and(|a| a.hovered());
+        self.paint_frame(ui, r, resp.hovered() || zoned_hover);
         let icon_r =
             Rect::from_center_size(Pos2::new(r.center().x, r.top() + 21.0), Vec2::splat(32.0));
         if std::env::var_os("DC_UI_DEBUG_ICON").is_some() {
@@ -2012,8 +2182,9 @@ impl RibbonButton {
         );
         // #212 (DS-016): a dropdown caret on the big split buttons
         // (Show ShapeSheet, Rectangle), bottom-right between the icon
-        // and the caption.
-        if self.split || !self.menu.is_empty() {
+        // and the caption. #452: the Split and Menu kinds carry it
+        // (Combo paints its own inside the bordered box).
+        if matches!(self.kind, ControlKind::Split | ControlKind::Menu) {
             let t = theme::shell_tokens(ui.visuals());
             let cx = r.right() - 9.0;
             let cy = r.top() + 47.0;
@@ -2031,22 +2202,32 @@ impl RibbonButton {
                 Stroke::NONE,
             ));
         }
-        self.show_menu(&resp, on_action)
+        self.show_menu(&resp, arrow.as_ref(), popup_id, on_action, on_combo)
     }
 
     /// Compact button: small icon beside the label (stacked in a
     /// narrow column, Visio small-button style). `on_rect` observes
     /// the laid-out rect (the #184 keytip badge collector); a checkbox
     /// button (#212, DS-017) paints a tick box in the icon slot.
+    /// #452 A4: a zoned Split calls back for BOTH zones.
     pub fn show_small(
         &self,
         ui: &mut Ui,
-        on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+        on_rect: OnRect,
         on_action: &mut dyn FnMut(Action),
+        on_combo: &mut dyn FnMut(ComboPick),
+        on_note: &mut dyn FnMut(&str),
     ) -> ButtonClick {
         let h = 22.0;
+        // A14: a Combo's box carries its live VALUE — empty falls
+        // back to the label (the shipped placeholder combos' pixels).
+        let box_text = if self.kind == ControlKind::Combo && !self.value.is_empty() {
+            self.value.clone()
+        } else {
+            self.label.clone()
+        };
         let gal = ui.painter().layout_no_wrap(
-            self.label.clone(),
+            box_text,
             egui::FontId::proportional(11.5),
             self.label_color(ui),
         );
@@ -2054,35 +2235,75 @@ impl RibbonButton {
             16.0 + 4.0
                 + gal.size().x
                 + 8.0
-                + if self.split || !self.menu.is_empty() {
+                + if matches!(self.kind, ControlKind::Split | ControlKind::Menu) {
                     8.0
                 } else {
                     0.0
                 }
         });
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
-        on_rect(self, r);
+        let (r, cell) = ui.allocate_exact_size(
+            Vec2::new(w, h),
+            if self.split_zoned() {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
+        on_rect(self, r, ControlZone::Face, None);
+        let (resp, arrow, popup_id) = self.zoned_interacts(ui, r, false, cell, on_rect);
         // Painted galley caption — name the control (GitHub #56); the
         // compact icon-only tier carries its name in `alt` (#252).
         // The checkbox tier also PUBLISHES its checked state — a bare
         // label leaves screen readers guessing (CodeRabbit local
-        // review).
-        resp.widget_info(|| {
-            if self.check {
-                egui::WidgetInfo::selected(
-                    egui::Role::CheckBox,
-                    self.enabled,
-                    self.selected,
-                    self.a11y_label(),
-                )
-            } else {
-                egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
-            }
-        });
+        // review). A zoned Split's face node is named inside
+        // zoned_interacts; unzoned controls keep the historic path.
+        if arrow.is_none() {
+            resp.widget_info(|| {
+                if self.kind == ControlKind::Check {
+                    // Mixed publishes NO bool: egui's accesskit walk
+                    // maps a CheckBox with no selected value to
+                    // `Toggled::Mixed` (its own indeterminate law).
+                    let mut info = egui::WidgetInfo::labeled(
+                        egui::Role::CheckBox,
+                        self.enabled,
+                        self.a11y_label(),
+                    );
+                    info.selected = match self.check {
+                        ToggleState::On => Some(true),
+                        ToggleState::Off => Some(false),
+                        ToggleState::Mixed => None,
+                    };
+                    info
+                } else {
+                    egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.a11y_label())
+                }
+            });
+        }
         let resp = resp.on_hover_text(&self.tip);
-        self.paint_frame(ui, r, &resp);
+        // #452 A15: a Combo's box IS its edit — a face click arms
+        // the inline edit seeded with the current box text; the
+        // caret zone keeps opening the list (A14).
+        if self.kind == ControlKind::Combo && self.enabled && resp.clicked() {
+            let key = self.combo_edit_key(ui);
+            let seed = if self.value.is_empty() {
+                self.label.clone()
+            } else {
+                self.value.clone()
+            };
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    key,
+                    combo::ComboEdit {
+                        buffer: seed,
+                        focus_pending: true,
+                    },
+                )
+            });
+        }
+        let zoned_hover = arrow.as_ref().is_some_and(|a| a.hovered());
+        self.paint_frame(ui, r, resp.hovered() || zoned_hover);
         let icon_r = Rect::from_min_size(r.left_top() + Vec2::new(1.0, 2.0), Vec2::splat(18.0));
-        if self.check {
+        if self.kind == ControlKind::Check {
             // #212 (DS-017): the Show/Hide tier — Office's checkbox:
             // white box, grey hairline, dark check when selected.
             let t = theme::shell_tokens(ui.visuals());
@@ -2104,33 +2325,54 @@ impl RibbonButton {
                 ),
                 egui::StrokeKind::Middle,
             );
-            if self.selected {
-                let c = box_r.center();
-                ui.painter().line(
-                    vec![
-                        Pos2::new(c.x - 3.5, c.y + 0.5),
-                        Pos2::new(c.x - 1.0, c.y + 3.0),
-                        Pos2::new(c.x + 3.8, c.y - 3.2),
-                    ],
-                    Stroke::new(
-                        1.6,
-                        if self.enabled {
-                            t.label
-                        } else {
-                            t.label_disabled
-                        },
-                    ),
-                );
+            let ink = if self.enabled {
+                t.label
+            } else {
+                t.label_disabled
+            };
+            let c = box_r.center();
+            match self.check {
+                ToggleState::On => {
+                    ui.painter().line(
+                        vec![
+                            Pos2::new(c.x - 3.5, c.y + 0.5),
+                            Pos2::new(c.x - 1.0, c.y + 3.0),
+                            Pos2::new(c.x + 3.8, c.y - 3.2),
+                        ],
+                        Stroke::new(1.6, ink),
+                    );
+                }
+                // The indeterminate dash — the same mark the dropdown
+                // rows' Mixed check paints.
+                ToggleState::Mixed => {
+                    ui.painter().line_segment(
+                        [Pos2::new(c.x - 3.0, c.y), Pos2::new(c.x + 3.0, c.y)],
+                        Stroke::new(1.6, ink),
+                    );
+                }
+                ToggleState::Off => {}
             }
         } else {
             self.icon.paint(ui, icon_r, self.enabled);
         }
-        ui.painter().galley(
-            Pos2::new(icon_r.right() + 4.0, r.center().y - gal.size().y / 2.0),
-            gal,
-            egui::Color32::WHITE,
-        );
-        if (self.split || !self.menu.is_empty()) && !self.combo {
+        // A combo disabled mid-edit drops the edit BEFORE the paint
+        // decision — the disabled control still shows its VALUE this
+        // frame instead of an empty box (CodeRabbit on #452).
+        if self.kind == ControlKind::Combo && !self.enabled {
+            let key = self.combo_edit_key(ui);
+            ui.data_mut(|d| d.remove::<combo::ComboEdit>(key));
+        }
+        // A15: while the inline edit runs, the TextEdit replaces the
+        // painted box text (painted inside the Combo arm below).
+        let combo_editing = self.kind == ControlKind::Combo && self.combo_edit(ui).is_some();
+        if !combo_editing {
+            ui.painter().galley(
+                Pos2::new(icon_r.right() + 4.0, r.center().y - gal.size().y / 2.0),
+                gal,
+                egui::Color32::WHITE,
+            );
+        }
+        if matches!(self.kind, ControlKind::Split | ControlKind::Menu) {
             // #211: a split-button dropdown caret (Visio's Task Panes
             // opens a menu below; the menu itself is app-owned — the
             // action dispatches with the pointer as the anchor).
@@ -2150,7 +2392,7 @@ impl RibbonButton {
                 Stroke::NONE,
             ));
         }
-        if self.combo {
+        if self.kind == ControlKind::Combo {
             let t = theme::shell_tokens(ui.visuals());
             // Office combobox: visible input border around the control
             ui.painter().rect_stroke(
@@ -2173,16 +2415,71 @@ impl RibbonButton {
                 },
                 Stroke::NONE,
             ));
-            egui::Popup::menu(&resp).show(|ui| {
-                ui.set_min_width(160.0);
-                for entry in ["Calibri", "Carlito", "Liberation Sans", "Noto Sans"] {
-                    ui.weak(entry);
+            // #452 A15: the inline edit — the box's text area becomes
+            // a frameless TextEdit seeded with the box text. Enter
+            // validates and commits through `on_combo` (nothing on
+            // the Action channel); an INVALID input routes the note
+            // and keeps the edit ("status note, nothing committed");
+            // Esc discards.
+            if let Some(mut ed) = self.combo_edit(ui) {
+                let strip = arrow_strip(r, false);
+                let te_r = Rect::from_min_max(
+                    Pos2::new(icon_r.right() + 3.0, r.top() + 2.0),
+                    Pos2::new(
+                        (strip.left() - 2.0).max(icon_r.right() + 4.0),
+                        r.bottom() - 2.0,
+                    ),
+                );
+                let te = egui::TextEdit::singleline(&mut ed.buffer)
+                    .frame(egui::Frame::NONE)
+                    .desired_width(te_r.width())
+                    .font(egui::FontId::proportional(11.5));
+                let te_resp = ui.put(te_r, te);
+                // The edit answers to the combo's own name (the
+                // kittest accessibility check demands a name).
+                te_resp.widget_info(|| {
+                    egui::WidgetInfo::text_edit(
+                        self.enabled,
+                        ed.buffer.clone(),
+                        ed.buffer.clone(),
+                        self.a11y_label(),
+                    )
+                });
+                if ed.focus_pending {
+                    te_resp.request_focus();
+                    ed.focus_pending = false;
                 }
-                ui.separator();
-                ui.weak(crate::i18n::strs().msg_text_formatting_arrives_with_a_l());
-            });
+                let enter = te_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                let key = self.combo_edit_key(ui);
+                if esc {
+                    ui.data_mut(|d| d.remove::<combo::ComboEdit>(key));
+                } else if enter {
+                    let law = self.validator.unwrap_or(combo::ComboValidate::NonEmpty);
+                    match law.check(&ed.buffer) {
+                        Ok(value) => {
+                            ui.data_mut(|d| d.remove::<combo::ComboEdit>(key));
+                            on_combo(ComboPick {
+                                action: self.action,
+                                value,
+                            });
+                        }
+                        Err(note) => {
+                            on_note(&note);
+                            ed.focus_pending = true;
+                            ui.data_mut(|d| d.insert_temp(key, ed));
+                        }
+                    }
+                } else {
+                    ui.data_mut(|d| d.insert_temp(key, ed));
+                }
+            }
         }
-        self.show_menu(&resp, on_action)
+        // A14: the combo's caret opens the same plain-row flyout as a
+        // Menu — its picks ride `on_combo` (the placeholder popup
+        // this replaces never opened: the shipped combos are
+        // disabled until #453 wires them live).
+        self.show_menu(&resp, arrow.as_ref(), popup_id, on_action, on_combo)
     }
 
     /// The dropdown flyout (#212, DS-018): a button with menu entries
@@ -2191,40 +2488,99 @@ impl RibbonButton {
     /// hover highlight, and the outside-click/Esc close. Returns
     /// [`ButtonClick::None`] when a menu is attached (the flyout IS
     /// the click behavior); the plain click classification otherwise.
-    fn show_menu(&self, resp: &egui::Response, on_action: &mut dyn FnMut(Action)) -> ButtonClick {
-        if self.menu.is_empty() {
+    fn show_menu(
+        &self,
+        resp: &egui::Response,
+        arrow: Option<&egui::Response>,
+        popup_id: Option<egui::Id>,
+        on_action: &mut dyn FnMut(Action),
+        on_combo: &mut dyn FnMut(ComboPick),
+    ) -> ButtonClick {
+        // #452: only ribbon-owned rows take the flyout. An App-source
+        // Menu dispatches its action (the app opens its own popup at
+        // the pointer); anything without rows is a plain click — a
+        // Combo's rows still fly out; only its CLICK never fires the
+        // nominal action (the face arms the inline edit, A15).
+        if self.menu_source != MenuSource::Rows || self.menu.is_empty() {
+            if self.kind == ControlKind::Combo {
+                return ButtonClick::None;
+            }
             return click_kind(resp, self.enabled);
         }
         if !self.enabled {
             return ButtonClick::None;
         }
-        egui::Popup::menu(resp).show(|ui| {
+        // A9: a tall menu scrolls, and a scrollbar drag must not
+        // dismiss the flyout — outside-clicks close, and the row
+        // picks' `Popup::close_all` still commits-and-closes.
+        let tall = dropdown::is_tall(&self.menu);
+        let close = tall.then_some(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let popup = match arrow {
+            // Unzoned: the whole face toggles the flyout (the
+            // historic #212 path, byte-identical).
+            None => egui::Popup::menu(resp),
+            // Zoned (A5): anchored to the FACE (below, left-aligned
+            // with the button — DS-018), toggled by the ARROW's
+            // click, under the stable id the arrow keytip's
+            // `Hit::Menu` opens through `Popup::open_id`.
+            Some(arrow) => egui::Popup::menu(resp)
+                .id(popup_id.expect("a zoned Split carries its popup id"))
+                .open_memory(arrow.clicked().then_some(egui::SetOpenCommand::Toggle)),
+        };
+        let popup = match close {
+            Some(c) => popup.close_behavior(c),
+            None => popup,
+        };
+        // #452 A19: under RTL the flyout anchors at the READING
+        // START — right edges below the control — and its content
+        // lays out right-to-left (the same pair the A8 submenu
+        // applies; egui's own defaults do not mirror).
+        let popup = if crate::i18n::rtl() {
+            popup
+                .align(egui::RectAlign::BOTTOM_END)
+                // VERTICAL rows, cross-aligned right — a
+                // right_to_left layout would stack the rows
+                // SIDE-BY-SIDE (CodeRabbit on #452).
+                .layout(egui::Layout::top_down(egui::Align::Max))
+        } else {
+            popup
+        };
+        let ctx = resp.ctx.clone();
+        // The same key combo_edit_key derives in show_small — built
+        // here from the raw salt (show_menu has no Ui to ask).
+        let edit_key = egui::Id::unique("dc-ribbon-combo-edit").with(self.a11y_label());
+        popup.show(|ui| {
             ui.set_min_width(150.0);
-            for e in &self.menu {
-                if e.separator {
-                    ui.separator();
-                }
-                let b = ui.add_enabled(
-                    e.enabled,
-                    egui::Button::new(egui::RichText::new(&e.label).size(11.5)),
-                );
-                // A disabled entry's tip reads on hover — the only
-                // way a greyed command can say what it is.
-                match (&e.tip, e.enabled) {
-                    (Some(tip), true) => {
-                        b.clone().on_hover_text(tip);
-                    }
-                    (Some(tip), false) => {
-                        b.clone().on_disabled_hover_text(tip);
-                    }
-                    (None, _) => {}
-                }
-                if b.clicked() {
+            // #452 A7: the DS-024 row painter — plain menus keep the
+            // pre-#452 rows verbatim (the A1 golden's referee);
+            // furnished menus compose the columns around the same
+            // button. A14: a Combo's picks ride `on_combo` — the
+            // row's value is a String the Copy `Action` cannot carry.
+            let mut pick = |e: &MenuEntry| {
+                if self.kind == ControlKind::Combo {
+                    // The pick supersedes any open inline edit — the
+                    // box now shows the picked value, and a stale
+                    // buffer must not commit later (CodeRabbit).
+                    ctx.data_mut(|d| d.remove::<combo::ComboEdit>(edit_key));
+                    on_combo(ComboPick {
+                        action: self.action,
+                        value: e.label.clone(),
+                    });
+                } else {
                     on_action(e.action);
                 }
-            }
+            };
+            dropdown::rows(ui, &self.menu, &mut pick);
         });
-        ButtonClick::None
+        match arrow {
+            // Unzoned: the flyout IS the click behavior.
+            None => ButtonClick::None,
+            // Zoned: the face click runs the command (the arrow owns
+            // the flyout above) — a Combo's face arms the inline
+            // edit instead, never the nominal action (A15).
+            Some(_) if self.kind == ControlKind::Combo => ButtonClick::None,
+            Some(_) => click_kind(resp, self.enabled),
+        }
     }
 }
 
@@ -2325,11 +2681,18 @@ impl Group {
 const CONTENT_H: f32 = 74.0;
 const LABEL_H: f32 = 18.0;
 
+/// The zone observer every painted control calls: the button, one
+/// zone's rect, and — for the Arrow zone of a zoned Split — the
+/// flyout's stable popup id (#452 A5).
+pub type OnRect<'a> = &'a mut dyn FnMut(&RibbonButton, Rect, ControlZone, Option<egui::Id>);
+
 fn show_col(
     ui: &mut Ui,
     col: &Col,
     on_action: &mut dyn FnMut(Action),
-    on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+    on_combo: &mut dyn FnMut(ComboPick),
+    on_note: &mut dyn FnMut(&str),
+    on_rect: OnRect,
 ) {
     let fire = |on_action: &mut dyn FnMut(Action), b: &RibbonButton, c: ButtonClick| match c {
         ButtonClick::None => {}
@@ -2338,7 +2701,7 @@ fn show_col(
     };
     match col {
         Col::Big(b) => {
-            let c = (*b).show_big(ui, on_rect, on_action);
+            let c = (*b).show_big(ui, on_rect, on_action, on_combo, on_note);
             fire(on_action, b, c);
         }
         Col::Stack(v) => {
@@ -2346,7 +2709,7 @@ fn show_col(
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.vertical(|ui| {
                     for b in v {
-                        let c = (*b).show_small(ui, on_rect, on_action);
+                        let c = (*b).show_small(ui, on_rect, on_action, on_combo, on_note);
                         fire(on_action, b, c);
                     }
                 });
@@ -2359,7 +2722,7 @@ fn show_col(
                     for row in rows {
                         ui.horizontal(|ui| {
                             for b in row {
-                                let c = (*b).show_small(ui, on_rect, on_action);
+                                let c = (*b).show_small(ui, on_rect, on_action, on_combo, on_note);
                                 fire(on_action, b, c);
                             }
                         });
@@ -2374,8 +2737,10 @@ pub fn content_row(
     ui: &mut Ui,
     groups: &[Group],
     on_action: &mut dyn FnMut(Action),
+    on_combo: &mut dyn FnMut(ComboPick),
+    on_note: &mut dyn FnMut(&str),
     on_launcher: &mut dyn FnMut(&str),
-    on_rect: &mut dyn FnMut(&RibbonButton, Rect),
+    on_rect: OnRect,
 ) {
     let t = theme::shell_tokens(ui.visuals());
     let mut spans: Vec<(String, f32, f32, bool)> = Vec::new();
@@ -2419,7 +2784,7 @@ pub fn content_row(
                 // top of the tall hero buttons, like Office)
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                     for col in &g.cols {
-                        show_col(ui, col, on_action, on_rect);
+                        show_col(ui, col, on_action, on_combo, on_note, on_rect);
                     }
                 });
                 let x1 = ui.next_widget_position().x - ui.spacing().item_spacing.x;

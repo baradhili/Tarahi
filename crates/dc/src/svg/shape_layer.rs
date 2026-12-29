@@ -2439,10 +2439,17 @@ fn render_geometry(
 /// pointing PAST the tip (the body extends into -x) and +y down; the
 /// head frame is placed with a translate·rotate·scale group, so the
 /// same table serves both ends without mirroring.
-pub(crate) struct HeadPart {
-    pub(crate) d: &'static str,
-    pub(crate) circle: Option<(f64, f64, f64)>,
-    pub(crate) filled: bool,
+/// One gallery part of an arrowhead, in unit space: a path `d`
+/// and/or a circle, filled or stroked with the head pen. Public so
+/// UI samples can paint the very parts [`emit_arrow_head`] emits
+/// (#452 A10).
+pub struct HeadPart {
+    /// SVG path data (empty when the part is only a circle).
+    pub d: &'static str,
+    /// A circle part: center and radius in unit space.
+    pub circle: Option<(f64, f64, f64)>,
+    /// Filled with the head color (`false` strokes with the pen).
+    pub filled: bool,
 }
 
 /// A filled path part.
@@ -2711,7 +2718,7 @@ const ARROW_SIZE_PT: [f64; 7] = [1.44, 1.8, 2.52, 3.24, 3.96, 9.0, 18.0];
 /// rear vertex; kind 9 reaches 1 unit forward and the diamonds 1.125
 /// sideways, both inside this square). The conservative bound the
 /// ink-box walk pads around arrowed endpoints.
-const ARROW_MAX_REACH_UNITS: f64 = 6.0;
+pub const ARROW_MAX_REACH_UNITS: f64 = 6.0;
 
 /// The physical half-extent an arrowhead reaches beyond a line
 /// endpoint: `reach × (LineWeight + C[size])` with the zero-weight
@@ -2721,6 +2728,35 @@ pub(crate) fn arrow_head_reach(weight: f64, sz: f64) -> f64 {
     let head_weight = if weight > 0.0 { weight } else { 0.75 / 72.0 };
     let i = (sz.round() as i64).clamp(0, 6) as usize;
     ARROW_MAX_REACH_UNITS * (head_weight + ARROW_SIZE_PT[i] / 72.0)
+}
+
+/// The stroke a LineWeight paints with, in inches, for authored
+/// (non-canvas) drawing — the sample rows' pen (#452 A10). The
+/// weight itself; zero takes the renderer's 0.75 pt zero-weight
+/// nominal (the pen [`arrow_head_reach`] already gives weightless
+/// lines' heads), so a "hairline" sample shows a hairline and not
+/// nothing.
+pub fn sample_stroke_in(weight: f64) -> f64 {
+    if weight > 0.0 {
+        weight
+    } else {
+        0.75 / 72.0
+    }
+}
+
+/// The arrowhead a Begin/EndArrow `kind` paints at EndArrowSize `sz`
+/// (0–6) with `weight`: the unit-space gallery parts and the physical
+/// unit that scales them — the same gallery, the same
+/// `LineWeight + C[size]` law and the same guards
+/// [`emit_arrow_head`] draws with, exposed so UI samples paint the
+/// real head (#452 A10).
+pub fn arrow_sample(kind: i64, sz: f64, weight: f64) -> Option<(f64, &'static [HeadPart])> {
+    let i = (sz.round() as i64).clamp(0, 6) as usize;
+    let unit = weight + ARROW_SIZE_PT[i] / 72.0;
+    if !unit.is_finite() || unit <= 0.0 {
+        return None;
+    }
+    arrow_spec(kind).map(|parts| (unit, parts))
 }
 
 /// Per-kind shaft setback in head units (#185): how far back from the
@@ -4646,7 +4682,11 @@ fn flush_shape_paint(paint: &mut ShapePaint, out: &mut String) {
 /// plus a 0.0001w lead so rasterizers keep a tangent for the
 /// zero-length subpath (their dot fix; the following gap gives the
 /// lead back, period preserved).
-pub(crate) fn line_dasharray(pattern: f64, weight: f64) -> Option<String> {
+///
+/// The numeric core behind [`line_dasharray`]: the on/off lengths in
+/// INCHES at `weight` — the same table and cap law the renderer
+/// strokes with, exposed so UI samples paint real dashes (#452 A10).
+pub fn dasharray_geometry(pattern: f64, weight: f64) -> Option<Vec<f64>> {
     // #171: the table is measured from Visio 2016 itself — the
     // owner-authored fixture `Sample/test files/lines.vsdx` (patterns
     // 0–23, 0.02 in weight) printed at 600 dpi, run/gap sequences in
@@ -4702,10 +4742,17 @@ pub(crate) fn line_dasharray(pattern: f64, weight: f64) -> Option<String> {
             }
         })
         .collect();
-    Some(
-        geom.iter()
-            .map(|m| {
-                let v = m * weight;
+    // Geometry (unit multiples) × weight = the on/off lengths in
+    // inches the renderer strokes with.
+    Some(geom.iter().map(|m| m * weight).collect())
+}
+
+/// The SVG `stroke-dasharray` of a pattern at a weight —
+/// [`dasharray_geometry`] formatted for attribute emission.
+pub(crate) fn line_dasharray(pattern: f64, weight: f64) -> Option<String> {
+    dasharray_geometry(pattern, weight).map(|vals| {
+        vals.iter()
+            .map(|v| {
                 // The dot lead (0.0001w) sits far below the 5-decimal
                 // rounding floor — print sub-floor values at 10
                 // decimals so the lead and its gap compensation
@@ -4713,15 +4760,15 @@ pub(crate) fn line_dasharray(pattern: f64, weight: f64) -> Option<String> {
                 // clamp inflated the lead 50× at a 0.02 weight and
                 // stretched the period). Every value is positive by
                 // construction, so no zero-length dash entries occur.
-                if v < 1e-4 {
+                if *v < 1e-4 {
                     format!("{v:.10}")
                 } else {
                     format!("{v:.5}")
                 }
             })
             .collect::<Vec<_>>()
-            .join(" "),
-    )
+            .join(" ")
+    })
 }
 
 pub(crate) fn themed_color_string(

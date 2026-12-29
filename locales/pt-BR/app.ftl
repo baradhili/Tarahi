@@ -163,6 +163,8 @@ close-stencil = Fechar Estêncil...
 closed-switched-to-name = fechado; alternado para { $name }
 closed-title = fechado { $title }
 code = Código
+combo-name-invalid = Digite um nome de fonte
+combo-size-invalid = O tamanho deve ser um número de 4 a 200 pt
 color = Cor
 color-fill-bkgnd-window = Preenchimento do Plano de Fundo
 color-fill-window = Cor de Preenchimento
@@ -499,6 +501,7 @@ refresh-data-no-source = nenhuma origem nomeada
 refresh-data-tip = Atualizar Dados… — atualiza os conjuntos de registros que você escolher a partir de suas origens nomeadas
 refresh-data-title = Atualizar Dados
 
+ribbon-arrow-zone = { $label } (menu suspenso)
 routing-appearance = Aparência:
 
 routing-deferred = O roteamento de conectores ainda não está disponível.
@@ -599,6 +602,7 @@ font-decrease-tip = Diminui o tamanho da fonte
 font-family-planned = Família de fontes — planejada
 font-increase = Aumentar Tamanho da Fonte
 font-increase-tip = Aumenta o tamanho da fonte
+fonts-loading = Carregando fontes…
 font-size = tamanho da fonte
 font-size-planned = Tamanho da fonte — planejado
 foreground = Primeiro Plano
@@ -1255,7 +1259,6 @@ text-direction = Direção do Texto
 text-direction-planned = Direção do texto — planejada
 
 text-field = Campo de Texto
-text-formatting-arrives-with-a-l = A formatação de texto chega com um marco posterior
 text-shapes-planned = Formas de texto — planejadas
 text-tool = Ferramenta Texto
 text-tool-planned-double-click-e = Ferramenta Texto — planejada (o clique duplo edita texto hoje)

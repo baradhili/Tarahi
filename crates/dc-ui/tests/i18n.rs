@@ -736,6 +736,53 @@ fn language_switch_renders_persian_shell() {
     harness.snapshot("i18n_persian_shell");
 }
 
+/// #452 A19: the fa golden of an open ribbon dropdown — the Developer
+/// tab's Show ShapeSheet flyout under the mirrored chrome (rows at
+/// the reading start = the RIGHT edge).
+#[test]
+fn persian_shell_renders_the_open_flyout() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let mut app = App::with_blank();
+    app.set_tab_for_test(dc_ui::ribbon::Tab::Developer);
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    harness.run();
+    harness.run();
+    harness.get_by_label_contains("نمایش ShapeSheet").click();
+    harness.run();
+    harness.run(); // the popup paints one frame after the click
+                   // The rows render, translated by the fa catalog …
+    for row in ["صفحه", "سند"] {
+        assert!(
+            harness.query_by_label(row).is_some(),
+            "the flyout's {row:?} row renders"
+        );
+    }
+    // … and the flyout MIRRORS: a row's label starts at the RIGHT of
+    // its own rect (the reading start under RTL).
+    // … and the flyout hangs BELOW its control (the anchor's
+    // horizontal mirroring — popup right edge at the control's right,
+    // rows right-aligned — is pinned by the golden; under an RTL
+    // context egui's accesskit bounds misreport x, so the assertion
+    // sticks to the reliable axis).
+    let btn = harness.get_by_label_contains("نمایش ShapeSheet").rect();
+    let r = harness.get_by_label("صفحه").rect();
+    assert!(
+        r.top() >= btn.bottom() && r.top() < btn.bottom() + 60.0,
+        "the flyout hangs just below its control (row {r:?} vs button {btn:?})"
+    );
+    harness.snapshot("i18n_persian_ribbon_flyout");
+}
+
 /// #257 item 4 (the RTL test sweep): per-surface mirrored coverage
 /// beyond the shell golden — the context menu mirrors its rows (icon
 /// right, accelerator column left) and opens to the LEFT of the shape
@@ -1433,5 +1480,134 @@ fn rtl_data_selector_mirrors_its_chrome() {
             && ok_rect.right() <= sub_cancel_rect.left()
             && ok_rect.top() > sub_title.top(),
         "the sub-dialog's footer runs on from the visual left — OK, Cancel: {ok_rect:?} {sub_cancel_rect:?} (title {sub_title:?})"
+    );
+}
+
+/// #452 A8: the RTL chrome mirrors the cascade — under `fa` the
+/// submenu opens to the LEFT of its parent row (the mirrored side;
+/// `design/variants-colours.png`'s Colors ▶ in an RTL edition).
+/// Widget-level, no shell: the geometry is the dropdown's own.
+#[test]
+fn persian_chrome_mirrors_the_submenu_side() {
+    use dc_ui::ribbon::{Icon, MenuEntry, RibbonButton};
+    use egui_kittest::kittest::Queryable;
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+    let b = RibbonButton::new(Icon::Shapes, "Cascade", dc_ui::ribbon::Action::Macros).menu(vec![
+        MenuEntry::new("Top", true, dc_ui::ribbon::Action::ToggleGrid),
+        MenuEntry::new("More", true, dc_ui::ribbon::Action::Macros).submenu(vec![
+            MenuEntry::new("Child A", true, dc_ui::ribbon::Action::ToggleRulers),
+            MenuEntry::new("Child B", true, dc_ui::ribbon::Action::Macros),
+        ]),
+    ]);
+    let mut h = common::kittest_harness()
+        // Mid-window anchor: BOTH sides fit (the 150px menu leaves
+        // 150px of room on its left AND its right), so the LEFT
+        // placement asserted below is the fa MIRRORING, not an edge
+        // flip — the RTL counterpart of the LTR beside law.
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            ui.horizontal(|ui| {
+                ui.add_space(240.0);
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+            });
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the mirrored submenu's rows render")
+        .rect();
+    // The parent row's RIGHT edge ≈ the mirrored menu's right — a
+    // mirrored cascade sits ENTIRELY left of it (a right-side child
+    // would not; a below child is caught by the band check below).
+    let more_row = h.get_by_label("More").rect();
+    assert!(
+        child.right() <= more_row.right(),
+        "under fa the cascade opens LEFT of its parent menu (child right {} vs menu right {})",
+        child.right(),
+        more_row.right()
+    );
+    assert!(
+        child.top() <= more_row.center().y && child.bottom() >= more_row.center().y,
+        "the mirrored cascade aligns with its row's band (child {child:?}, row {more_row:?})"
+    );
+}
+
+/// #452: under `fa` the MIRRORED cascade's pointer bridge holds —
+/// the chain survives the crossing toward the LEFT-side child over
+/// the mirrored unused row space (the fa twin of the LTR bridge
+/// test in ribbon_widgets.rs; CodeRabbit on #452).
+#[test]
+fn persian_submenu_bridge_holds_the_crossing() {
+    use dc_ui::ribbon::{Icon, MenuEntry, RibbonButton};
+    use egui_kittest::kittest::Queryable;
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+    let b = RibbonButton::new(Icon::Shapes, "Cascade", dc_ui::ribbon::Action::Macros).menu(vec![
+        MenuEntry::new("Top", true, dc_ui::ribbon::Action::ToggleGrid),
+        MenuEntry::new("More", true, dc_ui::ribbon::Action::Macros).submenu(vec![
+            MenuEntry::new("Child A", true, dc_ui::ribbon::Action::ToggleRulers),
+            MenuEntry::new("Child B", true, dc_ui::ribbon::Action::Macros),
+        ]),
+    ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            ui.horizontal(|ui| {
+                ui.add_space(240.0);
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+            });
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the mirrored cascade opens")
+        .rect();
+    let more = h.get_by_label("More").rect();
+    // Halfway across the MIRRORED crossing zone — between the row
+    // button's left edge and the left-side child's right edge, at
+    // the row's band.
+    let mid = egui::pos2((child.right() + more.left()) / 2.0, more.center().y);
+    h.event(egui::Event::PointerMoved(mid));
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_some(),
+        "the mirrored cascade stays open through the crossing (at {mid:?})"
+    );
+    h.get_by_label("Child B").hover();
+    h.run();
+    assert!(
+        h.query_by_label("Top").is_some(),
+        "the parent menu stays open over the mirrored child"
     );
 }

@@ -188,6 +188,8 @@ closed-switched-to-name = closed; switched to { $name }
 # $title (String) - argument
 closed-title = closed { $title }
 code = Code
+combo-name-invalid = Enter a font name
+combo-size-invalid = Size must be a number from 4 to 200 pt
 color = Color
 color-fill-bkgnd-window = Fill Background
 color-fill-window = Fill Color
@@ -566,6 +568,8 @@ refresh-data-no-source = no source named
 refresh-data-tip = Refresh Data… — refresh the recordsets you choose from their named sources
 refresh-data-title = Refresh Data
 
+# $label (String) - the control's visible label
+ribbon-arrow-zone = { $label } (dropdown)
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.
@@ -668,6 +672,7 @@ font-decrease-tip = Decrease font size
 font-family-planned = Font family — planned
 font-increase = Increase Font Size
 font-increase-tip = Increase font size
+fonts-loading = Loading fonts…
 font-size = font size
 font-size-planned = Font size — planned
 foreground = Foreground
@@ -1432,7 +1437,6 @@ text-direction = Text Direction
 text-direction-planned = Text Direction — planned
 
 text-field = Text Field
-text-formatting-arrives-with-a-l = Text formatting arrives with a later milestone
 text-shapes-planned = Text shapes — planned
 text-tool = Text Tool
 text-tool-planned-double-click-e = Text tool — planned (double-click edits text today)

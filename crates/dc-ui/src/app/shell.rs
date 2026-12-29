@@ -730,7 +730,14 @@ impl App {
                                         ui.ctx().memory_mut(|m| {
                                             m.surrender_focus(crate::tellme::field_id())
                                         });
-                                        self.dispatch(e.action);
+                                        // #452 A17: an arrow-zone
+                                        // entry opens its flyout
+                                        // instead of dispatching.
+                                        if e.flyout {
+                                            self.open_arrow_flyout(ui.ctx(), &e.label);
+                                        } else {
+                                            self.dispatch(e.action);
+                                        }
                                     }
                                     crate::tellme::PanelRow::Try { query, .. } => {
                                         self.tellme_query = query.to_string();
@@ -803,6 +810,9 @@ impl App {
                             let sel = self.tellme_sel;
                             let rtl = crate::i18n::rtl();
                             let mut run: Option<Action> = None;
+                            // #452 A17: an arrow-zone row's flyout
+                            // label, opened after the panel closes.
+                            let mut run_flyout: Option<String> = None;
                             let mut drill: Option<&'static str> = None;
                             // #416: a document row was picked —
                             // navigate to its shape after the popup
@@ -1043,7 +1053,14 @@ impl App {
                                                 );
                                             }
                                             if resp.clicked() && e.enabled {
-                                                run = Some(e.action);
+                                                if e.flyout {
+                                                    // #452 A17: open
+                                                    // the flyout the
+                                                    // entry names.
+                                                    run_flyout = Some(e.label.clone());
+                                                } else {
+                                                    run = Some(e.action);
+                                                }
                                                 close = true;
                                             } else if resp.clicked() {
                                                 refocus = true;
@@ -1231,6 +1248,9 @@ impl App {
                             if let Some(a) = run {
                                 self.dispatch(a);
                             }
+                            if let Some(label) = run_flyout {
+                                self.open_arrow_flyout(ui.ctx(), &label);
+                            }
                             if let Some(m) = goto {
                                 // A document row's pick (#416):
                                 // navigate to the shape after the
@@ -1286,26 +1306,62 @@ impl App {
         };
         let mut anchor_ix = 0usize;
         let badges = &mut self.keytips.badges;
+        let mut arrow_popups = std::mem::take(&mut self.arrow_popups);
+        arrow_popups.clear();
         crate::ribbon::content_row(
             ui,
             &groups,
             &mut |a| dispatch(a, &mut act),
+            // #452 A14: combo picks arrive with their String value —
+            // no combo is live until #453's B-wave wires the font and
+            // size application, so the channel is observed only.
+            &mut |_pick: crate::ribbon::ComboPick| {},
+            // #452 A15: a combo's invalid inline edit routes its
+            // status note here — the shell wiring lands with #453's
+            // live combos (B10–B11).
+            &mut |_note: &str| {},
             &mut |label: &str| launcher = Some(label.to_string()),
-            &mut |b, r| {
+            &mut |b, r, zone, popup_id| {
                 let anchor = anchors.get(anchor_ix).cloned();
                 anchor_ix += 1;
-                badges.push(crate::keytips::Badge {
-                    rect: r,
-                    key: String::new(),
-                    hit: crate::keytips::Hit::Action {
+                // #452 A17: remember the arrow zone's popup id by its
+                // label — Tell Me's arrow entry opens the flyout
+                // through it after the panel row runs.
+                if zone == crate::ribbon::control::ControlZone::Arrow {
+                    arrow_popups.insert(
+                        b.arrow_label(),
+                        popup_id.expect("the arrow zone carries its popup id"),
+                    );
+                }
+                // #452 (I2): the arrow zone of a zoned Split is its
+                // own badge — dropdown-suffixed label, and a Hit that
+                // opens the flyout through the popup id captured at
+                // paint time (A5). The face badge fires the command.
+                let hit = match zone {
+                    crate::ribbon::control::ControlZone::Face => crate::keytips::Hit::Action {
                         action: b.action,
                         enabled: b.enabled,
                         label: b.a11y_label().into(),
                     },
+                    crate::ribbon::control::ControlZone::Arrow => {
+                        // The popup id is always Some for the Arrow
+                        // zone (zoned_interacts captured it).
+                        crate::keytips::Hit::Menu {
+                            label: b.arrow_label(),
+                            enabled: b.enabled,
+                            id: popup_id.expect("the arrow zone carries its popup id"),
+                        }
+                    }
+                };
+                badges.push(crate::keytips::Badge {
+                    rect: r,
+                    key: String::new(),
+                    hit,
                     anchor,
                 });
             },
         );
+        self.arrow_popups = arrow_popups;
         self.keytips.content_rect = Some(ui.max_rect());
         if let Some(label) = launcher {
             self.status = crate::i18n::strs().msg_label_dialog_planned_for_a_later(label);
@@ -1421,6 +1477,15 @@ impl App {
 
     /// Whether any selected shape on the current page is a group
     /// (#252 Home ▸ Arrange Ungroup enablement).
+    /// #452 A17: open the zoned control's flyout that Tell Me's
+    /// arrow entry names — the popup id the ribbon captured at paint
+    /// time, keyed by the arrow zone's dropdown-suffixed label.
+    pub(super) fn open_arrow_flyout(&self, ctx: &egui::Context, label: &str) {
+        if let Some(id) = self.arrow_popups.get(label) {
+            egui::Popup::open_id(ctx, *id);
+        }
+    }
+
     pub(super) fn selection_has_group(&self) -> bool {
         let Some(page_id) = self.page_id() else {
             return false;

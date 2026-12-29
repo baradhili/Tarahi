@@ -156,6 +156,8 @@ close-stencil = 스텐실 닫기...
 closed-switched-to-name = 닫았습니다; { $name }(으)로 전환했습니다
 closed-title = { $title }을(를) 닫았습니다
 code = 코드
+combo-name-invalid = 글꼴 이름을 입력하세요
+combo-size-invalid = 크기는 4~200pt 사이의 숫자여야 합니다
 color = 색
 color-fill-bkgnd-window = 배경 채우기
 color-fill-window = 채우기 색
@@ -492,6 +494,7 @@ refresh-data-no-source = 지정된 원본 없음
 refresh-data-tip = 데이터 새로 고침… — 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다
 refresh-data-title = 데이터 새로 고침
 
+ribbon-arrow-zone = { $label } (드롭다운)
 routing-appearance = 모양:
 
 routing-deferred = 연결선 라우팅은 아직 사용할 수 없습니다.
@@ -590,6 +593,7 @@ font-decrease-tip = 글꼴 크기를 축소합니다
 font-family-planned = 글꼴 패밀리 — 예정
 font-increase = 글꼴 크기 확대
 font-increase-tip = 글꼴 크기를 확대합니다
+fonts-loading = 글꼴을 불러오는 중…
 font-size = 글꼴 크기
 font-size-planned = 글꼴 크기 — 예정
 foreground = 전경
@@ -1226,7 +1230,6 @@ text-direction = 텍스트 방향
 text-direction-planned = 텍스트 방향 — 계획됨
 
 text-field = 텍스트 필드
-text-formatting-arrives-with-a-l = 텍스트 서식은 이후 마일스톤에서 제공됩니다
 text-shapes-planned = 텍스트 셰이프 — 예정
 text-tool = 텍스트 도구
 text-tool-planned-double-click-e = 텍스트 도구 — 예정(두 번 클릭으로 오늘 텍스트 편집)

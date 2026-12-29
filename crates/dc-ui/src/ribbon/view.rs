@@ -77,10 +77,12 @@ fn show_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::
             // #211 (URS-1051): Task Panes is a real dropdown — Pan &
             // Zoom opens from it. Visio lists Size & Position under it
             // too; the #210 standalone button ("until Task Panes is a
-            // menu") retires with the menu.
+            // menu") retires with the menu. #452: an app-owned Menu —
+            // the click dispatches the action, which opens the app's
+            // pointer-anchored popup.
             RibbonButton::new(Icon::Shapes, s.msg_task_panes(), Action::TaskPanesMenu)
                 .enabled(ctx.has_doc)
-                .split()
+                .menu_app()
                 .tip(s.msg_task_panes_tip()),
         ],
     ])]

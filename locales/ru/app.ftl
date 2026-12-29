@@ -168,6 +168,8 @@ close-stencil = Закрыть набор элементов...
 closed-switched-to-name = закрыт; выполнен переход к { $name }
 closed-title = закрыт { $title }
 code = Код
+combo-name-invalid = Введите имя шрифта
+combo-size-invalid = Размер должен быть числом от 4 до 200 пт
 color = Цвет
 color-fill-bkgnd-window = Фон заливки
 color-fill-window = Цвет заливки
@@ -509,6 +511,7 @@ refresh-data-no-source = источник не указан
 refresh-data-tip = Обновить данные… — обновите выбранные наборы записей из их указанных источников
 refresh-data-title = Обновить данные
 
+ribbon-arrow-zone = { $label } (раскрывающийся список)
 routing-appearance = Оформление:
 
 routing-deferred = Маршрутизация соединителей пока недоступна.
@@ -611,6 +614,7 @@ font-decrease-tip = Уменьшить размер шрифта
 font-family-planned = Семейство шрифтов — запланировано
 font-increase = Увеличить размер шрифта
 font-increase-tip = Увеличить размер шрифта
+fonts-loading = Загрузка шрифтов…
 font-size = размер шрифта
 font-size-planned = Размер шрифта — запланировано
 foreground = Передний план
@@ -1280,7 +1284,6 @@ text-direction = Направление текста
 text-direction-planned = Направление текста — запланировано
 
 text-field = Текстовое поле
-text-formatting-arrives-with-a-l = Форматирование текста появится на более позднем этапе
 text-shapes-planned = Текстовые фигуры — запланировано
 text-tool = Текст
 text-tool-planned-double-click-e = Инструмент «Текст» — запланировано (сегодня текст редактируется двойным щелчком)

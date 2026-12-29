@@ -155,6 +155,8 @@ close-stencil = ステンシルを閉じる...
 closed-switched-to-name = 閉じました; { $name } に切り替えました
 closed-title = { $title } を閉じました
 code = コード
+combo-name-invalid = フォント名を入力してください
+combo-size-invalid = サイズは 4～200 ポイントの数値を指定してください
 color = 色
 color-fill-bkgnd-window = 背景の塗りつぶし
 color-fill-window = 塗りつぶしの色
@@ -491,6 +493,7 @@ refresh-data-no-source = ソース未指定
 refresh-data-tip = データの更新… — 選択したレコードセットを指定されたソースから更新します
 refresh-data-title = データの更新
 
+ribbon-arrow-zone = { $label }（ドロップダウン）
 routing-appearance = 外観：
 
 routing-deferred = コネクタのルーティングはまだ利用できません。
@@ -589,6 +592,7 @@ font-decrease-tip = フォント サイズを縮小します
 font-family-planned = フォント ファミリ — 予定
 font-increase = フォント サイズを拡大
 font-increase-tip = フォント サイズを拡大します
+fonts-loading = フォントを読み込み中…
 font-size = フォント サイズ
 font-size-planned = フォント サイズ — 予定
 foreground = 前景
@@ -1224,7 +1228,6 @@ text-direction = 文字の方向
 text-direction-planned = 文字の方向 — 計画中
 
 text-field = 文字フィールド
-text-formatting-arrives-with-a-l = 文字書式は後のマイルストーンで提供されます
 text-shapes-planned = 文字図形 — 予定
 text-tool = 文字ツール
 text-tool-planned-double-click-e = 文字ツール — 予定（ダブルクリックで文字を編集できます）

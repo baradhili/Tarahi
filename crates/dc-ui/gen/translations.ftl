@@ -173,6 +173,8 @@ close-stencil = Schablone schließen ...
 closed-switched-to-name = geschlossen; gewechselt zu { $name }
 closed-title = { $title } geschlossen
 code = Code
+combo-name-invalid = Geben Sie einen Schriftartnamen ein
+combo-size-invalid = Die Größe muss eine Zahl zwischen 4 und 200 pt sein
 color = Farbe
 color-fill-bkgnd-window = Füllhintergrund
 color-fill-window = Füllfarbe
@@ -518,6 +520,7 @@ refresh-data-no-source = keine Quelle angegeben
 refresh-data-tip = Daten aktualisieren … — die ausgewählten Datensätze aus ihren angegebenen Quellen aktualisieren
 refresh-data-title = Daten aktualisieren
 
+ribbon-arrow-zone = { $label } (Dropdown)
 routing-appearance = Darstellung:
 
 routing-deferred = Konnektor-Routing ist noch nicht verfügbar.
@@ -619,6 +622,7 @@ font-decrease-tip = Schriftgröße verkleinern
 font-family-planned = Schriftfamilie — geplant
 font-increase = Schriftgröße vergrößern
 font-increase-tip = Schriftgröße vergrößern
+fonts-loading = Schriftarten werden geladen…
 font-size = Schriftgröße
 font-size-planned = Schriftgröße — geplant
 foreground = Vordergrund
@@ -1310,7 +1314,6 @@ text-direction = Textrichtung
 text-direction-planned = Textrichtung — geplant
 
 text-field = Textfeld (Feld)
-text-formatting-arrives-with-a-l = Textformatierung kommt in einem späteren Meilenstein
 text-shapes-planned = Textformen — geplant
 text-tool = Textwerkzeug
 text-tool-planned-double-click-e = Textwerkzeug — geplant (Doppelklick bearbeitet heute den Text)
@@ -1669,6 +1672,8 @@ closed-switched-to-name = closed; switched to { $name }
 # $title (String) - argument
 closed-title = closed { $title }
 code = Code
+combo-name-invalid = Enter a font name
+combo-size-invalid = Size must be a number from 4 to 200 pt
 color = Color
 color-fill-bkgnd-window = Fill Background
 color-fill-window = Fill Color
@@ -2047,6 +2052,8 @@ refresh-data-no-source = no source named
 refresh-data-tip = Refresh Data… — refresh the recordsets you choose from their named sources
 refresh-data-title = Refresh Data
 
+# $label (String) - the control's visible label
+ribbon-arrow-zone = { $label } (dropdown)
 routing-appearance = Appearance:
 
 routing-deferred = Connector routing is not available yet.
@@ -2149,6 +2156,7 @@ font-decrease-tip = Decrease font size
 font-family-planned = Font family — planned
 font-increase = Increase Font Size
 font-increase-tip = Increase font size
+fonts-loading = Loading fonts…
 font-size = font size
 font-size-planned = Font size — planned
 foreground = Foreground
@@ -2913,7 +2921,6 @@ text-direction = Text Direction
 text-direction-planned = Text Direction — planned
 
 text-field = Text Field
-text-formatting-arrives-with-a-l = Text formatting arrives with a later milestone
 text-shapes-planned = Text shapes — planned
 text-tool = Text Tool
 text-tool-planned-double-click-e = Text tool — planned (double-click edits text today)
@@ -3262,6 +3269,8 @@ closed-switched-to-name = cerrado; se cambió a { $name }
 # $title - argumento
 closed-title = se cerró { $title }
 code = Código
+combo-name-invalid = Escriba un nombre de fuente
+combo-size-invalid = El tamaño debe ser un número entre 4 y 200 pt
 color = Color
 color-fill-bkgnd-window = Fondo de relleno
 color-fill-window = Color de relleno
@@ -3623,6 +3632,7 @@ refresh-data-no-source = sin origen indicado
 refresh-data-tip = Actualizar datos… — actualice los conjuntos de datos que elija desde sus orígenes indicados
 refresh-data-title = Actualizar datos
 
+ribbon-arrow-zone = { $label } (desplegable)
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.
@@ -3725,6 +3735,7 @@ font-decrease-tip = Reducir el tamaño de la fuente
 font-family-planned = Familia de fuentes — planeado
 font-increase = Aumentar tamaño de fuente
 font-increase-tip = Aumentar el tamaño de la fuente
+fonts-loading = Cargando fuentes…
 font-size = tamaño de fuente
 font-size-planned = Tamaño de fuente — planeado
 foreground = Primer plano
@@ -4464,7 +4475,6 @@ text-direction = Dirección del texto
 text-direction-planned = Dirección del texto — previsto
 
 text-field = Campo de texto
-text-formatting-arrives-with-a-l = El formato de texto llega con un hito posterior
 text-shapes-planned = Formas de texto — planeado
 text-tool = Herramienta Texto
 text-tool-planned-double-click-e = Herramienta Texto — planeado (hoy el doble clic edita el texto)
@@ -4799,6 +4809,8 @@ close-stencil = بستن شابلون…
 closed-switched-to-name = بسته شد؛ به { $name } تغییر یافت
 closed-title = بسته شد: { $title }
 code = کد
+combo-name-invalid = نام یک قلم را وارد کنید
+combo-size-invalid = اندازه باید عددی بین ۴ تا ۲۰۰ نقطه باشد
 color = رنگ
 color-fill-bkgnd-window = رنگ پس‌زمینهٔ پرکردن
 color-fill-window = رنگ پرکردن
@@ -5144,6 +5156,7 @@ refresh-data-no-source = منبعی نام برده نشده
 refresh-data-tip = بازخوانی داده… — مجموعه‌داده‌های انتخابی را از منابع نام‌برده‌شان بازخوانید
 refresh-data-title = بازخوانی داده
 
+ribbon-arrow-zone = { $label } (کشویی)
 routing-appearance = نمود:
 
 routing-deferred = مسیریابی اتصال‌دهنده‌ها هنوز در دسترس نیست.
@@ -5245,6 +5258,7 @@ font-decrease-tip = کاهش اندازهٔ قلم
 font-family-planned = خانوادهٔ قلم — برنامه‌ریزی شده
 font-increase = افزایش اندازهٔ قلم
 font-increase-tip = افزایش اندازهٔ قلم
+fonts-loading = در حال بارگذاری قلم‌ها…
 font-size = اندازهٔ قلم
 font-size-planned = اندازهٔ قلم — برنامه‌ریزی شده
 foreground = پیش‌زمینه
@@ -5933,7 +5947,6 @@ text-direction = جهت متن
 text-direction-planned = جهت متن — برنامه‌ریزی‌شده
 
 text-field = فیلد متنی
-text-formatting-arrives-with-a-l = قالب‌بندی متن با نقطهٔ عطف بعدی می‌آید
 text-shapes-planned = شکل‌های متنی — برنامه‌ریزی شده
 text-tool = ابزار متن
 text-tool-planned-double-click-e = ابزار متن — برنامه‌ریزی‌شده (امروز دابل‌کلیک متن را ویرایش می‌کند)
@@ -6259,6 +6272,8 @@ close-stencil = ステンシルを閉じる...
 closed-switched-to-name = 閉じました; { $name } に切り替えました
 closed-title = { $title } を閉じました
 code = コード
+combo-name-invalid = フォント名を入力してください
+combo-size-invalid = サイズは 4～200 ポイントの数値を指定してください
 color = 色
 color-fill-bkgnd-window = 背景の塗りつぶし
 color-fill-window = 塗りつぶしの色
@@ -6595,6 +6610,7 @@ refresh-data-no-source = ソース未指定
 refresh-data-tip = データの更新… — 選択したレコードセットを指定されたソースから更新します
 refresh-data-title = データの更新
 
+ribbon-arrow-zone = { $label }（ドロップダウン）
 routing-appearance = 外観：
 
 routing-deferred = コネクタのルーティングはまだ利用できません。
@@ -6693,6 +6709,7 @@ font-decrease-tip = フォント サイズを縮小します
 font-family-planned = フォント ファミリ — 予定
 font-increase = フォント サイズを拡大
 font-increase-tip = フォント サイズを拡大します
+fonts-loading = フォントを読み込み中…
 font-size = フォント サイズ
 font-size-planned = フォント サイズ — 予定
 foreground = 前景
@@ -7328,7 +7345,6 @@ text-direction = 文字の方向
 text-direction-planned = 文字の方向 — 計画中
 
 text-field = 文字フィールド
-text-formatting-arrives-with-a-l = 文字書式は後のマイルストーンで提供されます
 text-shapes-planned = 文字図形 — 予定
 text-tool = 文字ツール
 text-tool-planned-double-click-e = 文字ツール — 予定（ダブルクリックで文字を編集できます）
@@ -7621,6 +7637,8 @@ close-stencil = 스텐실 닫기...
 closed-switched-to-name = 닫았습니다; { $name }(으)로 전환했습니다
 closed-title = { $title }을(를) 닫았습니다
 code = 코드
+combo-name-invalid = 글꼴 이름을 입력하세요
+combo-size-invalid = 크기는 4~200pt 사이의 숫자여야 합니다
 color = 색
 color-fill-bkgnd-window = 배경 채우기
 color-fill-window = 채우기 색
@@ -7957,6 +7975,7 @@ refresh-data-no-source = 지정된 원본 없음
 refresh-data-tip = 데이터 새로 고침… — 선택한 레코드 집합을 지정된 원본에서 새로 고칩니다
 refresh-data-title = 데이터 새로 고침
 
+ribbon-arrow-zone = { $label } (드롭다운)
 routing-appearance = 모양:
 
 routing-deferred = 연결선 라우팅은 아직 사용할 수 없습니다.
@@ -8055,6 +8074,7 @@ font-decrease-tip = 글꼴 크기를 축소합니다
 font-family-planned = 글꼴 패밀리 — 예정
 font-increase = 글꼴 크기 확대
 font-increase-tip = 글꼴 크기를 확대합니다
+fonts-loading = 글꼴을 불러오는 중…
 font-size = 글꼴 크기
 font-size-planned = 글꼴 크기 — 예정
 foreground = 전경
@@ -8691,7 +8711,6 @@ text-direction = 텍스트 방향
 text-direction-planned = 텍스트 방향 — 계획됨
 
 text-field = 텍스트 필드
-text-formatting-arrives-with-a-l = 텍스트 서식은 이후 마일스톤에서 제공됩니다
 text-shapes-planned = 텍스트 셰이프 — 예정
 text-tool = 텍스트 도구
 text-tool-planned-double-click-e = 텍스트 도구 — 예정(두 번 클릭으로 오늘 텍스트 편집)
@@ -8991,6 +9010,8 @@ close-stencil = Fechar Estêncil...
 closed-switched-to-name = fechado; alternado para { $name }
 closed-title = fechado { $title }
 code = Código
+combo-name-invalid = Digite um nome de fonte
+combo-size-invalid = O tamanho deve ser um número de 4 a 200 pt
 color = Cor
 color-fill-bkgnd-window = Preenchimento do Plano de Fundo
 color-fill-window = Cor de Preenchimento
@@ -9327,6 +9348,7 @@ refresh-data-no-source = nenhuma origem nomeada
 refresh-data-tip = Atualizar Dados… — atualiza os conjuntos de registros que você escolher a partir de suas origens nomeadas
 refresh-data-title = Atualizar Dados
 
+ribbon-arrow-zone = { $label } (menu suspenso)
 routing-appearance = Aparência:
 
 routing-deferred = O roteamento de conectores ainda não está disponível.
@@ -9427,6 +9449,7 @@ font-decrease-tip = Diminui o tamanho da fonte
 font-family-planned = Família de fontes — planejada
 font-increase = Aumentar Tamanho da Fonte
 font-increase-tip = Aumenta o tamanho da fonte
+fonts-loading = Carregando fontes…
 font-size = tamanho da fonte
 font-size-planned = Tamanho da fonte — planejado
 foreground = Primeiro Plano
@@ -10083,7 +10106,6 @@ text-direction = Direção do Texto
 text-direction-planned = Direção do texto — planejada
 
 text-field = Campo de Texto
-text-formatting-arrives-with-a-l = A formatação de texto chega com um marco posterior
 text-shapes-planned = Formas de texto — planejadas
 text-tool = Ferramenta Texto
 text-tool-planned-double-click-e = Ferramenta Texto — planejada (o clique duplo edita texto hoje)
@@ -10388,6 +10410,8 @@ close-stencil = Fechar Stencil...
 closed-switched-to-name = fechado; alternado para { $name }
 closed-title = fechado { $title }
 code = Código
+combo-name-invalid = Introduza um nome do tipo de letra
+combo-size-invalid = O tamanho tem de ser um número de 4 a 200 pt
 color = Cor
 color-fill-bkgnd-window = Segundo plano do preenchimento
 color-fill-window = Cor de Preenchimento
@@ -10724,6 +10748,7 @@ refresh-data-no-source = nenhuma origem nomeada
 refresh-data-tip = Atualizar Dados… — atualiza os conjuntos de registos que escolher a partir das suas origens nomeadas
 refresh-data-title = Atualizar Dados
 
+ribbon-arrow-zone = { $label } (menu suspenso)
 routing-appearance = Aparência:
 
 routing-deferred = O encaminhamento de conetores ainda não está disponível.
@@ -10824,6 +10849,7 @@ font-decrease-tip = Diminui o tamanho do tipo de letra
 font-family-planned = Família de tipos de letra — planeada
 font-increase = Aumentar Tamanho do Tipo de Letra
 font-increase-tip = Aumenta o tamanho do tipo de letra
+fonts-loading = A carregar tipos de letra…
 font-size = tamanho do tipo de letra
 font-size-planned = Tamanho do tipo de letra — planeado
 foreground = Primeiro Plano
@@ -11480,7 +11506,6 @@ text-direction = Direção do Texto
 text-direction-planned = Direção do texto — planeada
 
 text-field = Campo de Texto
-text-formatting-arrives-with-a-l = A formatação de texto chega com um marco posterior
 text-shapes-planned = Formas de texto — planeadas
 text-tool = Ferramenta Texto
 text-tool-planned-double-click-e = Ferramenta Texto — planeada (o duplo clique edita texto hoje)
@@ -11790,6 +11815,8 @@ close-stencil = Закрыть набор элементов...
 closed-switched-to-name = закрыт; выполнен переход к { $name }
 closed-title = закрыт { $title }
 code = Код
+combo-name-invalid = Введите имя шрифта
+combo-size-invalid = Размер должен быть числом от 4 до 200 пт
 color = Цвет
 color-fill-bkgnd-window = Фон заливки
 color-fill-window = Цвет заливки
@@ -12131,6 +12158,7 @@ refresh-data-no-source = источник не указан
 refresh-data-tip = Обновить данные… — обновите выбранные наборы записей из их указанных источников
 refresh-data-title = Обновить данные
 
+ribbon-arrow-zone = { $label } (раскрывающийся список)
 routing-appearance = Оформление:
 
 routing-deferred = Маршрутизация соединителей пока недоступна.
@@ -12233,6 +12261,7 @@ font-decrease-tip = Уменьшить размер шрифта
 font-family-planned = Семейство шрифтов — запланировано
 font-increase = Увеличить размер шрифта
 font-increase-tip = Увеличить размер шрифта
+fonts-loading = Загрузка шрифтов…
 font-size = размер шрифта
 font-size-planned = Размер шрифта — запланировано
 foreground = Передний план
@@ -12902,7 +12931,6 @@ text-direction = Направление текста
 text-direction-planned = Направление текста — запланировано
 
 text-field = Текстовое поле
-text-formatting-arrives-with-a-l = Форматирование текста появится на более позднем этапе
 text-shapes-planned = Текстовые фигуры — запланировано
 text-tool = Текст
 text-tool-planned-double-click-e = Инструмент «Текст» — запланировано (сегодня текст редактируется двойным щелчком)
@@ -13206,6 +13234,8 @@ close-stencil = 关闭模具...
 closed-switched-to-name = 已关闭；已切换到 { $name }
 closed-title = 已关闭 { $title }
 code = 代码
+combo-name-invalid = 请输入字体名称
+combo-size-invalid = 大小必须是 4 到 200 磅之间的数字
 color = 颜色
 color-fill-bkgnd-window = 填充背景
 color-fill-window = 填充颜色
@@ -13542,6 +13572,7 @@ refresh-data-no-source = 未指定源
 refresh-data-tip = 刷新数据… — 从已命名的源刷新您选择的记录集
 refresh-data-title = 刷新数据
 
+ribbon-arrow-zone = { $label }（下拉）
 routing-appearance = 外观：
 
 routing-deferred = 连接线布线尚不可用。
@@ -13641,6 +13672,7 @@ font-decrease-tip = 减小字体大小
 font-family-planned = 字体族 — 计划中
 font-increase = 增大字号
 font-increase-tip = 增大字体大小
+fonts-loading = 正在加载字体…
 font-size = 字体大小
 font-size-planned = 字体大小 — 计划中
 foreground = 前景
@@ -14281,7 +14313,6 @@ text-direction = 文字方向
 text-direction-planned = 文字方向 — 已计划
 
 text-field = 域
-text-formatting-arrives-with-a-l = 文本格式设置将在后期里程碑提供
 text-shapes-planned = 文本形状 — 计划中
 text-tool = 文本工具
 text-tool-planned-double-click-e = 文本工具 — 计划中（现在双击即可编辑文本）

@@ -82,6 +82,10 @@ impl App {
     /// The full shell, testable headlessly (see tests/shell.rs).
     pub fn draw(&mut self, ui: &mut Ui) {
         let _frame = crate::perf::span(crate::perf::Stage::Frame);
+        // #452 A16: one non-blocking drain of the background font
+        // enumeration — Loading flips to Ready the frame the answer
+        // lands.
+        self.fonts.poll();
         // #414: fold the device into the raster pipeline — the GPU's
         // max texture side (backend-reported through the egui input;
         // egui's InputState defaults to 2048 where nothing reports,

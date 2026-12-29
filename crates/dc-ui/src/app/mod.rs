@@ -507,6 +507,15 @@ pub struct App {
     connpt_sel: Option<(i64, i64)>,
     /// #108: the line-jump hops painted on the last frame (test seam).
     jumps_last: usize,
+    /// #452 A17: the last frame's zoned-control arrow popups, keyed
+    /// by the arrow zone's dropdown-suffixed a11y label — Tell Me's
+    /// arrow entry opens the flyout through the id the ribbon
+    /// captured at paint time.
+    arrow_popups: std::collections::HashMap<String, egui::Id>,
+    /// #452 A16: installed font families — Loading until the one
+    /// background enumeration answers, then the sorted, deduped,
+    /// canonical names. Polled once per frame in `draw`.
+    fonts: fonts::FontFamilies,
     /// #389: the last jump pass and what it was computed for — the
     /// document version (bumped by every edit, undo, redo and open),
     /// the page, the hidden layers and the hop radii. An idle frame
@@ -1452,6 +1461,7 @@ mod explorer;
 mod external_data;
 mod files;
 mod find;
+pub(crate) mod fonts;
 mod format;
 mod keys;
 mod link_data;
@@ -1461,6 +1471,8 @@ mod pictures;
 mod pointer;
 mod refresh_data;
 mod selection;
+mod selvalue;
+pub(crate) use format::CHAR_SIZE_PT;
 mod shell;
 mod sizepos;
 mod slideshow;

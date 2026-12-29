@@ -163,6 +163,8 @@ close-stencil = بستن شابلون…
 closed-switched-to-name = بسته شد؛ به { $name } تغییر یافت
 closed-title = بسته شد: { $title }
 code = کد
+combo-name-invalid = نام یک قلم را وارد کنید
+combo-size-invalid = اندازه باید عددی بین ۴ تا ۲۰۰ نقطه باشد
 color = رنگ
 color-fill-bkgnd-window = رنگ پس‌زمینهٔ پرکردن
 color-fill-window = رنگ پرکردن
@@ -508,6 +510,7 @@ refresh-data-no-source = منبعی نام برده نشده
 refresh-data-tip = بازخوانی داده… — مجموعه‌داده‌های انتخابی را از منابع نام‌برده‌شان بازخوانید
 refresh-data-title = بازخوانی داده
 
+ribbon-arrow-zone = { $label } (کشویی)
 routing-appearance = نمود:
 
 routing-deferred = مسیریابی اتصال‌دهنده‌ها هنوز در دسترس نیست.
@@ -609,6 +612,7 @@ font-decrease-tip = کاهش اندازهٔ قلم
 font-family-planned = خانوادهٔ قلم — برنامه‌ریزی شده
 font-increase = افزایش اندازهٔ قلم
 font-increase-tip = افزایش اندازهٔ قلم
+fonts-loading = در حال بارگذاری قلم‌ها…
 font-size = اندازهٔ قلم
 font-size-planned = اندازهٔ قلم — برنامه‌ریزی شده
 foreground = پیش‌زمینه
@@ -1297,7 +1301,6 @@ text-direction = جهت متن
 text-direction-planned = جهت متن — برنامه‌ریزی‌شده
 
 text-field = فیلد متنی
-text-formatting-arrives-with-a-l = قالب‌بندی متن با نقطهٔ عطف بعدی می‌آید
 text-shapes-planned = شکل‌های متنی — برنامه‌ریزی شده
 text-tool = ابزار متن
 text-tool-planned-double-click-e = ابزار متن — برنامه‌ریزی‌شده (امروز دابل‌کلیک متن را ویرایش می‌کند)

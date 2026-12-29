@@ -177,6 +177,8 @@ closed-switched-to-name = cerrado; se cambió a { $name }
 # $title - argumento
 closed-title = se cerró { $title }
 code = Código
+combo-name-invalid = Escriba un nombre de fuente
+combo-size-invalid = El tamaño debe ser un número entre 4 y 200 pt
 color = Color
 color-fill-bkgnd-window = Fondo de relleno
 color-fill-window = Color de relleno
@@ -538,6 +540,7 @@ refresh-data-no-source = sin origen indicado
 refresh-data-tip = Actualizar datos… — actualice los conjuntos de datos que elija desde sus orígenes indicados
 refresh-data-title = Actualizar datos
 
+ribbon-arrow-zone = { $label } (desplegable)
 routing-appearance = Apariencia:
 
 routing-deferred = El enrutamiento de conectores aún no está disponible.
@@ -640,6 +643,7 @@ font-decrease-tip = Reducir el tamaño de la fuente
 font-family-planned = Familia de fuentes — planeado
 font-increase = Aumentar tamaño de fuente
 font-increase-tip = Aumentar el tamaño de la fuente
+fonts-loading = Cargando fuentes…
 font-size = tamaño de fuente
 font-size-planned = Tamaño de fuente — planeado
 foreground = Primer plano
@@ -1379,7 +1383,6 @@ text-direction = Dirección del texto
 text-direction-planned = Dirección del texto — previsto
 
 text-field = Campo de texto
-text-formatting-arrives-with-a-l = El formato de texto llega con un hito posterior
 text-shapes-planned = Formas de texto — planeado
 text-tool = Herramienta Texto
 text-tool-planned-double-click-e = Herramienta Texto — planeado (hoy el doble clic edita el texto)

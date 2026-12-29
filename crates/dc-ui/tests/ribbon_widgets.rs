@@ -1,0 +1,1111 @@
+//! Widget-level ribbon control tests (#452): `RibbonButton` and its
+//! dropdown rows driven WITHOUT an `App` — the control-widget
+//! system's own contract (kinds, a11y, zoning, combos), the
+//! `Harness::build_ui` precedent of `icon_pixels.rs`.
+
+mod common;
+
+use dc_ui::ribbon::{Action, Icon, MenuEntry, RibbonButton};
+
+/// Paint one small button standalone and hand the harness back.
+/// English is pinned (the i18n rule: every other test binary asserts
+/// English; the arrow-zone label comes from the catalog).
+fn small_button(b: RibbonButton) -> egui_kittest::Harness<'static, ()> {
+    dc_ui::i18n::pin_english();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 60.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
+        });
+    h.run();
+    h
+}
+
+/// #452 A3: a Check-kind control publishes its checked state through
+/// its `WidgetInfo` (the DS-017 tier — a bare label leaves screen
+/// readers guessing), and toggling `selected` flips the published
+/// value while the label keeps. egui maps `WidgetInfo::selected` to
+/// the accesskit `Toggled` flag, so the assertion reads the node's
+/// debug form (the one surface kittest exposes it on).
+#[test]
+fn check_button_publishes_its_state() {
+    use egui_kittest::kittest::Queryable;
+    let dbg = |h: &egui_kittest::Harness<'_, ()>, want: &str| {
+        let node = h.get(
+            egui_kittest::kittest::By::default()
+                .role(egui::Role::CheckBox)
+                .label("Explorer"),
+        );
+        // `debug_fmt_node` takes a Formatter (not constructible on
+        // stable) — the classic Debug-adapter shim routes it through
+        // `format!`.
+        struct DebugFn<F: Fn(&mut std::fmt::Formatter<'_>) -> std::fmt::Result>(F);
+        impl<F: Fn(&mut std::fmt::Formatter<'_>) -> std::fmt::Result> std::fmt::Debug for DebugFn<F> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                (self.0)(f)
+            }
+        }
+        let s = format!(
+            "{:?}",
+            DebugFn(|f| { egui_kittest::kittest::debug_fmt_node(&node, f) })
+        );
+        assert!(s.contains(want), "accesskit node {s:?} lacks {want:?}");
+    };
+    let on = small_button(
+        RibbonButton::new(Icon::Shapes, "Explorer", Action::ToggleDrawingExplorer)
+            .check()
+            .selected(true),
+    );
+    dbg(&on, "toggled: True");
+    let off = small_button(
+        RibbonButton::new(Icon::Shapes, "Explorer", Action::ToggleDrawingExplorer).check(),
+    );
+    dbg(&off, "toggled: False");
+    // #452 A12: Mixed publishes the indeterminate state (a CheckBox
+    // with no bool reads Toggled::Mixed in egui's accesskit walk).
+    let mixed = small_button(
+        RibbonButton::new(Icon::Shapes, "Explorer", Action::ToggleDrawingExplorer)
+            .check()
+            .mixed(),
+    );
+    dbg(&mixed, "toggled: Mixed");
+}
+
+/// #452 A12: the tri-state check paints three states — Off plain,
+/// On with today's chip and tick, Mixed with the outline-only
+/// "partially on" chip and the indeterminate dash.
+#[test]
+fn check_tri_state_paints_three_states() {
+    dc_ui::i18n::pin_english();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 100.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            ui.horizontal(|ui| {
+                RibbonButton::new(Icon::Grid, "Off", Action::ToggleGrid)
+                    .check()
+                    .show_small(
+                        ui,
+                        &mut |_, _, _, _| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                    );
+                RibbonButton::new(Icon::Rulers, "On", Action::ToggleRulers)
+                    .check()
+                    .selected(true)
+                    .show_small(
+                        ui,
+                        &mut |_, _, _, _| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                    );
+                RibbonButton::new(Icon::Grid, "Mixed", Action::ToggleGrid)
+                    .check()
+                    .mixed()
+                    .show_small(
+                        ui,
+                        &mut |_, _, _, _| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                        &mut |_| {},
+                    );
+            });
+        });
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_check_tri_state",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
+
+/// #452 A3: every kind paints exactly ONE a11y node for its face —
+/// Button, Split (placeholder tier), Menu+App and Menu+Rows all
+/// carry one labeled button today (the Split's second zone arrives
+/// with A4's zoning; this is the floor it builds on).
+#[test]
+fn every_kind_paints_one_labeled_face() {
+    use egui_kittest::kittest::Queryable;
+    let cases: Vec<(&str, RibbonButton)> = vec![
+        (
+            "Plain",
+            RibbonButton::new(Icon::Cut, "Plain", Action::Macros),
+        ),
+        (
+            "SplitPlaceholder",
+            RibbonButton::new(Icon::Paste, "SplitPlaceholder", Action::Macros).split(),
+        ),
+        (
+            "AppMenu",
+            RibbonButton::new(Icon::Shapes, "AppMenu", Action::TaskPanesMenu).menu_app(),
+        ),
+        (
+            "RowsMenu",
+            RibbonButton::new(Icon::ShapeSheet, "RowsMenu", Action::ShowShapeSheet)
+                .menu(vec![MenuEntry::new("Row", true, Action::ShowPageSheet)]),
+        ),
+    ];
+    for (label, b) in cases {
+        let h = small_button(b);
+        let nodes: Vec<_> = h.get_all_by_label(label).collect();
+        assert_eq!(
+            nodes.len(),
+            1,
+            "{label}: exactly one a11y node carries the label"
+        );
+    }
+}
+
+/// The zoned-Split fixture every zoning test paints: a real split —
+/// face runs the command, arrow opens the rows (DS-023).
+fn zoned_split() -> RibbonButton {
+    RibbonButton::new(Icon::Paste, "Paste", Action::Macros)
+        .split()
+        .menu(vec![
+            MenuEntry::new("Paste", true, Action::Macros),
+            MenuEntry::new("Paste Special", true, Action::Macros),
+        ])
+}
+
+/// #452 A4 (I2): a zoned Split carries TWO a11y nodes with DISTINCT
+/// names — the face's plain label and the arrow's dropdown-suffixed
+/// one — and the arrow node's rect is the 12 px trailing strip
+/// (I3), at the control's right edge, full height.
+#[test]
+fn zoned_split_publishes_two_labels_and_the_strip_geometry() {
+    use egui_kittest::kittest::Queryable;
+    let h = small_button(zoned_split());
+    let face: Vec<_> = h.get_all_by_label("Paste").collect();
+    assert_eq!(face.len(), 1, "one face node");
+    // The arrow label's `$label` argument carries Fluent's bidi
+    // isolation marks (invisible) — match by the suffix.
+    let arrow: Vec<_> = h.get_all_by_label_contains("(dropdown)").collect();
+    assert_eq!(arrow.len(), 1, "one arrow node, dropdown-suffixed");
+    let strip = arrow[0].rect();
+    assert_eq!(strip.width(), 12.0, "I3: the strip is 12 px");
+    let face_r = face[0].rect();
+    // The face registers over the FULL control (the strip rides on
+    // top — the last-registered widget wins its clicks); the strip
+    // hugs the control's right edge.
+    assert_eq!(
+        strip.right(),
+        face_r.right(),
+        "the strip hugs the right edge"
+    );
+    assert_eq!(strip.top(), face_r.top());
+    assert_eq!(strip.bottom(), face_r.bottom());
+    assert!(
+        strip.left() > face_r.left(),
+        "the strip is a trailing column inside the control"
+    );
+}
+
+/// #452 A4: the zone callback fires for BOTH zones in paint order
+/// (face first, arrow second) — the contract the keytip badge
+/// collector's positional anchor zip rides. The zone LABELS are
+/// pinned by the a11y test above; this one pins order + widths.
+#[test]
+fn zoned_split_reports_both_zones_in_paint_order() {
+    use dc_ui::ribbon::control::ControlZone;
+    let b = zoned_split();
+    let mut zones: Vec<(ControlZone, f32)> = Vec::new();
+    {
+        dc_ui::i18n::pin_english();
+        let mut h = common::kittest_harness()
+            .with_size(egui::vec2(220.0, 60.0))
+            .build_ui(|ui| {
+                dc_ui::theme::install(ui.ctx());
+                b.show_small(
+                    ui,
+                    &mut |_btn, r, z, _id| zones.push((z, r.width())),
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+            });
+        h.run();
+    }
+    // One frame's pair (the harness repaints; every frame reports the
+    // same pair — face first, then the arrow strip).
+    assert_eq!(
+        &zones[..2],
+        &[(ControlZone::Face, zones[0].1), (ControlZone::Arrow, 12.0)],
+        "face then arrow, in paint order"
+    );
+    assert!(zones[0].1 > 12.0, "the face zone is the wide one");
+}
+
+/// The A5 stateful fixture: a zoned split painted live with an
+/// action counter — `(fired, popup_id, harness)`.
+type Fired = std::rc::Rc<std::cell::Cell<u32>>;
+type PopupIdCell = std::rc::Rc<std::cell::Cell<Option<egui::Id>>>;
+
+fn live_zoned_split() -> (Fired, PopupIdCell, egui_kittest::Harness<'static, ()>) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    dc_ui::i18n::pin_english();
+    let fired = Rc::new(Cell::new(0u32));
+    let popup_id: PopupIdCell = Rc::new(Cell::new(None));
+    let b = zoned_split();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 60.0))
+        .build_ui({
+            let fired = fired.clone();
+            let popup_id = popup_id.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                // Row picks count through on_action; the face click
+                // rides the RETURN the way show_col's `fire` consumes
+                // it in the real ribbon.
+                let mut picks = 0u32;
+                let click = b.show_small(
+                    ui,
+                    &mut {
+                        let popup_id = popup_id.clone();
+                        move |_btn, _r, z, id: Option<egui::Id>| {
+                            if z == dc_ui::ribbon::control::ControlZone::Arrow {
+                                popup_id.set(id);
+                            }
+                        }
+                    },
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+                if click != dc_ui::ribbon::ButtonClick::None {
+                    picks += 1;
+                }
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    (fired, popup_id, h)
+}
+
+/// #452 A5: the ARROW click opens the flyout and never fires the
+/// command; the FACE click fires the command and does not open it.
+#[test]
+fn arrow_click_opens_rows_and_fires_nothing() {
+    use egui_kittest::kittest::Queryable;
+    let (fired, _pid, mut h) = live_zoned_split();
+    // The arrow zone: click it.
+    h.get_all_by_label_contains("(dropdown)")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.run(); // the popup paints one frame later
+    assert!(
+        h.query_by_label("Paste Special").is_some(),
+        "the arrow click opened the flyout"
+    );
+    assert_eq!(fired.get(), 0, "the arrow click fired no command");
+    // Close (the menu's CloseOnClick swallows the next click outside).
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_label("Paste Special").is_none(),
+        "Escape closed the flyout"
+    );
+    // The face: click it — the command fires, the flyout stays shut.
+    h.get_by_label("Paste").click();
+    h.run();
+    assert!(
+        h.query_by_label("Paste Special").is_none(),
+        "the face click did not open the flyout"
+    );
+    assert_eq!(fired.get(), 1, "the face click fired the command");
+    assert!(
+        h.query_by_label("Paste Special").is_none(),
+        "the face click did not open the flyout"
+    );
+}
+
+/// #452 A5: the keytip route — `Popup::open_id` on the popup id the
+/// arrow zone reported opens the flyout (the exact call
+/// `Hit::Menu`'s resolver arm makes; the end-to-end Alt-letter ride
+/// waits for the first live split, #456).
+#[test]
+fn menu_hit_opens_the_popup_by_id() {
+    use egui_kittest::kittest::Queryable;
+    let (fired, popup_id, mut h) = live_zoned_split();
+    let id = popup_id
+        .get()
+        .expect("the arrow zone reported its popup id");
+    egui::Popup::open_id(&h.ctx, id);
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Paste Special").is_some(),
+        "Popup::open_id opened the arrow zone's flyout"
+    );
+    assert_eq!(fired.get(), 0, "opening by id fired no command");
+}
+
+/// The A5 big-button coverage: on a hero-sized zoned Split the bottom
+/// strip is the arrow zone and EVERYTHING else — the caption strip
+/// included — is the face (a face-minus-strip rect would leave the
+/// caption area dead; CodeRabbit round on this branch).
+#[test]
+fn big_zoned_split_caption_stays_the_face() {
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let b = zoned_split();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(120.0, 100.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                let click = b.show_big(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+                if click != dc_ui::ribbon::ButtonClick::None {
+                    picks += 1;
+                }
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    // The caption zone: the bottom of the big control, below the
+    // 12 px arrow strip (which centers on r.top() + 47).
+    let face = h.get_by_label("Paste");
+    let fr = face.rect();
+    let caption = egui::pos2(fr.center().x, fr.bottom() - 4.0);
+    h.hover_at(caption);
+    h.event(egui::Event::PointerButton {
+        pos: caption,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: caption,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    assert_eq!(fired.get(), 1, "the caption zone click fired the command");
+    // The strip: opens the flyout instead.
+    let arrow: Vec<_> = h.get_all_by_label_contains("(dropdown)").collect();
+    let strip = arrow[0].rect();
+    let sp = strip.center();
+    h.hover_at(sp);
+    h.event(egui::Event::PointerButton {
+        pos: sp,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: sp,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    h.run();
+    assert_eq!(fired.get(), 1, "the strip click fired no command");
+    assert!(
+        h.query_by_label("Paste Special").is_some(),
+        "the strip click opened the flyout"
+    );
+}
+
+/// #452 A7 (I5): a furnished row — check mark, current mark, hint —
+/// still commits its action and closes the flyout on click.
+#[test]
+fn furnished_rows_commit_and_close() {
+    use dc_ui::ribbon::{MenuEntry, ToggleState};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let b = RibbonButton::new(Icon::ShapeSheet, "Furnished", Action::ShowShapeSheet).menu(vec![
+        MenuEntry::new("Grid", true, Action::ToggleGrid).check(ToggleState::On),
+        MenuEntry::new("Rulers", true, Action::ToggleRulers)
+            .check(ToggleState::Off)
+            .hint("F9"),
+        MenuEntry::new("Guides", true, Action::Macros).current(),
+    ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 60.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    h.get_by_label("Furnished").click();
+    h.run();
+    h.run();
+    // All three furnished rows render inside the open flyout.
+    for row in ["Grid", "Rulers", "Guides"] {
+        assert!(h.query_by_label(row).is_some(), "the {row} row renders");
+    }
+    // Picking the checked row commits through on_action and closes.
+    h.get_by_label("Grid").click();
+    h.run();
+    assert_eq!(fired.get(), 1, "the row pick committed its action");
+    assert!(
+        h.query_by_label("Guides").is_none(),
+        "the flyout closed after the pick (I5)"
+    );
+}
+
+/// The A8 cascade fixture: a Menu-kind button whose second row
+/// cascades into two child rows.
+fn cascade_button() -> RibbonButton {
+    use dc_ui::ribbon::{MenuEntry, ToggleState};
+    RibbonButton::new(Icon::Shapes, "Cascade", Action::Macros).menu(vec![
+        MenuEntry::new("Top", true, Action::ToggleGrid),
+        MenuEntry::new("More", true, Action::Macros).submenu(vec![
+            MenuEntry::new("Child A", true, Action::ToggleRulers).check(ToggleState::On),
+            MenuEntry::new("Child B", true, Action::Macros),
+        ]),
+    ])
+}
+
+/// #452 A8: the cascade opens to the SIDE of its row, and a commit
+/// inside the submenu closes the WHOLE chain (I5).
+#[test]
+fn submenu_opens_beside_and_commit_closes_the_chain() {
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let b = cascade_button();
+    let mut h = common::kittest_harness()
+        // Wide enough that BESIDE fits (DS-024: the side that
+        // fits — a 150px menu plus a 150px cascade needs > 300px).
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    let parent_row = h.get_by_label("Top").rect();
+    // Open the cascade (hover opens it; click for determinism).
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the submenu's rows render")
+        .rect();
+    // SIDE placement: the submenu starts at or past the parent
+    // MENU's right edge (beside the menu — an indented-below child
+    // would start left of it), overlapping the More ROW's vertical
+    // band.
+    let parent_menu_right = parent_row.right() + 6.0; // the menu's widest row frame
+    assert!(
+        child.left() >= parent_menu_right - 4.0,
+        "the cascade opens beside the menu, not indented under it (child {child:?}, menu right ≈ {parent_menu_right})"
+    );
+    let more_row = h.get_by_label("More").rect();
+    assert!(
+        child.top() <= more_row.center().y && child.bottom() >= more_row.center().y,
+        "the submenu aligns with its row's band (child {child:?}, row {more_row:?})"
+    );
+    // The chain RETAINS while the pointer works inside the child
+    // (F4: the parent stays open through the child's rect — the
+    // bridge the last-frame popup rect provides).
+    h.get_by_label("Child B").hover();
+    h.run();
+    assert!(
+        h.query_by_label("Top").is_some(),
+        "the parent menu stays open over the child"
+    );
+    // A commit inside the chain closes the WHOLE chain.
+    h.get_by_label("Child A").click();
+    h.run();
+    assert_eq!(fired.get(), 1, "the child pick committed");
+    assert!(
+        h.query_by_label("Top").is_none() && h.query_by_label("Child B").is_none(),
+        "both levels of the chain closed after the pick (I5)"
+    );
+}
+
+/// #452 A8: near the screen's right edge the cascade flips to the
+/// LEFT of its row (the side that fits — egui's align alternatives,
+/// proven here so the widget owns the behavior).
+#[test]
+fn submenu_flips_side_at_a_narrow_window() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let b = cascade_button();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            ui.horizontal(|ui| {
+                ui.add_space(370.0);
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+            });
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    // The parent menu's LEFT edge — a left-flipped cascade sits
+    // entirely left of it (a below-child sharing the menu's right
+    // edge would not).
+    let top_row = h.get_by_label("Top").rect();
+    let parent_menu_left = (top_row.left() - 8.0).max(0.0);
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the submenu's rows render")
+        .rect();
+    assert!(
+        child.right() <= parent_menu_left + 4.0,
+        "the cascade flipped LEFT of the menu at the window edge (child right {child:?} vs menu left ≈ {parent_menu_left})"
+    );
+    assert!(
+        child.right() <= 520.0,
+        "the submenu stays inside the window"
+    );
+}
+
+/// #452: the cascade sits beside the whole MENU, so the pointer
+/// crosses unused row space between the narrow row button and the
+/// child — the hover BRIDGE keeps the chain open through the
+/// crossing (CodeRabbit on #452), and leaving the row's band for
+/// another row closes the cascade.
+#[test]
+fn submenu_chain_survives_the_pointer_crossing() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let b = cascade_button();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    h.get_by_label("More").click();
+    h.run();
+    h.run();
+    let child = h
+        .query_by_label("Child A")
+        .expect("the cascade opens")
+        .rect();
+    let more = h.get_by_label("More").rect();
+    // Halfway across the space between the row button and the child,
+    // at the row's band — the crossing zone a hover-only condition
+    // would drop the chain in.
+    let mid = egui::pos2((more.right() + child.left()) / 2.0, more.center().y);
+    h.event(egui::Event::PointerMoved(mid));
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_some(),
+        "the cascade stays open while the pointer crosses toward it (at {mid:?})"
+    );
+    // Inside the child the chain holds — and the parent with it.
+    h.get_by_label("Child B").hover();
+    h.run();
+    assert!(
+        h.query_by_label("Top").is_some(),
+        "the parent menu stays open over the child"
+    );
+    // Leaving the row's band for another row closes the cascade
+    // (the bridge is the ROW's band, not the whole menu).
+    h.get_by_label("Top").hover();
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_none(),
+        "the cascade closes once the pointer leaves its row"
+    );
+}
+
+/// #452 A9: a >cap menu scrolls — the last row is reachable by
+/// keyboard focus (egui scrolls the focused widget into view) and by
+/// the wheel, with the bar always visible; a pick still commits and
+/// closes.
+#[test]
+fn tall_menu_scrolls_to_the_last_row() {
+    use dc_ui::ribbon::MenuEntry;
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let entries: Vec<MenuEntry> = (0..40)
+        .map(|i| MenuEntry::new(format!("Row {i}"), true, dc_ui::ribbon::Action::Macros))
+        .collect();
+    let b = RibbonButton::new(Icon::Shapes, "Tall", dc_ui::ribbon::Action::Macros).menu(entries);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(240.0, 800.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    h.get_by_label("Tall").click();
+    h.run();
+    h.run();
+    // The whole list renders (clipped by the scroll area) — record
+    // where the last row starts before the scroll.
+    let last_before = h.get_by_label("Row 39").rect();
+    let first = h.get_by_label("Row 0").rect();
+    assert!(
+        last_before.bottom() > first.top() + 500.0,
+        "40 rows overflow the capped popup height"
+    );
+    // Keyboard focus reaches the last row: the focused row asks to
+    // be scrolled into view (run_steps — the scroll target keeps a
+    // repaint pending, which the settling run() would reject).
+    h.get_by_label("Row 39").focus();
+    h.run_steps(4);
+    let last_after = h.get_by_label("Row 39").rect();
+    assert!(
+        last_after.top() < last_before.top(),
+        "focus scrolled the last row up into view ({} -> {})",
+        last_before.top(),
+        last_after.top()
+    );
+    // The wheel reaches it too: back to the top first, then scroll
+    // down through the bar.
+    h.get_by_label("Row 0").focus();
+    h.run_steps(4);
+    let top_again = h.get_by_label("Row 39").rect();
+    assert!(top_again.top() > last_after.top(), "focus back scrolled up");
+    let over = h.get_by_label("Row 5").rect().center();
+    for _ in 0..8 {
+        h.hover_at(over);
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -120.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.run_steps(2);
+    }
+    // egui 0.38 scroll physics animate toward the wheel target —
+    // give the animation steps to converge before reading geometry.
+    h.run_steps(40);
+    let wheeled = h.get_by_label("Row 39").rect();
+    assert!(
+        wheeled.top() < top_again.top(),
+        "the wheel scrolled the last row into view"
+    );
+    // A pick from the tall list commits and closes.
+    h.get_by_label("Row 39").click();
+    h.run();
+    assert_eq!(fired.get(), 1, "the tall-list pick committed");
+    assert!(
+        h.query_by_label("Row 0").is_none(),
+        "the tall menu closed after the pick"
+    );
+    // The golden: the capped, barred, open tall menu.
+    h.get_by_label("Tall").click();
+    h.run_steps(4);
+    h.get_by_label("Row 0").focus();
+    h.run_steps(4);
+    h.snapshot_options(
+        "dc_ui_ribbon_tall_menu",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
+
+/// #452 A11: sample rows paint the renderer's own geometry — line
+/// weights at true relative thickness, dash patterns at their true
+/// on/off ratios, arrowheads as the gallery paths — and a sample row
+/// still commits like any row.
+#[test]
+fn sample_rows_paint_the_renderers_geometry() {
+    use dc_ui::ribbon::{MenuEntry, Sample};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    dc_ui::i18n::pin_english();
+    let fired = std::rc::Rc::new(Cell::new(0u32));
+    let b = RibbonButton::new(Icon::Shapes, "Samples", dc_ui::ribbon::Action::Macros).menu(vec![
+        MenuEntry::new("Hairline", true, dc_ui::ribbon::Action::Macros).sample(Sample::Weight(0.0)),
+        MenuEntry::new("1 pt", true, dc_ui::ribbon::Action::Macros).sample(Sample::Weight(0.01389)),
+        MenuEntry::new("4 pt", true, dc_ui::ribbon::Action::Macros).sample(Sample::Weight(0.05556)),
+        MenuEntry::new("Dash", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(2)),
+        MenuEntry::new("Dash Dot", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(4)),
+        MenuEntry::new("Fine Dot", true, dc_ui::ribbon::Action::Macros).sample(Sample::Dash(10)),
+        MenuEntry::new("Triangle", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(4)),
+        MenuEntry::new("Open V", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(1)),
+        MenuEntry::new("Diamond", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(22)),
+        MenuEntry::new("Ring", true, dc_ui::ribbon::Action::Macros).sample(Sample::Arrow(20)),
+    ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(240.0, 320.0))
+        .build_ui({
+            let fired = fired.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                let mut picks = 0u32;
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| picks += 1,
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+                fired.set(fired.get() + picks);
+            }
+        });
+    h.run();
+    h.get_by_label("Samples").click();
+    h.run();
+    h.run();
+    for row in [
+        "Hairline", "1 pt", "4 pt", "Dash", "Dash Dot", "Fine Dot", "Triangle", "Open V",
+        "Diamond", "Ring",
+    ] {
+        assert!(
+            h.query_by_label(row).is_some(),
+            "the {row} sample row renders"
+        );
+    }
+    // A sample row commits and closes like any row.
+    h.get_by_label("Dash").click();
+    h.run();
+    assert_eq!(fired.get(), 1, "the sample-row pick committed");
+    assert!(h.query_by_label("Ring").is_none(), "the menu closed");
+    // The golden: the three sample kinds side by side.
+    h.get_by_label("Samples").click();
+    h.run();
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_sample_rows",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
+
+/// #452 A14: a combo carries its live value in the box, the caret
+/// opens a plain-row list, and a pick rides `on_combo` with the
+/// row's value — the Copy `Action` channel stays untouched.
+#[test]
+fn combo_picks_carry_their_value() {
+    use dc_ui::ribbon::{ComboPick, MenuEntry};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::RefCell;
+    dc_ui::i18n::pin_english();
+    let picked: std::rc::Rc<RefCell<Vec<ComboPick>>> = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let actions = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let b = RibbonButton::new(Icon::FontA, "Font", Action::Macros)
+        .combo()
+        .value("Calibri")
+        .menu(vec![
+            MenuEntry::new("Calibri", true, Action::Macros),
+            MenuEntry::new("Carlito", true, Action::Macros),
+            MenuEntry::new("Noto Sans", true, Action::Macros),
+        ]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(240.0, 200.0))
+        .build_ui({
+            let picked = picked.clone();
+            let actions = actions.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_a| {
+                        actions.set(actions.get() + 1);
+                    },
+                    &mut |pick: ComboPick| picked.borrow_mut().push(pick),
+                    &mut |_| {},
+                );
+            }
+        });
+    h.run();
+    // The control's a11y name is its label; the VALUE is painted in
+    // the box (pinned by the golden below).
+    assert!(
+        h.query_by_label("Font").is_some(),
+        "the control answers to its name"
+    );
+    // A15: the CARET zone opens the plain-row list — the box itself
+    // arms the inline edit.
+    h.get_all_by_label_contains("(dropdown)")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Carlito").is_some(), "the row list opened");
+    // A pick rides on_combo with the row's value; on_action stays
+    // untouched and the list closes.
+    h.get_by_label("Carlito").click();
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "one combo pick fired");
+    assert_eq!(picked.borrow()[0].value, "Carlito");
+    assert_eq!(actions.get(), 0, "the Action channel did not fire");
+    assert!(h.query_by_label("Noto Sans").is_none(), "the list closed");
+    // The golden: the live value in the box, the caret beside it.
+    h.get_all_by_label_contains("(dropdown)")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_combo_value",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
+
+/// #452 A14: with no live value the box falls back to the label —
+/// the shipped placeholder combos' pixels.
+#[test]
+fn combo_without_a_value_falls_back_to_the_label() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let b = RibbonButton::new(Icon::FontA, "Calibri", Action::Macros)
+        .combo()
+        .enabled(false);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(200.0, 60.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
+        });
+    h.run();
+    assert!(
+        h.query_by_label("Calibri").is_some(),
+        "the label paints as the box text"
+    );
+}
+
+/// #452 A15: the combo's inline edit — a face click arms the edit
+/// seeded with the box text, typing edits, Enter validates and
+/// commits through `on_combo`, an INVALID input routes the note and
+/// commits nothing, and Esc discards.
+#[test]
+fn combo_inline_edit_commits_valid_and_rejects_invalid() {
+    use dc_ui::ribbon::{ComboPick, ComboValidate, MenuEntry};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::RefCell;
+    dc_ui::i18n::pin_english();
+    let picked: std::rc::Rc<RefCell<Vec<String>>> = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let notes: std::rc::Rc<RefCell<Vec<String>>> = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let b = RibbonButton::new(Icon::FontA, "Size", Action::Macros)
+        .combo()
+        .value("12")
+        .validator(ComboValidate::SizePt)
+        .menu(vec![MenuEntry::new("12", true, Action::Macros)]);
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(220.0, 120.0))
+        .build_ui({
+            let picked = picked.clone();
+            let notes = notes.clone();
+            move |ui| {
+                dc_ui::theme::install(ui.ctx());
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |pick: ComboPick| {
+                        picked.borrow_mut().push(pick.value);
+                    },
+                    &mut |note: &str| notes.borrow_mut().push(note.to_string()),
+                );
+            }
+        });
+    h.run();
+    // A face click arms the edit seeded with the box text (the caret
+    // opens the list instead). Backspaces clear the seed; typing
+    // replaces it; Enter commits a valid size.
+    h.get_by_label("Size").click();
+    h.run();
+    let bs = |h: &egui_kittest::Harness<'_, ()>| {
+        h.event(egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: Some(egui::Key::Backspace),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    };
+    bs(&h);
+    bs(&h);
+    h.get_by_label("Size").type_text("14");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "the valid edit committed");
+    assert_eq!(picked.borrow()[0], "14");
+    assert!(notes.borrow().is_empty(), "no note for a valid edit");
+    // An invalid size: the note routes, nothing commits.
+    h.get_by_label("Size").click();
+    h.run();
+    bs(&h);
+    bs(&h);
+    h.get_by_label("Size").type_text("999");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(
+        picked.borrow().len(),
+        1,
+        "the invalid edit committed nothing"
+    );
+    assert_eq!(notes.borrow().len(), 1, "the invalid edit routed its note");
+    assert!(
+        notes.borrow()[0].contains("4"),
+        "the note names the bound: {}",
+        notes.borrow()[0]
+    );
+    // Esc discards the pending edit.
+    h.get_by_label("Size").type_text("20");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "Esc committed nothing");
+    h.get_by_label("Size").click();
+    h.run();
+    // A non-numeric size is invalid too.
+    bs(&h);
+    bs(&h);
+    h.get_by_label("Size").type_text("abc");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(picked.borrow().len(), 1, "a non-number committed nothing");
+    assert_eq!(notes.borrow().len(), 2, "a non-number routed its note");
+}
+
+/// #452: the cascade opens by KEYBOARD too — Enter on the focused
+/// row opens the child (URS-1217: no mouse-only gesture), the chain
+/// holds while keyboard focus works inside the child, and it closes
+/// again once focus leaves the row and its child.
+#[test]
+fn submenu_opens_from_the_keyboard() {
+    use egui_kittest::kittest::Queryable;
+    dc_ui::i18n::pin_english();
+    let b = cascade_button();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(520.0, 120.0))
+        .build_ui(|ui| {
+            dc_ui::theme::install(ui.ctx());
+            b.show_small(
+                ui,
+                &mut |_, _, _, _| {},
+                &mut |_| {},
+                &mut |_| {},
+                &mut |_| {},
+            );
+        });
+    h.run();
+    h.get_by_label("Cascade").click();
+    h.run();
+    h.run();
+    // Keyboard-only: focus the cascade row — the pointer stays on
+    // the Cascade button, far from the row — and press Enter.
+    h.get_by_label("More").focus();
+    h.run();
+    h.event(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: Some(egui::Key::Enter),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_some(),
+        "Enter on the focused row opens the cascade"
+    );
+    // Focus moves into the child — the chain holds with no pointer
+    // anywhere near it.
+    h.get_by_label("Child B").focus();
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_some(),
+        "the cascade holds while focus is inside the child"
+    );
+    // Focus leaves the row and the child — the cascade closes.
+    h.get_by_label("Top").focus();
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Child A").is_none(),
+        "the cascade closes once focus leaves the row and its child"
+    );
+}

@@ -170,6 +170,8 @@ close-stencil = Schablone schließen ...
 closed-switched-to-name = geschlossen; gewechselt zu { $name }
 closed-title = { $title } geschlossen
 code = Code
+combo-name-invalid = Geben Sie einen Schriftartnamen ein
+combo-size-invalid = Die Größe muss eine Zahl zwischen 4 und 200 pt sein
 color = Farbe
 color-fill-bkgnd-window = Füllhintergrund
 color-fill-window = Füllfarbe
@@ -515,6 +517,7 @@ refresh-data-no-source = keine Quelle angegeben
 refresh-data-tip = Daten aktualisieren … — die ausgewählten Datensätze aus ihren angegebenen Quellen aktualisieren
 refresh-data-title = Daten aktualisieren
 
+ribbon-arrow-zone = { $label } (Dropdown)
 routing-appearance = Darstellung:
 
 routing-deferred = Konnektor-Routing ist noch nicht verfügbar.
@@ -616,6 +619,7 @@ font-decrease-tip = Schriftgröße verkleinern
 font-family-planned = Schriftfamilie — geplant
 font-increase = Schriftgröße vergrößern
 font-increase-tip = Schriftgröße vergrößern
+fonts-loading = Schriftarten werden geladen…
 font-size = Schriftgröße
 font-size-planned = Schriftgröße — geplant
 foreground = Vordergrund
@@ -1307,7 +1311,6 @@ text-direction = Textrichtung
 text-direction-planned = Textrichtung — geplant
 
 text-field = Textfeld (Feld)
-text-formatting-arrives-with-a-l = Textformatierung kommt in einem späteren Meilenstein
 text-shapes-planned = Textformen — geplant
 text-tool = Textwerkzeug
 text-tool-planned-double-click-e = Textwerkzeug — geplant (Doppelklick bearbeitet heute den Text)

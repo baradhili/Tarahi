@@ -267,7 +267,11 @@ impl App {
             // unglues all ends of every selected connector in one
             // undo step (MS Learn, Glue or unglue connectors; its
             // Ctrl is multi-SELECT, not a modifier on the key).
-            if !kb_owned && self.sel.is_some() {
+            // An open flyout owns the arrows (the Esc rule): egui's
+            // menus navigate with them, and a split dropdown opened
+            // through its arrow keytip must not nudge the selection
+            // under the open menu (CodeRabbit round on this branch).
+            if !kb_owned && !self.popup_open_last_frame && self.sel.is_some() {
                 let arrow = [
                     egui::Key::ArrowLeft,
                     egui::Key::ArrowRight,
@@ -535,7 +539,10 @@ impl App {
         // only its own badges. (Control letters may repeat a strip
         // letter — "Rulers" R vs the Review tab R — resolved by
         // scope, never by vec order.)
-        let is_control = |b: &crate::keytips::Badge| matches!(&b.hit, crate::keytips::Hit::Action { label, .. } if !label.is_empty());
+        let is_control = |b: &crate::keytips::Badge| {
+            matches!(&b.hit, crate::keytips::Hit::Action { label, .. } if !label.is_empty())
+                || matches!(&b.hit, crate::keytips::Hit::Menu { .. })
+        };
         let is_qat = |b: &crate::keytips::Badge| matches!(&b.hit, crate::keytips::Hit::Action { label, .. } if label.is_empty());
         let find = |pred: &dyn Fn(&crate::keytips::Badge) -> bool| {
             self.keytips
@@ -566,6 +573,20 @@ impl App {
                 self.tellme_sel = 0;
                 ctx.memory_mut(|m| m.request_focus(crate::tellme::field_id()));
                 self.keytips.disarm();
+            }
+            Some(crate::keytips::Hit::Menu { id, enabled, .. }) => {
+                if enabled {
+                    // #452 A5: the arrow zone's letter opens the
+                    // split's dropdown through the stable popup id
+                    // captured at paint time (below-left anchored,
+                    // DS-018).
+                    egui::Popup::open_id(ctx, id);
+                    self.keytips.disarm();
+                } else {
+                    // The face badge's rule: a disabled control's
+                    // letter says so and the mode stays armed.
+                    self.status = crate::i18n::strs().msg_keytip_unavailable(key.clone());
+                }
             }
             Some(crate::keytips::Hit::Action {
                 action,

@@ -51,7 +51,7 @@ fn editing_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<supe
             RibbonButton::new(Icon::Find, "", Action::FindMenu)
                 .alt(s.msg_find())
                 .enabled(ctx.has_doc)
-                .split()
+                .menu_app()
                 .tip(s.msg_find()),
             RibbonButton::new(Icon::Layers, "", Action::Macros)
                 .alt(s.msg_layers())
@@ -65,11 +65,14 @@ fn editing_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<supe
             // Select row stays disabled until #628 builds the tool
             // ("disabled if there is no mech behind it"). The nominal
             // action is the command-activation route (Tell Me / the
-            // keytip); the mouse keeps the button's own flyout.
+            // keytip); the mouse keeps the button's own flyout. #452
+            // A2: a whole-face Menu (dropped `.split()` — keeping the
+            // click's below-button flyout byte-identical; a real
+            // split would fire the action from the face, a behaviour
+            // change out of #452's scope).
             RibbonButton::new(Icon::Pointer, "", Action::SelectMenu)
                 .alt(s.msg_select())
                 .enabled(ctx.has_doc)
-                .split()
                 .menu(select_menu_entries(s))
                 .tip(s.msg_select()),
         ]),

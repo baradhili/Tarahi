@@ -1010,6 +1010,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "combo-name-invalid",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "combo-size-invalid",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "color",
         attribute: None,
         vars: &[],
@@ -3229,6 +3243,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "ribbon-arrow-zone",
+        attribute: None,
+        vars: &["label"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "routing-appearance",
         attribute: None,
         vars: &[],
@@ -3713,6 +3734,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "font-increase-tip",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "fonts-loading",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -7926,13 +7954,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "text-formatting-arrives-with-a-l",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "text-shapes-planned",
         attribute: None,
         vars: &[],
@@ -8837,16 +8858,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65859,
-            Self::En => 65859..130189,
-            Self::Es => 130189..199107,
-            Self::Fa => 199107..282029,
-            Self::Ja => 282029..352895,
-            Self::Ko => 352895..418199,
-            Self::PtBR => 418199..482734,
-            Self::PtPT => 482734..547324,
-            Self::Ru => 547324..642050,
-            Self::ZhHans => 642050..698128,
+            Self::De => 0..65991,
+            Self::En => 65991..130461,
+            Self::Es => 130461..199495,
+            Self::Fa => 199495..282570,
+            Self::Ja => 282570..353600,
+            Self::Ko => 353600..419025,
+            Self::PtBR => 419025..483666,
+            Self::PtPT => 483666..548383,
+            Self::Ru => 548383..643245,
+            Self::ZhHans => 643245..699432,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9472,6 +9493,12 @@ impl L10nLanguage {
     }
     pub fn msg_code(&self) -> String {
         self.0.msg("code", None).unwrap()
+    }
+    pub fn msg_combo_name_invalid(&self) -> String {
+        self.0.msg("combo-name-invalid", None).unwrap()
+    }
+    pub fn msg_combo_size_invalid(&self) -> String {
+        self.0.msg("combo-size-invalid", None).unwrap()
     }
     pub fn msg_color(&self) -> String {
         self.0.msg("color", None).unwrap()
@@ -10645,6 +10672,12 @@ impl L10nLanguage {
     pub fn msg_refresh_data_title(&self) -> String {
         self.0.msg("refresh-data-title", None).unwrap()
     }
+    /// $label (String) - the control's visible label
+    pub fn msg_ribbon_arrow_zone<F0: AsRef<str>>(&self, label: F0) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("label", label.as_ref());
+        self.0.msg("ribbon-arrow-zone", Some(_args)).unwrap()
+    }
     pub fn msg_routing_appearance(&self) -> String {
         self.0.msg("routing-appearance", None).unwrap()
     }
@@ -10885,6 +10918,9 @@ impl L10nLanguage {
     }
     pub fn msg_font_increase_tip(&self) -> String {
         self.0.msg("font-increase-tip", None).unwrap()
+    }
+    pub fn msg_fonts_loading(&self) -> String {
+        self.0.msg("fonts-loading", None).unwrap()
     }
     pub fn msg_font_size(&self) -> String {
         self.0.msg("font-size", None).unwrap()
@@ -13243,11 +13279,6 @@ impl L10nLanguage {
     }
     pub fn msg_text_field(&self) -> String {
         self.0.msg("text-field", None).unwrap()
-    }
-    pub fn msg_text_formatting_arrives_with_a_l(&self) -> String {
-        self.0
-            .msg("text-formatting-arrives-with-a-l", None)
-            .unwrap()
     }
     pub fn msg_text_shapes_planned(&self) -> String {
         self.0.msg("text-shapes-planned", None).unwrap()

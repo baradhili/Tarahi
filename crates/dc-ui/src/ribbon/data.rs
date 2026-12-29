@@ -37,14 +37,15 @@ fn external_data_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Ve
                 .enabled(false)
                 .tip(s.msg_custom_import_tip()),
         ),
-        // Refresh All ▾. Until the ribbon's split hit zoning lands
-        // (#452) the click opens the menu and the command is its
-        // first row; Refresh Data… is the W2.9d chooser; AutoLink
+        // Refresh All ▾. A whole-face Menu (#452 A2 dropped the
+        // `.split()`: making the face fire the refresh command would
+        // be a behaviour change to a live command, out of #452's
+        // scope — the click opens the menu and the command is its
+        // first row); Refresh Data… is the W2.9d chooser; AutoLink
         // After Refresh has nothing behind it yet.
         big(
             RibbonButton::new(Icon::Refresh, s.msg_refresh_all(), Action::RefreshAll)
                 .enabled(native_doc)
-                .split()
                 .menu(vec![
                     MenuEntry::new(s.msg_refresh_all(), native_doc, Action::RefreshAll),
                     MenuEntry::new(

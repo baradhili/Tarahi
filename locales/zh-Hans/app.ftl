@@ -153,6 +153,8 @@ close-stencil = 关闭模具...
 closed-switched-to-name = 已关闭；已切换到 { $name }
 closed-title = 已关闭 { $title }
 code = 代码
+combo-name-invalid = 请输入字体名称
+combo-size-invalid = 大小必须是 4 到 200 磅之间的数字
 color = 颜色
 color-fill-bkgnd-window = 填充背景
 color-fill-window = 填充颜色
@@ -489,6 +491,7 @@ refresh-data-no-source = 未指定源
 refresh-data-tip = 刷新数据… — 从已命名的源刷新您选择的记录集
 refresh-data-title = 刷新数据
 
+ribbon-arrow-zone = { $label }（下拉）
 routing-appearance = 外观：
 
 routing-deferred = 连接线布线尚不可用。
@@ -588,6 +591,7 @@ font-decrease-tip = 减小字体大小
 font-family-planned = 字体族 — 计划中
 font-increase = 增大字号
 font-increase-tip = 增大字体大小
+fonts-loading = 正在加载字体…
 font-size = 字体大小
 font-size-planned = 字体大小 — 计划中
 foreground = 前景
@@ -1228,7 +1232,6 @@ text-direction = 文字方向
 text-direction-planned = 文字方向 — 已计划
 
 text-field = 域
-text-formatting-arrives-with-a-l = 文本格式设置将在后期里程碑提供
 text-shapes-planned = 文本形状 — 计划中
 text-tool = 文本工具
 text-tool-planned-double-click-e = 文本工具 — 计划中（现在双击即可编辑文本）
