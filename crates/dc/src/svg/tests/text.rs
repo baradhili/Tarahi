@@ -600,7 +600,107 @@ fn whole_shape_underline_and_strike_paint_their_rules() {
     }
 }
 
+/// #700: `Char.Case` (1 all caps, 2 initial caps) and Style bit 8
+/// (small caps) transform the text at LAYOUT time — the wrap and the
+/// paint lay out the transformed string, and small caps splits the
+/// per-character sizes (a lowercase letter's uppercase at 0.8×).
+#[test]
+fn case_cells_transform_the_laid_out_text() {
+    let render = |text: &str, cells: &[(&str, &str)]| {
+        let mut s = rect_shape(1, (2.0, 2.0));
+        s.sheet.set_cell("Width", Cell::value("3"));
+        s.sheet.text = Some(text.into());
+        let mut sec = Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(Row {
+            ix: 0,
+            cells: cells
+                .iter()
+                .map(|(n, v)| (n.to_string(), Cell::value(*v)))
+                .collect(),
+            ..Row::default()
+        });
+        s.sheet.children.push(SheetChild::Section(sec));
+        let (doc, page) = page_fixture(vec![s]);
+        render_page(&doc, &page).unwrap()
+    };
+    // Case 1 — all caps.
+    let caps = render("mixed Case", &[("Case", "1")]);
+    assert!(caps.contains(">MIXED CASE</tspan>"), "{caps}");
+    assert!(!caps.contains("mixed"), "the painted text is transformed: {caps}");
+    // Case 2 — initial caps: the first cased letter of each word
+    // uppercases, the rest lowercase (Office's Change Case behavior).
+    assert!(
+        render("mixed Case", &[("Case", "2")]).contains(">Mixed Case</tspan>"),
+    );
+    assert!(
+        render("hELLO wORLD", &[("Case", "2")]).contains(">Hello World</tspan>"),
+    );
+    // Small caps (Style bit 8): everything uppercases; the chars that
+    // were lowercase draw at the reduced size — the "IXED" chunk
+    // carries its own 0.8× font-size (10 pt nominal → 0.1111) while
+    // the "M" chunk inherits the element's full size (no attr).
+    let sc = render("Mixed", &[("Style", "8")]);
+    assert!(sc.contains(">M</tspan>"), "uppercased: {sc}");
+    assert!(sc.contains(">IXED</tspan>"), "uppercased: {sc}");
+    assert!(
+        sc.contains(r#"font-size="0.1111">IXED"#),
+        "the small-caps chunk draws at 0.8×: {sc}"
+    );
+    assert!(
+        sc.contains(r#"text-anchor="start">M</tspan>"#),
+        "the originally-uppercase chunk inherits the full size: {sc}"
+    );
+    // Case 0 and no bit 8: the text paints as authored.
+    assert!(render("mixed Case", &[]).contains(">mixed Case</tspan>"));
+}
 
+/// #700: the measurement follows the case transform — TEXTWIDTH of a
+/// case-1 block composes the UPPERCASED display (wider than the
+/// as-authored text), so refreshed block caches match the laid-out
+/// lines.
+#[test]
+fn case_measurement_follows_the_transform() {
+    use vsdx::formula::TextMeasure as _;
+    let doc = Document::default();
+    let mk = |case: &str| {
+        let mut s = shape_at(1, (4.0, 5.0), 2.0, 1.0, 0.0);
+        s.sheet.set_cell("Width", Cell::value("2.0"));
+        s.sheet.set_cell("TxtWidth", Cell::value("2.0"));
+        if case != "0" {
+            let mut sec = Section {
+                name: "Character".into(),
+                ..Section::default()
+            };
+            sec.rows.push(Row {
+                ix: 0,
+                cells: vec![("Case".to_string(), Cell::value(case))],
+                ..Row::default()
+            });
+            s.sheet.children.push(SheetChild::Section(sec));
+        }
+        s
+    };
+    let cased = mk("1");
+    let m = crate::textfunc::SheetTextMeasure::new(&doc, &cased, &[&cased], "");
+    assert_eq!(
+        m.text_width("ill").unwrap(),
+        m.text_width("ILL").unwrap(),
+        "case-1 measures the uppercased display"
+    );
+    let plain = mk("0");
+    let mp = crate::textfunc::SheetTextMeasure::new(&doc, &plain, &[&plain], "");
+    assert!(
+        m.text_width("ill").unwrap() > mp.text_width("ill").unwrap(),
+        "the transformed display is wider than the as-authored text"
+    );
+}
+
+/// A run set in a smaller size measures at that size when the line
+/// wraps (the network LLD's P2MP labels: 10 pt + 8 pt fit the
+/// 3.58 in block on one line in Visio; measured all at 10 pt they
 /// wrapped).
 #[test]
 fn smaller_runs_measure_at_their_own_size_when_wrapping() {

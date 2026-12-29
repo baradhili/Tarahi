@@ -297,7 +297,10 @@ impl SheetTextMeasure {
             return None;
         }
         let tb = &self.tb;
-        let layout = crate::svg::layout_text(trimmed);
+        // #700: the ink box covers the CASE-TRANSFORMED text the
+        // renderer paints.
+        let cased = crate::svg::case_applied(tb, trimmed);
+        let layout = crate::svg::layout_text(&cased);
         let (lines, widths) = self.lines_at(&layout, width, true);
         let height =
             self.lines_height(&layout, &lines) + tb.insets.2 + tb.insets.3 + COMPOSED_SLACK;
@@ -367,7 +370,10 @@ impl TextMeasure for SheetTextMeasure {
         if text.is_empty() {
             return Some(0.0);
         }
-        let text = crate::svg::layout_text(text);
+        // #700: TEXTWIDTH composes the case-transformed display (the
+        // transform the renderer paints and wraps).
+        let cased = crate::svg::case_applied(&self.tb, text);
+        let text = crate::svg::layout_text(&cased);
         let (face, cs_face, size_l, size_r) = self.paint_metrics();
         // The same fallback chain `lines_at`/`emit_text` measure with
         // (see `lines_at` for the CJK_FACE_ORDER walk) — BOTH
@@ -431,8 +437,10 @@ impl TextMeasure for SheetTextMeasure {
             }
             return Some(self.q_line_height() + ins_tb);
         }
-        // The text as `emit_text` lays it out.
-        let layout = crate::svg::layout_text(trimmed);
+        // The text as `emit_text` lays it out (#700: case-transformed
+        // — the wrap the renderer paints).
+        let cased = crate::svg::case_applied(&self.tb, trimmed);
+        let layout = crate::svg::layout_text(&cased);
         let (lines, _) = self.lines_at(&layout, width, false);
         let lines_h = self.lines_height(&layout, &lines);
         Some(lines_h + ins_tb + COMPOSED_SLACK)

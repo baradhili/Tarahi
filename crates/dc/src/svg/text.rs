@@ -102,6 +102,14 @@ pub struct TextBlock {
     pub bold: bool,
     /// Character `Style` bit 2.
     pub italic: bool,
+    /// Character `Case` of the first row (#700): 0 normal, 1 all
+    /// caps, 2 initial caps — applied to the text at layout time (the
+    /// wrap and the paint lay out the transformed string).
+    pub case: i32,
+    /// Character `Style` bit 8 (#700): small caps — lowercase letters
+    /// draw as reduced uppercase (synthesized; the vendored faces
+    /// carry no OpenType `smcp` feature for `font-variant` to engage).
+    pub small_caps: bool,
     /// Paragraph `HorzAlign`: 0 left, 1 center (Visio default), 2
     /// right, 3 justify.
     pub halign: i32,
@@ -357,6 +365,11 @@ pub(crate) fn resolve_text_block_for_page(
     let style_bits = char_cell(doc, s, chain, "Style")
         .and_then(|c| c.numeric())
         .unwrap_or(0.0) as u32;
+    // #700: the block-level case cells ride the same first-row read.
+    let case = char_cell(doc, s, chain, "Case")
+        .and_then(|c| c.numeric())
+        .unwrap_or(0.0) as i32;
+    let small_caps = style_bits & 8 != 0;
 
     // Paragraph alignment: Visio HorzAlign 0 = left, 1 = center, 2 = right,
     // 3 = justify (rendered as left). Absent cell → Visio default 1 (center).
@@ -620,6 +633,8 @@ pub(crate) fn resolve_text_block_for_page(
         color,
         bold: style_bits & 1 != 0,
         italic: style_bits & 2 != 0,
+        case,
+        small_caps,
         halign,
         valign,
         cs_font,
@@ -1190,6 +1205,13 @@ pub(crate) fn emit_text(
     } else {
         None
     };
+    // #700: the block-level Case transform (all caps / initial caps /
+    // small caps) applies to whatever text paints — substituted field
+    // text included; the small-caps SIZE split rides the runs above
+    // (plain-text blocks only — per-row Case is unmodelled, zero
+    // corpus witnesses).
+    let cased = case_applied(&tb, text);
+    let text: &str = &cased;
     let layout = layout_text(text);
     let text: &str = &layout;
     let (tx, ty) = tb.pin;
@@ -2114,6 +2136,132 @@ pub(crate) fn layout_text(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Small-caps draw size for a letter that was lowercase (#700):
+/// 0.8 × the block size — synthesized small caps (the vendored faces
+/// carry no OpenType `smcp` feature), the common synthetic ratio.
+/// Chosen, unwitnessed (no corpus cell carries Style bit 8).
+const SMALL_CAPS_FACTOR: f64 = 0.8;
+
+/// #700: the block-level Character `Case` (1 all caps, 2 initial
+/// caps) and Style bit 8 (small caps) applied to `text` — ONE
+/// transform the wrap, the paint and the measurement all lay out, so
+/// the laid-out lines and the TEXTHEIGHT/TEXTWIDTH caches cannot
+/// disagree. Returns the transformed text and, per TRANSFORMED
+/// character, whether small caps draws it at the reduced size (a char
+/// that was lowercase uppercases small; a multi-char expansion like
+/// ß → SS marks each of its output chars). Tabs stay single chars —
+/// [`layout_text`] expands them the way the runs' per-char map must
+/// mirror (see [`small_caps_runs`]).
+fn case_mapped(tb: &TextBlock, text: &str) -> (String, Vec<bool>) {
+    if tb.case == 0 && !tb.small_caps {
+        return (text.to_string(), Vec::new());
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut reduced = Vec::new();
+    match tb.case {
+        // All caps: every char uppercases (small caps marks the
+        // chars that were lowercase).
+        1 => {
+            for ch in text.chars() {
+                let lower = ch.is_lowercase();
+                for up in ch.to_uppercase() {
+                    out.push(up);
+                    reduced.push(tb.small_caps && lower);
+                }
+            }
+        }
+        // Initial caps: the first cased letter of each word
+        // uppercases, the rest lowercase (Office's Change Case
+        // behavior; unwitnessed at cell level — the corpus carries
+        // only Case 0/1).
+        2 => {
+            let mut word_start = true;
+            for ch in text.chars() {
+                if ch.is_alphabetic() {
+                    let (c, lower) = if word_start {
+                        // One leading uppercase char; a multi-char
+                        // expansion takes the full-size style.
+                        (ch.to_uppercase().collect::<String>(), false)
+                    } else {
+                        (ch.to_lowercase().collect::<String>(), ch.is_uppercase())
+                    };
+                    for c in c.chars() {
+                        out.push(c);
+                        reduced.push(tb.small_caps && lower);
+                    }
+                    word_start = false;
+                } else {
+                    out.push(ch);
+                    reduced.push(tb.small_caps && ch.is_lowercase());
+                    word_start = !ch.is_alphanumeric();
+                }
+            }
+        }
+        // Normal + small caps alone: everything uppercases, the
+        // chars that were lowercase draw small.
+        _ => {
+            for ch in text.chars() {
+                let lower = ch.is_lowercase();
+                for up in ch.to_uppercase() {
+                    out.push(up);
+                    reduced.push(tb.small_caps && lower);
+                }
+            }
+        }
+    }
+    (out, reduced)
+}
+
+/// [`case_mapped`]'s text half — what every layout-time consumer
+/// (emit, TEXTWIDTH, TEXTHEIGHT, the ink box) feeds its wrap.
+pub(crate) fn case_applied<'a>(tb: &TextBlock, text: &'a str) -> std::borrow::Cow<'a, str> {
+    if tb.case == 0 && !tb.small_caps {
+        text.into()
+    } else {
+        case_mapped(tb, text).0.into()
+    }
+}
+
+/// #700: small caps as a per-character run set — style 0 the
+/// full-size uppercase letters, style 1 the reduced ones (a lowercase
+/// letter's uppercase at [`SMALL_CAPS_FACTOR`]). The block's own
+/// underline/strike (#699) rides both styles. `text` is the sheet's
+/// plain text; the per-char map indexes its CASE-TRANSFORMED form
+/// (tabs expanded to four slots, mirroring [`layout_text`]).
+fn small_caps_runs(
+    tb: &TextBlock,
+    text: &str,
+    underline: bool,
+    strike: bool,
+) -> Option<TextRuns> {
+    if !tb.small_caps {
+        return None;
+    }
+    let (cased, reduced) = case_mapped(tb, text);
+    let mut per_char = Vec::with_capacity(reduced.len());
+    for (ch, red) in cased.chars().zip(&reduced) {
+        let n = if ch == '\t' { 4 } else { 1 };
+        // A tab's expansion slots are spaces — full size.
+        per_char.extend(std::iter::repeat_n((*red && ch != '\t') as usize, n));
+    }
+    Some(TextRuns {
+        per_char,
+        styles: vec![
+            RunStyle {
+                underline,
+                strike,
+                ..RunStyle::default()
+            },
+            RunStyle {
+                underline,
+                strike,
+                size: Some(tb.font_size * SMALL_CAPS_FACTOR),
+                ..RunStyle::default()
+            },
+        ],
+    })
+}
+
 /// Each wrapped line's character range in the layout text (lines are
 /// exact substrings, in order; the separators a break consumed are
 /// skipped).
@@ -2246,8 +2394,23 @@ pub(crate) fn text_runs_for_page(
         // Character row can still carry underline (Style bit 4) or
         // strike-through, and the rules only paint through the run
         // machinery — route the block through it as ONE uniform style
-        // instead of dropping the cells on the floor.
-        return block_level_runs(doc, s, chain);
+        // instead of dropping the cells on the floor. #700: small caps
+        // takes the per-character size run set instead, the block
+        // rules riding both styles.
+        let (underline, strike) = block_level_rules(doc, s, chain);
+        if let Some(runs) =
+            small_caps_runs(tb, tsheet.text.as_deref().unwrap_or(""), underline, strike)
+        {
+            return Some(runs);
+        }
+        return (underline || strike).then(|| TextRuns {
+            per_char: Vec::new(),
+            styles: vec![RunStyle {
+                underline,
+                strike,
+                ..RunStyle::default()
+            }],
+        });
     }
     let raw = raw.unwrap();
     let mut plain = String::new();
@@ -2375,14 +2538,12 @@ pub(crate) fn text_runs_for_page(
 
 /// #699: the block-level (first Character row, through the instance →
 /// master → text-style cascade [`char_cell`] walks) underline and
-/// strike-through state, as a ONE-style run set. `style_at`'s
-/// index-0 fallback gives every character the style, and the run
-/// machinery paints the rules per line at the measured segment widths
-/// — the same painting `<cp>`-run blocks already get. `None` when
-/// neither cell is on: the block renders exactly as before (the
-/// uniform style carries no color/face/size delta, so measurement is
-/// untouched either way).
-fn block_level_runs(doc: &Document, s: &Shape, chain: &[&Shape]) -> Option<TextRuns> {
+/// strike-through state. The run machinery paints the rules per line
+/// at the measured segment widths — the same painting `<cp>`-run
+/// blocks already get; without either cell the block renders exactly
+/// as before (a uniform style carries no color/face/size delta, so
+/// measurement is untouched either way).
+fn block_level_rules(doc: &Document, s: &Shape, chain: &[&Shape]) -> (bool, bool) {
     let on = |name: &str| {
         char_cell(doc, s, chain, name)
             .and_then(|c| c.numeric())
@@ -2391,15 +2552,7 @@ fn block_level_runs(doc: &Document, s: &Shape, chain: &[&Shape]) -> Option<TextR
     let underline = char_cell(doc, s, chain, "Style")
         .and_then(|c| c.numeric())
         .is_some_and(|v| v as u32 & 4 != 0);
-    let strike = on("Strikethru") || on("DoubleStrikethrough");
-    (underline || strike).then(|| TextRuns {
-        per_char: Vec::new(),
-        styles: vec![RunStyle {
-            underline,
-            strike,
-            ..RunStyle::default()
-        }],
-    })
+    (underline, on("Strikethru") || on("DoubleStrikethrough"))
 }
 
 /// `#rrggbb` (or `#rgb`) → (r, g, b) bytes; black on anything else —
