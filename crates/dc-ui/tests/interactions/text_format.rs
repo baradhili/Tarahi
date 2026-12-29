@@ -320,3 +320,30 @@ fn bullets_button_toggles_the_glyph() {
     let plain = h.state().debug_page_svg().expect("renders");
     assert!(!plain.contains("a0.14 0.14 0 1 0 0.28 0"), "toggled off");
 }
+
+/// B9: the indent buttons step one DefaultTabStop through the real
+/// ribbon clicks, floored at 0 (B2's helpers already assert the
+/// write semantics; this drives the button surface).
+#[test]
+fn indent_buttons_step_through_the_ribbon() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    let ind = |h: &Harness<'_, App>| {
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Paragraph", "IndLeft")
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    h.get_by_label("Decrease Indent").click();
+    h.run();
+    assert_eq!(ind(&h), Some(0.0), "already at the floor — stays 0");
+    h.get_by_label("Increase Indent").click();
+    h.get_by_label("Increase Indent").click();
+    h.run();
+    assert!((ind(&h).unwrap() - 1.0).abs() < 1e-9, "two 0.5 in steps");
+    h.get_by_label("Decrease Indent").click();
+    h.run();
+    assert!((ind(&h).unwrap() - 0.5).abs() < 1e-9);
+}

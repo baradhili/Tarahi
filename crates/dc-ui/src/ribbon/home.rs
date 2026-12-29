@@ -242,14 +242,16 @@ fn paragraph_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<su
                     .enabled(false)
                     .split()
                     .tip(s.msg_numbering_planned()),
-                RibbonButton::new(Icon::IndentLess, "", Action::Macros)
+                // #453 B9 (453-D6): one DefaultTabStop step per click,
+                // floored at 0 — chosen, unwitnessed (B0's note).
+                RibbonButton::new(Icon::IndentLess, "", Action::TextIndentLess)
                     .alt(s.msg_decrease_indent())
-                    .enabled(false)
-                    .tip(s.msg_decrease_indent_planned()),
-                RibbonButton::new(Icon::IndentMore, "", Action::Macros)
+                    .enabled(has_sel)
+                    .tip(s.msg_decrease_indent()),
+                RibbonButton::new(Icon::IndentMore, "", Action::TextIndentMore)
                     .alt(s.msg_increase_indent())
-                    .enabled(false)
-                    .tip(s.msg_increase_indent_planned()),
+                    .enabled(has_sel)
+                    .tip(s.msg_increase_indent()),
             ],
         ]),
         stack(vec![RibbonButton::new(

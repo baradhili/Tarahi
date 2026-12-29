@@ -274,7 +274,6 @@ data-worksheet-label = Arbeitsblatt:
 date-time = Datum & Uhrzeit
 date-time-field-planned = Datum-/Uhrzeitfeld — geplant
 decrease-indent = Einzug verkleinern
-decrease-indent-planned = Einzug verkleinern — geplant
 # $entry - Standardeintrag
 # $e - Fehlertext
 default-stencil-failed = Standardschablone { $entry } konnte nicht geladen werden: { $e }
@@ -684,7 +683,6 @@ hyperlink-pages = Seiten …
 hyperlinks = Hyperlinks
 illustrations = Illustrationen
 increase-indent = Einzug vergrößern
-increase-indent-planned = Einzug vergrößern — geplant
 info = Info
 inherited = geerbt
 inherited-from-the-shape-s-maste = Aus der Vorlage der Form geerbt — bearbeiten Sie es, um es an dieser Form zu überschreiben

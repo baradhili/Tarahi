@@ -315,7 +315,6 @@ data-worksheet-label = Worksheet:
 date-time = Date & Time
 date-time-field-planned = Date & time field — planned
 decrease-indent = Decrease Indent
-decrease-indent-planned = Decrease indent — planned
 # $entry (String) - default stencil entry
 # $e (String) - error text
 default-stencil-failed = default stencil { $entry } failed to load: { $e }
@@ -744,7 +743,6 @@ hyperlink-pages = Pages…
 hyperlinks = Hyperlinks
 illustrations = Illustrations
 increase-indent = Increase Indent
-increase-indent-planned = Increase indent — planned
 info = Info
 inherited = inherited
 inherited-from-the-shape-s-maste = Inherited from the shape's master — edit it to override it on this shape

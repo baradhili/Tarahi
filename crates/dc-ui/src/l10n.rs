@@ -1703,13 +1703,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "decrease-indent-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "default-stencil-failed",
         attribute: None,
         vars: &["entry", "e"],
@@ -4112,13 +4105,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "increase-indent",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "increase-indent-planned",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8851,16 +8837,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..65955,
-            Self::En => 65955..130347,
-            Self::Es => 130347..199310,
-            Self::Fa => 199310..282202,
-            Self::Ja => 282202..353214,
-            Self::Ko => 353214..418562,
-            Self::PtBR => 418562..483135,
-            Self::PtPT => 483135..547799,
-            Self::Ru => 547799..642443,
-            Self::ZhHans => 642443..698528,
+            Self::De => 0..65840,
+            Self::En => 65840..130124,
+            Self::Es => 130124..198972,
+            Self::Fa => 198972..281686,
+            Self::Ja => 281686..352568,
+            Self::Ko => 352568..417816,
+            Self::PtBR => 417816..482279,
+            Self::PtPT => 482279..546835,
+            Self::Ru => 546835..641293,
+            Self::ZhHans => 641293..697272,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9933,9 +9919,6 @@ impl L10nLanguage {
     }
     pub fn msg_decrease_indent(&self) -> String {
         self.0.msg("decrease-indent", None).unwrap()
-    }
-    pub fn msg_decrease_indent_planned(&self) -> String {
-        self.0.msg("decrease-indent-planned", None).unwrap()
     }
     /// $entry (String) - default stencil entry
     /// $e (String) - error text
@@ -11124,9 +11107,6 @@ impl L10nLanguage {
     }
     pub fn msg_increase_indent(&self) -> String {
         self.0.msg("increase-indent", None).unwrap()
-    }
-    pub fn msg_increase_indent_planned(&self) -> String {
-        self.0.msg("increase-indent-planned", None).unwrap()
     }
     pub fn msg_info(&self) -> String {
         self.0.msg("info", None).unwrap()

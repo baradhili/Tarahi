@@ -267,7 +267,6 @@ data-worksheet-label = برگه:
 date-time = تاریخ و ساعت
 date-time-field-planned = فیلد تاریخ و ساعت — برنامه‌ریزی شده
 decrease-indent = کاهش تودرتو
-decrease-indent-planned = کاهش تودرتویی — برنامه‌ریزی شده
 # $entry - ورودی پیش‌فرض شابلون
 # $e - متن خطا
 default-stencil-failed = بارگذاری شابلون پیش‌فرض { $entry } شکست خورد: { $e }
@@ -677,7 +676,6 @@ hyperlink-pages = صفحه‌ها…
 hyperlinks = پیوندها
 illustrations = تصویرسازی‌ها
 increase-indent = افزایش تودرتو
-increase-indent-planned = افزایش تودرتویی — برنامه‌ریزی شده
 info = اطلاعات
 inherited = به‌ارث‌رسیده
 inherited-from-the-shape-s-maste = از شابلون شکل به ارث رسیده — برای بازنویسی روی این شکل، آن‌جا را ویرایش کنید

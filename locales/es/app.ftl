@@ -294,7 +294,6 @@ data-worksheet-label = Hoja:
 date-time = Fecha y hora
 date-time-field-planned = Campo de fecha y hora — planeado
 decrease-indent = Disminuir sangría
-decrease-indent-planned = Disminuir sangría — planeado
 # $entry - entrada de galería predeterminada
 # $e - texto del error
 default-stencil-failed = la galería predeterminada { $entry } no se pudo cargar: { $e }
@@ -713,7 +712,6 @@ hyperlink-pages = Páginas…
 hyperlinks = Hipervínculos
 illustrations = Ilustraciones
 increase-indent = Aumentar sangría
-increase-indent-planned = Aumentar sangría — planeado
 info = Información
 inherited = heredado
 inherited-from-the-shape-s-maste = Heredado del patrón de la forma — edítelo para sobrescribirlo en esta forma
