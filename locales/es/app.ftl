@@ -35,14 +35,11 @@ align-bottom = Inferior
 align-bottom-edges = Alinear los bordes inferiores
 align-bottom-kind = inferior
 align-center = Alinear al centro
-align-center-planned = Alinear al centro — planeado
 align-horizontal-middles = Alinear los centros horizontales
 align-left = Izquierda
 align-left-edges-first-selected = Alinear los bordes izquierdos (primer seleccionado o página)
-align-left-planned = Alinear a la izquierda — planeado
 align-right = Derecha
 align-right-edges = Alinear los bordes derechos
-align-right-planned = Alinear a la derecha — planeado
 align-top = Superior
 align-top-edges = Alinear los bordes superiores
 align-top-kind = superior
@@ -109,7 +106,6 @@ blank-drawing = Dibujo en blanco
 builtin-template-tip = Inicia un dibujo nuevo sin título desde esta plantilla integrada, sin descarga.
 builtin-templates = Plantillas integradas
 bold = Negrita
-bold-planned = Negrita — planeado
 boolean-shape-operations-planned = Operaciones booleanas de formas — planeado
 border-title = Bordes y títulos
 borders-titles-planned = Bordes y títulos — planeado
@@ -126,10 +122,8 @@ builtin-extracted-to = Se extrajeron { $n } archivos de galerías integradas a M
 # $title - el título de la galería
 builtin-stencil-failed = no se pudo cargar la galería integrada: { $title }
 bullets = Viñetas
-bullets-planned = Viñetas — planeado
 cad-drawing = Dibujo CAD
 cad-drawing-import-planned-later = Importación de dibujos CAD — planeado (hito posterior)
-calibri = Calibri
 callout = Globo
 callouts-planned = Globos — planeado
 cancel = Cancelar
@@ -177,7 +171,9 @@ closed-switched-to-name = cerrado; se cambió a { $name }
 # $title - argumento
 closed-title = se cerró { $title }
 code = Código
+combo-font-substituted = { $family } no es una fuente estándar; el dibujo muestra Calibri
 combo-name-invalid = Escriba un nombre de fuente
+combo-pick-or-type = Elija de la lista desplegable o haga clic en el cuadro para escribir
 combo-size-invalid = El tamaño debe ser un número entre 4 y 200 pt
 color = Color
 color-fill-bkgnd-window = Fondo de relleno
@@ -299,7 +295,6 @@ data-worksheet-label = Hoja:
 date-time = Fecha y hora
 date-time-field-planned = Campo de fecha y hora — planeado
 decrease-indent = Disminuir sangría
-decrease-indent-planned = Disminuir sangría — planeado
 # $entry - entrada de galería predeterminada
 # $e - texto del error
 default-stencil-failed = la galería predeterminada { $entry } no se pudo cargar: { $e }
@@ -640,12 +635,12 @@ flip-vertical = Voltear verticalmente
 font = Fuente
 font-decrease = Reducir tamaño de fuente
 font-decrease-tip = Reducir el tamaño de la fuente
-font-family-planned = Familia de fuentes — planeado
 font-increase = Aumentar tamaño de fuente
 font-increase-tip = Aumentar el tamaño de la fuente
+font-launcher-tip = Fuente (F11)
 fonts-loading = Cargando fuentes…
 font-size = tamaño de fuente
-font-size-planned = Tamaño de fuente — planeado
+font-size-tip = Tamaño de fuente
 foreground = Primer plano
 fork-ring = Horquilla + anillo
 format-painter = Copiar formato
@@ -718,7 +713,6 @@ hyperlink-pages = Páginas…
 hyperlinks = Hipervínculos
 illustrations = Ilustraciones
 increase-indent = Aumentar sangría
-increase-indent-planned = Aumentar sangría — planeado
 info = Información
 inherited = heredado
 inherited-from-the-shape-s-maste = Heredado del patrón de la forma — edítelo para sobrescribirlo en esta forma
@@ -728,9 +722,7 @@ insert-page = Insertar página…
 insert-pages = Páginas
 inspect-drawing = Inspeccionar dibujo…
 italic = Cursiva
-italic-planned = Cursiva — planeado
 justify = Justificar
-justify-planned = Justificar — planeado
 # $key - tecla del acceso de teclado
 keytip-unavailable = { $key } no está disponible
 # $label - argumento
@@ -1011,6 +1003,7 @@ pan-zoom = Panorámica y zoom
 pan-zoom-tip = Vista general de la página: arrastre el rectángulo de vista para desplazarse; haga clic en otro lugar para centrar
 
 paragraph = Párrafo
+paragraph-launcher-tip = Párrafo
 paste = Pegar
 pick-an-output-file-first = Elija primero un archivo de salida
 # $w - ancho en píxeles
@@ -1330,7 +1323,6 @@ stencil-fallback = galería
 stencil-stem-is-already-open-exp = la galería { $stem } ya está abierta — expandida
 straight-connector = Conector recto
 strikethrough = Tachado
-strikethrough-planned = Tachado — planeado
 style = Estilo
 style-gallery-planned = Galería de estilos — planeado
 styles = Estilos
@@ -1373,8 +1365,11 @@ text-align-left = Alinear a la izquierda
 text-align-right = Alinear a la derecha
 text-box = Cuadro de texto
 text-case = Cambiar mayús./minús.
+text-case-all-caps = Todo en mayúsculas
+text-case-capitalize-each-word = Mayúscula en cada palabra
+text-case-normal = Normal
 
-text-case-planned = Cambiar mayús./minús. — previsto
+text-case-small-caps = Versalitas
 
 text-color = Color de texto
 text-color-tip = Color de texto de la selección
@@ -1425,7 +1420,6 @@ try-grid = Activa o desactiva la cuadrícula
 try-whole-page = Zoom a la página completa
 try-connectors = Dibuja conectores entre formas
 underline = Subrayado
-underline-planned = Subrayado — planeado
 # $name - nombre de la propiedad
 # $v - la opción agregada
 undo-add-choice = agregar la opción { $name } { $v }
@@ -1483,6 +1477,16 @@ undo-set-cell = establecer { $name }
 # $section - nombre de la sección
 # $cell - nombre de la celda
 undo-set-section-cell = establecer { $section }.{ $cell }
+undo-text-align = Establecer alineación de párrafo
+undo-text-bold = Alternar negrita
+undo-text-bullets = Alternar viñetas
+undo-text-case = Establecer mayús./minús.
+undo-text-font = Establecer fuente
+undo-text-indent = Establecer sangría de párrafo
+undo-text-italic = Alternar cursiva
+undo-text-size = Establecer tamaño de fuente
+undo-text-strikethrough = Alternar tachado
+undo-text-underline = Alternar subrayado
 # $n - número de grupos
 undo-ungroup-n =
     { $n ->

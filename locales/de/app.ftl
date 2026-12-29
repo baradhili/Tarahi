@@ -31,14 +31,11 @@ align-bottom = Unten
 align-bottom-edges = Untere Kanten ausrichten
 align-bottom-kind = untere
 align-center = Zentriert
-align-center-planned = Zentriert — geplant
 align-horizontal-middles = Horizontale Mittelpunkte ausrichten
 align-left = Links
 align-left-edges-first-selected = Linke Kanten ausrichten (zuerst gewählt oder Seite)
-align-left-planned = Linksbündig — geplant
 align-right = Rechts
 align-right-edges = Rechte Kanten ausrichten
-align-right-planned = Rechtsbündig — geplant
 align-top = Oben
 align-top-edges = Obere Kanten ausrichten
 align-top-kind = obere
@@ -104,7 +101,6 @@ blank-drawing = Leere Zeichnung
 builtin-template-tip = Beginnt eine neue unbenannte Zeichnung aus dieser mitgelieferten Vorlage — ohne Download.
 builtin-templates = Mitgelieferte Vorlagen
 bold = Fett
-bold-planned = Fett — geplant
 boolean-shape-operations-planned = Boolesche Formoperationen — geplant
 border-title = Rahmen & Titel
 borders-titles-planned = Rahmen & Titel — geplant
@@ -121,10 +117,8 @@ builtin-extracted-to = { $n } eingebaute Schablonendateien nach My Shapes/Built-
 # $title - Schablonentitel
 builtin-stencil-failed = eingebaute Schablone konnte nicht geladen werden: { $title }
 bullets = Aufzählungszeichen
-bullets-planned = Aufzählungszeichen — geplant
 cad-drawing = CAD-Zeichnung
 cad-drawing-import-planned-later = CAD-Zeichnungsimport — geplant (späterer Meilenstein)
-calibri = Calibri
 callout = Legendenbeschriftung
 callouts-planned = Legendenbeschriftungen — geplant
 cancel = Abbrechen
@@ -170,7 +164,9 @@ close-stencil = Schablone schließen ...
 closed-switched-to-name = geschlossen; gewechselt zu { $name }
 closed-title = { $title } geschlossen
 code = Code
+combo-font-substituted = { $family } ist keine Standardschriftart; die Zeichnung zeigt Calibri
 combo-name-invalid = Geben Sie einen Schriftartnamen ein
+combo-pick-or-type = Wählen Sie aus der Dropdownliste oder klicken Sie zum Eingeben in das Feld
 combo-size-invalid = Die Größe muss eine Zahl zwischen 4 und 200 pt sein
 color = Farbe
 color-fill-bkgnd-window = Füllhintergrund
@@ -279,7 +275,6 @@ data-worksheet-label = Arbeitsblatt:
 date-time = Datum & Uhrzeit
 date-time-field-planned = Datum-/Uhrzeitfeld — geplant
 decrease-indent = Einzug verkleinern
-decrease-indent-planned = Einzug verkleinern — geplant
 # $entry - Standardeintrag
 # $e - Fehlertext
 default-stencil-failed = Standardschablone { $entry } konnte nicht geladen werden: { $e }
@@ -616,12 +611,12 @@ flip-vertical = Vertikal spiegeln
 font = Schriftart
 font-decrease = Schriftgröße verkleinern
 font-decrease-tip = Schriftgröße verkleinern
-font-family-planned = Schriftfamilie — geplant
 font-increase = Schriftgröße vergrößern
 font-increase-tip = Schriftgröße vergrößern
+font-launcher-tip = Schriftart (F11)
 fonts-loading = Schriftarten werden geladen…
 font-size = Schriftgröße
-font-size-planned = Schriftgröße — geplant
+font-size-tip = Schriftgröße
 foreground = Vordergrund
 fork-ring = Gabel + Ring
 format-painter = Formatierer
@@ -689,7 +684,6 @@ hyperlink-pages = Seiten …
 hyperlinks = Hyperlinks
 illustrations = Illustrationen
 increase-indent = Einzug vergrößern
-increase-indent-planned = Einzug vergrößern — geplant
 info = Info
 inherited = geerbt
 inherited-from-the-shape-s-maste = Aus der Vorlage der Form geerbt — bearbeiten Sie es, um es an dieser Form zu überschreiben
@@ -699,9 +693,7 @@ insert-page = Seite einfügen …
 insert-pages = Seiten
 inspect-drawing = Zeichnung prüfen …
 italic = Kursiv
-italic-planned = Kursiv — geplant
 justify = Blocksatz
-justify-planned = Blocksatz — geplant
 # $key - Tastenkürzel
 keytip-unavailable = { $key } ist nicht verfügbar
 label-a-choice-cannot-contain = { $label }: eine Auswahl darf kein „;" enthalten
@@ -957,6 +949,7 @@ pan-zoom = Verschieben & Zoomen
 pan-zoom-tip = Seitenübersicht — das Ansichtsrechteck ziehen, um zu verschieben; anderswo klicken, um zu zentrieren
 
 paragraph = Absatz
+paragraph-launcher-tip = Absatz
 paste = Einfügen
 pick-an-output-file-first = Zuerst eine Ausgabedatei wählen
 # $w - Pixelbreite
@@ -1261,7 +1254,6 @@ stencil-fallback = Schablone
 stencil-stem-is-already-open-exp = Schablone { $stem } ist bereits geöffnet — ausgeklappt
 straight-connector = Gerader Verbinder
 strikethrough = Durchgestrichen
-strikethrough-planned = Durchgestrichen — geplant
 style = Format
 style-gallery-planned = Formatvorlagen-Galerie — geplant
 styles = Formatvorlagen
@@ -1301,8 +1293,11 @@ text-align-left = Linksbündig
 text-align-right = Rechtsbündig
 text-box = Textfeld
 text-case = Groß-/Kleinschreibung
+text-case-all-caps = Großbuchstaben
+text-case-capitalize-each-word = Jedes Wort großgeschrieben
+text-case-normal = Normal
 
-text-case-planned = Groß-/Kleinschreibung — geplant
+text-case-small-caps = Kapitälchen
 
 text-color = Textfarbe
 text-color-tip = Textfarbe der Auswahl
@@ -1353,7 +1348,6 @@ try-grid = Das Raster ein- oder ausblenden
 try-whole-page = Auf die ganze Seite zoomen
 try-connectors = Verbinder zwischen Formen zeichnen
 underline = Unterstrichen
-underline-planned = Unterstrichen — geplant
 # $name - Eigenschaftsname
 # $v - die hinzugefügte Wahl
 undo-add-choice = Wahl { $v } zu { $name } hinzugefügt
@@ -1410,6 +1404,16 @@ undo-set-cell = { $name } gesetzt
 # $section - Abschnittsname
 # $cell - Zellenname
 undo-set-section-cell = { $section }.{ $cell } gesetzt
+undo-text-align = Absatzausrichtung festlegen
+undo-text-bold = Fett umschalten
+undo-text-bullets = Aufzählungszeichen umschalten
+undo-text-case = Groß-/Kleinschreibung festlegen
+undo-text-font = Schriftart festlegen
+undo-text-indent = Absatzeinzug festlegen
+undo-text-italic = Kursiv umschalten
+undo-text-size = Schriftgröße festlegen
+undo-text-strikethrough = Durchgestrichen umschalten
+undo-text-underline = Unterstrichen umschalten
 # $n - Gruppenanzahl
 undo-ungroup-n =
     { $n ->

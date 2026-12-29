@@ -657,6 +657,35 @@ impl App {
     pub fn debug_sel(&self) -> Option<(i64, i64)> {
         self.sel
     }
+    /// #453 tests: run one ribbon command through the app's own
+    /// dispatch — the same route a live ribbon button's click takes.
+    #[doc(hidden)]
+    pub fn debug_dispatch_for_test(&mut self, a: crate::ribbon::Action) {
+        self.dispatch(a);
+    }
+    /// #453 tests: the shape's OWN first-row cell of a Character /
+    /// Paragraph section (row 0), as the committed string — `None`
+    /// when the row or cell is not on the shape's sheet.
+    #[doc(hidden)]
+    pub fn debug_textfmt_row_cell(
+        &self,
+        page: i64,
+        shape: i64,
+        section: &str,
+        cell: &str,
+    ) -> Option<String> {
+        let ed = self.ed.as_ref()?;
+        let page = ed.doc.pages.iter().find(|p| p.id == page)?;
+        let sh = vsdx::model::find_shape_by_id(&page.shapes, shape)?;
+        sh.sheet
+            .sections_named(section)
+            .into_iter()
+            .next()?
+            .rows
+            .first()?
+            .cell(cell)
+            .and_then(|c| c.v.clone())
+    }
     /// The open group-edit stack, outermost first (#78).
     #[doc(hidden)]
     pub fn debug_group_edit(&self) -> Vec<i64> {

@@ -390,8 +390,12 @@ impl App {
         // #416 (Greptile #552 round): the Tell Me document cache keys
         // on (query, revision) and an activation bumps neither — drop
         // it or the switched-in drawing answers with the previous
-        // one's rows.
+        // one's rows. The #453 formatting snapshot keys on
+        // (version, selection) the same way — two drawings can sit at
+        // the same pair, so the Font/Paragraph chips must not survive
+        // the switch either (CodeRabbit on PR #716).
         self.tellme_doc_cache = None;
+        self.textfmt_cache = None;
         self.path = incoming.path;
         self.dirty = incoming.dirty;
         self.shapesheets = std::mem::take(&mut incoming.shapesheets);
@@ -538,8 +542,10 @@ impl App {
             self.ed = Some(next.ed);
             // Same as an activation (#416, Greptile #552 round): the
             // promoted drawing must not inherit the closed one's
-            // Tell Me document rows.
+            // Tell Me document rows — or its #453 formatting
+            // snapshot.
             self.tellme_doc_cache = None;
+            self.textfmt_cache = None;
             self.path = next.path;
             self.dirty = next.dirty;
             self.shapesheets = next.shapesheets;

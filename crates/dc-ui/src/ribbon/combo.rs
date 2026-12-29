@@ -66,20 +66,65 @@ pub(crate) struct ComboEdit {
 /// #452 A16: the font combo's rows from the enumeration state — a
 /// single disabled loading row until the background task answers,
 /// then one row per canonical family (the pick carries the family
-/// name as its value).
-#[cfg_attr(not(test), allow(dead_code))] // no caller until #453's B-wave; the A16 interaction test drives it
-pub fn font_family_rows(loading: bool, families: &[String]) -> Vec<super::MenuEntry> {
+/// name as its value). #453 B10: `current` marks the selection's
+/// uniform family (DS-024's current-value mark).
+pub fn font_family_rows(
+    loading: bool,
+    families: &[String],
+    current: Option<&str>,
+) -> Vec<super::MenuEntry> {
     if loading {
-        vec![super::MenuEntry::new(
+        return vec![super::MenuEntry::new(
             crate::i18n::strs().msg_fonts_loading(),
             false,
             super::Action::Macros,
-        )]
+        )];
+    }
+    families
+        .iter()
+        .map(|name| {
+            let mut e = super::MenuEntry::new(name.clone(), true, super::Action::Macros);
+            if current.is_some_and(|c| c.eq_ignore_ascii_case(name)) {
+                e = e.current();
+            }
+            e
+        })
+        .collect()
+}
+
+/// #453 B11: the size combo's list — Office's standard point sizes
+/// (the pick carries the pt text as its value); `current_pt` marks
+/// the selection's uniform size.
+pub fn standard_size_rows(current_pt: Option<f64>) -> Vec<super::MenuEntry> {
+    /// Office's standard size list (Visio 2016's own dropdown).
+    const SIZES: [f64; 16] = [
+        8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0,
+        72.0,
+    ];
+    // A whole-point size lands in the cell as its 6-decimal inch
+    // text (11 pt → "0.152778") and reads back a hair off
+    // (11.000016 pt), so the current mark matches within a small
+    // tolerance — well inside the half-point gap between rows.
+    const PT_TOLERANCE: f64 = 0.01;
+    SIZES
+        .iter()
+        .map(|&pt| {
+            let mut e = super::MenuEntry::new(size_text(pt), true, super::Action::Macros);
+            if current_pt.is_some_and(|c| (c - pt).abs() < PT_TOLERANCE) {
+                e = e.current();
+            }
+            e
+        })
+        .collect()
+}
+
+/// A size in the box/list form: whole points bare, halves with one
+/// decimal.
+pub fn size_text(pt: f64) -> String {
+    if (pt.fract()).abs() < 1e-9 {
+        format!("{}", pt as i64)
     } else {
-        families
-            .iter()
-            .map(|name| super::MenuEntry::new(name.clone(), true, super::Action::Macros))
-            .collect()
+        format!("{pt:.1}")
     }
 }
 
@@ -112,6 +157,7 @@ mod tests {
                     .menu(font_family_rows(
                         fonts.ready().is_none(),
                         fonts.ready().unwrap_or(&[]),
+                        None,
                     ));
                 b.show_small(
                     ui,
@@ -153,16 +199,55 @@ mod tests {
     }
 
     /// The loading row is a single disabled entry; the ready rows are
-    /// the families themselves.
+    /// the families themselves; `current` marks the uniform family
+    /// (case-insensitive — the sheet may carry any casing).
     #[test]
     fn font_family_rows_shape() {
         crate::i18n::pin_english();
-        let loading = font_family_rows(true, &[]);
+        let loading = font_family_rows(true, &[], None);
         assert_eq!(loading.len(), 1);
         assert!(!loading[0].enabled, "the loading row is disabled");
-        let ready = font_family_rows(false, &["Arial".to_string(), "Carlito".to_string()]);
+        let ready = font_family_rows(
+            false,
+            &["Arial".to_string(), "Carlito".to_string()],
+            Some("carlito"),
+        );
         assert_eq!(ready.len(), 2);
         assert_eq!(ready[0].label, "Arial");
         assert!(ready.iter().all(|e| e.enabled));
+        assert!(!ready[0].current, "the non-current family is unmarked");
+        assert!(
+            ready[1].current,
+            "the uniform family carries the current mark"
+        );
+    }
+
+    /// #453 B11: the size list is Office's standard sizes with the
+    /// uniform size marked; `size_text` renders whole points bare and
+    /// halves with one decimal.
+    #[test]
+    fn standard_size_rows_shape() {
+        crate::i18n::pin_english();
+        let rows = standard_size_rows(Some(11.0));
+        assert_eq!(rows.len(), 16);
+        assert_eq!(rows[0].label, "8");
+        assert_eq!(rows[3].label, "11");
+        assert!(rows[3].current, "the uniform size carries the current mark");
+        assert!(rows.iter().filter(|e| e.current).count() == 1);
+        assert_eq!(size_text(9.0), "9");
+        assert_eq!(size_text(9.5), "9.5");
+        // A size off the standard list marks nothing.
+        let none = standard_size_rows(Some(13.0));
+        assert!(none.iter().all(|e| !e.current));
+        // A whole-point size written through the cell's 6-decimal
+        // inch text reads back a hair off (11 pt → 0.152778 in →
+        // 11.000016 pt) and still marks its row (CodeRabbit, PR
+        // #716).
+        let round_tripped = standard_size_rows(Some(11.000016));
+        assert!(
+            round_tripped[3].current,
+            "the round-tripped size still marks its row"
+        );
+        assert!(round_tripped.iter().filter(|e| e.current).count() == 1);
     }
 }
