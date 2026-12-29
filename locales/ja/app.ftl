@@ -104,7 +104,6 @@ builtin-extracted-summary = 組み込みステンシル: { $ok } 個を展開、
 builtin-extracted-to = My Shapes/Built-ins に組み込みステンシル ファイルを { $n } 個展開しました
 builtin-stencil-failed = 組み込みステンシルを読み込めませんでした: { $title }
 bullets = 箇条書き
-bullets-planned = 箇条書き — 予定
 cad-drawing = CAD 図面
 cad-drawing-import-planned-later = CAD 図面の取り込み — 予定（後のマイルストーン）
 calibri = Calibri

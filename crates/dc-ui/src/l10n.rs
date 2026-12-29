@@ -695,13 +695,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
-        message: "bullets-planned",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
         message: "cad-drawing",
         attribute: None,
         vars: &[],
@@ -8858,16 +8851,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..66005,
-            Self::En => 66005..130435,
-            Self::Es => 130435..199438,
-            Self::Fa => 199438..282410,
-            Self::Ja => 282410..353464,
-            Self::Ko => 353464..418858,
-            Self::PtBR => 418858..483475,
-            Self::PtPT => 483475..548178,
-            Self::Ru => 548178..642886,
-            Self::ZhHans => 642886..699016,
+            Self::De => 0..65955,
+            Self::En => 65955..130347,
+            Self::Es => 130347..199310,
+            Self::Fa => 199310..282202,
+            Self::Ja => 282202..353214,
+            Self::Ko => 353214..418562,
+            Self::PtBR => 418562..483135,
+            Self::PtPT => 483135..547799,
+            Self::Ru => 547799..642443,
+            Self::ZhHans => 642443..698528,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -9328,9 +9321,6 @@ impl L10nLanguage {
     }
     pub fn msg_bullets(&self) -> String {
         self.0.msg("bullets", None).unwrap()
-    }
-    pub fn msg_bullets_planned(&self) -> String {
-        self.0.msg("bullets-planned", None).unwrap()
     }
     pub fn msg_cad_drawing(&self) -> String {
         self.0.msg("cad-drawing", None).unwrap()

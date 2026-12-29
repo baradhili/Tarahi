@@ -116,7 +116,6 @@ builtin-extracted-summary = Встроенные наборы элементов
 builtin-extracted-to = Извлечено файлов встроенных наборов элементов: { $n } в My Shapes/Built-ins
 builtin-stencil-failed = не удалось загрузить встроенный набор элементов: { $title }
 bullets = Маркеры
-bullets-planned = Маркеры — запланировано
 cad-drawing = Чертеж CAD
 cad-drawing-import-planned-later = Импорт чертежей CAD — запланировано (более поздний этап)
 calibri = Calibri

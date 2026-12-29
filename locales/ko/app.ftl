@@ -105,7 +105,6 @@ builtin-extracted-summary = 기본 제공 스텐실: { $ok }개 추출, { $faile
 builtin-extracted-to = My Shapes/Built-ins에 기본 제공 스텐실 파일 { $n }개를 추출했습니다
 builtin-stencil-failed = 기본 제공 스텐실을 로드하지 못했습니다: { $title }
 bullets = 글머리 기호
-bullets-planned = 글머리 기호 — 예정
 cad-drawing = CAD 드로잉
 cad-drawing-import-planned-later = CAD 드로잉 가져오기 — 예정(이후 마일스톤)
 calibri = Calibri

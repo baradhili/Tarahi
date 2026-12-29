@@ -117,7 +117,6 @@ builtin-extracted-to = { $n } eingebaute Schablonendateien nach My Shapes/Built-
 # $title - Schablonentitel
 builtin-stencil-failed = eingebaute Schablone konnte nicht geladen werden: { $title }
 bullets = Aufzählungszeichen
-bullets-planned = Aufzählungszeichen — geplant
 cad-drawing = CAD-Zeichnung
 cad-drawing-import-planned-later = CAD-Zeichnungsimport — geplant (späterer Meilenstein)
 calibri = Calibri

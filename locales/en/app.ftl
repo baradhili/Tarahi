@@ -133,7 +133,6 @@ builtin-extracted-to = Extracted { $n } built-in stencil files to My Shapes/Buil
 # $title (String) - stencil title
 builtin-stencil-failed = built-in stencil failed to load: { $title }
 bullets = Bullets
-bullets-planned = Bullets — planned
 cad-drawing = CAD Drawing
 cad-drawing-import-planned-later = CAD drawing import — planned (later milestone)
 calibri = Calibri

@@ -110,7 +110,6 @@ builtin-extracted-to = { $n } پروندهٔ شابلون درون‌ساخت د
 # $title - عنوان شابلون
 builtin-stencil-failed = بارگذاری شابلون درون‌ساخت شکست خورد: { $title }
 bullets = فهرست نقطه‌ای
-bullets-planned = فهرست نقطه‌ای — برنامه‌ریزی شده
 cad-drawing = نقاشی CAD
 cad-drawing-import-planned-later = درون‌ریزی نقاشی CAD — برنامه‌ریزی شده (نقطهٔ عطف بعدی)
 calibri = Calibri

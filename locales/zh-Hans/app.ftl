@@ -103,7 +103,6 @@ builtin-extracted-summary = 内置模具：已提取 { $ok } 个，失败 { $fai
 builtin-extracted-to = 已将 { $n } 个内置模具文件提取到“My Shapes/Built-ins”
 builtin-stencil-failed = 内置模具加载失败：{ $title }
 bullets = 项目符号
-bullets-planned = 项目符号 — 计划中
 cad-drawing = CAD 绘图
 cad-drawing-import-planned-later = CAD 绘图导入 — 计划中（后期里程碑）
 calibri = Calibri

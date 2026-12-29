@@ -122,7 +122,6 @@ builtin-extracted-to = Se extrajeron { $n } archivos de galerías integradas a M
 # $title - el título de la galería
 builtin-stencil-failed = no se pudo cargar la galería integrada: { $title }
 bullets = Viñetas
-bullets-planned = Viñetas — planeado
 cad-drawing = Dibujo CAD
 cad-drawing-import-planned-later = Importación de dibujos CAD — planeado (hito posterior)
 calibri = Calibri

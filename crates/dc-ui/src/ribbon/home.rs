@@ -222,11 +222,14 @@ fn paragraph_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<su
                     .enabled(has_sel)
                     .selected(align(2))
                     .tip(s.msg_text_align_right()),
-                RibbonButton::new(Icon::Bullets, "", Action::Macros)
+                // #453 B8 (453-D1): a PLAIN toggle — the 2016 rasters
+                // show no caret on Bullets (bullet STYLES live in the
+                // text dialog's Bullets tab per #252's disposition).
+                RibbonButton::new(Icon::Bullets, "", Action::TextBullets)
                     .alt(s.msg_bullets())
-                    .enabled(false)
-                    .split()
-                    .tip(s.msg_bullets_planned()),
+                    .enabled(has_sel)
+                    .toggle(ctx.text.bullets)
+                    .tip(s.msg_bullets()),
             ],
             vec![
                 RibbonButton::new(Icon::Justify, "", Action::TextAlign(3))

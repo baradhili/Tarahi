@@ -113,7 +113,6 @@ builtin-extracted-summary = Estêncis internos: { $ok } extraídos, { $failed } 
 builtin-extracted-to = Extraídos { $n } arquivos de estêncil internos para Minhas Formas/Internos
 builtin-stencil-failed = falha ao carregar estêncil interno: { $title }
 bullets = Marcadores
-bullets-planned = Marcadores — planejados
 cad-drawing = Desenho CAD
 cad-drawing-import-planned-later = Importação de desenho CAD — planejada (marco posterior)
 calibri = Calibri

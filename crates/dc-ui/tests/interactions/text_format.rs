@@ -292,3 +292,31 @@ fn align_buttons_commit_as_a_radio() {
     assert_eq!(ha(&h), Some(3.0));
     assert_eq!(h.state().debug_undo_len(), undo0 + 1);
 }
+
+/// B8 (453-D1): Bullets is a PLAIN toggle — the real button commits
+/// the #437 row and the round glyph paints; the caret is gone (the
+/// 2016 rasters show none).
+#[test]
+fn bullets_button_toggles_the_glyph() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_with_blank();
+    h.run();
+    let (page, shape) = selected_text_shape(&mut h);
+    h.get_by_label("Bullets").click();
+    h.run();
+    assert_eq!(
+        h.state()
+            .debug_textfmt_row_cell(page, shape, "Paragraph", "Bullet")
+            .as_deref(),
+        Some("1")
+    );
+    let svg = h.state().debug_page_svg().expect("renders");
+    assert!(
+        svg.contains("a0.14 0.14 0 1 0 0.28 0"),
+        "the round bullet glyph paints: {svg}"
+    );
+    h.get_by_label("Bullets").click();
+    h.run();
+    let plain = h.state().debug_page_svg().expect("renders");
+    assert!(!plain.contains("a0.14 0.14 0 1 0 0.28 0"), "toggled off");
+}

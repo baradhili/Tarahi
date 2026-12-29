@@ -113,7 +113,6 @@ builtin-extracted-summary = Stencils incorporados: { $ok } extraídos, { $failed
 builtin-extracted-to = Extraídos { $n } ficheiros de stencil incorporados para As Minhas Formas/Incorporados
 builtin-stencil-failed = falha ao carregar stencil incorporado: { $title }
 bullets = Marcas
-bullets-planned = Marcas — planeadas
 cad-drawing = Desenho CAD
 cad-drawing-import-planned-later = Importação de desenho CAD — planeada (marco posterior)
 calibri = Calibri
