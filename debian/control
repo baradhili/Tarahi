@@ -27,9 +27,16 @@ Vcs-Browser: https://github.com/baradhili/Tarahi
 
 Package: tarahi
 Architecture: any
+# libxkbcommon-x11-0 is a dlopen-only runtime dep: winit's X11 backend
+# loads libxkbcommon-x11 at startup (via xkbcommon-dl), which
+# ${shlibs:Depends} cannot see — it walks DT_NEEDED entries only. A
+# minimal X11 install without it would install the package clean and
+# fail at GUI startup; the Arch package declares the same library for
+# the same reason (CodeRabbit on #719).
 Depends:
  ${misc:Depends},
  ${shlibs:Depends},
+ libxkbcommon-x11-0
 Replaces: diagramcraft
 Breaks: diagramcraft
 Description: Native diagram editor for Visio files

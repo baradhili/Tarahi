@@ -21,7 +21,10 @@ name = "tarahi"
 replaces = ["diagramcraft"]
 breaks = ["diagramcraft"]
 maintainer = "Tarahi contributors"
-depends = "$auto"
+# libxkbcommon-x11-0 beyond $auto: winit's X11 backend dlopens it at
+# startup (xkbcommon-dl), which shlibdeps' $auto walk of DT_NEEDED
+# cannot see — mirrors debian/control's Depends (CodeRabbit on #719).
+depends = "$auto, libxkbcommon-x11-0"
 section = "graphics"
 priority = "optional"
 # #424: refresh the hicolor/desktop caches on install/remove — a stale

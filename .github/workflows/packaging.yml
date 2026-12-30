@@ -140,13 +140,19 @@ jobs:
         # sign-release harness pattern above.
         run: |
           set -euo pipefail
+          # A tab in the passphrase is load-bearing coverage: the
+          # signing wrapper runs under #!/bin/sh (dash), and bash's
+          # printf %q quotes a tab as $'…' — quoting dash parses
+          # differently. A plain-word passphrase never exercises the
+          # wrapper's quoting (CodeRabbit on #719).
+          pass="ci-secret$(printf '\twith-tab')"
           home="$(mktemp -d)"; chmod 700 "$home"
-          GNUPGHOME="$home" gpg --batch --pinentry-mode loopback --passphrase 'ci-secret' \
+          GNUPGHOME="$home" gpg --batch --pinentry-mode loopback --passphrase "$pass" \
             --quick-gen-key "Tarahi PPA CI <ppa@invalid>" ed25519 sign never >/dev/null 2>&1
           key="$(GNUPGHOME="$home" gpg --batch --pinentry-mode loopback \
-            --passphrase 'ci-secret' --armor --export-secret-keys)"
+            --passphrase "$pass" --armor --export-secret-keys)"
           GNUPGHOME="$home" gpg --batch --armor --export >ppa-pin.asc
-          GPG_PRIVATE_KEY="$key" GPG_PASSPHRASE='ci-secret' RELEASE_SIGNING_PUBKEY=ppa-pin.asc \
+          GPG_PRIVATE_KEY="$key" GPG_PASSPHRASE="$pass" RELEASE_SIGNING_PUBKEY=ppa-pin.asc \
             bash packaging/ppa/build-source.sh \
             --version 0.0.0 --series stonking --no-upload \
             --output dist/ppa-signed >/dev/null
