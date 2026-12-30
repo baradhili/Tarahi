@@ -106,7 +106,13 @@ pub fn registry(ctx: &TabCtx) -> Vec<CommandEntry> {
             // stay findable the way Visio's Tell Me surfaces dropdown
             // rows. The dual builds stay structurally identical (the
             // #257 invariant), so the positional zip pairs each row
-            // with its own English anchor.
+            // with its own English anchor. A COMBO's rows are values,
+            // not commands — they are skipped (the caret's flyout
+            // entry above is how Tell Me reaches the list; CodeRabbit
+            // on PR #716).
+            if b.is_combo() {
+                continue;
+            }
             for (m, em) in b.menu.iter().zip(eb.menu.iter()) {
                 flatten_row(
                     &mut out,
@@ -518,6 +524,9 @@ mod tests {
             sel_group: false,
             sel_container: false,
             container_highlight: false,
+            text: Default::default(),
+            fonts_loading: true,
+            font_families: Default::default(),
         }
     }
 
@@ -624,12 +633,47 @@ mod tests {
         // marks — match the suffix, not the exact bytes.
         assert!(e.label.ends_with("(dropdown)"), "labeled: {}", e.label);
         assert_eq!(e.anchor, "Shapes (dropdown)");
-        // The shipped tree indexes no flyout entries today (no zoned
-        // control ships; the combos are rowless placeholders).
+        // #453 B10/B11: the shipped tree's zoned controls are the two
+        // Home combos — their arrow entries are the indexed flyouts.
         let reg = registry(&ctx());
+        let flyouts: Vec<&CommandEntry> = reg.iter().filter(|e| e.flyout).collect();
+        assert_eq!(flyouts.len(), 2, "the Font and Size combos' arrows");
+        assert!(flyouts.iter().all(|e| e.label.ends_with("(dropdown)")));
+        assert!(flyouts.iter().any(|e| e.action == Action::TextFontFamily));
+        assert!(flyouts.iter().any(|e| e.action == Action::TextFontSize));
+    }
+
+    /// #453 B10/B11: a Combo's rows are VALUES, not commands — the
+    /// registry indexes the Font and Size commands and their flyout
+    /// arrows, never the value rows themselves (a family name or size
+    /// text would flatten to a no-op `Macros` entry; CodeRabbit on
+    /// PR #716).
+    #[test]
+    fn combo_value_rows_stay_out_of_the_registry() {
+        crate::i18n::pin_english();
+        let mut c = ctx();
+        c.has_doc = true;
+        c.has_sel = true;
+        c.fonts_loading = false;
+        c.font_families =
+            std::sync::Arc::new(vec!["Calibri".to_string(), "DejaVu Sans".to_string()]);
+        let reg = registry(&c);
+        // The commands and their flyout arrows index.
+        assert!(reg
+            .iter()
+            .any(|e| e.action == Action::TextFontFamily && !e.flyout));
+        assert!(reg
+            .iter()
+            .any(|e| e.action == Action::TextFontSize && !e.flyout));
+        assert_eq!(reg.iter().filter(|e| e.flyout).count(), 2);
+        // The VALUE rows do not: no family name, no size text.
         assert!(
-            reg.iter().all(|e| !e.flyout),
-            "no shipped control is zoned yet"
+            !reg.iter().any(|e| e.label.contains("Calibri")),
+            "family values are not commands"
+        );
+        assert!(
+            !reg.iter().any(|e| e.label.trim() == "12"),
+            "size values are not commands"
         );
     }
 
@@ -1007,11 +1051,12 @@ mod tests {
 
     /// The acceptance walk against the real tree: typing "align"
     /// (with a multi-selection live, so the commands are usable)
-    /// surfaces To Page and the six align commands — the bare
-    /// direction-word labels match via their keyword — with the
-    /// first disabled Home text-align stub taking the last row
-    /// under the cap. Distribute does not match "align" (owner
-    /// call, 2026-11-27); "distribute" is its query.
+    /// surfaces the Home paragraph alignment family FIRST (#453 B7
+    /// made them live — their labels carry "Align"), then To Page
+    /// and the Arrange align commands — the bare direction-word
+    /// labels match via their keyword — filling the search cap at
+    /// eight rows. Distribute does not match "align" (owner call,
+    /// 2026-11-27); "distribute" is its query.
     #[test]
     fn align_walk_surfaces_the_align_commands() {
         let working = TabCtx {
@@ -1026,17 +1071,17 @@ mod tests {
         assert_eq!(
             out.iter().map(|e| e.action).collect::<Vec<_>>(),
             [
+                Action::TextAlign(0), // the Home paragraph family
+                Action::TextAlign(1),
+                Action::TextAlign(2),
                 Action::AlignToPage,  // "To Page" via keyword
                 Action::AlignLeft,    // "Left" via keyword
                 Action::AlignHCenter, // "Center" via keyword
                 Action::AlignRight,   // "Right" via keyword
-                Action::AlignTop,     // "Top" via keyword
-                Action::AlignVCenter, // "Middle" via keyword
-                Action::AlignBottom,  // "Bottom" via keyword
-                Action::Macros,       // the disabled "Align Left" text stub
+                Action::AlignTop,     // "Top" via keyword — the cap's last row
             ]
         );
-        assert!(!out[7].enabled); // the stub renders faded
+        assert!(out.iter().all(|e| e.enabled), "all live under a selection");
         let dist = search(&reg, "distribute");
         assert_eq!(
             dist.iter().map(|e| e.action).collect::<Vec<_>>(),

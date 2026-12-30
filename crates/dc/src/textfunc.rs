@@ -58,18 +58,73 @@ pub struct SheetTextMeasure {
     /// The character runs `text` is painted with (see
     /// [`SheetTextMeasure::painted`]).
     runs: Option<crate::svg::TextRuns>,
+    /// Set (underline, strike) when `runs` is a SYNTHETIC small-caps
+    /// set built from the CONSTRUCTOR's text: measurement ARGUMENTS
+    /// rebuild their own set from the argument — the constructor's
+    /// per-char factors would style the argument's letters by the
+    /// constructor's case (`TEXTWIDTH("ILL")` on an `ill` block
+    /// measured 0.8×) — while the sheet's own runs pass through
+    /// (CodeRabbit round 2 on PR #716).
+    caps_rebuild: Option<(bool, bool)>,
 }
 
 impl SheetTextMeasure {
     /// Resolve the measurement context for `shape` with `text` as the
     /// text the formulas will see. A text edit drops the run markers,
-    /// so it measures in the block's style.
+    /// so it measures in the block's style — except SMALL CAPS
+    /// (#700, CodeRabbit on PR #716): a marker-free small-caps block
+    /// carries its SYNTHETIC run set built from THIS text (an edit's
+    /// new text is not on the sheet yet), so the reduced letters wrap
+    /// and slot at the size they paint.
     pub fn new(doc: &Document, shape: &Shape, chain: &[&Shape], text: impl Into<String>) -> Self {
+        Self::with_caps(doc, shape, chain, text, true)
+    }
+
+    /// The text-EDIT lane: the edit REPLACES the whole text, so any
+    /// `<cp>` markers still on the sheet are gone in what will paint
+    /// — the synthetic small-caps runs build from the SUPPLIED text
+    /// without consulting the pre-edit markers, or the new plain text
+    /// measures at nominal size while the renderer paints its
+    /// lowercase letters as reduced small capitals (CodeRabbit round
+    /// 2 on PR #716).
+    pub(crate) fn edited(
+        doc: &Document,
+        shape: &Shape,
+        chain: &[&Shape],
+        text: impl Into<String>,
+    ) -> Self {
+        Self::with_caps(doc, shape, chain, text, false)
+    }
+
+    fn with_caps(
+        doc: &Document,
+        shape: &Shape,
+        chain: &[&Shape],
+        text: impl Into<String>,
+        consult_markers: bool,
+    ) -> Self {
         let (w, h) = crate::svg::shape_size(doc, shape, chain);
+        let text = text.into();
+        let tb = crate::svg::resolve_text_block(doc, shape, chain, w, h);
+        let mut caps_rebuild = None;
+        let runs = if tb.small_caps {
+            let sheet = crate::fields::text_sheet(doc, shape, chain);
+            let plain = !sheet.text_raw.as_deref().is_some_and(|r| r.contains("<cp"));
+            if plain || !consult_markers {
+                let (underline, strike) = crate::svg::block_level_rules(doc, shape, chain);
+                caps_rebuild = Some((underline, strike));
+                crate::svg::small_caps_runs_for_measure(&tb, &text, underline, strike)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         SheetTextMeasure {
-            text: text.into(),
-            tb: crate::svg::resolve_text_block(doc, shape, chain, w, h),
-            runs: None,
+            text,
+            tb,
+            runs,
+            caps_rebuild,
         }
     }
 
@@ -86,9 +141,29 @@ impl SheetTextMeasure {
         let mut m = Self::new(doc, shape, chain, text);
         let sheet = crate::fields::text_sheet(doc, shape, chain);
         if sheet.text.as_deref() == Some(m.text.as_str()) {
-            m.runs = crate::svg::text_runs(doc, shape, chain, &m.tb);
+            // The sheet's own runs stand (the real markers' sizes); a
+            // marker-free sheet keeps the SYNTHETIC small-caps set
+            // built above — a format-only refresh on a small-caps
+            // block still measures its reduced letters (CodeRabbit
+            // round 2 on PR #716).
+            if let Some(r) = crate::svg::text_runs(doc, shape, chain, &m.tb) {
+                m.runs = Some(r);
+                m.caps_rebuild = None;
+            }
         }
         m
+    }
+
+    /// The run set a measurement of `text` composes with: a SYNTHETIC
+    /// small-caps set rebuilds FROM `text`; any other set passes
+    /// through (CodeRabbit round 2 on PR #716).
+    fn measure_runs(&self, text: &str) -> Option<crate::svg::TextRuns> {
+        match self.caps_rebuild {
+            Some((underline, strike)) => {
+                crate::svg::small_caps_runs_for_measure(&self.tb, text, underline, strike)
+            }
+            None => self.runs.clone(),
+        }
     }
 
     /// The per-direction PAINT metrics — the faces and sizes
@@ -180,6 +255,7 @@ impl SheetTextMeasure {
         text: &str,
         width: f64,
         widths: bool,
+        runs: Option<&crate::svg::TextRuns>,
     ) -> (Vec<crate::svg::WrapLine>, Vec<f64>) {
         // Per-direction paint metrics (CodeRabbit local review +
         // Greptile PR #284 round 6): LTR paragraphs wrap at the Latin
@@ -226,7 +302,7 @@ impl SheetTextMeasure {
         } else {
             crate::svg::unbulleted_first_offset_in(&self.tb)
         };
-        let runs = self.runs.as_ref().map(|r| r.wrap_runs(&self.tb, text));
+        let runs = runs.map(|r| r.wrap_runs(&self.tb, text));
         let lines = crate::svg::wrap_block_text_scaled(
             &face,
             text,
@@ -275,8 +351,13 @@ impl SheetTextMeasure {
     }
 
     /// The height of `lines` as `emit_text` spaces them.
-    fn lines_height(&self, layout: &str, lines: &[crate::svg::WrapLine]) -> f64 {
-        match &self.runs {
+    fn lines_height(
+        &self,
+        layout: &str,
+        lines: &[crate::svg::WrapLine],
+        runs: Option<&crate::svg::TextRuns>,
+    ) -> f64 {
+        match runs {
             Some(r) => lines
                 .iter()
                 .zip(crate::svg::line_char_ranges(layout, lines))
@@ -297,10 +378,15 @@ impl SheetTextMeasure {
             return None;
         }
         let tb = &self.tb;
-        let layout = crate::svg::layout_text(trimmed);
-        let (lines, widths) = self.lines_at(&layout, width, true);
-        let height =
-            self.lines_height(&layout, &lines) + tb.insets.2 + tb.insets.3 + COMPOSED_SLACK;
+        // #700: the ink box covers the CASE-TRANSFORMED text the
+        // renderer paints.
+        let cased = crate::svg::case_applied(tb, trimmed);
+        let layout = crate::svg::layout_text(&cased);
+        let (lines, widths) = self.lines_at(&layout, width, true, self.runs.as_ref());
+        let height = self.lines_height(&layout, &lines, self.runs.as_ref())
+            + tb.insets.2
+            + tb.insets.3
+            + COMPOSED_SLACK;
         let (left, right) = (tb.insets.0, width - tb.insets.1);
         let stop = tb
             .bullet
@@ -367,7 +453,11 @@ impl TextMeasure for SheetTextMeasure {
         if text.is_empty() {
             return Some(0.0);
         }
-        let text = crate::svg::layout_text(text);
+        // #700: TEXTWIDTH composes the case-transformed display (the
+        // transform the renderer paints and wraps).
+        let cased = crate::svg::case_applied(&self.tb, text);
+        let raw = text;
+        let text = crate::svg::layout_text(&cased);
         let (face, cs_face, size_l, size_r) = self.paint_metrics();
         // The same fallback chain `lines_at`/`emit_text` measure with
         // (see `lines_at` for the CJK_FACE_ORDER walk) — BOTH
@@ -388,19 +478,77 @@ impl TextMeasure for SheetTextMeasure {
             ));
         }
         let fb_chain: Vec<&crate::textmetrics::ResolvedFace> = fallbacks.iter().collect();
+        // #700 (CodeRabbit on PR #716): with a run set attached (a
+        // small-caps block), TEXTWIDTH composes each paragraph PER
+        // CHARACTER at its run's size — the same stretch measurement
+        // the wrap and the paint use — instead of the nominal size
+        // (the reduced letters were measuring oversized). A SYNTHETIC
+        // set rebuilds FROM THIS ARGUMENT (CodeRabbit round 2): the
+        // constructor's factors would size the argument's letters by
+        // the constructor's case.
+        let runs = self
+            .measure_runs(raw)
+            .map(|r| r.wrap_runs(&self.tb, text.as_ref()));
         let mut best = 0.0;
-        for para in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
-            let w = if crate::svg::paragraph_base_rtl(para) {
-                let q = crate::textmetrics::quantize18(size_r);
-                cs_face.composed_width_in_runs(&fb_chain, para, size_r)
-                    + cs_face.final_run_face(&fb_chain, para).space_advance_in(q)
-            } else {
-                let q = crate::textmetrics::quantize18(size_l);
-                face.composed_width_in_runs(&fb_chain, para, size_l)
-                    + face.final_run_face(&fb_chain, para).space_advance_in(q)
+        let mut base = 0usize;
+        // Source indices: the run map keeps BOTH CRLF characters, so
+        // the paragraph walk advances by the ORIGINAL separator width
+        // — a normalized "+1" drifts the second paragraph onto the
+        // line feed's slot and its first letter measures at the wrong
+        // size (CodeRabbit round 2 on PR #716).
+        let mut rest: &str = &text;
+        loop {
+            let (para, sep, next) = match rest.find(['\n', '\r']) {
+                Some(i) => {
+                    let (p, r) = rest.split_at(i);
+                    let (sep, next) = if let Some(stripped) = r.strip_prefix("\r\n") {
+                        ("\r\n", stripped)
+                    } else {
+                        (&r[..1], &r[1..])
+                    };
+                    (p, sep, Some(next))
+                }
+                None => (rest, "", None),
             };
+            let rtl = crate::svg::paragraph_base_rtl(para);
+            let (f, z) = if rtl {
+                (&cs_face, size_r)
+            } else {
+                (&face, size_l)
+            };
+            let w = match &runs {
+                Some(r) => {
+                    let chars: Vec<char> = para.chars().collect();
+                    let width = crate::svg::stretches_width(
+                        &chars,
+                        |i| r.key(base + i, rtl),
+                        |k, seg| {
+                            r.own_face(k, rtl)
+                                .unwrap_or(f)
+                                .width_in_runs(&fb_chain, seg, z * k.0)
+                        },
+                    );
+                    // The terminal space rides the LAST char's run
+                    // (its own size), like the nominal path's
+                    // final-run face.
+                    let last = base + chars.len().saturating_sub(1);
+                    let k = r.key(last, rtl);
+                    let q = crate::textmetrics::quantize18(z * k.0);
+                    r.own_face(k, rtl).unwrap_or(f).space_advance_in(q) + width
+                }
+                None => {
+                    let q = crate::textmetrics::quantize18(z);
+                    f.composed_width_in_runs(&fb_chain, para, z)
+                        + f.final_run_face(&fb_chain, para).space_advance_in(q)
+                }
+            };
+            base += para.chars().count() + sep.chars().count();
             if w > best {
                 best = w;
+            }
+            match next {
+                Some(n) => rest = n,
+                None => break,
             }
         }
         Some(best + COMPOSED_SLACK)
@@ -431,17 +579,54 @@ impl TextMeasure for SheetTextMeasure {
             }
             return Some(self.q_line_height() + ins_tb);
         }
-        // The text as `emit_text` lays it out.
-        let layout = crate::svg::layout_text(trimmed);
-        let (lines, _) = self.lines_at(&layout, width, false);
-        let lines_h = self.lines_height(&layout, &lines);
+        // The text as `emit_text` lays it out (#700: case-transformed
+        // — the wrap the renderer paints). A SYNTHETIC small-caps set
+        // rebuilds from THIS ARGUMENT (CodeRabbit round 2 on PR #716).
+        let cased = crate::svg::case_applied(&self.tb, trimmed);
+        let layout = crate::svg::layout_text(&cased);
+        let runs = self.measure_runs(trimmed);
+        let (lines, _) = self.lines_at(&layout, width, false, runs.as_ref());
+        let lines_h = self.lines_height(&layout, &lines, runs.as_ref());
         Some(lines_h + ins_tb + COMPOSED_SLACK)
     }
 }
 
 /// The text-block cells whose caches a text edit refreshes, in
 /// dependency order (`TxtHeight`'s formula references `TxtWidth`).
-const TEXT_DERIVED_CELLS: [&str; 2] = ["TxtWidth", "TxtHeight"];
+/// `pub` since #453's format writers pre-scan it in dc-ui (whether a
+/// clone-and-measure refresh pass is needed at all).
+pub const TEXT_DERIVED_CELLS: [&str; 2] = ["TxtWidth", "TxtHeight"];
+
+/// The `SetCellCache` refreshes for a shape whose FORMATTING changed
+/// (Size/Font/Case/bold — the text itself is untouched): measured
+/// against `post`, the document WITH the formatting writes applied,
+/// and the shape's own current display text — the SUBSTITUTED text
+/// first (a field-only label's display lives in the field, not the
+/// stored text; the painted-extents path resolves the same order) —
+/// with the shape's PAINTED character runs attached (formatting does
+/// not remove the markers; a 30 pt run keeps measuring 30 pt). A
+/// format write that changes what the text paints like must refresh
+/// the text-derived caches in the same undo step — the renderer
+/// trusts the cached values over their formulas (CodeRabbit on PR
+/// #716, round 2). A no-op for shapes whose text-derived cells carry
+/// no TEXTWIDTH/TEXTHEIGHT formula.
+pub fn format_cache_refreshes(post: &Document, scope: &Scope) -> Vec<Box<dyn Command>> {
+    if let Scope::Shape { page, shape } = scope {
+        if let (Some(p), Ok(chain)) = (
+            post.pages.iter().find(|p| p.id == *page),
+            dc_core::shape_chain(post, *page, *shape),
+        ) {
+            if let Some(s) = vsdx::model::find_shape_by_id(&p.shapes, *shape) {
+                let tsheet = crate::fields::text_sheet(post, s, &chain);
+                let text = crate::fields::substituted_text(post, s, &chain, None)
+                    .or_else(|| tsheet.text.clone())
+                    .unwrap_or_default();
+                return refreshes(post, scope, &text, MeasureLane::Painted);
+            }
+        }
+    }
+    Vec::new()
+}
 
 /// One text edit, one undo step: the [`SetText`] plus refreshed
 /// cached `V`s for every text-derived block cell whose effective
@@ -465,6 +650,25 @@ pub fn text_edit_macro(doc: &Document, scope: &Scope, text: &str) -> Macro {
 /// text, and the measurement must see the same display the renderer
 /// paints — CodeRabbit round 2).
 pub fn text_cache_refreshes(doc: &Document, scope: &Scope, text: &str) -> Vec<Box<dyn Command>> {
+    refreshes(doc, scope, text, MeasureLane::Edited)
+}
+
+/// Which measurement context a refresh lane builds: the text-EDIT
+/// lane (`Edited` — the supplied text REPLACES the sheet's, markers
+/// gone, synthetic small-caps runs build from it) or the FORMAT-only
+/// lane (`Painted` — the sheet's own display text with its character
+/// runs; CodeRabbit round 2 on PR #716).
+enum MeasureLane {
+    Edited,
+    Painted,
+}
+
+fn refreshes(
+    doc: &Document,
+    scope: &Scope,
+    text: &str,
+    lane: MeasureLane,
+) -> Vec<Box<dyn Command>> {
     let mut cmds: Vec<Box<dyn Command>> = Vec::new();
     if let Scope::Shape { page, shape } = scope {
         if let (Some(p), Ok(chain)) = (
@@ -472,7 +676,10 @@ pub fn text_cache_refreshes(doc: &Document, scope: &Scope, text: &str) -> Vec<Bo
             dc_core::shape_chain(doc, *page, *shape),
         ) {
             if let Some(s) = vsdx::model::find_shape_by_id(&p.shapes, *shape) {
-                let measure = SheetTextMeasure::new(doc, s, &chain, text);
+                let measure = match lane {
+                    MeasureLane::Edited => SheetTextMeasure::edited(doc, s, &chain, text),
+                    MeasureLane::Painted => SheetTextMeasure::painted(doc, s, &chain, text),
+                };
                 let mut env = crate::svg::shape_env(doc, s, &chain);
                 // `shape_env` carries Char.Size only when the chain
                 // resolves a numeric cell; rendering always has a size
@@ -872,6 +1079,65 @@ mod tests {
             s.cell("TxtHeight").unwrap().v
         );
         assert_eq!(restored.text, None);
+    }
+
+    /// The UI's format-change lane (CodeRabbit on PR #716): a
+    /// Character/Paragraph edit never touches TheText, so the
+    /// text-edit macro does not run — `format_cache_refreshes`
+    /// measures the shape's EXISTING text and returns the cache
+    /// refreshes alone (no SetText), under the same V-only law.
+    #[test]
+    fn format_cache_refreshes_measure_the_existing_text() {
+        let mut doc = Document::default();
+        let mut shape = text_aware_shape();
+        shape.sheet.text = Some("a considerably longer label that cannot fit one line".into());
+        doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![shape],
+            ..vsdx::model::Page::default()
+        });
+        let scope = Scope::Shape { page: 0, shape: 0 };
+        let mut cmds = format_cache_refreshes(&doc, &scope);
+        assert!(
+            !cmds.is_empty(),
+            "the TEXTWIDTH/TEXTHEIGHT formulas refresh without a text edit"
+        );
+        for c in cmds.iter_mut() {
+            c.apply(&mut doc).unwrap();
+        }
+        let after = &doc.pages[0].shapes[0].sheet;
+        let tw: f64 = after
+            .cell("TxtWidth")
+            .unwrap()
+            .v
+            .clone()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            tw > 2.0,
+            "the cached V follows the EXISTING text (MAX(Width, TEXTWIDTH)): {tw}"
+        );
+        assert_eq!(
+            after.cell("TxtWidth").unwrap().f,
+            Some("MAX(Width,TEXTWIDTH(TheText))".into()),
+            "V-only: the formula is untouched"
+        );
+        // The text itself was never edited.
+        assert_eq!(
+            after.text.as_deref(),
+            Some("a considerably longer label that cannot fit one line")
+        );
+        // A shape with no text-derived cells refreshes nothing.
+        let mut bare_doc = Document::default();
+        let mut bare = Shape::default();
+        bare.sheet.text = Some("label".into());
+        bare_doc.pages.push(vsdx::model::Page {
+            id: 0,
+            shapes: vec![bare],
+            ..vsdx::model::Page::default()
+        });
+        assert!(format_cache_refreshes(&bare_doc, &scope).is_empty());
     }
 
     /// PR #284 review round 4: a finite zero measurement refreshes

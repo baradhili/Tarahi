@@ -143,6 +143,9 @@ impl App {
             // the first font_db() load happens on that thread, never
             // on a UI frame.
             fonts: crate::app::fonts::FontFamilies::spawn(),
+            // #453 B3: the text-format snapshot starts cold — the
+            // first `ribbon_ctx` computes it against the SelKey.
+            textfmt_cache: None,
             find: crate::find_dlg::FindState::default(),
             repl: crate::replace_dlg::ReplaceState::default(),
             find_menu: None,

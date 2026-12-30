@@ -1218,6 +1218,77 @@ impl Document {
         Cow::Borrowed(&shape.sheet)
     }
 
+    /// The first row's `cell` of a NAME-INDEXED section (`Character`,
+    /// `Paragraph`) resolved through the RENDER cascade: the instance
+    /// sheet's row, then the instance source's, then the text-style
+    /// stylesheet chain — PER CELL, unlike [`effective_sheet`], which
+    /// is either/or (a sheet with ANY local sections returns only
+    /// that sheet, so an instance Character row holding only `Size`
+    /// would hide the master's `Style`). #453's formatting reads and
+    /// the renderer's cell walks must agree on this layering or a
+    /// toggle's pressed state drifts from what paints
+    /// (CodeRabbit on PR #716). `skip_inherited` drops `F='Inh'`
+    /// markers (the page-theme arm — dc's `char_cell_for_page`).
+    pub fn cascade_row_cell<'a>(
+        &'a self,
+        shape: &'a Shape,
+        ancestors: &[&'a Shape],
+        section: &str,
+        cell: &str,
+        skip_inherited: bool,
+    ) -> Option<&'a Cell> {
+        let take = |c: &'a Cell| (!skip_inherited || !c.is_inherited()).then_some(c);
+        let first_row = |sheet: &'a Sheet| {
+            sheet
+                .sections_named(section)
+                .into_iter()
+                .next()
+                .and_then(|sec| sec.rows.first())
+        };
+        if let Some(c) = first_row(&shape.sheet)
+            .and_then(|r| r.cell(cell))
+            .and_then(take)
+        {
+            return Some(c);
+        }
+        let source = self.instance_source(shape, ancestors);
+        if let Some(c) = source
+            .and_then(|src| first_row(&src.sheet).and_then(|r| r.cell(cell)))
+            .and_then(take)
+        {
+            return Some(c);
+        }
+        // Text-style stylesheet cascade (parents through TextStyle).
+        let style_id = shape
+            .text_style
+            .or_else(|| source.and_then(|src| src.text_style))?;
+        let mut cur = self.stylesheet(style_id)?;
+        for _ in 0..8 {
+            if let Some(c) = first_row(&cur.sheet)
+                .and_then(|r| r.cell(cell))
+                .and_then(take)
+            {
+                return Some(c);
+            }
+            let next_id = cur
+                .attrs
+                .iter()
+                .find(|(k, _)| k == "TextStyle")
+                .and_then(|(_, v)| v.parse::<i64>().ok())
+                .or_else(|| {
+                    cur.sheet
+                        .cell("TextStyle")
+                        .and_then(|c| c.numeric())
+                        .map(|v| v as i64)
+                })?;
+            if next_id == cur.id {
+                return None;
+            }
+            cur = self.stylesheet(next_id)?;
+        }
+        None
+    }
+
     /// Resolve a named User row for `shape` across the master chain: the
     /// instance sheet first, then the master root shape's sheet — the
     /// same layering [`resolve_cell`](Self::resolve_cell) uses for

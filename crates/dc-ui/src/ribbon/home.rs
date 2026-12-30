@@ -18,8 +18,15 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
     let tri_sel = ctx.tri_sel;
     vec![
         Group::new(s.msg_clipboard(), clipboard_cols(s, ctx, has_sel)),
-        Group::new(s.msg_font(), vec![font_grid(s, has_sel)]).with_launcher(),
-        Group::new(s.msg_paragraph(), paragraph_grid(s)).with_launcher(),
+        // #453 B15 (453-D2): the launchers name their dialogs as the
+        // reference does; the Text dialog itself is #712 — the click
+        // keeps the status note until it lands.
+        Group::new(s.msg_font(), vec![font_grid(s, ctx)])
+            .with_launcher()
+            .launcher_tip(s.msg_font_launcher_tip()),
+        Group::new(s.msg_paragraph(), paragraph_grid(s, ctx))
+            .with_launcher()
+            .launcher_tip(s.msg_paragraph_launcher_tip()),
         Group::new(s.msg_tools(), tools_cols(s, ctx)),
         Group::new(s.msg_shape_styles(), shape_styles_cols(s, has_sel)),
         Group::new(s.msg_arrange(), arrange_cols(s, ctx, multi_sel, tri_sel)),
@@ -128,19 +135,48 @@ fn clipboard_cols(
     ]
 }
 
-fn font_grid(s: &'static crate::l10n::L10nLanguage, has_sel: bool) -> super::Col {
+fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col {
+    let has_sel = ctx.has_sel;
     grid(vec![
         vec![
-            RibbonButton::new(Icon::FontA, s.msg_calibri(), Action::Macros)
+            // #453 B10/B11: the Font and Size combos live — the box
+            // carries the selection's uniform value (blank on mixed,
+            // the reference's cleared box), the caret opens the real
+            // list (installed families / the standard sizes) with the
+            // current value marked, and a face click arms the inline
+            // edit: a typed name commits only when it resolves to an
+            // installed family (the shell's law), a typed size rides
+            // the existing clamp.
+            RibbonButton::new(Icon::FontA, s.msg_font(), Action::TextFontFamily)
                 .combo()
                 .width(96.0)
-                .enabled(false)
-                .tip(s.msg_font_family_planned()),
-            RibbonButton::new(Icon::FontA, "11", Action::Macros)
+                .enabled(has_sel)
+                .value(ctx.text.font.clone().unwrap_or_default())
+                .validator(super::combo::ComboValidate::NonEmpty)
+                .menu(super::combo::font_family_rows(
+                    ctx.fonts_loading,
+                    &ctx.font_families,
+                    ctx.text.font.as_deref(),
+                ))
+                .tip(s.msg_font()),
+            RibbonButton::new(Icon::FontA, s.msg_font_size_tip(), Action::TextFontSize)
                 .combo()
-                .width(40.0)
-                .enabled(false)
-                .tip(s.msg_font_size_planned()),
+                // Wide enough for the largest two-digit size text
+                // ("12" ≈ 13 px) plus the combo chrome (border, value
+                // inset, caret strip ≈ 31 px) — at 40 the text budget
+                // could not fit a single digit + ellipsis
+                // (CodeRabbit on PR #716).
+                .width(52.0)
+                .enabled(has_sel)
+                .value(
+                    ctx.text
+                        .size_pt
+                        .map(super::combo::size_text)
+                        .unwrap_or_default(),
+                )
+                .validator(super::combo::ComboValidate::SizePt)
+                .menu(super::combo::standard_size_rows(ctx.text.size_pt))
+                .tip(s.msg_font_size_tip()),
             RibbonButton::new(Icon::Grow, "", Action::FontGrow)
                 .alt(s.msg_font_increase())
                 .enabled(has_sel)
@@ -151,28 +187,66 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, has_sel: bool) -> super::Col
                 .tip(s.msg_font_decrease_tip()),
         ],
         vec![
-            RibbonButton::new(Icon::Bold, "", Action::Macros)
+            // #453 B4: Bold/Italic live — plain toggles whose chip
+            // fills on a uniform-on selection and outlines on a mixed
+            // one (B3's ctx through A13). Tips are Visio's wording;
+            // no accelerator is bound in app/keys.rs, so none is
+            // claimed.
+            RibbonButton::new(Icon::Bold, "", Action::TextBold)
                 .alt(s.msg_bold())
-                .enabled(false)
-                .tip(s.msg_bold_planned()),
-            RibbonButton::new(Icon::Italic, "", Action::Macros)
+                .enabled(has_sel)
+                .toggle(ctx.text.bold)
+                .tip(s.msg_bold()),
+            RibbonButton::new(Icon::Italic, "", Action::TextItalic)
                 .alt(s.msg_italic())
-                .enabled(false)
-                .tip(s.msg_italic_planned()),
-            RibbonButton::new(Icon::Underline, "", Action::Macros)
+                .enabled(has_sel)
+                .toggle(ctx.text.italic)
+                .tip(s.msg_italic()),
+            // #453 B6: Underline and Strikethrough live as PLAIN
+            // toggles — the 2016 rasters show no caret on U (the
+            // full-res strip: only Change Case and Text Color carry
+            // carets in this row; B0's note).
+            RibbonButton::new(Icon::Underline, "", Action::TextUnderline)
                 .alt(s.msg_underline())
-                .enabled(false)
-                .split()
-                .tip(s.msg_underline_planned()),
-            RibbonButton::new(Icon::Strike, "", Action::Macros)
+                .enabled(has_sel)
+                .toggle(ctx.text.underline)
+                .tip(s.msg_underline()),
+            RibbonButton::new(Icon::Strike, "", Action::TextStrike)
                 .alt(s.msg_strikethrough())
-                .enabled(false)
-                .tip(s.msg_strikethrough_planned()),
-            RibbonButton::new(Icon::TextCase, "", Action::Macros)
-                .alt(s.msg_text_case())
-                .enabled(false)
-                .split()
-                .tip(s.msg_text_case_planned()),
+                .enabled(has_sel)
+                .toggle(ctx.text.strike)
+                .tip(s.msg_strikethrough()),
+            // #453 B12 (453-D4): Change Case — a Menu whose four
+            // rows write `Char.Case` 0/1/2 and Style bit 8 (small
+            // caps, #700); the uniform case's row carries the
+            // current-value mark (DS-024). The nominal action is
+            // the first row's (the ShowShapeSheet pattern).
+            RibbonButton::new(
+                Icon::TextCase,
+                "",
+                Action::TextCase(super::TextCaseKind::Normal),
+            )
+            .alt(s.msg_text_case())
+            .enabled(has_sel)
+            .menu({
+                use super::TextCaseKind as K;
+                [
+                    (K::Normal, s.msg_text_case_normal()),
+                    (K::AllCaps, s.msg_text_case_all_caps()),
+                    (K::InitialCaps, s.msg_text_case_capitalize_each_word()),
+                    (K::SmallCaps, s.msg_text_case_small_caps()),
+                ]
+                .into_iter()
+                .map(|(kind, label)| {
+                    let mut e = super::MenuEntry::new(label, true, Action::TextCase(kind));
+                    if ctx.text.case == Some(kind) {
+                        e = e.current();
+                    }
+                    e
+                })
+                .collect::<Vec<_>>()
+            })
+            .tip(s.msg_text_case()),
             // #150: wired to the shared palette like Fill/Line — a
             // pick writes the Character row-0 Color cell across the
             // selection (#73's ColorTarget::Text path).
@@ -184,49 +258,64 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, has_sel: bool) -> super::Col
     ])
 }
 
-fn paragraph_grid(s: &'static crate::l10n::L10nLanguage) -> Vec<super::Col> {
-    // The reference layout (#115 phase 4): top row Align Left /
-    // Center / Right / Bullets, bottom row Justify / Numbering /
-    // Decrease / Increase Indent, Text Direction at the far right.
+fn paragraph_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
+    let has_sel = ctx.has_sel;
+    // B7: the alignment family is a radio — exactly the uniform
+    // value's button paints its chip (a mixed or empty selection
+    // paints none). Justify ships against #701 (its render is flush
+    // left today); the commit and pressed state are correct.
+    let align = |v: u8| ctx.text.align == Some(v);
     vec![
         grid(vec![
             vec![
-                RibbonButton::new(Icon::Align, "", Action::Macros)
+                RibbonButton::new(Icon::Align, "", Action::TextAlign(0))
                     .alt(s.msg_text_align_left())
-                    .enabled(false)
-                    .tip(s.msg_align_left_planned()),
-                RibbonButton::new(Icon::AlignCenter, "", Action::Macros)
+                    .enabled(has_sel)
+                    .selected(align(0))
+                    .tip(s.msg_text_align_left()),
+                RibbonButton::new(Icon::AlignCenter, "", Action::TextAlign(1))
                     .alt(s.msg_align_center())
-                    .enabled(false)
-                    .tip(s.msg_align_center_planned()),
-                RibbonButton::new(Icon::AlignRight, "", Action::Macros)
+                    .enabled(has_sel)
+                    .selected(align(1))
+                    .tip(s.msg_align_center()),
+                RibbonButton::new(Icon::AlignRight, "", Action::TextAlign(2))
                     .alt(s.msg_text_align_right())
-                    .enabled(false)
-                    .tip(s.msg_align_right_planned()),
-                RibbonButton::new(Icon::Bullets, "", Action::Macros)
+                    .enabled(has_sel)
+                    .selected(align(2))
+                    .tip(s.msg_text_align_right()),
+                // #453 B8 (453-D1): a PLAIN toggle — the 2016 rasters
+                // show no caret on Bullets (bullet STYLES live in the
+                // text dialog's Bullets tab per #252's disposition).
+                RibbonButton::new(Icon::Bullets, "", Action::TextBullets)
                     .alt(s.msg_bullets())
-                    .enabled(false)
-                    .split()
-                    .tip(s.msg_bullets_planned()),
+                    .enabled(has_sel)
+                    .toggle(ctx.text.bullets)
+                    .tip(s.msg_bullets()),
             ],
             vec![
-                RibbonButton::new(Icon::Justify, "", Action::Macros)
+                RibbonButton::new(Icon::Justify, "", Action::TextAlign(3))
                     .alt(s.msg_justify())
-                    .enabled(false)
-                    .tip(s.msg_justify_planned()),
+                    .enabled(has_sel)
+                    .selected(align(3))
+                    .tip(s.msg_justify()),
+                // #453 B14 (453-D7): Numbering stays a placeholder —
+                // no witnessed cells, no renderer support (the B0
+                // note) — and no caret: 453-D1's plain-control rule
+                // (the rasters show none).
                 RibbonButton::new(Icon::Numbering, "", Action::Macros)
                     .alt(s.msg_numbering())
                     .enabled(false)
-                    .split()
                     .tip(s.msg_numbering_planned()),
-                RibbonButton::new(Icon::IndentLess, "", Action::Macros)
+                // #453 B9 (453-D6): one DefaultTabStop step per click,
+                // floored at 0 — chosen, unwitnessed (B0's note).
+                RibbonButton::new(Icon::IndentLess, "", Action::TextIndentLess)
                     .alt(s.msg_decrease_indent())
-                    .enabled(false)
-                    .tip(s.msg_decrease_indent_planned()),
-                RibbonButton::new(Icon::IndentMore, "", Action::Macros)
+                    .enabled(has_sel)
+                    .tip(s.msg_decrease_indent()),
+                RibbonButton::new(Icon::IndentMore, "", Action::TextIndentMore)
                     .alt(s.msg_increase_indent())
-                    .enabled(false)
-                    .tip(s.msg_increase_indent_planned()),
+                    .enabled(has_sel)
+                    .tip(s.msg_increase_indent()),
             ],
         ]),
         stack(vec![RibbonButton::new(
