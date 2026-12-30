@@ -462,6 +462,19 @@ fn theme_variant_first_srgb_clr_decides_the_variant() {
     assert_eq!(doc.theme_variant_colors(), Vec::<String>::new());
 }
 
+/// A variant whose end tag was lost to malformed markup does not hide the
+/// variants after it.
+#[test]
+fn theme_variant_colors_survive_a_lost_end_tag() {
+    let doc = doc_with_theme_xml(
+        r#"<a:theme><vt:varColor1><a:srgbClr val="AABBCC"/><a:bad attr=></vt:varColor1><vt:varColor2><a:srgbClr val="112233"/></vt:varColor2></a:theme>"#,
+    );
+    assert_eq!(
+        doc.theme_variant_colors(),
+        vec!["#AABBCC".to_string(), "#112233".to_string()]
+    );
+}
+
 /// Malformed markup outside the variants does not hide them.
 #[test]
 fn theme_variant_colors_survive_unrelated_malformed_xml() {

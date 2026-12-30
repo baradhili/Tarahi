@@ -899,7 +899,9 @@ impl Document {
                 .strip_prefix("varColor")
                 .and_then(|s| s.parse::<usize>().ok())
             {
-                if is_start && (1..=8).contains(&n) && current.is_none() {
+                // Each start claims its own slot, even if an earlier
+                // variant's end tag was lost to malformed markup.
+                if is_start && (1..=8).contains(&n) {
                     *current = Some(n - 1);
                 }
             } else if name == "srgbClr" {
