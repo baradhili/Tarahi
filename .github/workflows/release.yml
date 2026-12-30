@@ -585,8 +585,13 @@ jobs:
   pages:
     # #511: the GitHub Pages demo, deployed on release tags only (the
     # cadence decision: tag-day, not per-main nightly — the artifact
-    # is ~100 MB and a nightly would re-upload it daily).
-    if: startsWith(github.ref, 'refs/tags/')
+    # is ~100 MB and a nightly would re-upload it daily). Not on a
+    # ppa_upload dispatch, though: that dispatch runs ON a tag (the
+    # re-upload recipe), and the tag-shape ref alone would let it
+    # redeploy the old tag's demo over the current one — the second
+    # clause keeps packaging retries packaging-only (CodeRabbit on
+    # #719). Tag pushes have no inputs context, so they are unaffected.
+    if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.ppa_upload }}
     needs: web
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -619,7 +624,12 @@ jobs:
         uses: actions/deploy-pages@v5
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    # Tag-gated like pages — and skipped on a ppa_upload dispatch for
+    # the same reason: that dispatch's ref IS a tag, and a
+    # packaging-only re-upload must not rewrite the published
+    # release's same-named binaries and checksums (CodeRabbit on
+    # #719).
+    if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.ppa_upload }}
     needs: [linux, windows, macos, arch, web]
     runs-on: ubuntu-latest
     timeout-minutes: 15

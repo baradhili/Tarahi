@@ -371,15 +371,24 @@ if [ "$sign" = yes ]; then
 
   # debsign -p replaces the gpg it calls; the wrapper adds the loopback
   # passphrase while GNUPGHOME (exported below) scopes every call to
-  # the freshly imported key.
+  # the freshly imported key. The passphrase rides the ENVIRONMENT,
+  # never quoting baked into the wrapper file: the wrapper runs under
+  # #!/bin/sh (dash on Ubuntu), and bash's printf %q quotes e.g. a tab
+  # as $'…', which dash parses differently than this script (bash) and
+  # the preflight above did — debsign would then sign with a different
+  # string than the one that unlocked the key and fail. "$var" inside
+  # double quotes is the one quoting every POSIX shell agrees on
+  # (CodeRabbit on #719).
   wrapper="$work/gpg-wrapper"
   {
     echo '#!/bin/sh'
-    printf 'exec gpg --batch --yes --pinentry-mode loopback --passphrase %q "$@"\n' "$pass"
+    echo 'exec gpg --batch --yes --pinentry-mode loopback --passphrase "$PPA_SIGN_PASSPHRASE" "$@"'
   } > "$wrapper"
   chmod 700 "$wrapper"
   export GNUPGHOME="$home"
+  export PPA_SIGN_PASSPHRASE="$pass"
   debsign -k"$fpr" -p"$wrapper" "$changes"
+  unset PPA_SIGN_PASSPHRASE
 
   # Verify what was signed against the PINNED public key alone — the
   # verify home was seeded with it above and nothing else (the

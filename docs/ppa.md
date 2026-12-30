@@ -14,7 +14,9 @@ Tuesday dry-run (#461), and manual dispatches — and uploads only on:
 - **release tags** (`v*`), after every build leg (linux, windows, macos,
   arch, web) is green, and
 - **manual dispatch with `ppa_upload: true`** — for a Launchpad-side
-  test publish or a re-upload without cutting a tag.
+  test publish or a re-upload without cutting a tag. The dispatch is
+  PPA-only: the `pages` and `release` jobs are gated off it, so it
+  never touches the Pages demo or the published release.
 
 Everything else stops before `dput` (dry-run). If the `GPG_PRIVATE_KEY`
 secret is missing, even a tag downgrades to the dry-run with a warning
@@ -67,7 +69,11 @@ with today's single-series set, `0.2.26-1~ubuntu26.10.1` for stonking.
   -f ppa_debrevision='1~ubuntu26.10.2'` — which keeps the real
   upstream version; branch dispatches are refused outright by the job
   (a version-named branch would otherwise publish an untagged snapshot
-  under a version it does not own). The orig tarball is built
+  under a version it does not own). The dispatch is packaging-only:
+  a `ppa_upload` run skips the `pages` and `release` jobs, so a
+  re-upload cannot redeploy the old tag's Pages demo or rewrite the
+  published release's binaries and checksums (CodeRabbit on #719).
+  The orig tarball is built
   reproducibly (sorted names, epoch mtimes, normalized modes, xz with
   the thread count pinned), so a re-upload from the same tag presents
   the byte-identical orig Launchpad may already hold — required,
@@ -140,11 +146,27 @@ nothing has replaced it.
   unchanged tree differently (the script logs its xz version beside
   the package line; compare it with the accepted upload's log).
   Compare CONTENTS, not listings, before concluding: extract both
-  tarballs (`tar -xJf` into two directories) and `diff -r` them.
-  Identical trees mean toolchain drift (pin or note the new baseline);
-  different trees mean something outside `debian/` changed, and that
-  fix belongs in the next release version, not a Debian-revision bump
-  (see the version convention above).
+  tarballs (`tar -xJf` into two directories) and `diff -r` them — and
+  the modes too, because `diff -r` ignores the executable bit (the
+  orig preserves it; identical contents at modes 644 and 755 produce
+  different archives with no `diff -r` output): also diff the mode
+  maps, `find . -printf '%m %p\n' | sort` run at both trees' roots.
+  Identical trees mean toolchain drift — and merely noting the new
+  baseline fixes nothing by itself: Launchpad still holds the
+  same-named orig with the accepted bytes, and a re-dispatch from the
+  drifted runner regenerates different ones and stays rejected.
+  Reproduce the accepted bytes instead: everything else in the packing
+  is pinned (sorted names, epoch mtimes, normalized modes, `xz -T1`),
+  so building at the tag's checkout in an environment carrying the
+  accepted upload's logged xz version (a container pinned to it)
+  yields the byte-identical orig — sign and dput from there
+  (`build-source.sh` runs locally with the same GPG env), then note
+  the baseline so the next release's orig is cut with it consistently.
+  If the old compressor cannot be stood up at all, the escape is the
+  next upstream release version: a new orig name never collides with
+  the held one. Different trees mean something outside `debian/`
+  changed, and that fix belongs in the next release version, not a
+  Debian-revision bump (see the version convention above).
 - **dput fails with a signature/permission error**: the key is not on
   the Launchpad account, or the secret is the wrong key — the script's
   pre-flight passphrase check catches the second case only.
