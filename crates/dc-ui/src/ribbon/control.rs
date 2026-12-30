@@ -52,6 +52,35 @@ pub enum ToggleState {
     Mixed,
 }
 
+/// #453 B3 (FS-051): the Font/Paragraph commands' selection snapshot
+/// — a tri-state per toggle and the uniform values the combos and
+/// one-of-N marks paint, classified over the selection through A13's
+/// [`SelValue`](crate::app::selvalue::SelValue) and carried in
+/// [`TabCtx`](super::TabCtx). `None` reads as "nothing selected or
+/// the selection disagrees": the combos paint blank, no one-of-N row
+/// is marked, no chip paints.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TextFmtCtx {
+    /// `Character.Style` bit 1 (Bold).
+    pub bold: ToggleState,
+    /// `Character.Style` bit 2 (Italic).
+    pub italic: ToggleState,
+    /// `Character.Style` bit 4 (Underline).
+    pub underline: ToggleState,
+    /// `Character.Strikethru` ≠ 0.
+    pub strike: ToggleState,
+    /// `Paragraph.Bullet` ≠ 0 (B8's pressed state).
+    pub bullets: ToggleState,
+    /// `Paragraph.HorzAlign` 0–3 when the selection agrees.
+    pub align: Option<u8>,
+    /// The Change Case row the selection is in (B12's marked row).
+    pub case: Option<super::TextCaseKind>,
+    /// `Character.Font` when the selection agrees on one family.
+    pub font: Option<String>,
+    /// `Character.Size` in POINTS when the selection agrees.
+    pub size_pt: Option<f64>,
+}
+
 /// Which zone of a zoned control an observation (badge rect, a11y
 /// node, keytip) belongs to (#452 A4, DS-023): a Split with rows is
 /// TWO controls — the face runs the command, the arrow strip opens

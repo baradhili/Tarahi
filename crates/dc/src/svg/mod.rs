@@ -47,8 +47,8 @@ pub use shape_layer::{
     stroke_floor_in, HeadPart, ARROW_MAX_REACH_UNITS,
 };
 pub use text::{
-    greeked_count, paragraph_base_rtl, text_block, text_block_page_rect, text_first_baseline,
-    toggle_rtl_marks, BulletGlyph, BulletSpec, TextBlock, TEXT_GREEK_PX,
+    family_renders_named, greeked_count, paragraph_base_rtl, text_block, text_block_page_rect,
+    text_first_baseline, toggle_rtl_marks, BulletGlyph, BulletSpec, TextBlock, TEXT_GREEK_PX,
 };
 
 // Shared leaf helpers used across the submodules.

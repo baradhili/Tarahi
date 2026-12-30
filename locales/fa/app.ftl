@@ -31,14 +31,11 @@ align-bottom = پایین
 align-bottom-edges = تراز لبه‌های پایینی
 align-bottom-kind = پایین
 align-center = تراز وسط
-align-center-planned = تراز وسط — برنامه‌ریزی شده
 align-horizontal-middles = تراز میانه‌های افقی
 align-left = چپ
 align-left-edges-first-selected = تراز لبه‌های چپ (نخستین گزینش یا صفحه)
-align-left-planned = تراز چپ — برنامه‌ریزی شده
 align-right = راست
 align-right-edges = تراز لبه‌های راست
-align-right-planned = تراز راست — برنامه‌ریزی شده
 align-top = بالا
 align-top-edges = تراز لبه‌های بالا
 align-top-kind = بالا
@@ -97,7 +94,6 @@ blank-drawing = نقاشی خالی
 builtin-template-tip = یک نقاشی جدید بی‌نام از این قالب داخلی آغاز می‌کند — بدون نیاز به دانلود.
 builtin-templates = قالب‌های داخلی
 bold = درشت
-bold-planned = درشت — برنامه‌ریزی شده
 boolean-shape-operations-planned = عملیات بولی شکل‌ها — برنامه‌ریزی شده
 border-title = کادر و عنوان
 borders-titles-planned = کادرها و عنوان‌ها — برنامه‌ریزی شده
@@ -114,10 +110,8 @@ builtin-extracted-to = { $n } پروندهٔ شابلون درون‌ساخت د
 # $title - عنوان شابلون
 builtin-stencil-failed = بارگذاری شابلون درون‌ساخت شکست خورد: { $title }
 bullets = فهرست نقطه‌ای
-bullets-planned = فهرست نقطه‌ای — برنامه‌ریزی شده
 cad-drawing = نقاشی CAD
 cad-drawing-import-planned-later = درون‌ریزی نقاشی CAD — برنامه‌ریزی شده (نقطهٔ عطف بعدی)
-calibri = Calibri
 callout = حاشیه‌نویسی
 callouts-planned = حاشیه‌نویسی‌ها — برنامه‌ریزی شده
 cancel = لغو
@@ -163,7 +157,9 @@ close-stencil = بستن شابلون…
 closed-switched-to-name = بسته شد؛ به { $name } تغییر یافت
 closed-title = بسته شد: { $title }
 code = کد
+combo-font-substituted = { $family } قلم استاندارد نیست؛ نقش به‌صورت Calibri نمایش داده می‌شود
 combo-name-invalid = نام یک قلم را وارد کنید
+combo-pick-or-type = از فهرست کشویی انتخاب کنید یا برای تایپ روی کادر کلیک کنید
 combo-size-invalid = اندازه باید عددی بین ۴ تا ۲۰۰ نقطه باشد
 color = رنگ
 color-fill-bkgnd-window = رنگ پس‌زمینهٔ پرکردن
@@ -272,7 +268,6 @@ data-worksheet-label = برگه:
 date-time = تاریخ و ساعت
 date-time-field-planned = فیلد تاریخ و ساعت — برنامه‌ریزی شده
 decrease-indent = کاهش تودرتو
-decrease-indent-planned = کاهش تودرتویی — برنامه‌ریزی شده
 # $entry - ورودی پیش‌فرض شابلون
 # $e - متن خطا
 default-stencil-failed = بارگذاری شابلون پیش‌فرض { $entry } شکست خورد: { $e }
@@ -609,12 +604,12 @@ flip-vertical = وارون عمودی
 font = قلم
 font-decrease = کاهش اندازهٔ قلم
 font-decrease-tip = کاهش اندازهٔ قلم
-font-family-planned = خانوادهٔ قلم — برنامه‌ریزی شده
 font-increase = افزایش اندازهٔ قلم
 font-increase-tip = افزایش اندازهٔ قلم
+font-launcher-tip = قلم (F11)
 fonts-loading = در حال بارگذاری قلم‌ها…
 font-size = اندازهٔ قلم
-font-size-planned = اندازهٔ قلم — برنامه‌ریزی شده
+font-size-tip = اندازهٔ قلم
 foreground = پیش‌زمینه
 fork-ring = چنگال + حلقه
 format-painter = قلم‌ویژهٔ قالب‌بندی
@@ -682,7 +677,6 @@ hyperlink-pages = صفحه‌ها…
 hyperlinks = پیوندها
 illustrations = تصویرسازی‌ها
 increase-indent = افزایش تودرتو
-increase-indent-planned = افزایش تودرتویی — برنامه‌ریزی شده
 info = اطلاعات
 inherited = به‌ارث‌رسیده
 inherited-from-the-shape-s-maste = از شابلون شکل به ارث رسیده — برای بازنویسی روی این شکل، آن‌جا را ویرایش کنید
@@ -692,9 +686,7 @@ insert-page = درج صفحه…
 insert-pages = صفحه‌ها
 inspect-drawing = بازرسی نقاشی…
 italic = مورب
-italic-planned = مورب — برنامه‌ریزی شده
 justify = هم‌تراز از دو سو
-justify-planned = هم‌ترازی از دو سو — برنامه‌ریزی شده
 # $key - کلید میان‌بر
 keytip-unavailable = { $key } در دسترس نیست
 label-a-choice-cannot-contain = { $label }: یک انتخاب نمی‌تواند «;» داشته باشد
@@ -947,6 +939,7 @@ pan-zoom = پان و بزرگ‌نمایی
 pan-zoom-tip = نمای کلی صفحه — مستطیل نما را بکشید تا جابه‌جا شود؛ جای دیگر را کلیک کنید تا آنجا مرکز شود
 
 paragraph = بند
+paragraph-launcher-tip = بند
 paste = چسباندن
 pick-an-output-file-first = نخست یک پروندهٔ خروجی برگزینید
 # $w - پهنای پیکسلی
@@ -1251,7 +1244,6 @@ stencil-fallback = شابلون
 stencil-stem-is-already-open-exp = شابلون { $stem } از قبل باز است — بازشد
 straight-connector = اتصال‌دهندهٔ مستقیم
 strikethrough = خط‌خورده
-strikethrough-planned = خط‌خورده — برنامه‌ریزی شده
 style = قالب
 style-gallery-planned = گالری قالب — برنامه‌ریزی شده
 styles = قالب‌ها
@@ -1291,8 +1283,11 @@ text-align-left = تراز چپ
 text-align-right = تراز راست
 text-box = جعبهٔ متن
 text-case = تغییر بزرگی و کوچکی حروف
+text-case-all-caps = تمام بزرگ
+text-case-capitalize-each-word = بزرگ‌نویسی اول هر واژه
+text-case-normal = عادی
 
-text-case-planned = تغییر بزرگی و کوچکی حروف — برنامه‌ریزی‌شده
+text-case-small-caps = بزرگ‌های کوچک
 
 text-color = رنگ متن
 text-color-tip = رنگ متن انتخاب
@@ -1343,7 +1338,6 @@ try-grid = شبکه را روشن یا خاموش کنید
 try-whole-page = بزرگ‌نمایی به تمام صفحه
 try-connectors = کشیدن اتصال‌دهنده بین شکل‌ها
 underline = زیرخط
-underline-planned = زیرخط — برنامه‌ریزی شده
 # $name - نام ویژگی
 # $v - گزینهٔ افزوده‌شده
 undo-add-choice = افزودن گزینهٔ { $v } به { $name }
@@ -1400,6 +1394,16 @@ undo-set-cell = تنظیم { $name }
 # $section - نام بخش
 # $cell - نام سلول
 undo-set-section-cell = تنظیم { $section }.{ $cell }
+undo-text-align = تنظیم ترازبندی پاراگراف
+undo-text-bold = تغییر حالت درشت
+undo-text-bullets = تغییر حالت فهرست نقطه‌ای
+undo-text-case = تنظیم بزرگی و کوچکی حروف
+undo-text-font = تنظیم قلم
+undo-text-indent = تنظیم تورفتگی پاراگراف
+undo-text-italic = تغییر حالت مورب
+undo-text-size = تنظیم اندازهٔ قلم
+undo-text-strikethrough = تغییر حالت خط‌خورده
+undo-text-underline = تغییر حالت زیرخط
 # $n - تعداد گروه‌ها
 undo-ungroup-n =
     { $n ->
