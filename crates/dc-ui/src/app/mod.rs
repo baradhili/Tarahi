@@ -650,6 +650,12 @@ pub struct App {
     /// persisted), bounded, newest first, deduped. Every explicit
     /// palette pick (literal or theme, resolved) pushes its hex.
     recent_colors: Vec<String>,
+    /// #454 C8/C10: the open palette popup's target — the ribbon
+    /// button's dispatch parks it here and the shell paints the
+    /// app-owned popup from it (the select_menu pattern). Its being
+    /// Some refuses keytip arming (`shell_surface_open`), the rule
+    /// every app-owned surface follows.
+    palette_open: Option<ColorTarget>,
     /// Most-recently-used files (start screen + backstage Open page).
     /// Ephemeral in the headless constructors; `App::new` swaps in the
     /// persistent on-disk list.

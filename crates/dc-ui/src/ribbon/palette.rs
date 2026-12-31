@@ -77,10 +77,23 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
         on_pick(pick);
         egui::Popup::close_all(ui.ctx());
     };
+    // RTL (C8): every swatch row paints toward the reading start —
+    // under `fa` the grid MIRRORS, its column 0 at the right edge,
+    // while the reported (col, row) stays LOGICAL (the same array
+    // order either way). The popup side itself is the caller's anchor
+    // choice (C10).
+    let rtl = crate::i18n::rtl();
+    let swatch_row = |ui: &mut Ui, paint: &mut dyn FnMut(&mut Ui)| {
+        if rtl {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| paint(ui));
+        } else {
+            ui.horizontal(|ui| paint(ui));
+        }
+    };
 
-    // Use Default: the outlined current-value swatch LEADING the
-    // label (all three rasters), the button taking the row's rest.
-    ui.horizontal(|ui| {
+    // Use Default: the outlined current-value swatch at the reading
+    // start (all three rasters), the label beside it.
+    swatch_row(ui, &mut |ui| {
         let (g, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
         let sw = egui::Rect::from_center_size(g.center(), egui::vec2(14.0, 14.0));
         ui.painter()
@@ -110,7 +123,7 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
             .unwrap_or_default()
     };
     for (row, cells) in p.grid.iter().enumerate() {
-        ui.horizontal(|ui| {
+        swatch_row(ui, &mut |ui| {
             for (col, color) in cells.iter().enumerate() {
                 swatch(
                     ui,
@@ -118,13 +131,7 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
                     names(row, col),
                     p.current == Some(*color),
                     &mut |ui| {
-                        pick(
-                            ui,
-                            PalettePick::Theme {
-                                col,
-                                row,
-                            },
-                        )
+                        pick(ui, PalettePick::Theme { col, row });
                     },
                 );
             }
@@ -132,7 +139,7 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
     }
 
     section_header(ui, &p.standard_colors);
-    ui.horizontal(|ui| {
+    swatch_row(ui, &mut |ui| {
         for (hex, name) in p.standard {
             let color = Color32::from_hex(hex).unwrap_or(Color32::GRAY);
             swatch(ui, color, name.clone(), p.current == Some(color), &mut |ui| {
@@ -143,7 +150,7 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
 
     if !p.recent.is_empty() {
         section_header(ui, &p.recent_colors);
-        ui.horizontal(|ui| {
+        swatch_row(ui, &mut |ui| {
             for hex in p.recent {
                 let color = Color32::from_hex(hex).unwrap_or(Color32::GRAY);
                 swatch(ui, color, hex.clone(), p.current == Some(color), &mut |ui| {
