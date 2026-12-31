@@ -659,6 +659,9 @@ pub struct App {
     /// #454 C9: the open More Colors… picker session (the target its
     /// literal commits to, the draft the sRGB picker edits).
     more_colors: Option<colordrop::MoreColorsSession>,
+    /// #454 C10: the paint-time capture of the palette host button's
+    /// rect — the dispatch anchors the popup below it.
+    palette_anchor: Option<egui::Rect>,
     /// Most-recently-used files (start screen + backstage Open page).
     /// Ephemeral in the headless constructors; `App::new` swaps in the
     /// persistent on-disk list.

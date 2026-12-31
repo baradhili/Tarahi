@@ -155,6 +155,99 @@ pub(crate) fn slot_hex(scheme: &ThemeSchemeColors, slot: ThemeSlot) -> String {
     .unwrap_or_else(|| slot.office_default().to_string())
 }
 
+/// The grid's ten columns in paint order (C0 §3): Background 1,
+/// Text 1, Background 2, Text 2, Accent 1–6.
+#[allow(dead_code)] // C10's popup and C14's routed names share it
+pub(crate) const GRID_SLOTS: [ThemeSlot; 10] = [
+    ThemeSlot::Background1,
+    ThemeSlot::Text1,
+    ThemeSlot::Background2,
+    ThemeSlot::Text2,
+    ThemeSlot::Accent(1),
+    ThemeSlot::Accent(2),
+    ThemeSlot::Accent(3),
+    ThemeSlot::Accent(4),
+    ThemeSlot::Accent(5),
+    ThemeSlot::Accent(6),
+];
+
+/// The grid's six shade rows, top to bottom (C0 §2).
+#[allow(dead_code)]
+pub(crate) const GRID_STEPS: [ShadeStep; 6] = [
+    ShadeStep::Base,
+    ShadeStep::Lighter80,
+    ShadeStep::Lighter60,
+    ShadeStep::Lighter40,
+    ShadeStep::Darker25,
+    ShadeStep::Darker50,
+];
+
+/// The 10×6 theme grid resolved against `scheme`, ROWS-major (row r
+/// holds every column's shade r) — the palette's swatch data (C10).
+#[allow(dead_code)]
+pub(crate) fn grid_colors(scheme: &ThemeSchemeColors) -> Vec<Vec<egui::Color32>> {
+    let to32 =
+        |hex: &str| egui::Color32::from_hex(hex).unwrap_or(egui::Color32::GRAY);
+    let per_column: Vec<Vec<egui::Color32>> = GRID_SLOTS
+        .iter()
+        .map(|slot| {
+            let hex = slot_hex(scheme, *slot);
+            GRID_STEPS
+                .iter()
+                .map(|step| match step.tint_arg() {
+                    None => to32(&hex),
+                    Some(k) => to32(&tint_via_engine(&hex, k)),
+                })
+                .collect()
+        })
+        .collect();
+    (0..GRID_STEPS.len())
+        .map(|r| per_column.iter().map(|col| col[r]).collect())
+        .collect()
+}
+
+/// The grid swatches' accessible names, 454-D6's slot+step law —
+/// base rows carry the bare slot, shaded rows the step. TEMP English:
+/// C14 routes the slot and step catalog messages over this shape.
+#[allow(dead_code)]
+pub(crate) fn grid_names_en() -> Vec<Vec<String>> {
+    let slots = [
+        "Background 1",
+        "Text 1",
+        "Background 2",
+        "Text 2",
+        "Accent 1",
+        "Accent 2",
+        "Accent 3",
+        "Accent 4",
+        "Accent 5",
+        "Accent 6",
+    ];
+    let steps = [
+        "",
+        "Lighter 80%",
+        "Lighter 60%",
+        "Lighter 40%",
+        "Darker 25%",
+        "Darker 50%",
+    ];
+    (0..GRID_STEPS.len())
+        .map(|row| {
+            GRID_SLOTS
+                .iter()
+                .enumerate()
+                .map(|(col, _)| {
+                    if steps[row].is_empty() {
+                        slots[col].to_string()
+                    } else {
+                        format!("{}, {}", slots[col], steps[row])
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// `#RRGGBB` → the `TINT(RGB(r,g,b),arg)` result through the formula
 /// engine — the SAME evaluator the renderer substitutes with, so the
 /// cached `V` and a later re-evaluation agree by construction.
@@ -307,6 +400,193 @@ impl super::App {
         }
         if !cmds.is_empty() {
             self.apply(Macro::new(format!("set {cell_name}"), cmds));
+        }
+    }
+}
+
+/// The Standard Colors row, C0 §4's sampled ten with the Office
+/// names (454-D6).
+#[allow(dead_code)] // C10's popup paints it
+pub(crate) const STANDARD_COLORS: [(&str, &str); 10] = [
+    ("#C00000", "Dark Red"),
+    ("#FF0000", "Red"),
+    ("#FFC000", "Orange"),
+    ("#FFFF00", "Yellow"),
+    ("#92D050", "Light Green"),
+    ("#00B050", "Green"),
+    ("#00B0F0", "Light Blue"),
+    ("#0070C0", "Blue"),
+    ("#002060", "Dark Blue"),
+    ("#7030A0", "Purple"),
+];
+
+impl super::App {
+    /// #454 C10 (DS-025): the app-owned palette popup hanging off the
+    /// Fill / Line / Text Color buttons — anchored below the
+    /// button's rect (the paint-time capture), the side that fits.
+    /// Commits route through [`Self::apply_palette_pick`] and the
+    /// C4 none row; More Colors… opens the C9 picker; every commit
+    /// closes the popup.
+    pub(super) fn palette_popup(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.palette_open else {
+            return;
+        };
+        let Some(anchor) = self.palette_anchor else {
+            self.palette_open = None;
+            return;
+        };
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.palette_open = None;
+            return;
+        }
+        // The content is a pure function of the snapshot: grid colors
+        // and names, the standard row, the recents, and the
+        // selection's current colour (uniform only — a mixed or empty
+        // selection carries no accent outline; C11's bar states it).
+        let scheme = match self.ed.as_ref() {
+            Some(ed) => ed.doc.theme_scheme_colors(),
+            None => ThemeSchemeColors::default(),
+        };
+        let grid = grid_colors(&scheme);
+        let grid_names = grid_names_en();
+        let standard: Vec<(String, String)> = STANDARD_COLORS
+            .iter()
+            .map(|(hex, name)| (hex.to_string(), name.to_string()))
+            .collect();
+        let recent = self.recent_colors.clone();
+        let current = self.uniform_target_color(target);
+        let params = crate::ribbon::palette::PaletteParams {
+            // TEMP English — C14 routes the section headers.
+            use_default: "Use Default".into(),
+            theme_colors: "Theme Colors".into(),
+            standard_colors: "Standard Colors".into(),
+            recent_colors: "Recent Colors".into(),
+            none_label: match target {
+                ColorTarget::Fill | ColorTarget::FillBkgnd => Some("No Fill".into()),
+                ColorTarget::Line => Some("No Line".into()),
+                ColorTarget::Text => None,
+            },
+            more_colors: "More Colors…".into(),
+            grid: &grid,
+            grid_names: &grid_names,
+            standard: &standard,
+            recent: &recent,
+            current,
+        };
+        let mut pick: Option<crate::ribbon::palette::PalettePick> = None;
+        let rtl = crate::i18n::rtl();
+        let popup = egui::Popup::new(
+            egui::Id::unique("dc-color-palette"),
+            ctx.clone(),
+            anchor,
+            egui::LayerId::background(),
+        )
+        .kind(egui::PopupKind::Menu)
+        // The side that fits: below the button, start-aligned toward
+        // the reading direction (mirrored under `fa`), flipping at
+        // the window edge.
+        .align(if rtl {
+            egui::RectAlign::BOTTOM_END
+        } else {
+            egui::RectAlign::BOTTOM_START
+        })
+        .align_alternatives(&[egui::RectAlign::TOP_END, egui::RectAlign::TOP_START])
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        popup.show(|ui| {
+            ui.set_min_width(250.0);
+            crate::ribbon::palette::palette_ui(ui, &params, &mut |p| pick = Some(p));
+        });
+        if let Some(p) = pick {
+            self.apply_palette_row(target, p);
+            self.palette_open = None;
+        }
+    }
+
+    /// One palette row's commit through the C5 entry, the C4 none row
+    /// or the C9 picker.
+    fn apply_palette_row(
+        &mut self,
+        target: ColorTarget,
+        pick: crate::ribbon::palette::PalettePick,
+    ) {
+        use crate::ribbon::palette::PalettePick as P;
+        match pick {
+            P::UseDefault => self.apply_palette_pick(target, &Pick::Default),
+            P::Theme { col, row } => {
+                let slot = GRID_SLOTS.get(col).copied();
+                let step = GRID_STEPS.get(row).copied();
+                if let (Some(slot), Some(step)) = (slot, step) {
+                    self.apply_palette_pick(target, &Pick::Theme(slot, step));
+                }
+            }
+            P::Literal(hex) => self.apply_palette_pick(target, &Pick::Literal(hex)),
+            P::None => self.commit_target_none(target),
+            P::MoreColors => {
+                self.more_colors = Some(MoreColorsSession {
+                    target,
+                    draft: [255, 255, 255],
+                    hex: String::new(),
+                });
+            }
+        }
+    }
+
+    /// The selection's uniform colour for `target`, resolved through
+    /// C2's public resolver — `None` on a mixed or unreadable
+    /// selection (no accent outline; the C11 bar states mixed).
+    fn uniform_target_color(&self, target: ColorTarget) -> Option<egui::Color32> {
+        use crate::app::selvalue::SelValue;
+        let ed = self.ed.as_ref()?;
+        let page_id = self.page_id()?;
+        let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
+        let chain_for = |shape: &vsdx::model::Shape| -> Vec<&vsdx::model::Shape> {
+            shape_chain(&ed.doc, page_id, shape.id).unwrap_or_default()
+        };
+        let resolved = match target {
+            ColorTarget::Text => {
+                // The Character row-0 cell, resolved by (v, f).
+                self.selection_value(&mut |sh: &vsdx::model::Shape| {
+                    let chain = chain_for(sh);
+                    let sheet = ed.doc.effective_sheet(sh, &chain);
+                    let cell = sheet
+                        .sections_named("Character")
+                        .first()
+                        .and_then(|sec| sec.rows.first())
+                        .and_then(|r| r.cell("Color"))?
+                        .clone();
+                    Some(dc::svg::resolve_color_cell(
+                        &ed.doc,
+                        Some(page),
+                        sh,
+                        &chain,
+                        "Color",
+                        cell.v.as_deref().unwrap_or(""),
+                        cell.f.as_deref(),
+                    ))
+                })
+            }
+            _ => {
+                let name = match target {
+                    ColorTarget::Fill => "FillForegnd",
+                    ColorTarget::FillBkgnd => "FillBkgnd",
+                    ColorTarget::Line => "LineColor",
+                    ColorTarget::Text => unreachable!(),
+                };
+                self.selection_value(&mut |sh: &vsdx::model::Shape| {
+                    let chain = chain_for(sh);
+                    Some(dc::svg::resolve_color_cell_named(
+                        &ed.doc,
+                        Some(page),
+                        sh,
+                        &chain,
+                        name,
+                    ))
+                })
+            }
+        };
+        match resolved {
+            SelValue::Uniform(hex) => egui::Color32::from_hex(&hex).ok(),
+            _ => None,
         }
     }
 }

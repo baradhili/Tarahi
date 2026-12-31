@@ -247,12 +247,14 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col 
                 .collect::<Vec<_>>()
             })
             .tip(s.msg_text_case()),
-            // #150: wired to the shared palette like Fill/Line — a
-            // pick writes the Character row-0 Color cell across the
-            // selection (#73's ColorTarget::Text path).
+            // #150/#454 C10: the Text Color button hosts the shared
+            // palette (MenuSource::App — the caret the reference
+            // carries); a pick writes the Character row-0 Color cell
+            // across the selection (#73's ColorTarget::Text path).
             RibbonButton::new(Icon::TextColor, "", Action::TextColorMenu)
                 .alt(s.msg_text_color())
                 .enabled(has_sel)
+                .menu_app()
                 .tip(s.msg_text_color_tip()),
         ],
     ])
@@ -401,11 +403,16 @@ fn shape_styles_cols(s: &'static crate::l10n::L10nLanguage, has_sel: bool) -> Ve
                 .tip(s.msg_style_gallery_planned()),
         ),
         stack(vec![
+            // #454 C10: the Fill / Line buttons are Menu-kind palette
+            // hosts — the whole face opens the sectioned palette
+            // (MenuSource::App), which adds the caret neither had.
             RibbonButton::new(Icon::Bucket, s.msg_fill(), Action::FillMenu)
                 .enabled(has_sel)
+                .menu_app()
                 .tip(s.msg_shape_fill_color()),
             RibbonButton::new(Icon::Pen, s.msg_line(), Action::LineMenu)
                 .enabled(has_sel)
+                .menu_app()
                 .tip(s.msg_line_color_label()),
             RibbonButton::new(Icon::Effects, s.msg_effects(), Action::Macros)
                 .enabled(false)

@@ -317,6 +317,7 @@ impl App {
             recent_colors: Vec::new(),
             palette_open: None,
             more_colors: None,
+            palette_anchor: None,
             recent: RecentFiles::ephemeral(),
             quick_shapes: crate::quickshapes::QuickShapes::ephemeral(),
             snap_strength_store: crate::snap::SnapStrengthStore::ephemeral(),

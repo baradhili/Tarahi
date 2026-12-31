@@ -291,8 +291,13 @@ impl App {
             Action::ToggleDrawingExplorer => {
                 self.drawing_explorer_open = !self.drawing_explorer_open
             }
+            // #454 C10: the three colour buttons are Menu-kind
+            // palette hosts — the dispatch parks the target and the
+            // shell paints the app-owned popup below the button's
+            // paint-time rect (`palette_anchor`). The Format pane's
+            // rows keep the floating window until C12 retires it.
             Action::FillMenu | Action::LineMenu | Action::TextColorMenu => {
-                self.color_pick = Some(match a {
+                self.palette_open = Some(match a {
                     Action::FillMenu => ColorTarget::Fill,
                     Action::LineMenu => ColorTarget::Line,
                     // #150: the ribbon Text color button rides #73's
@@ -1330,6 +1335,9 @@ impl App {
         };
         let mut anchor_ix = 0usize;
         let badges = &mut self.keytips.badges;
+        // #454 C10: the palette host buttons' rects — the dispatch
+        // anchors the popup below the control's paint-time rect.
+        let mut palette_rect: Option<egui::Rect> = None;
         let mut arrow_popups = std::mem::take(&mut self.arrow_popups);
         arrow_popups.clear();
         crate::ribbon::content_row(
@@ -1355,6 +1363,17 @@ impl App {
                         b.arrow_label(),
                         popup_id.expect("the arrow zone carries its popup id"),
                     );
+                }
+                if zone == crate::ribbon::control::ControlZone::Face
+                    && b.enabled
+                    && matches!(
+                        b.action,
+                        crate::ribbon::Action::FillMenu
+                            | crate::ribbon::Action::LineMenu
+                            | crate::ribbon::Action::TextColorMenu
+                    )
+                {
+                    palette_rect = Some(r);
                 }
                 // #452 (I2): the arrow zone of a zoned Split is its
                 // own badge — dropdown-suffixed label, and a Hit that
@@ -1385,6 +1404,7 @@ impl App {
             },
         );
         self.arrow_popups = arrow_popups;
+        self.palette_anchor = palette_rect;
         self.keytips.content_rect = Some(ui.max_rect());
         if let Some(label) = launcher {
             self.status = crate::i18n::strs().msg_label_dialog_planned_for_a_later(label);
