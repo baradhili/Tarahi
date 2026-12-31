@@ -668,7 +668,10 @@ pub struct App {
     palette_anchors: Vec<(crate::ribbon::Action, egui::Rect)>,
     /// #454 C11: the colour bars' snapshot cache, keyed by the
     /// selection key (the textfmt_cache law).
-    color_cache: Option<(crate::app::selvalue::SelKey, crate::ribbon::control::ColorCtx)>,
+    color_cache: Option<(
+        crate::app::selvalue::SelKey,
+        crate::ribbon::control::ColorCtx,
+    )>,
     /// Most-recently-used files (start screen + backstage Open page).
     /// Ephemeral in the headless constructors; `App::new` swaps in the
     /// persistent on-disk list.
@@ -1474,8 +1477,8 @@ fn find_master_by_name<'a>(doc: &'a Document, name: &str) -> Option<&'a vsdx::Ma
 // --- `crate::app::*` references inside and outside the crate are stable.
 mod backstage;
 mod central;
-mod comments;
 pub(super) mod colordrop;
+mod comments;
 mod connectors;
 mod construct;
 mod containers;

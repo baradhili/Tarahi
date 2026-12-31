@@ -7,8 +7,8 @@
 //! `Analysis/ribbon-colour-dropdown.md`, C0). No `App` here — the
 //! commit entry (C5) applies the pair.
 
-use super::*;
 use super::format::pattern_is_none;
+use super::*;
 use vsdx::formula::Env;
 use vsdx::model::ThemeSchemeColors;
 
@@ -187,8 +187,7 @@ pub(crate) const GRID_STEPS: [ShadeStep; 6] = [
 /// holds every column's shade r) — the palette's swatch data (C10).
 #[allow(dead_code)]
 pub(crate) fn grid_colors(scheme: &ThemeSchemeColors) -> Vec<Vec<egui::Color32>> {
-    let to32 =
-        |hex: &str| egui::Color32::from_hex(hex).unwrap_or(egui::Color32::GRAY);
+    let to32 = |hex: &str| egui::Color32::from_hex(hex).unwrap_or(egui::Color32::GRAY);
     let per_column: Vec<Vec<egui::Color32>> = GRID_SLOTS
         .iter()
         .map(|slot| {
@@ -261,7 +260,10 @@ fn tint_via_engine(hex: &str, arg: i64) -> String {
     let g = u8::from_str_radix(&hex[3..5], 16).unwrap_or(0);
     let b = u8::from_str_radix(&hex[5..7], 16).unwrap_or(0);
     let expr = format!("TINT(RGB({r},{g},{b}),{arg})");
-    match vsdx::formula::eval(&expr, &Env::new()).ok().and_then(|v| v.as_f64()) {
+    match vsdx::formula::eval(&expr, &Env::new())
+        .ok()
+        .and_then(|v| v.as_f64())
+    {
         Some(n) => match vsdx::formula::color_channels(n) {
             Some([r, g, b]) => format!("#{r:02X}{g:02X}{b:02X}"),
             None => hex.to_string(),
@@ -318,9 +320,7 @@ pub(crate) fn write_for(
             ),
             // Documented only, unwitnessed (454-D4): the No Style line
             // and text colors as the theme-less V.
-            ColorTarget::Line => {
-                ("#000000".into(), Some("THEMEVAL(\"LineColor\")".into()))
-            }
+            ColorTarget::Line => ("#000000".into(), Some("THEMEVAL(\"LineColor\")".into())),
             ColorTarget::Text => ("#000000".into(), Some("THEMEVAL(\"Dark\")".into())),
         },
     }
@@ -482,19 +482,15 @@ pub(crate) fn color_ctx_for(
     page: &vsdx::Page,
     shapes: &[&vsdx::model::Shape],
 ) -> crate::ribbon::control::ColorCtx {
-    use crate::ribbon::control::{ColorBar, ColorCtx};
     use crate::app::selvalue::SelValue;
-    let bar_for = |target: ColorTarget| {
-        match SelValue::classify(shapes.iter().copied(), |sh| {
-            target_color_read(doc, page, sh, target)
-        }) {
-            SelValue::None => None,
-            SelValue::Mixed => Some(ColorBar::DoubleSlashed),
-            SelValue::Uniform(Err(())) => Some(ColorBar::Slashed),
-            SelValue::Uniform(Ok(hex)) => {
-                egui::Color32::from_hex(&hex).ok().map(ColorBar::Filled)
-            }
-        }
+    use crate::ribbon::control::{ColorBar, ColorCtx};
+    let bar_for = |target: ColorTarget| match SelValue::classify(shapes.iter().copied(), |sh| {
+        target_color_read(doc, page, sh, target)
+    }) {
+        SelValue::None => None,
+        SelValue::Mixed => Some(ColorBar::DoubleSlashed),
+        SelValue::Uniform(Err(())) => Some(ColorBar::Slashed),
+        SelValue::Uniform(Ok(hex)) => egui::Color32::from_hex(&hex).ok().map(ColorBar::Filled),
     };
     ColorCtx {
         fill: bar_for(ColorTarget::Fill),
@@ -514,10 +510,7 @@ pub(crate) const STANDARD_COLORS: [&str; 10] = [
 /// The routed Office name for a Standard Color hex — unknown hexes
 /// fall to the hex itself (Recent Colors carries arbitrary picks).
 #[allow(dead_code)]
-pub(crate) fn standard_color_name(
-    hex: &str,
-    s: &'static crate::l10n::L10nLanguage,
-) -> String {
+pub(crate) fn standard_color_name(hex: &str, s: &'static crate::l10n::L10nLanguage) -> String {
     match hex {
         "#C00000" => s.msg_color_dark_red(),
         "#FF0000" => s.msg_color_red(),
@@ -746,11 +739,7 @@ impl super::App {
                             .hint_text("#RRGGBB"),
                     );
                     r.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::TextInput,
-                            true,
-                            hex_label.clone(),
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, hex_label.clone())
                     });
                 });
                 if session.draft != before {
@@ -925,11 +914,7 @@ mod tests {
         assert_eq!(eval_with_scheme(f.as_deref().unwrap(), &scheme), Some(v));
 
         for (target, want_v, want_f) in [
-            (
-                ColorTarget::Line,
-                "#000000",
-                "THEMEVAL(\"LineColor\")",
-            ),
+            (ColorTarget::Line, "#000000", "THEMEVAL(\"LineColor\")"),
             (ColorTarget::Text, "#000000", "THEMEVAL(\"Dark\")"),
             (
                 ColorTarget::FillBkgnd,
@@ -1034,7 +1019,11 @@ mod app_tests {
     }
 
     fn cell_of(app: &App, page_id: i64, sid: i64, name: &str) -> Option<vsdx::Cell> {
-        app.ed.as_ref().unwrap().doc.pages
+        app.ed
+            .as_ref()
+            .unwrap()
+            .doc
+            .pages
             .iter()
             .find(|p| p.id == page_id)
             .unwrap()
@@ -1060,10 +1049,7 @@ mod app_tests {
         app.sel_set = vec![(page_id, 2)];
         app.apply_palette_pick(ColorTarget::Line, &Pick::Literal("#FF0000".into()));
         let new = cell_of(&app, page_id, 2, "LineColor");
-        assert_eq!(
-            old.as_ref().and_then(|c| c.v.as_deref()),
-            Some("#FF0000"),
-        );
+        assert_eq!(old.as_ref().and_then(|c| c.v.as_deref()), Some("#FF0000"),);
         assert_eq!(old, new, "the entry writes the identical Cell");
         assert!(new.as_ref().unwrap().f.is_none(), "V only, no F");
     }
@@ -1152,8 +1138,15 @@ mod recent_tests {
             app.push_recent_color(&format!("#{i:06X}"));
         }
         assert_eq!(app.recent_colors.len(), RECENT_COLORS_CAP, "bounded");
-        assert_eq!(app.recent_colors[0], format!("#{:06X}", RECENT_COLORS_CAP + 3), "the newest leads");
-        assert!(!app.recent_colors.contains(&"#FF0000".to_string()), "the old entries fell off");
+        assert_eq!(
+            app.recent_colors[0],
+            format!("#{:06X}", RECENT_COLORS_CAP + 3),
+            "the newest leads"
+        );
+        assert!(
+            !app.recent_colors.contains(&"#FF0000".to_string()),
+            "the old entries fell off"
+        );
     }
 
     #[test]
@@ -1163,7 +1156,10 @@ mod recent_tests {
         for junk in ["", "nothex", "#12345", "#GGGGGG", "1234567"] {
             app.push_recent_color(junk);
         }
-        assert!(app.recent_colors.is_empty(), "unparseable strings are skipped");
+        assert!(
+            app.recent_colors.is_empty(),
+            "unparseable strings are skipped"
+        );
     }
 
     #[test]
@@ -1251,12 +1247,16 @@ mod color_ctx_tests {
         let ctx = color_ctx_for(&doc, &page, &shapes);
         assert_eq!(
             ctx.fill,
-            Some(ColorBar::Filled(egui::Color32::from_hex("#0070C0").unwrap())),
+            Some(ColorBar::Filled(
+                egui::Color32::from_hex("#0070C0").unwrap()
+            )),
             "a uniform colour fills the bar"
         );
         assert_eq!(
             ctx.line,
-            Some(ColorBar::Filled(egui::Color32::from_hex("#FF0000").unwrap())),
+            Some(ColorBar::Filled(
+                egui::Color32::from_hex("#FF0000").unwrap()
+            )),
         );
         // No Character row anywhere: the text read is unreadable → no
         // bar (the text target has no none state to slash).
@@ -1269,7 +1269,11 @@ mod color_ctx_tests {
         ]);
         let shapes: Vec<&Shape> = page.shapes.iter().collect();
         let ctx = color_ctx_for(&doc, &page, &shapes);
-        assert_eq!(ctx.fill, Some(ColorBar::DoubleSlashed), "colour vs none is mixed");
+        assert_eq!(
+            ctx.fill,
+            Some(ColorBar::DoubleSlashed),
+            "colour vs none is mixed"
+        );
         let (doc, page) = doc_with(vec![shape_with(1, &[("FillPattern", "0")])]);
         let shapes: Vec<&Shape> = page.shapes.iter().collect();
         let ctx = color_ctx_for(&doc, &page, &shapes);
@@ -1278,7 +1282,9 @@ mod color_ctx_tests {
         // Style black — the bar shows what the renderer paints.
         assert_eq!(
             ctx.line,
-            Some(ColorBar::Filled(egui::Color32::from_hex("#000000").unwrap())),
+            Some(ColorBar::Filled(
+                egui::Color32::from_hex("#000000").unwrap()
+            )),
             "the default solid line is a filled black bar, not none"
         );
 
@@ -1292,19 +1298,24 @@ mod color_ctx_tests {
     fn text_bar_reads_the_character_row() {
         let mut sh = shape_with(1, &[]);
         let mut row = vsdx::model::Row::default();
-        row.cells.push(("Color".into(), vsdx::Cell::value("#FF0000")));
+        row.cells
+            .push(("Color".into(), vsdx::Cell::value("#FF0000")));
         let mut sec = vsdx::model::Section {
             name: "Character".into(),
             ..Section::default()
         };
         sec.rows.push(row);
-        sh.sheet.children.push(vsdx::model::SheetChild::Section(sec));
+        sh.sheet
+            .children
+            .push(vsdx::model::SheetChild::Section(sec));
         let (doc, page) = doc_with(vec![sh]);
         let shapes: Vec<&Shape> = page.shapes.iter().collect();
         let ctx = color_ctx_for(&doc, &page, &shapes);
         assert_eq!(
             ctx.text,
-            Some(ColorBar::Filled(egui::Color32::from_hex("#FF0000").unwrap())),
+            Some(ColorBar::Filled(
+                egui::Color32::from_hex("#FF0000").unwrap()
+            )),
             "the Character row-0 Color fills the text bar"
         );
     }

@@ -396,10 +396,7 @@ fn tools_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super:
     ]
 }
 
-fn shape_styles_cols(
-    s: &'static crate::l10n::L10nLanguage,
-    ctx: &TabCtx,
-) -> Vec<super::Col> {
+fn shape_styles_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
     let has_sel = ctx.has_sel;
     vec![
         big(

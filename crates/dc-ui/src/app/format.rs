@@ -187,11 +187,10 @@ impl App {
             let fill_rsp = fill_hdr.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(crate::i18n::strs().msg_foreground());
-                    let r = ui
-                        .button(
-                            self.eff_cell_str("FillForegnd")
-                                .unwrap_or_else(|| "—".into()),
-                        );
+                    let r = ui.button(
+                        self.eff_cell_str("FillForegnd")
+                            .unwrap_or_else(|| "—".into()),
+                    );
                     if r.clicked() {
                         palette_host = Some((ColorTarget::Fill, r.rect));
                     }
@@ -648,9 +647,7 @@ impl App {
     pub(super) fn commit_target_none(&mut self, target: ColorTarget) {
         match target {
             ColorTarget::Text => {}
-            ColorTarget::Fill | ColorTarget::FillBkgnd => {
-                self.fmt_set_cell("FillPattern", "0")
-            }
+            ColorTarget::Fill | ColorTarget::FillBkgnd => self.fmt_set_cell("FillPattern", "0"),
             ColorTarget::Line => self.fmt_set_cell("LinePattern", "0"),
         }
     }
@@ -664,7 +661,6 @@ impl App {
 pub(crate) fn pattern_is_none(v: Option<&str>) -> bool {
     v.map(str::trim) == Some("0")
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -706,7 +702,11 @@ mod tests {
         let mut app = app_with_selected_rect();
         let page_id = app.sel.unwrap().0;
         let cell = |app: &App, name: &str| {
-            app.ed.as_ref().unwrap().doc.pages
+            app.ed
+                .as_ref()
+                .unwrap()
+                .doc
+                .pages
                 .iter()
                 .find(|p| p.id == page_id)
                 .unwrap()
@@ -741,7 +741,11 @@ mod tests {
         let mut app = app_with_selected_rect();
         let page_id = app.sel.unwrap().0;
         let cell = |app: &App, name: &str| {
-            app.ed.as_ref().unwrap().doc.pages
+            app.ed
+                .as_ref()
+                .unwrap()
+                .doc
+                .pages
                 .iter()
                 .find(|p| p.id == page_id)
                 .unwrap()

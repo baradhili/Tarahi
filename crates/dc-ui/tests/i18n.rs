@@ -765,7 +765,7 @@ fn persian_shell_renders_the_open_color_palette() {
     harness.get_by_label_contains("پرکنندگی").click();
     harness.run();
     harness.run(); // the popup paints one frame after the click
-    // The palette is open (the Use Default row renders translated)…
+                   // The palette is open (the Use Default row renders translated)…
     assert!(
         harness.query_by_label("پیش‌فرض").is_some(),
         "the palette's Use Default row renders"

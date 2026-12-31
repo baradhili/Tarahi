@@ -1201,7 +1201,6 @@ fn submenu_opens_from_the_keyboard() {
     );
 }
 
-
 /// The palette fixture's 10×6 theme grid: ten columns (Background 1,
 /// Text 1, Background 2, Text 2, Accent 1–6) × six shade rows (base,
 /// Lighter 80/60/40, Darker 25/50), mixed from a base color — fixture
@@ -1256,7 +1255,14 @@ fn palette_paints_the_sectioned_grid() {
     let grid = palette_fixture_grid();
     // The a11y names, 454-D6's slot+step law: the base row is the
     // bare slot, the shaded rows carry the step.
-    let steps = ["", "Lighter 80%", "Lighter 60%", "Lighter 40%", "Darker 25%", "Darker 50%"];
+    let steps = [
+        "",
+        "Lighter 80%",
+        "Lighter 60%",
+        "Lighter 40%",
+        "Darker 25%",
+        "Darker 50%",
+    ];
     let cols = [
         "Background 1",
         "Text 1",
@@ -1348,7 +1354,14 @@ fn palette_swatches_commit_by_click_and_enter() {
     use dc_ui::ribbon::palette::{palette_ui, PaletteParams, PalettePick};
     dc_ui::i18n::pin_english();
     let grid = palette_fixture_grid();
-    let steps = ["", "Lighter 80%", "Lighter 60%", "Lighter 40%", "Darker 25%", "Darker 50%"];
+    let steps = [
+        "",
+        "Lighter 80%",
+        "Lighter 60%",
+        "Lighter 40%",
+        "Darker 25%",
+        "Darker 50%",
+    ];
     let cols = [
         "Background 1",
         "Text 1",
@@ -1446,7 +1459,13 @@ fn palette_swatches_commit_by_click_and_enter() {
     drop(n);
     drop(m);
     h.run();
-    for probe_label in ["Background 1", "Accent 1", "Accent 2", "Accent 3", "Accent 6"] {
+    for probe_label in [
+        "Background 1",
+        "Accent 1",
+        "Accent 2",
+        "Accent 3",
+        "Accent 6",
+    ] {
         let n = h.get_all_by_label_contains(probe_label).count();
         eprintln!("DBG '{probe_label}': {n}");
     }
@@ -1501,11 +1520,20 @@ fn color_bar_paints_the_three_states() {
     dc_ui::i18n::pin_english();
     use dc_ui::ribbon::control::ColorBar;
     let mk = |bar: Option<ColorBar>| {
-        dc_ui::ribbon::RibbonButton::new(dc_ui::ribbon::Icon::Bucket, "Fill", dc_ui::ribbon::Action::FillMenu)
-            .color_bar(bar)
+        dc_ui::ribbon::RibbonButton::new(
+            dc_ui::ribbon::Icon::Bucket,
+            "Fill",
+            dc_ui::ribbon::Action::FillMenu,
+        )
+        .color_bar(bar)
     };
     let buttons = vec![
-        ("uniform", mk(Some(ColorBar::Filled(egui::Color32::from_rgb(0xB5, 0xD8, 0x56))))),
+        (
+            "uniform",
+            mk(Some(ColorBar::Filled(egui::Color32::from_rgb(
+                0xB5, 0xD8, 0x56,
+            )))),
+        ),
         ("none", mk(Some(ColorBar::Slashed))),
         ("mixed", mk(Some(ColorBar::DoubleSlashed))),
         ("absent", mk(None)),

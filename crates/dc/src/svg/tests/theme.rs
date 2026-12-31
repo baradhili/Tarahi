@@ -945,7 +945,8 @@ fn a_theme_pick_follows_the_scheme_swap() {
     let (doc, _pid, _sid) = witnessed_doc(Some("33"));
     let page = &doc.pages[0];
     let sh = &page.shapes[0];
-    let under_office = resolve_color_cell(&doc, Some(page), sh, &[], "FillForegnd", "#000000", Some(f));
+    let under_office =
+        resolve_color_cell(&doc, Some(page), sh, &[], "FillForegnd", "#000000", Some(f));
 
     // The swapped scheme: the same package with accent5 recolored.
     const SWAPPED: &str = r#"<a:theme><a:themeElements><a:clrScheme name="Swapped">
@@ -964,8 +965,15 @@ fn a_theme_pick_follows_the_scheme_swap() {
     swapped.pages = base.pages.clone();
     let spage = &swapped.pages[0];
     let ssh = &spage.shapes[0];
-    let under_swapped =
-        resolve_color_cell(&swapped, Some(spage), ssh, &[], "FillForegnd", "#000000", Some(f));
+    let under_swapped = resolve_color_cell(
+        &swapped,
+        Some(spage),
+        ssh,
+        &[],
+        "FillForegnd",
+        "#000000",
+        Some(f),
+    );
 
     assert_ne!(under_office, under_swapped, "the pick follows the scheme");
     // Each answer is its own scheme's TINT(accent5, +48) through the
@@ -1074,7 +1082,15 @@ fn resolve_color_cell_answers_hex_index_themed_and_themeval() {
     let bpage = &bare.pages[0];
     let bsh = &bpage.shapes[0];
     assert_eq!(
-        resolve_color_cell(&bare, Some(bpage), bsh, &[], "FillForegnd", "#1122aB", Some(f)),
+        resolve_color_cell(
+            &bare,
+            Some(bpage),
+            bsh,
+            &[],
+            "FillForegnd",
+            "#1122aB",
+            Some(f)
+        ),
         "#1122aB",
         "the theme-less page keeps the cached V"
     );

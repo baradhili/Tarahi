@@ -44,7 +44,9 @@ fn more_colors_commits_a_literal_through_the_entry() {
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
     h.run();
     assert_eq!(
-        h.state().debug_cell(page, shape, "FillForegnd").map(|(v, _)| v),
+        h.state()
+            .debug_cell(page, shape, "FillForegnd")
+            .map(|(v, _)| v),
         Some("1".to_string()),
         "undo restores the placed master's fill"
     );
@@ -76,7 +78,9 @@ fn fill_button_palette_opens_commits_and_closes() {
     h.get_by_label("Blue").click();
     h.run();
     assert_eq!(
-        h.state().debug_cell(page, shape, "FillForegnd").map(|(v, _)| v),
+        h.state()
+            .debug_cell(page, shape, "FillForegnd")
+            .map(|(v, _)| v),
         Some("#0070C0".to_string()),
         "the Standard pick writes the literal"
     );
@@ -143,7 +147,9 @@ fn fill_button_palette_opens_commits_and_closes() {
     h.get_by_label("No Fill").click();
     h.run();
     assert_eq!(
-        h.state().debug_cell(page, shape, "FillPattern").map(|(v, _)| v),
+        h.state()
+            .debug_cell(page, shape, "FillPattern")
+            .map(|(v, _)| v),
         Some("0".to_string()),
         "No Fill writes the pane's none cell"
     );

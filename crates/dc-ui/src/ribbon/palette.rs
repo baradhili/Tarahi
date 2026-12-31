@@ -85,7 +85,9 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
     let rtl = crate::i18n::rtl();
     let swatch_row = |ui: &mut Ui, paint: &mut dyn FnMut(&mut Ui)| {
         if rtl {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| paint(ui));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                paint(ui)
+            });
         } else {
             ui.horizontal(|ui| paint(ui));
         }
@@ -107,7 +109,9 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
         // Sized to its label (not row-filling): the label sits beside
         // the lead swatch, the way the rasters carry it.
         if ui
-            .add(egui::Button::new(egui::RichText::new(p.use_default.clone()).size(11.5)))
+            .add(egui::Button::new(
+                egui::RichText::new(p.use_default.clone()).size(11.5),
+            ))
             .clicked()
         {
             pick(ui, PalettePick::UseDefault);
@@ -142,9 +146,13 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
     swatch_row(ui, &mut |ui| {
         for (hex, name) in p.standard {
             let color = Color32::from_hex(hex).unwrap_or(Color32::GRAY);
-            swatch(ui, color, name.clone(), p.current == Some(color), &mut |ui| {
-                pick(ui, PalettePick::Literal(hex.clone()))
-            });
+            swatch(
+                ui,
+                color,
+                name.clone(),
+                p.current == Some(color),
+                &mut |ui| pick(ui, PalettePick::Literal(hex.clone())),
+            );
         }
     });
 
@@ -153,9 +161,13 @@ pub fn palette_ui(ui: &mut Ui, p: &PaletteParams, on_pick: &mut dyn FnMut(Palett
         swatch_row(ui, &mut |ui| {
             for hex in p.recent {
                 let color = Color32::from_hex(hex).unwrap_or(Color32::GRAY);
-                swatch(ui, color, hex.clone(), p.current == Some(color), &mut |ui| {
-                    pick(ui, PalettePick::Literal(hex.clone()))
-                });
+                swatch(
+                    ui,
+                    color,
+                    hex.clone(),
+                    p.current == Some(color),
+                    &mut |ui| pick(ui, PalettePick::Literal(hex.clone())),
+                );
             }
         });
     }
@@ -197,9 +209,7 @@ fn swatch(
 ) {
     let t = crate::theme::shell_tokens(ui.visuals());
     let (r, resp) = ui.allocate_exact_size(egui::vec2(SWATCH, SWATCH), Sense::click());
-    resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone())
-    });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
     let painter = ui.painter();
     painter.rect_filled(r, 2.0, color);
     painter.rect_stroke(

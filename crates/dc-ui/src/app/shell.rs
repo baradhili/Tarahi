@@ -1539,9 +1539,7 @@ impl App {
                                 vsdx::model::find_shape_by_id(&page.shapes, *sid)
                             })
                             .collect();
-                        Some(crate::app::colordrop::color_ctx_for(
-                            &ed.doc, page, &shapes,
-                        ))
+                        Some(crate::app::colordrop::color_ctx_for(&ed.doc, page, &shapes))
                     })
                     .unwrap_or_default();
                 self.color_cache = Some((key, v));
