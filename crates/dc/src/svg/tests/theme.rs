@@ -933,6 +933,106 @@ fn isthemed_follows_the_shapes_own_theme_row() {
 }
 
 #[test]
+fn resolve_color_cell_answers_hex_index_themed_and_themeval() {
+    // #454 C2: the public single-cell resolver answers the four value
+    // kinds the palette's current-value bar reads — a hex literal, a
+    // palette index, a `Themed` cell (the cell NAME picks the slot),
+    // and a THEMEVAL pick formula — and keeps the cached V on a
+    // theme-less page byte-for-byte.
+    let (doc, _pid, _sid) = witnessed_doc(Some("33"));
+    let page = &doc.pages[0];
+    let sh = &page.shapes[0];
+    // Hex literal: verbatim.
+    assert_eq!(
+        resolve_color_cell(&doc, Some(page), sh, &[], "FillForegnd", "#1122aB", None),
+        "#1122aB"
+    );
+    // Palette index: the fixed standard palette's entry.
+    assert_eq!(
+        resolve_color_cell(&doc, Some(page), sh, &[], "LineColor", "2", None),
+        "#FF0000"
+    );
+    // `Themed`: the cell NAME maps the slot — fill/line draw accent1,
+    // the Character row's `Color` draws lt1.
+    assert_eq!(
+        resolve_color_cell(&doc, Some(page), sh, &[], "FillForegnd", "Themed", None),
+        "#5B9BD5"
+    );
+    assert_eq!(
+        resolve_color_cell(&doc, Some(page), sh, &[], "Color", "Themed", None),
+        "#FEFFFF"
+    );
+    // A THEMEVAL pick formula evaluates through the same engine the
+    // renderer uses: TINT(accent5, +48) — expected computed by eval,
+    // never hard-coded.
+    let f = r#"THEMEGUARD(TINT(THEMEVAL("AccentColor5"),48))"#;
+    let e = vsdx::formula::Env::new();
+    let tinted = vsdx::formula::eval("TINT(RGB(70,114,196),48)", &e) // accent5 4672C4
+        .unwrap()
+        .as_f64()
+        .unwrap() as u32;
+    let expected = format!(
+        "#{:02X}{:02X}{:02X}",
+        tinted >> 16,
+        (tinted >> 8) & 0xFF,
+        tinted & 0xFF
+    );
+    assert_eq!(
+        resolve_color_cell(&doc, Some(page), sh, &[], "FillForegnd", "#000000", Some(f)),
+        expected
+    );
+    // The named resolver answers the sheet cells through the same walk
+    // the render takes.
+    assert_eq!(
+        resolve_color_cell_named(&doc, Some(page), sh, &[], "FillForegnd"),
+        "#5B9BD5"
+    );
+    // Theme-less page: the cached V stands for every kind.
+    let (bare, _bpid, _bsid) = witnessed_doc(None);
+    let bpage = &bare.pages[0];
+    let bsh = &bpage.shapes[0];
+    assert_eq!(
+        resolve_color_cell(&bare, Some(bpage), bsh, &[], "FillForegnd", "#1122aB", Some(f)),
+        "#1122aB",
+        "the theme-less page keeps the cached V"
+    );
+    assert_eq!(
+        resolve_color_cell(&bare, Some(bpage), bsh, &[], "FillForegnd", "Themed", None),
+        "#000000",
+        "a theme-less Themed cell is unresolvable at the CELL level — \
+         color_value's documented black"
+    );
+    // The NAMED resolver keeps the walk's law: the theme-less chain
+    // skips the unevaluating Themed marker to No Style white.
+    assert_eq!(
+        resolve_color_cell_named(&bare, Some(bpage), bsh, &[], "FillForegnd"),
+        "#FFFFFF"
+    );
+}
+
+#[test]
+fn light2_and_dark2_selectors_resolve_the_scheme_slots() {
+    // #454 C2: the palette grid's Text 2 / Background 2 columns pick
+    // with `THEMEVAL("Dark2")` / `THEMEVAL("Light2")` — the dk2/lt2
+    // slots the scheme parser already carries (chosen, unwitnessed
+    // selectors; the C0 note records that). Both must resolve so the
+    // columns follow a theme change.
+    let (doc, _pid, _sid) = witnessed_doc(Some("33"));
+    let page = &doc.pages[0];
+    let sh = &page.shapes[0];
+    for (f, want) in [
+        (r#"THEMEVAL("Dark2")"#, "#44546A"),
+        (r#"THEMEVAL("Light2")"#, "#E7E6E6"),
+    ] {
+        assert_eq!(
+            resolve_color_cell(&doc, Some(page), sh, &[], "LineColor", "Themed", Some(f)),
+            want,
+            "{f}"
+        );
+    }
+}
+
+#[test]
 fn isthemed_skips_a_stale_inherited_index_cache_for_the_master_row() {
     // PR #659 round: the index read was LOCAL-ONLY — an instance
     // whose sheet carries the stale `V='0' F='Inh'` cache (the file's
