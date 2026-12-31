@@ -1452,6 +1452,7 @@ fn find_master_by_name<'a>(doc: &'a Document, name: &str) -> Option<&'a vsdx::Ma
 mod backstage;
 mod central;
 mod comments;
+mod colordrop;
 mod connectors;
 mod construct;
 mod containers;

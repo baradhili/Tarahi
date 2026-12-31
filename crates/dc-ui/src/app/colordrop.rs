@@ -1,0 +1,406 @@
+//! #454 C3: the palette pick's write forms as pure `(V, F)` pairs —
+//! literal picks carry `V` only (today's `apply_color` write,
+//! byte-identical), theme picks and Use Default carry the
+//! `THEMEGUARD(THEMEVAL(…))` formula with `V` computed by the same
+//! formula engine the renderer evaluates, so a later theme change
+//! re-colors the shape (DS-025; the witness note
+//! `Analysis/ribbon-colour-dropdown.md`, C0). No `App` here — the
+//! commit entry (C5) applies the pair.
+
+use super::ColorTarget;
+use vsdx::formula::Env;
+use vsdx::model::ThemeSchemeColors;
+
+/// The Theme Colors grid's ten columns (C0 §3; the rasters' column
+/// order — Background 1, Text 1, Background 2, Text 2, Accent 1–6).
+#[allow(dead_code)] // C5 (apply_palette_pick) is the caller; C3 ships the forms
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThemeSlot {
+    Background1,
+    Text1,
+    Background2,
+    Text2,
+    /// 1–6.
+    Accent(u8),
+}
+
+impl ThemeSlot {
+    /// The THEMEVAL selector name the pick's formula carries (C0 §3 —
+    /// the names dc's `theme_slot_color` resolves, so restyling
+    /// follows).
+    pub(crate) fn themeval_name(self) -> &'static str {
+        match self {
+            ThemeSlot::Background1 => "Light",
+            ThemeSlot::Text1 => "Dark",
+            ThemeSlot::Background2 => "Light2",
+            ThemeSlot::Text2 => "Dark2",
+            ThemeSlot::Accent(1) => "AccentColor",
+            ThemeSlot::Accent(2) => "AccentColor2",
+            ThemeSlot::Accent(3) => "AccentColor3",
+            ThemeSlot::Accent(4) => "AccentColor4",
+            ThemeSlot::Accent(5) => "AccentColor5",
+            ThemeSlot::Accent(6) => "AccentColor6",
+            ThemeSlot::Accent(_) => "AccentColor",
+        }
+    }
+
+    /// The built-in Office scheme's value for this slot — the palette's
+    /// eval/display base where the document carries no readable slot
+    /// (a theme-less document's palette shows the built-in scheme and
+    /// caches its color in `V`, exactly the Visio witness file's
+    /// behavior). Values are the corpus-witnessed Office scheme the
+    /// dc fixture pins (`crates/dc/src/svg/tests/theme.rs`).
+    fn office_default(self) -> &'static str {
+        match self {
+            ThemeSlot::Background1 => "#FEFFFF",
+            ThemeSlot::Text1 => "#000000",
+            ThemeSlot::Background2 => "#E7E6E6",
+            ThemeSlot::Text2 => "#44546A",
+            ThemeSlot::Accent(1) => "#5B9BD5",
+            ThemeSlot::Accent(2) => "#ED7D31",
+            ThemeSlot::Accent(3) => "#A5A5A5",
+            ThemeSlot::Accent(4) => "#FFC000",
+            ThemeSlot::Accent(5) => "#4672C4",
+            ThemeSlot::Accent(6) => "#70AD47",
+            ThemeSlot::Accent(_) => "#5B9BD5",
+        }
+    }
+}
+
+/// The grid's six shade rows (C0 §2): base + Lighter 80/60/40 % +
+/// Darker 25/50 %.
+#[allow(dead_code)] // C5 is the caller; C3 ships the forms
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShadeStep {
+    Base,
+    Lighter80,
+    Lighter60,
+    Lighter40,
+    Darker25,
+    Darker50,
+}
+
+impl ShadeStep {
+    /// The pinned `TINT` argument (C0 §2): 84/48/−24 sampled, 66/−48
+    /// chosen unwitnessed. `None` = the base row carries no `TINT`.
+    pub(crate) fn tint_arg(self) -> Option<i64> {
+        match self {
+            ShadeStep::Base => None,
+            ShadeStep::Lighter80 => Some(84),
+            ShadeStep::Lighter60 => Some(66),
+            ShadeStep::Lighter40 => Some(48),
+            ShadeStep::Darker25 => Some(-24),
+            ShadeStep::Darker50 => Some(-48),
+        }
+    }
+}
+
+/// What one palette interaction commits (DS-025's sections).
+#[allow(dead_code)] // C5 is the caller; C3 ships the forms
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Pick {
+    /// A fixed hex — Standard Colors, Recent Colors, More Colors. `V`
+    /// only, byte-identical to today's write (plan §5.3).
+    Literal(String),
+    /// A Theme Colors grid pick.
+    Theme(ThemeSlot, ShadeStep),
+    /// The Use Default row: the target's theme-default formula
+    /// (witnessed for fill; documented-only for line and text,
+    /// 454-D4).
+    Default,
+}
+
+/// The effective slot hex: the document's readable scheme slot, else
+/// the built-in Office default. Both spellings are `#RRGGBB`.
+#[allow(dead_code)] // C5 is the caller; C3 ships the forms
+pub(crate) fn slot_hex(scheme: &ThemeSchemeColors, slot: ThemeSlot) -> String {
+    let doc = match slot {
+        ThemeSlot::Background1 => scheme.lt1.clone(),
+        ThemeSlot::Text1 => scheme.dk1.clone(),
+        ThemeSlot::Background2 => scheme.lt2.clone(),
+        ThemeSlot::Text2 => scheme.dk2.clone(),
+        ThemeSlot::Accent(n) => match n {
+            1 => scheme.accent1.clone(),
+            2 => scheme.accent2.clone(),
+            3 => scheme.accent3.clone(),
+            4 => scheme.accent4.clone(),
+            5 => scheme.accent5.clone(),
+            _ => scheme.accent6.clone(),
+        },
+    };
+    doc.filter(|c| c.starts_with('#') && c.len() == 7)
+        .unwrap_or_else(|| slot.office_default().to_string())
+}
+
+/// `#RRGGBB` → the `TINT(RGB(r,g,b),arg)` result through the formula
+/// engine — the SAME evaluator the renderer substitutes with, so the
+/// cached `V` and a later re-evaluation agree by construction.
+#[allow(dead_code)] // C5 is the caller; C3 ships the forms
+fn tint_via_engine(hex: &str, arg: i64) -> String {
+    let r = u8::from_str_radix(&hex[1..3], 16).unwrap_or(0);
+    let g = u8::from_str_radix(&hex[3..5], 16).unwrap_or(0);
+    let b = u8::from_str_radix(&hex[5..7], 16).unwrap_or(0);
+    let expr = format!("TINT(RGB({r},{g},{b}),{arg})");
+    match vsdx::formula::eval(&expr, &Env::new()).ok().and_then(|v| v.as_f64()) {
+        Some(n) => match vsdx::formula::color_channels(n) {
+            Some([r, g, b]) => format!("#{r:02X}{g:02X}{b:02X}"),
+            None => hex.to_string(),
+        },
+        None => hex.to_string(),
+    }
+}
+
+/// The cell a palette pick commits: `(v, f)` — `f` is `None` for a
+/// literal (the `V`-only write today's path makes, plan §5.3) and the
+/// theme-linked formula for a theme pick or Use Default (the only
+/// picks that must follow a theme).
+#[allow(dead_code)] // C5 is the caller; C3 ships the forms
+pub(crate) fn write_for(
+    target: ColorTarget,
+    pick: &Pick,
+    scheme: &ThemeSchemeColors,
+) -> (String, Option<String>) {
+    match pick {
+        Pick::Literal(hex) => (hex.clone(), None),
+        Pick::Theme(slot, step) => {
+            let hex = slot_hex(scheme, *slot);
+            match step.tint_arg() {
+                None => (
+                    hex,
+                    Some(format!(
+                        "THEMEGUARD(THEMEVAL(\"{}\"))",
+                        slot.themeval_name()
+                    )),
+                ),
+                Some(k) => (
+                    tint_via_engine(&hex, k),
+                    Some(format!(
+                        "THEMEGUARD(TINT(THEMEVAL(\"{}\"),{k}))",
+                        slot.themeval_name()
+                    )),
+                ),
+            }
+        }
+        Pick::Default => match target {
+            // Witnessed: FillForegnd V='#ffffff'
+            // F='THEMEGUARD(THEMEVAL("BackgroundColor"))' (C0 §1).
+            ColorTarget::Fill => (
+                "#FFFFFF".into(),
+                Some("THEMEGUARD(THEMEVAL(\"BackgroundColor\"))".into()),
+            ),
+            // Chosen, unwitnessed: the fallback-form spelling the
+            // corpus's FillBkgnd cells carry (FillBkgnd
+            // F='THEMEVAL("FillColor2",RGB(…))'), with the No Style
+            // white as its theme-less V.
+            ColorTarget::FillBkgnd => (
+                "#FFFFFF".into(),
+                Some("THEMEGUARD(THEMEVAL(\"FillColor2\",RGB(255,255,255)))".into()),
+            ),
+            // Documented only, unwitnessed (454-D4): the No Style line
+            // and text colors as the theme-less V.
+            ColorTarget::Line => {
+                ("#000000".into(), Some("THEMEVAL(\"LineColor\")".into()))
+            }
+            ColorTarget::Text => ("#000000".into(), Some("THEMEVAL(\"Dark\")".into())),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Evaluate a `THEMEVAL("Name")`-bearing formula against a scheme
+    /// the way dc's substitution does — every known name becomes its
+    /// `RGB(r,g,b)` and the engine evaluates the rest. The invariant
+    /// under test: `eval(F) == V` for every cell C3 writes.
+    fn eval_with_scheme(f: &str, scheme: &ThemeSchemeColors) -> Option<String> {
+        let mut out = f.to_string();
+        // The two-arg fallback form the FillBkgnd default writes:
+        // dc's substitution law keeps a fallback expression when the
+        // name carries no slot — FillColor2 has none, so the
+        // fallback's RGB stands (paren-free in every form C3 writes).
+        out = out.replace(
+            "THEMEVAL(\"FillColor2\",RGB(255,255,255))",
+            "RGB(255,255,255)",
+        );
+        for name in [
+            "BackgroundColor",
+            "Light",
+            "Dark",
+            "Light2",
+            "Dark2",
+            "AccentColor",
+            "AccentColor2",
+            "AccentColor3",
+            "AccentColor4",
+            "AccentColor5",
+            "AccentColor6",
+            "LineColor",
+            "FillColor2",
+        ] {
+            let quoted = format!("THEMEVAL(\"{name}\")");
+            let slot = match name {
+                // The Use Default fill's selector: the scheme's bkgnd
+                // slot when readable, else the No Style white its V
+                // caches (the witnessed default).
+                "BackgroundColor" => scheme
+                    .bkgnd
+                    .clone()
+                    .filter(|c| c.starts_with('#') && c.len() == 7)
+                    .or_else(|| Some("#FFFFFF".into())),
+                "Light" => Some(slot_hex(scheme, ThemeSlot::Background1)),
+                "Dark" => Some(slot_hex(scheme, ThemeSlot::Text1)),
+                "Light2" => Some(slot_hex(scheme, ThemeSlot::Background2)),
+                "Dark2" => Some(slot_hex(scheme, ThemeSlot::Text2)),
+                "AccentColor" => Some(slot_hex(scheme, ThemeSlot::Accent(1))),
+                "AccentColor2" => Some(slot_hex(scheme, ThemeSlot::Accent(2))),
+                "AccentColor3" => Some(slot_hex(scheme, ThemeSlot::Accent(3))),
+                "AccentColor4" => Some(slot_hex(scheme, ThemeSlot::Accent(4))),
+                "AccentColor5" => Some(slot_hex(scheme, ThemeSlot::Accent(5))),
+                "AccentColor6" => Some(slot_hex(scheme, ThemeSlot::Accent(6))),
+                // LineColor/FillColor2 are palette-external selectors;
+                // their default-form V's don't ride a slot color, so
+                // the substitution test swaps in the V itself (they
+                // carry no TINT arithmetic to disturb).
+                "LineColor" => Some("#000000".into()),
+                "FillColor2" => Some("#FFFFFF".into()),
+                // The loop's fixed name list covers every arm above.
+                _ => None,
+            };
+            let Some(slot) = slot else { continue };
+            let r = u8::from_str_radix(&slot[1..3], 16).unwrap();
+            let g = u8::from_str_radix(&slot[3..5], 16).unwrap();
+            let b = u8::from_str_radix(&slot[5..7], 16).unwrap();
+            out = out.replace(&quoted, &format!("RGB({r},{g},{b})"));
+        }
+        let n = vsdx::formula::eval(&out, &Env::new()).ok()?.as_f64()?;
+        let [r, g, b] = vsdx::formula::color_channels(n)?;
+        Some(format!("#{r:02X}{g:02X}{b:02X}"))
+    }
+
+    /// The scheme-agnostic scheme: every slot None — the palette falls
+    /// to the built-in Office defaults (the theme-less document's
+    /// behavior).
+    fn bare_scheme() -> ThemeSchemeColors {
+        ThemeSchemeColors::default()
+    }
+
+    /// Every theme pick's F evaluates, under the same scheme, to its
+    /// own V — "eval(F) == V" for every cell the palette can write
+    /// (the C3 gate, over the whole 10×6 grid).
+    #[test]
+    fn every_theme_pick_evaluates_to_its_own_v() {
+        let scheme = bare_scheme();
+        let slots = [
+            ThemeSlot::Background1,
+            ThemeSlot::Text1,
+            ThemeSlot::Background2,
+            ThemeSlot::Text2,
+            ThemeSlot::Accent(1),
+            ThemeSlot::Accent(2),
+            ThemeSlot::Accent(3),
+            ThemeSlot::Accent(4),
+            ThemeSlot::Accent(5),
+            ThemeSlot::Accent(6),
+        ];
+        let steps = [
+            ShadeStep::Base,
+            ShadeStep::Lighter80,
+            ShadeStep::Lighter60,
+            ShadeStep::Lighter40,
+            ShadeStep::Darker25,
+            ShadeStep::Darker50,
+        ];
+        for slot in slots {
+            for step in steps {
+                let (v, f) = write_for(ColorTarget::Fill, &Pick::Theme(slot, step), &scheme);
+                let f = f.expect("a theme pick always carries a formula");
+                assert_eq!(
+                    eval_with_scheme(&f, &scheme),
+                    Some(v.clone()),
+                    "eval(F) == V for {slot:?} {step:?}: {f} → {v}"
+                );
+            }
+        }
+    }
+
+    /// The Use Default formulas evaluate to their V's too — the fill
+    /// form is the corpus witness itself (FillForegnd V='#ffffff'
+    /// F='THEMEGUARD(THEMEVAL("BackgroundColor"))', ×2 in the
+    /// Visio-saved witness file); line/text/fillbkgnd are the
+    /// documented-only forms 454-D4/C0 pin.
+    #[test]
+    fn use_default_forms_match_the_witnesses_and_evaluate() {
+        let scheme = bare_scheme();
+        let (v, f) = write_for(ColorTarget::Fill, &Pick::Default, &scheme);
+        assert_eq!(v, "#FFFFFF", "the witnessed cached V");
+        assert_eq!(
+            f.as_deref(),
+            Some("THEMEGUARD(THEMEVAL(\"BackgroundColor\"))"),
+            "the witnessed formula form"
+        );
+        assert_eq!(eval_with_scheme(f.as_deref().unwrap(), &scheme), Some(v));
+
+        for (target, want_v, want_f) in [
+            (
+                ColorTarget::Line,
+                "#000000",
+                "THEMEVAL(\"LineColor\")",
+            ),
+            (ColorTarget::Text, "#000000", "THEMEVAL(\"Dark\")"),
+            (
+                ColorTarget::FillBkgnd,
+                "#FFFFFF",
+                "THEMEGUARD(THEMEVAL(\"FillColor2\",RGB(255,255,255)))",
+            ),
+        ] {
+            let (v, f) = write_for(target, &Pick::Default, &scheme);
+            assert_eq!((v.as_str(), f.as_deref()), (want_v, Some(want_f)));
+            assert_eq!(eval_with_scheme(want_f, &scheme), Some(v));
+        }
+    }
+
+    /// The theme pick FORM the corpus witnesses — modulo the
+    /// THEME→THEMEVAL spelling change the plan pins (#702 is the
+    /// THEME-spelling gap): the Visio pick wrote
+    /// `THEMEGUARD(TINT(THEME("AccentColor5"),48))` (C0 §1); #454
+    /// writes the THEMEVAL spelling, and the +48 argument is the
+    /// witnessed one.
+    #[test]
+    fn theme_pick_form_matches_the_witness_spelling() {
+        let scheme = bare_scheme();
+        let (_, f) = write_for(
+            ColorTarget::Fill,
+            &Pick::Theme(ThemeSlot::Accent(5), ShadeStep::Lighter40),
+            &scheme,
+        );
+        assert_eq!(
+            f.as_deref(),
+            Some("THEMEGUARD(TINT(THEMEVAL(\"AccentColor5\"),48))")
+        );
+    }
+
+    /// Literal picks stay `V`-only — byte-identical to today's
+    /// apply_color write (plan §5.3: a Standard/Recent pick must
+    /// produce the Cell the window produced).
+    #[test]
+    fn literal_picks_carry_v_only() {
+        let scheme = bare_scheme();
+        let (v, f) = write_for(ColorTarget::Line, &Pick::Literal("#FF0000".into()), &scheme);
+        assert_eq!(v, "#FF0000");
+        assert!(f.is_none(), "no formula on a literal pick");
+    }
+
+    /// A readable document scheme wins over the Office defaults, and a
+    /// malformed slot value falls through (the parser's own law).
+    #[test]
+    fn document_scheme_wins_over_the_office_defaults() {
+        let mut scheme = bare_scheme();
+        scheme.accent5 = Some("#123456".into());
+        scheme.dk2 = Some("nothex".into()); // malformed — falls through
+        assert_eq!(slot_hex(&scheme, ThemeSlot::Accent(5)), "#123456");
+        assert_eq!(slot_hex(&scheme, ThemeSlot::Text2), "#44546A");
+        assert_eq!(slot_hex(&bare_scheme(), ThemeSlot::Accent(1)), "#5B9BD5");
+    }
+}
