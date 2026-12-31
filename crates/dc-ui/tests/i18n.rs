@@ -737,42 +737,132 @@ fn language_switch_renders_persian_shell() {
 }
 
 /// #454 C15: the fa golden of the OPEN colour palette — the sectioned
-/// popup hanging off the Fill button under the Persian catalog. The
-/// grid MIRRORS (its column 0, "پس‌زمینه ۱" = Background 1, opens the
-/// reading start = the RIGHT edge of the grid), the headers and the
-/// swatch names render translated.
+/// popup painted under the Persian catalog (the widget drives the
+/// ROUTED strings; the whole-shell click path is the C10 interaction
+/// suite's). The grid MIRRORS: its column 0 ("پس‌زمینه ۱" =
+/// Background 1) opens the reading start — the RIGHT edge — with
+/// "شاخص ۶" (Accent 6) trailing, and the headers render translated.
 #[test]
 fn persian_shell_renders_the_open_color_palette() {
     let _guard = LANG_LOCK.lock().unwrap();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
-    let tmp = tempfile::tempdir().unwrap();
-    // A selected shape: the Fill button arms and its bar reads the
-    // No Style white (the fixture's fill).
-    let mut app = App::with_doc(&common::shell_fixture(tmp.path()));
-    app.debug_select_shape_for_test(1);
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+    let s = dc_ui::i18n::strs();
+
+    // The 10×6 grid, rows-major, against the built-in Office scheme's
+    // fixture values (the RESOLVED pairs are colordrop's and C13's
+    // tests); the names ride the routed slot+step messages.
+    let mix = |base: egui::Color32, to: egui::Color32, k: f32| {
+        let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+        egui::Color32::from_rgb(
+            ch(base.r(), to.r()),
+            ch(base.g(), to.g()),
+            ch(base.b(), to.b()),
+        )
+    };
+    let ramp = |base: &str| -> Vec<egui::Color32> {
+        let b = egui::Color32::from_hex(base).unwrap();
+        vec![
+            b,
+            mix(b, egui::Color32::WHITE, 0.8),
+            mix(b, egui::Color32::WHITE, 0.6),
+            mix(b, egui::Color32::WHITE, 0.4),
+            mix(b, egui::Color32::BLACK, 0.25),
+            mix(b, egui::Color32::BLACK, 0.5),
+        ]
+    };
+    let columns: Vec<Vec<egui::Color32>> = [
+        "#FFFFFF", "#000000", "#E7E6E6", "#44546A", "#5B9BD5", "#ED7D31", "#A5A5A5", "#FFC000",
+        "#4672C4", "#70AD47",
+    ]
+    .iter()
+    .map(|base| ramp(base))
+    .collect();
+    let grid: Vec<Vec<egui::Color32>> = (0..6)
+        .map(|r| columns.iter().map(|col| col[r]).collect())
+        .collect();
+    let slots = [
+        s.msg_slot_background_1(),
+        s.msg_slot_text_1(),
+        s.msg_slot_background_2(),
+        s.msg_slot_text_2(),
+        s.msg_accent_1(),
+        s.msg_accent_2(),
+        s.msg_accent_3(),
+        s.msg_accent_4(),
+        s.msg_accent_5(),
+        s.msg_accent_6(),
+    ];
+    let shades = [
+        None,
+        Some(s.msg_shade_lighter_80()),
+        Some(s.msg_shade_lighter_60()),
+        Some(s.msg_shade_lighter_40()),
+        Some(s.msg_shade_darker_25()),
+        Some(s.msg_shade_darker_50()),
+    ];
+    let grid_names: Vec<Vec<String>> = (0..6)
+        .map(|row| {
+            slots
+                .iter()
+                .map(|slot| match shades[row].as_ref() {
+                    None => slot.clone(),
+                    Some(shade) => {
+                        // The composite's own bidi isolates stay out
+                        // of the a11y names (the routed law).
+                        s.msg_palette_name(slot, shade)
+                            .chars()
+                            .filter(|c| !matches!(c, '\u{2066}'..='\u{2069}'))
+                            .collect()
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let standard: Vec<(String, String)> = [
+        ("#C00000", s.msg_color_dark_red()),
+        ("#FF0000", s.msg_color_red()),
+        ("#FFC000", s.msg_color_orange()),
+        ("#FFFF00", s.msg_color_yellow()),
+        ("#92D050", s.msg_color_light_green()),
+        ("#00B050", s.msg_color_green()),
+        ("#00B0F0", s.msg_color_light_blue()),
+        ("#0070C0", s.msg_color_blue()),
+        ("#002060", s.msg_color_dark_blue()),
+        ("#7030A0", s.msg_color_purple()),
+    ]
+    .iter()
+    .map(|(h, n)| (h.to_string(), n.clone()))
+    .collect();
+    let recent: Vec<String> = vec!["#FACCA7".to_string(), "#4E8EC2".to_string()];
+    let params = dc_ui::ribbon::palette::PaletteParams {
+        use_default: s.msg_palette_use_default(),
+        theme_colors: s.msg_palette_theme_colors(),
+        standard_colors: s.msg_palette_standard_colors(),
+        recent_colors: s.msg_palette_recent_colors(),
+        none_label: Some(s.msg_palette_no_fill()),
+        more_colors: s.msg_palette_more_colors(),
+        grid: &grid,
+        grid_names: &grid_names,
+        standard: &standard,
+        recent: &recent,
+        // The selection's uniform white (the No Style fill) — the
+        // accent outline rides the Background 1 base cell.
+        current: Some(egui::Color32::from_rgb(0xFF, 0xFF, 0xFF)),
+    };
 
     dc_ui::svgimg::pin_determinism_for_tests();
     let mut harness = common::kittest_harness()
-        .with_size(egui::vec2(1280.0, 800.0))
+        .with_size(egui::vec2(320.0, 560.0))
         .build_ui(move |ui| {
             dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
-            app.draw(ui);
+            let mut on = |_: dc_ui::ribbon::palette::PalettePick| {};
+            dc_ui::ribbon::palette::palette_ui(ui, &params, &mut on);
         });
     harness.run();
     harness.run();
-    harness.get_by_label_contains("پرکنندگی").click();
-    harness.run();
-    harness.run(); // the popup paints one frame after the click
-                   // The palette is open (the Use Default row renders translated)…
-    assert!(
-        harness.query_by_label("پیش‌فرض").is_some(),
-        "the palette's Use Default row renders"
-    );
-    // … and the grid MIRRORS: the first column's swatch ("پس‌زمینه ۱")
-    // sits to the RIGHT of the last column's ("شاخص ۶") — the reading
-    // start under RTL (the C8 mirror, pinned in the golden).
+    // The grid MIRRORS under fa: Background 1 opens the RIGHT edge.
     let first = harness.get_by_label("پس‌زمینه ۱").rect();
     let last = harness.get_by_label("شاخص ۶").rect();
     assert!(
