@@ -618,6 +618,30 @@ impl App {
             self.apply(Macro::new(format!("set {cell_name}"), cmds));
         }
     }
+
+    /// #454 C4 (DS-025): the palette's No Fill / No Line rows —
+    /// pattern 0 on every selected shape as ONE Macro, exactly the
+    /// cells the pane's pattern dropdowns write (the `0` = None row).
+    /// Text has no "none" (the palette shows no such row for it).
+    #[allow(dead_code)] // C5 (apply_palette_pick) is the caller; C4 ships the cells
+    pub(super) fn commit_target_none(&mut self, target: ColorTarget) {
+        match target {
+            ColorTarget::Text => {}
+            ColorTarget::Fill | ColorTarget::FillBkgnd => {
+                self.fmt_set_cell("FillPattern", "0")
+            }
+            ColorTarget::Line => self.fmt_set_cell("LinePattern", "0"),
+        }
+    }
+}
+
+/// #454 C4: the none-read behind the palette's No Fill / No Line row
+/// and the slashed current-value bar — the target's pattern cell is
+/// exactly `"0"`. An ABSENT cell is the default solid pattern, not
+/// none; anything else paints.
+#[allow(dead_code)] // the palette's row paint (C7) and bar (C11) read it
+pub(crate) fn pattern_is_none(v: Option<&str>) -> bool {
+    v.map(str::trim) == Some("0")
 }
 
 impl App {
@@ -681,5 +705,146 @@ impl App {
         if !open {
             self.color_pick = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vsdx::model::{Cell, Shape};
+
+    /// A headless app with one blank document and one rectangle on its
+    /// page, selected — the fixture the none commits run against.
+    fn app_with_selected_rect() -> App {
+        let mut app = App::with_doc_opt(None);
+        app.do_new();
+        let mut sh = Shape {
+            id: 1,
+            ..Shape::default()
+        };
+        sh.sheet.set_cell("FillPattern", Cell::value("1"));
+        sh.sheet.set_cell("LinePattern", Cell::value("1"));
+        let page_id = app.ed.as_ref().unwrap().doc.pages[0].id;
+        app.ed.as_mut().unwrap().doc.pages[0].shapes.push(sh);
+        app.sel = Some((page_id, 1));
+        app.sel_set = vec![(page_id, 1)];
+        app
+    }
+
+    /// The none-read's law: exactly "0" is none; an absent cell (the
+    /// default solid) and any other value paint.
+    #[test]
+    fn pattern_is_none_reads_only_zero() {
+        assert!(pattern_is_none(Some("0")));
+        assert!(pattern_is_none(Some(" 0 ")));
+        assert!(!pattern_is_none(Some("1")));
+        assert!(!pattern_is_none(None));
+    }
+
+    /// No Fill commits FillPattern 0 across the selection as one undo
+    /// step; the none-read flips; undo restores the solid.
+    #[test]
+    fn no_fill_commits_pattern_zero_as_one_step() {
+        let mut app = app_with_selected_rect();
+        let page_id = app.sel.unwrap().0;
+        let cell = |app: &App, name: &str| {
+            app.ed.as_ref().unwrap().doc.pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .unwrap()
+                .shapes
+                .iter()
+                .find(|s| s.id == 1)
+                .unwrap()
+                .sheet
+                .cell(name)
+                .and_then(|c| c.v.clone())
+        };
+        assert_eq!(cell(&app, "FillPattern").as_deref(), Some("1"));
+        let undo0 = app.debug_undo_len();
+        app.commit_target_none(ColorTarget::Fill);
+        assert_eq!(
+            cell(&app, "FillPattern").as_deref(),
+            Some("0"),
+            "the No Fill row commits the pane's own none cell"
+        );
+        assert!(
+            pattern_is_none(cell(&app, "FillPattern").as_deref()),
+            "the none-read follows the commit"
+        );
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+        app.do_undo();
+        assert_eq!(cell(&app, "FillPattern").as_deref(), Some("1"));
+    }
+
+    /// No Line commits LinePattern 0; the text target has no none.
+    #[test]
+    fn no_line_commits_line_pattern_and_text_has_no_none() {
+        let mut app = app_with_selected_rect();
+        let page_id = app.sel.unwrap().0;
+        let cell = |app: &App, name: &str| {
+            app.ed.as_ref().unwrap().doc.pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .unwrap()
+                .shapes
+                .iter()
+                .find(|s| s.id == 1)
+                .unwrap()
+                .sheet
+                .cell(name)
+                .and_then(|c| c.v.clone())
+        };
+        let undo0 = app.debug_undo_len();
+        app.commit_target_none(ColorTarget::Line);
+        assert_eq!(cell(&app, "LinePattern").as_deref(), Some("0"));
+        assert_eq!(app.debug_undo_len(), undo0 + 1);
+        // Text: the no-op arm — no command, no undo step, no cell.
+        let undo1 = app.debug_undo_len();
+        app.commit_target_none(ColorTarget::Text);
+        assert_eq!(app.debug_undo_len(), undo1, "text carries no none row");
+    }
+
+    /// A multi-selection commits every shape in the one Macro.
+    #[test]
+    fn no_fill_sweeps_the_whole_selection() {
+        let mut app = App::with_doc_opt(None);
+        app.do_new();
+        let mut a = Shape {
+            id: 1,
+            ..Shape::default()
+        };
+        a.sheet.set_cell("FillPattern", Cell::value("1"));
+        let mut b = Shape {
+            id: 2,
+            ..Shape::default()
+        };
+        b.sheet.set_cell("FillPattern", Cell::value("3"));
+        {
+            let ed = app.ed.as_mut().unwrap();
+            let page_id = ed.doc.pages[0].id;
+            ed.doc.pages[0].shapes.push(a);
+            ed.doc.pages[0].shapes.push(b);
+            app.sel = Some((page_id, 1));
+            app.sel_set = vec![(page_id, 1), (page_id, 2)];
+        }
+        app.commit_target_none(ColorTarget::Fill);
+        let ed = app.ed.as_ref().unwrap();
+        for sid in [1, 2] {
+            assert_eq!(
+                ed.doc.pages[0]
+                    .shapes
+                    .iter()
+                    .find(|s| s.id == sid)
+                    .unwrap()
+                    .sheet
+                    .cell("FillPattern")
+                    .and_then(|c| c.v.clone())
+                    .as_deref(),
+                Some("0"),
+                "shape {sid} joins the none"
+            );
+        }
+        assert_eq!(ed.doc.pages.len(), 1);
     }
 }
