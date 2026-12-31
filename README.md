@@ -151,7 +151,10 @@ floor, not a choice: the locked dependencies need rustc 1.95 (the egui 0.38.1
 stack), which only stonking's archive rustc 1.97.1 clears — noble's cargo
 1.75 cannot even parse the version-4 Cargo.lock, and questing (1.85.1) and
 resolute (1.93.1) fail the build, each verified in containers. On older
-Ubuntu, use the release .deb/AppImage, which run on 22.04+. Install with apt:
+Ubuntu, use the release .deb/AppImage, which run on 22.04+. The PPA is
+Ubuntu-only by construction — Launchpad builds Ubuntu series, never Debian —
+so the Debian-equivalent path is that same release .deb/AppImage (glibc 2.35
+floor: Debian 12+, #281). Install with apt:
 
 ```sh
 sudo add-apt-repository ppa:baradhili/tarahi
@@ -199,7 +202,7 @@ Bypass a single commit with `COMMITLINT_SKIP=1`.
 
 M1–M4 (read VSDX, render to SVG, lossless write/round-trip, editing core)
 shipped before the first public release. M5 — the GUI — shipped as v0.1.0
-and has deepened through the 0.2.x waves (v0.2.24 current):
+and has deepened through the 0.2.x waves (v0.2.27 current):
 
 - **Canvas & editing** — selection/resize/1D-endpoint handles with live
   drag previews, WYSIWYG text editing with measured word-wrap, freeform

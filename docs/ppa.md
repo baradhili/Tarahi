@@ -54,7 +54,8 @@ PPA's `tarahi` and the GitHub-release `.deb` upgrade into each other.
 ## Version convention
 
 Every upload is unique: `<upstream>-1~ubuntu<series-version>.N` —
-with today's single-series set, `0.2.26-1~ubuntu26.10.1` for stonking.
+with today's single-series set, `0.2.27-1~ubuntu26.10.1` for stonking
+(the first live publish, 2026-12-30).
 
 - Ubuntu **version numbers** (26.10, and the 27.x wave when it joins),
   not codenames, because codenames do not sort — a user upgrading
@@ -65,7 +66,7 @@ with today's single-series set, `0.2.26-1~ubuntu26.10.1` for stonking.
   Launchpad rejects a duplicate version in the same series, so bump
   the Debian revision through the workflow's `ppa_debrevision` input
   and run the dispatch **on the tag itself** —
-  `gh workflow run release.yml --ref v0.2.26 -f ppa_upload=true
+  `gh workflow run release.yml --ref v0.2.27 -f ppa_upload=true
   -f ppa_debrevision='1~ubuntu26.10.2'` — which keeps the real
   upstream version; branch dispatches are refused outright by the job
   (a version-named branch would otherwise publish an untagged snapshot
@@ -82,7 +83,7 @@ with today's single-series set, `0.2.26-1~ubuntu26.10.1` for stonking.
   `ppa_debian_ref`: the tag dispatch checks out the tag (keeping the
   version and the orig right), so the fix — committed to a branch —
   is where the script takes `debian/` from:
-  `-f ppa_debian_ref=ppa-hotfix-0.2.26`. The overlay must stay
+  `-f ppa_debian_ref=ppa-hotfix-0.2.27`. The overlay must stay
   `debian/`-only: anything outside `debian/` changes the orig and
   needs the next release version, not a revision bump.
 
@@ -102,7 +103,9 @@ carries the hard parse floor as `Build-Depends: cargo (>= 1.78~)` so
 an older series fails dependency resolution with a readable error; the
 MSRV floor rides in `series_version()`'s rejection messages (an
 upload to a too-old series never leaves the ground). Users on older
-Ubuntu install the release `.deb`/AppImage (glibc 2.35 floor, #281).
+Ubuntu install the release `.deb`/AppImage (glibc 2.35 floor, #281); the
+same artifacts are the Debian-equivalent path — a PPA builds Ubuntu
+series only, so no Debian channel exists through Launchpad.
 
 When the 27.04/28.04 wave lands (or a dependency change lowers the
 floor): add the codename to the release.yml `ppa` matrix **and** to
@@ -119,14 +122,17 @@ nothing has replaced it.
       (`GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`, pinned at
       `packaging/release-signing-key.asc`, #517) — no new secrets to
       provision.
-- [ ] **Owner:** import `packaging/release-signing-key.asc` (the
+- [x] **Owner:** import `packaging/release-signing-key.asc` (the
       pinned public half of the existing release key) into your
-      Launchpad account's PGP keys page — Launchpad only accepts
-      uploads signed by a key the account carries. If the key is ever
-      rotated, Launchpad needs the new public half the same day the
-      pin is updated.
-- [ ] First tagged publish → watch the PPA build log until **Published**
-      for the series; then the acceptance test: clean container/VM,
+      Launchpad account's PGP keys page — done 2026-12-30 with the
+      #721 rotation's key; Launchpad's acceptance of the v0.2.27
+      upload is the proof the account carries it. If the key is ever
+      rotated again, Launchpad needs the new public half the same day
+      the pin is updated.
+- [x] First tagged publish → **Published**: `0.2.27-1~ubuntu26.10.1`
+      on stonking (release run 52677775030, `ppa (stonking)` green,
+      2026-12-30).
+- [ ] Acceptance test: clean container/VM matching the series,
       `add-apt-repository`, `apt install tarahi`, run it.
 
 ## Failure triage
