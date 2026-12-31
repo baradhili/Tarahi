@@ -933,6 +933,88 @@ fn isthemed_follows_the_shapes_own_theme_row() {
 }
 
 #[test]
+fn a_theme_pick_follows_the_scheme_swap() {
+    // #454 C13: the palette's theme pick formula re-evaluates against
+    // whatever scheme the page carries — the SAME (v, f) pair under
+    // two schemes resolves to two different colours, which is the
+    // "restyling follows" criterion at the resolver level. The CACHED
+    // V does not update itself (the #455 staleness concern, recorded
+    // in the C0 note): the renderer reads the formula, the cache
+    // trails until the next explicit write.
+    let f = r#"THEMEGUARD(TINT(THEMEVAL("AccentColor5"),48))"#;
+    let (doc, _pid, _sid) = witnessed_doc(Some("33"));
+    let page = &doc.pages[0];
+    let sh = &page.shapes[0];
+    let under_office = resolve_color_cell(&doc, Some(page), sh, &[], "FillForegnd", "#000000", Some(f));
+
+    // The swapped scheme: the same package with accent5 recolored.
+    const SWAPPED: &str = r#"<a:theme><a:themeElements><a:clrScheme name="Swapped">
+<a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FEFFFF"/></a:lt1>
+<a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>
+<a:accent1><a:srgbClr val="5B9BD5"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+<a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+<a:accent5><a:srgbClr val="7030A0"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+<a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink>
+<a:extLst><a:ext uri="{E5AB0F22-1F6E-4C1F-AFAB-0C16D3C8B3D8}">
+<vt:bkgnd><a:srgbClr val="FFFFFF"/></vt:bkgnd></a:ext></a:extLst>
+</a:clrScheme></a:themeElements></a:theme>"#;
+    let mut swapped = doc_with_theme_xml(SWAPPED);
+    let base = witnessed_doc(Some("33")).0;
+    swapped.stylesheets = base.stylesheets.clone();
+    swapped.pages = base.pages.clone();
+    let spage = &swapped.pages[0];
+    let ssh = &spage.shapes[0];
+    let under_swapped =
+        resolve_color_cell(&swapped, Some(spage), ssh, &[], "FillForegnd", "#000000", Some(f));
+
+    assert_ne!(under_office, under_swapped, "the pick follows the scheme");
+    // Each answer is its own scheme's TINT(accent5, +48) through the
+    // engine — never a shared or stale value.
+    let e = vsdx::formula::Env::new();
+    for (resolved, accent5) in [
+        (&under_office, (0x46u8, 0x72, 0xC4)), // the Office fixture's accent5
+        (&under_swapped, (0x70, 0x30, 0xA0)),  // the swapped scheme's
+    ] {
+        let tinted = vsdx::formula::eval(
+            &format!("TINT(RGB({},{},{}),48)", accent5.0, accent5.1, accent5.2),
+            &e,
+        )
+        .unwrap()
+        .as_f64()
+        .unwrap() as u32;
+        let expected = format!(
+            "#{:02X}{:02X}{:02X}",
+            tinted >> 16,
+            (tinted >> 8) & 0xFF,
+            tinted & 0xFF
+        );
+        assert_eq!(resolved, &expected, "each scheme answers its own tint");
+    }
+    // And the NAMED resolver — the walk the render takes — follows
+    // the same swap on a cell carrying the pick formula.
+    let mut pick_doc = doc.clone();
+    pick_doc.pages[0].shapes[0].sheet.set_cell(
+        "FillForegnd",
+        vsdx::Cell {
+            v: Some("#facca7".into()),
+            f: Some(f.into()),
+            ..vsdx::Cell::default()
+        },
+    );
+    assert_eq!(
+        resolve_color_cell_named(
+            &pick_doc,
+            Some(&pick_doc.pages[0]),
+            &pick_doc.pages[0].shapes[0],
+            &[],
+            "FillForegnd"
+        ),
+        under_office,
+        "the named walk resolves the pick formula against the scheme"
+    );
+}
+
+#[test]
 fn resolve_color_cell_answers_hex_index_themed_and_themeval() {
     // #454 C2: the public single-cell resolver answers the four value
     // kinds the palette's current-value bar reads — a hex literal, a
