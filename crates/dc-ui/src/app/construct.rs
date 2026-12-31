@@ -313,7 +313,6 @@ impl App {
             clipboard: None,
             text_edit: None,
             placed_last_click: false,
-            color_pick: None,
             recent_colors: Vec::new(),
             palette_open: None,
             more_colors: None,

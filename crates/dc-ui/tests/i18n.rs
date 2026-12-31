@@ -740,6 +740,52 @@ fn language_switch_renders_persian_shell() {
 /// tab's Show ShapeSheet flyout under the mirrored chrome (rows at
 /// the reading start = the RIGHT edge).
 #[test]
+/// #454 C15: the fa golden of the OPEN colour palette — the sectioned
+/// popup hanging off the Fill button under the Persian catalog. The
+/// grid MIRRORS (its column 0, "پس‌زمینه ۱" = Background 1, opens the
+/// reading start = the RIGHT edge of the grid), the headers and the
+/// swatch names render translated.
+#[test]
+fn persian_shell_renders_the_open_color_palette() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let tmp = tempfile::tempdir().unwrap();
+    // A selected shape: the Fill button arms and its bar reads the
+    // No Style white (the fixture's fill).
+    let mut app = App::with_doc(&common::shell_fixture(tmp.path()));
+    app.debug_select_shape_for_test(1);
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    harness.run();
+    harness.run();
+    harness.get_by_label_contains("پرکنندگی").click();
+    harness.run();
+    harness.run(); // the popup paints one frame after the click
+    // The palette is open (the Use Default row renders translated)…
+    assert!(
+        harness.query_by_label("پیش‌فرض").is_some(),
+        "the palette's Use Default row renders"
+    );
+    // … and the grid MIRRORS: the first column's swatch ("پس‌زمینه ۱")
+    // sits to the RIGHT of the last column's ("شاخص ۶") — the reading
+    // start under RTL (the C8 mirror, pinned in the golden).
+    let first = harness.get_by_label("پس‌زمینه ۱").rect();
+    let last = harness.get_by_label("شاخص ۶").rect();
+    assert!(
+        first.center().x > last.center().x,
+        "the grid mirrors: Background 1 ({first:?}) opens the RIGHT edge, Accent 6 ({last:?}) trails"
+    );
+    harness.snapshot("i18n_persian_color_palette");
+}
+
 fn persian_shell_renders_the_open_flyout() {
     let _guard = LANG_LOCK.lock().unwrap();
     let _english = EnglishOnDrop;

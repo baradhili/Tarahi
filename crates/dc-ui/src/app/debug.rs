@@ -663,6 +663,17 @@ impl App {
     pub fn debug_dispatch_for_test(&mut self, a: crate::ribbon::Action) {
         self.dispatch(a);
     }
+    /// #454 C15 tests: select one shape on the current page — the
+    /// shell goldens' selection, so the enabled colour buttons carry
+    /// their carets and current-value bars.
+    #[doc(hidden)]
+    pub fn debug_select_shape_for_test(&mut self, shape: i64) {
+        let Some(page) = self.page_id() else {
+            return;
+        };
+        self.sel = Some((page, shape));
+        self.sel_set = vec![(page, shape)];
+    }
     /// #454 C9 tests: open the More Colors… picker against a target —
     /// the route the palette's More Colors… row takes (C10's wiring;
     /// until then the tests open it here).

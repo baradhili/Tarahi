@@ -626,7 +626,6 @@ impl App {
             || self.contgal_open
             || self.backgrounds_open
             || self.reorder_open
-            || self.color_pick.is_some()
             || self.palette_open.is_some()
             || self.more_colors.is_some()
             || !self.shapesheets.is_empty()

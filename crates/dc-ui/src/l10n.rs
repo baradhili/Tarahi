@@ -37,6 +37,48 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "accent-1",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "accent-2",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "accent-3",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "accent-4",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "accent-5",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "accent-6",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "action-deferred",
         attribute: None,
         vars: &["what", "why"],
@@ -968,6 +1010,76 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "color-blue",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-dark-blue",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-dark-red",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-green",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-light-blue",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-light-green",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-orange",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-purple",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-red",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "color-yellow",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "combo-font-substituted",
         attribute: None,
         vars: &["family"],
@@ -997,34 +1109,6 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "color",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "color-fill-bkgnd-window",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "color-fill-window",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "color-line-window",
-        attribute: None,
-        vars: &[],
-        bool_vars: &[],
-        elements: &[],
-    },
-    MessageContract {
-        message: "color-text-window",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -3013,6 +3097,69 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "no-matching-commands",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-color-label",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-more-colors",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-name",
+        attribute: None,
+        vars: &["slot", "shade"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-no-fill",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-no-line",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-recent-colors",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-standard-colors",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-theme-colors",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "palette-use-default",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -6645,6 +6792,41 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "shade-darker-25",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "shade-darker-50",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "shade-lighter-40",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "shade-lighter-60",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "shade-lighter-80",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "shape-behavior-planned",
         attribute: None,
         vars: &[],
@@ -7045,6 +7227,34 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
     MessageContract {
         message: "slide-show-f5",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "slot-background-1",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "slot-background-2",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "slot-text-1",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "slot-text-2",
         attribute: None,
         vars: &[],
         bool_vars: &[],
@@ -8290,6 +8500,20 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "undo-fill-bkgnd",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-fill-color",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "undo-glue-connector",
         attribute: None,
         vars: &["sid", "end"],
@@ -8300,6 +8524,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         message: "undo-l",
         attribute: None,
         vars: &["l"],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
+        message: "undo-line-color",
+        attribute: None,
+        vars: &[],
         bool_vars: &[],
         elements: &[],
     },
@@ -8893,16 +9124,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..66217,
-            Self::En => 66217..130855,
-            Self::Es => 130855..200057,
-            Self::Fa => 200057..283153,
-            Self::Ja => 283153..354483,
-            Self::Ko => 354483..420112,
-            Self::PtBR => 420112..484890,
-            Self::PtPT => 484890..549788,
-            Self::Ru => 549788..644733,
-            Self::ZhHans => 644733..701052,
+            Self::De => 0..67142,
+            Self::En => 67142..132669,
+            Self::Es => 132669..202840,
+            Self::Fa => 202840..287029,
+            Self::Ja => 287029..359340,
+            Self::Ko => 359340..425897,
+            Self::PtBR => 425897..491622,
+            Self::PtPT => 491622..557481,
+            Self::Ru => 557481..653659,
+            Self::ZhHans => 653659..710868,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -8974,6 +9205,24 @@ impl L10nLanguage {
     }
     pub fn msg_about_tarahi(&self) -> String {
         self.0.msg("about-tarahi", None).unwrap()
+    }
+    pub fn msg_accent_1(&self) -> String {
+        self.0.msg("accent-1", None).unwrap()
+    }
+    pub fn msg_accent_2(&self) -> String {
+        self.0.msg("accent-2", None).unwrap()
+    }
+    pub fn msg_accent_3(&self) -> String {
+        self.0.msg("accent-3", None).unwrap()
+    }
+    pub fn msg_accent_4(&self) -> String {
+        self.0.msg("accent-4", None).unwrap()
+    }
+    pub fn msg_accent_5(&self) -> String {
+        self.0.msg("accent-5", None).unwrap()
+    }
+    pub fn msg_accent_6(&self) -> String {
+        self.0.msg("accent-6", None).unwrap()
     }
     /// $what (String) - the action name
     /// $why (String) - the deferral reason
@@ -9511,6 +9760,36 @@ impl L10nLanguage {
     pub fn msg_code(&self) -> String {
         self.0.msg("code", None).unwrap()
     }
+    pub fn msg_color_blue(&self) -> String {
+        self.0.msg("color-blue", None).unwrap()
+    }
+    pub fn msg_color_dark_blue(&self) -> String {
+        self.0.msg("color-dark-blue", None).unwrap()
+    }
+    pub fn msg_color_dark_red(&self) -> String {
+        self.0.msg("color-dark-red", None).unwrap()
+    }
+    pub fn msg_color_green(&self) -> String {
+        self.0.msg("color-green", None).unwrap()
+    }
+    pub fn msg_color_light_blue(&self) -> String {
+        self.0.msg("color-light-blue", None).unwrap()
+    }
+    pub fn msg_color_light_green(&self) -> String {
+        self.0.msg("color-light-green", None).unwrap()
+    }
+    pub fn msg_color_orange(&self) -> String {
+        self.0.msg("color-orange", None).unwrap()
+    }
+    pub fn msg_color_purple(&self) -> String {
+        self.0.msg("color-purple", None).unwrap()
+    }
+    pub fn msg_color_red(&self) -> String {
+        self.0.msg("color-red", None).unwrap()
+    }
+    pub fn msg_color_yellow(&self) -> String {
+        self.0.msg("color-yellow", None).unwrap()
+    }
     /// $family (String) - the committed family name
     pub fn msg_combo_font_substituted<F0: AsRef<str>>(&self, family: F0) -> String {
         let mut _args = FluentArgs::new();
@@ -9528,18 +9807,6 @@ impl L10nLanguage {
     }
     pub fn msg_color(&self) -> String {
         self.0.msg("color", None).unwrap()
-    }
-    pub fn msg_color_fill_bkgnd_window(&self) -> String {
-        self.0.msg("color-fill-bkgnd-window", None).unwrap()
-    }
-    pub fn msg_color_fill_window(&self) -> String {
-        self.0.msg("color-fill-window", None).unwrap()
-    }
-    pub fn msg_color_line_window(&self) -> String {
-        self.0.msg("color-line-window", None).unwrap()
-    }
-    pub fn msg_color_text_window(&self) -> String {
-        self.0.msg("color-text-window", None).unwrap()
     }
     pub fn msg_colors(&self) -> String {
         self.0.msg("colors", None).unwrap()
@@ -10598,6 +10865,40 @@ impl L10nLanguage {
     }
     pub fn msg_no_matching_commands(&self) -> String {
         self.0.msg("no-matching-commands", None).unwrap()
+    }
+    pub fn msg_palette_color_label(&self) -> String {
+        self.0.msg("palette-color-label", None).unwrap()
+    }
+    pub fn msg_palette_more_colors(&self) -> String {
+        self.0.msg("palette-more-colors", None).unwrap()
+    }
+    pub fn msg_palette_name<'a, F0: Into<FluentValue<'a>>, F1: Into<FluentValue<'a>>>(
+        &self,
+        slot: F0,
+        shade: F1,
+    ) -> String {
+        let mut _args = FluentArgs::new();
+        _args.set("slot", slot);
+        _args.set("shade", shade);
+        self.0.msg("palette-name", Some(_args)).unwrap()
+    }
+    pub fn msg_palette_no_fill(&self) -> String {
+        self.0.msg("palette-no-fill", None).unwrap()
+    }
+    pub fn msg_palette_no_line(&self) -> String {
+        self.0.msg("palette-no-line", None).unwrap()
+    }
+    pub fn msg_palette_recent_colors(&self) -> String {
+        self.0.msg("palette-recent-colors", None).unwrap()
+    }
+    pub fn msg_palette_standard_colors(&self) -> String {
+        self.0.msg("palette-standard-colors", None).unwrap()
+    }
+    pub fn msg_palette_theme_colors(&self) -> String {
+        self.0.msg("palette-theme-colors", None).unwrap()
+    }
+    pub fn msg_palette_use_default(&self) -> String {
+        self.0.msg("palette-use-default", None).unwrap()
     }
     pub fn msg_pause_recording(&self) -> String {
         self.0.msg("pause-recording", None).unwrap()
@@ -12637,6 +12938,21 @@ impl L10nLanguage {
     pub fn msg_set_proofing_language_planned(&self) -> String {
         self.0.msg("set-proofing-language-planned", None).unwrap()
     }
+    pub fn msg_shade_darker_25(&self) -> String {
+        self.0.msg("shade-darker-25", None).unwrap()
+    }
+    pub fn msg_shade_darker_50(&self) -> String {
+        self.0.msg("shade-darker-50", None).unwrap()
+    }
+    pub fn msg_shade_lighter_40(&self) -> String {
+        self.0.msg("shade-lighter-40", None).unwrap()
+    }
+    pub fn msg_shade_lighter_60(&self) -> String {
+        self.0.msg("shade-lighter-60", None).unwrap()
+    }
+    pub fn msg_shade_lighter_80(&self) -> String {
+        self.0.msg("shade-lighter-80", None).unwrap()
+    }
     pub fn msg_shape_behavior_planned(&self) -> String {
         self.0.msg("shape-behavior-planned", None).unwrap()
     }
@@ -12868,6 +13184,18 @@ impl L10nLanguage {
     }
     pub fn msg_slide_show_f5(&self) -> String {
         self.0.msg("slide-show-f5", None).unwrap()
+    }
+    pub fn msg_slot_background_1(&self) -> String {
+        self.0.msg("slot-background-1", None).unwrap()
+    }
+    pub fn msg_slot_background_2(&self) -> String {
+        self.0.msg("slot-background-2", None).unwrap()
+    }
+    pub fn msg_slot_text_1(&self) -> String {
+        self.0.msg("slot-text-1", None).unwrap()
+    }
+    pub fn msg_slot_text_2(&self) -> String {
+        self.0.msg("slot-text-2", None).unwrap()
     }
     pub fn msg_small_arrow(&self) -> String {
         self.0.msg("small-arrow", None).unwrap()
@@ -13513,6 +13841,12 @@ impl L10nLanguage {
         _args.set("n", n.into());
         self.0.msg("undo-disband-container", Some(_args)).unwrap()
     }
+    pub fn msg_undo_fill_bkgnd(&self) -> String {
+        self.0.msg("undo-fill-bkgnd", None).unwrap()
+    }
+    pub fn msg_undo_fill_color(&self) -> String {
+        self.0.msg("undo-fill-color", None).unwrap()
+    }
     /// $sid (Number) - connector shape id
     /// $end (String) - localized endpoint word
     pub fn msg_undo_glue_connector<F0: Into<FluentNumber>, F1: AsRef<str>>(
@@ -13530,6 +13864,9 @@ impl L10nLanguage {
         let mut _args = FluentArgs::new();
         _args.set("l", l.as_ref());
         self.0.msg("undo-l", Some(_args)).unwrap()
+    }
+    pub fn msg_undo_line_color(&self) -> String {
+        self.0.msg("undo-line-color", None).unwrap()
     }
     /// $id (Number) - connector id
     pub fn msg_undo_move_connector<F0: Into<FluentNumber>>(&self, id: F0) -> String {

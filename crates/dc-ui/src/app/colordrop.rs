@@ -208,41 +208,44 @@ pub(crate) fn grid_colors(scheme: &ThemeSchemeColors) -> Vec<Vec<egui::Color32>>
 }
 
 /// The grid swatches' accessible names, 454-D6's slot+step law —
-/// base rows carry the bare slot, shaded rows the step. TEMP English:
-/// C14 routes the slot and step catalog messages over this shape.
-#[allow(dead_code)]
-pub(crate) fn grid_names_en() -> Vec<Vec<String>> {
-    let slots = [
-        "Background 1",
-        "Text 1",
-        "Background 2",
-        "Text 2",
-        "Accent 1",
-        "Accent 2",
-        "Accent 3",
-        "Accent 4",
-        "Accent 5",
-        "Accent 6",
+/// base rows carry the bare slot, shaded rows the composite the
+/// catalog orders (`palette-name`).
+pub(crate) fn grid_names(s: &'static crate::l10n::L10nLanguage) -> Vec<Vec<String>> {
+    let slot_names = [
+        s.msg_slot_background_1(),
+        s.msg_slot_text_1(),
+        s.msg_slot_background_2(),
+        s.msg_slot_text_2(),
+        s.msg_accent_1(),
+        s.msg_accent_2(),
+        s.msg_accent_3(),
+        s.msg_accent_4(),
+        s.msg_accent_5(),
+        s.msg_accent_6(),
     ];
-    let steps = [
-        "",
-        "Lighter 80%",
-        "Lighter 60%",
-        "Lighter 40%",
-        "Darker 25%",
-        "Darker 50%",
+    let step_names = [
+        None,
+        Some(s.msg_shade_lighter_80()),
+        Some(s.msg_shade_lighter_60()),
+        Some(s.msg_shade_lighter_40()),
+        Some(s.msg_shade_darker_25()),
+        Some(s.msg_shade_darker_50()),
     ];
+    // Fluent wraps each interpolation in bidi-isolate marks (U+2066
+    // .. U+2069) — invisible, but they would pollute the a11y names
+    // and break label matching.
+    let clean = |name: String| {
+        name.chars()
+            .filter(|c| !matches!(c, '\u{2066}'..='\u{2069}'))
+            .collect()
+    };
     (0..GRID_STEPS.len())
         .map(|row| {
-            GRID_SLOTS
+            slot_names
                 .iter()
-                .enumerate()
-                .map(|(col, _)| {
-                    if steps[row].is_empty() {
-                        slots[col].to_string()
-                    } else {
-                        format!("{}, {}", slots[col], steps[row])
-                    }
+                .map(|slot| match step_names[row].as_ref() {
+                    None => clean(slot.clone()),
+                    Some(shade) => clean(s.msg_palette_name(slot, shade)),
                 })
                 .collect()
         })
@@ -400,7 +403,15 @@ impl super::App {
             )));
         }
         if !cmds.is_empty() {
-            self.apply(Macro::new(format!("set {cell_name}"), cmds));
+            let s = crate::i18n::strs();
+            let label = match target {
+                ColorTarget::Fill => s.msg_undo_fill_color(),
+                ColorTarget::FillBkgnd => s.msg_undo_fill_bkgnd(),
+                ColorTarget::Line => s.msg_undo_line_color(),
+                // Handled by the row write above.
+                ColorTarget::Text => unreachable!("text color writes a row cell"),
+            };
+            self.apply(Macro::new(label, cmds));
         }
     }
 }
@@ -492,21 +503,35 @@ pub(crate) fn color_ctx_for(
     }
 }
 
-/// The Standard Colors row, C0 §4's sampled ten with the Office
-/// names (454-D6).
+/// The Standard Colors row, C0 §4's sampled ten (454-D6 keeps the
+/// Office names — routed per catalog by [`standard_color_name`]).
 #[allow(dead_code)] // C10's popup paints it
-pub(crate) const STANDARD_COLORS: [(&str, &str); 10] = [
-    ("#C00000", "Dark Red"),
-    ("#FF0000", "Red"),
-    ("#FFC000", "Orange"),
-    ("#FFFF00", "Yellow"),
-    ("#92D050", "Light Green"),
-    ("#00B050", "Green"),
-    ("#00B0F0", "Light Blue"),
-    ("#0070C0", "Blue"),
-    ("#002060", "Dark Blue"),
-    ("#7030A0", "Purple"),
+pub(crate) const STANDARD_COLORS: [&str; 10] = [
+    "#C00000", "#FF0000", "#FFC000", "#FFFF00", "#92D050", "#00B050", "#00B0F0", "#0070C0",
+    "#002060", "#7030A0",
 ];
+
+/// The routed Office name for a Standard Color hex — unknown hexes
+/// fall to the hex itself (Recent Colors carries arbitrary picks).
+#[allow(dead_code)]
+pub(crate) fn standard_color_name(
+    hex: &str,
+    s: &'static crate::l10n::L10nLanguage,
+) -> String {
+    match hex {
+        "#C00000" => s.msg_color_dark_red(),
+        "#FF0000" => s.msg_color_red(),
+        "#FFC000" => s.msg_color_orange(),
+        "#FFFF00" => s.msg_color_yellow(),
+        "#92D050" => s.msg_color_light_green(),
+        "#00B050" => s.msg_color_green(),
+        "#00B0F0" => s.msg_color_light_blue(),
+        "#0070C0" => s.msg_color_blue(),
+        "#002060" => s.msg_color_dark_blue(),
+        "#7030A0" => s.msg_color_purple(),
+        other => other.to_string(),
+    }
+}
 
 impl super::App {
     /// #454 C10 (DS-025): the app-owned palette popup hanging off the
@@ -535,26 +560,29 @@ impl super::App {
             Some(ed) => ed.doc.theme_scheme_colors(),
             None => ThemeSchemeColors::default(),
         };
+        let s = crate::i18n::strs();
         let grid = grid_colors(&scheme);
-        let grid_names = grid_names_en();
+        let grid_names = grid_names(s);
         let standard: Vec<(String, String)> = STANDARD_COLORS
             .iter()
-            .map(|(hex, name)| (hex.to_string(), name.to_string()))
+            .map(|hex| (hex.to_string(), standard_color_name(hex, s)))
             .collect();
         let recent = self.recent_colors.clone();
         let current = self.uniform_target_color(target);
         let params = crate::ribbon::palette::PaletteParams {
-            // TEMP English — C14 routes the section headers.
-            use_default: "Use Default".into(),
-            theme_colors: "Theme Colors".into(),
-            standard_colors: "Standard Colors".into(),
-            recent_colors: "Recent Colors".into(),
+            use_default: s.msg_palette_use_default(),
+            theme_colors: s.msg_palette_theme_colors(),
+            standard_colors: s.msg_palette_standard_colors(),
+            recent_colors: s.msg_palette_recent_colors(),
             none_label: match target {
-                ColorTarget::Fill | ColorTarget::FillBkgnd => Some("No Fill".into()),
-                ColorTarget::Line => Some("No Line".into()),
-                ColorTarget::Text => None,
+                // The pane's Background target has no none row — its
+                // "none" would have to mean the fill's pattern, which
+                // is the Fill palette's row to write.
+                ColorTarget::Fill => Some(s.msg_palette_no_fill()),
+                ColorTarget::Line => Some(s.msg_palette_no_line()),
+                ColorTarget::Text | ColorTarget::FillBkgnd => None,
             },
-            more_colors: "More Colors…".into(),
+            more_colors: s.msg_palette_more_colors(),
             grid: &grid,
             grid_names: &grid_names,
             standard: &standard,
@@ -701,7 +729,7 @@ impl super::App {
         let mut open = true;
         let mut cancel = false;
         let mut commit: Option<String> = None;
-        egui::Window::new("More Colors…")
+        egui::Window::new(crate::i18n::strs().msg_palette_more_colors())
             .id(egui::Id::unique("dc-more-colors"))
             .open(&mut open)
             .show(ctx, |ui| {
@@ -709,7 +737,7 @@ impl super::App {
                 // the draft back — the two stay one value.
                 let before = session.draft;
                 ui.horizontal(|ui| {
-                    ui.label("Color:");
+                    ui.label(crate::i18n::strs().msg_palette_color_label());
                     egui::color_picker::color_edit_button_srgb(ui, &mut session.draft);
                     let hex_label = crate::i18n::strs().msg_hex();
                     let r = ui.add(

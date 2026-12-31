@@ -644,8 +644,6 @@ pub struct App {
     /// The last canvas click placed a stencil master — a double-click
     /// completing that click pair must not open a text editor.
     placed_last_click: bool,
-    /// Fill/Line color palette target (opened from the ribbon).
-    color_pick: Option<ColorTarget>,
     /// #454 C6: the palette's Recent Colors — in-session (never
     /// persisted), bounded, newest first, deduped. Every explicit
     /// palette pick (literal or theme, resolved) pushes its hex.

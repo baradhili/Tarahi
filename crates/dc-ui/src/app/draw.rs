@@ -273,7 +273,6 @@ impl App {
         self.task_panes_menu(&ctx);
         self.find_menu(&ctx);
         self.select_menu(&ctx);
-        self.color_palette_window(&ctx);
         self.more_colors_window(&ctx);
         self.palette_popup(&ctx);
 
