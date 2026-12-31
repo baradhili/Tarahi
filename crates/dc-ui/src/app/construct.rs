@@ -314,6 +314,7 @@ impl App {
             text_edit: None,
             placed_last_click: false,
             color_pick: None,
+            recent_colors: Vec::new(),
             recent: RecentFiles::ephemeral(),
             quick_shapes: crate::quickshapes::QuickShapes::ephemeral(),
             snap_strength_store: crate::snap::SnapStrengthStore::ephemeral(),

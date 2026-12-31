@@ -646,6 +646,10 @@ pub struct App {
     placed_last_click: bool,
     /// Fill/Line color palette target (opened from the ribbon).
     color_pick: Option<ColorTarget>,
+    /// #454 C6: the palette's Recent Colors — in-session (never
+    /// persisted), bounded, newest first, deduped. Every explicit
+    /// palette pick (literal or theme, resolved) pushes its hex.
+    recent_colors: Vec<String>,
     /// Most-recently-used files (start screen + backstage Open page).
     /// Ephemeral in the headless constructors; `App::new` swaps in the
     /// persistent on-disk list.

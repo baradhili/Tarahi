@@ -11,6 +11,23 @@ use super::*;
 use vsdx::formula::Env;
 use vsdx::model::ThemeSchemeColors;
 
+/// #454 C6: the Recent Colors bound (DS-025: "bounded, newest first").
+#[allow(dead_code)] // the palette popup (C7) paints the list
+pub(crate) const RECENT_COLORS_CAP: usize = 10;
+
+/// Normalize a colour string to the `#RRGGBB` form Recent Colors
+/// stores: trimmed, `#`-prefixed, upper-cased hex. `None` when it is
+/// not a six-digit hex at all.
+#[allow(dead_code)] // C9's More Colors entry path shares it
+pub(crate) fn normalize_hex(hex: &str) -> Option<String> {
+    let t = hex.trim().trim_start_matches('#');
+    if t.len() == 6 && t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("#{}", t.to_ascii_uppercase()))
+    } else {
+        None
+    }
+}
+
 /// The Theme Colors grid's ten columns (C0 §3; the rasters' column
 /// order — Background 1, Text 1, Background 2, Text 2, Accent 1–6).
 #[allow(dead_code)] // C5 (apply_palette_pick) is the caller; C3 ships the forms
@@ -224,9 +241,30 @@ impl super::App {
             };
             let (v, f) = write_for(target, pick, &scheme);
             self.commit_color_cells(target, &v, f.as_deref());
+            // Every explicit pick pushes its resolved hex (C6) — a
+            // theme pick's Recent entry is the FIXED resolved color,
+            // the acceptance criterion's "Standard/Recent fixed". Use
+            // Default is a reset, not a colour pick, and pushes none.
+            if matches!(pick, Pick::Theme(..)) {
+                self.push_recent_color(&v);
+            }
             return;
         };
         self.apply_color(target, hex);
+        self.push_recent_color(hex);
+    }
+
+    /// #454 C6: push one hex onto the in-session Recent Colors —
+    /// normalized `#RRGGBB`, newest first, deduped, bounded at ten.
+    /// Unparseable strings never enter the list.
+    fn push_recent_color(&mut self, hex: &str) {
+        let norm = normalize_hex(hex);
+        let Some(norm) = norm else {
+            return;
+        };
+        self.recent_colors.retain(|c| *c != norm);
+        self.recent_colors.insert(0, norm);
+        self.recent_colors.truncate(RECENT_COLORS_CAP);
     }
 
     /// Commit one `(V, F)` colour cell across the selection — the
@@ -582,5 +620,87 @@ mod app_tests {
             c.f.as_deref(),
             Some("THEMEGUARD(THEMEVAL(\"BackgroundColor\"))")
         );
+    }
+}
+
+/// C6's law, in-module: newest first, deduped (case-insensitively),
+/// bounded at ten, garbage never enters — and a literal pick through
+/// the commit entry pushes while Use Default does not.
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+
+    #[test]
+    fn recent_push_is_newest_first_deduped_and_bounded() {
+        let mut app = App::with_doc_opt(None);
+        app.do_new();
+        for hex in ["#FF0000", "#00b050", "#ff0000", "#123456"] {
+            app.push_recent_color(hex);
+        }
+        assert_eq!(
+            app.recent_colors,
+            vec![
+                "#123456".to_string(),
+                "#FF0000".to_string(),
+                "#00B050".to_string()
+            ],
+            "newest first, deduped case-insensitively, normalized"
+        );
+        for i in 0..RECENT_COLORS_CAP + 4 {
+            app.push_recent_color(&format!("#{i:06X}"));
+        }
+        assert_eq!(app.recent_colors.len(), RECENT_COLORS_CAP, "bounded");
+        assert_eq!(app.recent_colors[0], format!("#{:06X}", RECENT_COLORS_CAP + 3), "the newest leads");
+        assert!(!app.recent_colors.contains(&"#FF0000".to_string()), "the old entries fell off");
+    }
+
+    #[test]
+    fn garbage_never_enters_recent() {
+        let mut app = App::with_doc_opt(None);
+        app.do_new();
+        for junk in ["", "nothex", "#12345", "#GGGGGG", "1234567"] {
+            app.push_recent_color(junk);
+        }
+        assert!(app.recent_colors.is_empty(), "unparseable strings are skipped");
+    }
+
+    #[test]
+    fn explicit_picks_push_and_use_default_does_not() {
+        let (mut app, page_id) = {
+            let mut app = App::with_doc_opt(None);
+            app.do_new();
+            let sh = Shape {
+                id: 1,
+                ..Shape::default()
+            };
+            let page_id;
+            {
+                let ed = app.ed.as_mut().unwrap();
+                page_id = ed.doc.pages[0].id;
+                ed.doc.pages[0].shapes.push(sh);
+            }
+            app.sel = Some((page_id, 1));
+            app.sel_set = vec![(page_id, 1)];
+            (app, page_id)
+        };
+        app.apply_palette_pick(ColorTarget::Line, &Pick::Literal("#FF0000".into()));
+        assert_eq!(app.recent_colors, vec!["#FF0000".to_string()]);
+        app.apply_palette_pick(
+            ColorTarget::Line,
+            &Pick::Theme(ThemeSlot::Accent(1), ShadeStep::Base),
+        );
+        assert_eq!(
+            app.recent_colors[0],
+            slot_hex(&ThemeSchemeColors::default(), ThemeSlot::Accent(1)),
+            "a theme pick pushes its resolved hex"
+        );
+        let len = app.recent_colors.len();
+        app.apply_palette_pick(ColorTarget::Line, &Pick::Default);
+        assert_eq!(
+            app.recent_colors.len(),
+            len,
+            "Use Default is not an explicit colour pick"
+        );
+        let _ = page_id;
     }
 }
