@@ -86,7 +86,10 @@ fn fill_button_palette_opens_commits_and_closes() {
     );
     assert_eq!(h.state().debug_undo_len(), undo0 + 1, "one undo step");
 
-    // COMMIT (theme grid): the THEMEVAL pair on the sheet cell.
+    // COMMIT (theme grid): the THEMEVAL pair on the sheet cell — and
+    // the cached V is the ENGINE's own resolution (Office-default
+    // accent5 4672C4, TINT −24), never a stale leftover (CodeRabbit
+    // round 2).
     h.get_by_label("Fill").click();
     h.run();
     h.get_by_label("Accent 5, Darker 25%").click();
@@ -97,10 +100,42 @@ fn fill_button_palette_opens_commits_and_closes() {
         Some("THEMEGUARD(TINT(THEMEVAL(\"AccentColor5\"),-24))"),
         "the theme pick commits the formula"
     );
-    assert!(
-        cell.map(|(v, _)| v).is_some_and(|v| v.starts_with('#')),
-        "the cached V carries the resolved color"
+    let e = vsdx::formula::Env::new();
+    let tinted = vsdx::formula::eval("TINT(RGB(70,114,196),-24)", &e)
+        .unwrap()
+        .as_f64()
+        .unwrap() as u32;
+    assert_eq!(
+        cell.map(|(v, _)| v),
+        Some(format!(
+            "#{:02X}{:02X}{:02X}",
+            tinted >> 16,
+            (tinted >> 8) & 0xFF,
+            tinted & 0xFF
+        )),
+        "the cached V is the engine's resolved color for the pick"
     );
+
+    // A LITERAL pick REPLACES the formula cell wholesale — the write
+    // is not refused by the guard formula (CodeRabbit round 2's
+    // formula-protection question): the V-only cell lands as one undo
+    // step and the picks stack one per undo entry.
+    h.get_by_label("Fill").click();
+    h.run();
+    h.get_by_label("Red").click();
+    h.run();
+    let cell = h.state().debug_cell(page, shape, "FillForegnd");
+    assert_eq!(
+        cell.as_ref().map(|(v, _)| v.as_str()),
+        Some("#FF0000"),
+        "the literal replaces the guarded cell"
+    );
+    let f = cell.map(|(_, f)| f).unwrap_or_default();
+    assert!(
+        f.is_empty(),
+        "the replacement clears the guard formula (the merged cell keeps an empty F)"
+    );
+    assert_eq!(h.state().debug_undo_len(), undo0 + 3, "one step per pick");
 
     // NO FILL: the pane's none cell.
     h.get_by_label("Fill").click();

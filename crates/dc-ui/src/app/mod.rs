@@ -660,6 +660,12 @@ pub struct App {
     /// #454 C10: the paint-time capture of the palette host button's
     /// rect — the dispatch anchors the popup below it.
     palette_anchor: Option<egui::Rect>,
+    /// #454 C10 (CodeRabbit round 2): THIS frame's per-host captures —
+    /// each colour control records its own rect, keyed by action, so
+    /// the dispatch anchors the popup below the control that was
+    /// actually clicked (the last-writer-wins single rect was Line's
+    /// for all three on Home).
+    palette_anchors: Vec<(crate::ribbon::Action, egui::Rect)>,
     /// #454 C11: the colour bars' snapshot cache, keyed by the
     /// selection key (the textfmt_cache law).
     color_cache: Option<(crate::app::selvalue::SelKey, crate::ribbon::control::ColorCtx)>,

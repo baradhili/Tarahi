@@ -317,6 +317,7 @@ impl App {
             palette_open: None,
             more_colors: None,
             palette_anchor: None,
+            palette_anchors: Vec::new(),
             color_cache: None,
             recent: RecentFiles::ephemeral(),
             quick_shapes: crate::quickshapes::QuickShapes::ephemeral(),

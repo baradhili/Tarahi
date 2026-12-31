@@ -294,9 +294,16 @@ impl App {
             // #454 C10: the three colour buttons are Menu-kind
             // palette hosts — the dispatch parks the target and the
             // shell paints the app-owned popup below the button's
-            // paint-time rect (`palette_anchor`). The Format pane's
-            // rows keep the floating window until C12 retires it.
+            // paint-time rect (the per-host capture, resolved by the
+            // dispatched action — CodeRabbit round 2: the last-writer
+            // single rect anchored every popup at Line's). The Format
+            // pane hosts its rows directly (C12).
             Action::FillMenu | Action::LineMenu | Action::TextColorMenu => {
+                self.palette_anchor = self
+                    .palette_anchors
+                    .iter()
+                    .find(|(host, _)| *host == a)
+                    .map(|(_, r)| *r);
                 self.palette_open = Some(match a {
                     Action::FillMenu => ColorTarget::Fill,
                     Action::LineMenu => ColorTarget::Line,
@@ -1337,7 +1344,7 @@ impl App {
         let badges = &mut self.keytips.badges;
         // #454 C10: the palette host buttons' rects — the dispatch
         // anchors the popup below the control's paint-time rect.
-        let mut palette_rect: Option<egui::Rect> = None;
+        let mut palette_rects: Vec<(crate::ribbon::Action, egui::Rect)> = Vec::new();
         let mut arrow_popups = std::mem::take(&mut self.arrow_popups);
         arrow_popups.clear();
         crate::ribbon::content_row(
@@ -1373,7 +1380,7 @@ impl App {
                             | crate::ribbon::Action::TextColorMenu
                     )
                 {
-                    palette_rect = Some(r);
+                    palette_rects.push((b.action, r));
                 }
                 // #452 (I2): the arrow zone of a zoned Split is its
                 // own badge — dropdown-suffixed label, and a Hit that
@@ -1404,7 +1411,7 @@ impl App {
             },
         );
         self.arrow_popups = arrow_popups;
-        self.palette_anchor = palette_rect;
+        self.palette_anchors = palette_rects;
         self.keytips.content_rect = Some(ui.max_rect());
         if let Some(label) = launcher {
             self.status = crate::i18n::strs().msg_label_dialog_planned_for_a_later(label);
