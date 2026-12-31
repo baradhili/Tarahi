@@ -1200,3 +1200,111 @@ fn submenu_opens_from_the_keyboard() {
         "the cascade closes once focus leaves the row and its child"
     );
 }
+
+/// #454 C7: the sectioned colour palette's paint — sections in the
+/// raster order, the 6×10 theme grid, the ten standard swatches, the
+/// recent row, the none and More Colors… rows, the current colour's
+/// accent outline. The grid colors here are fixture values (the
+/// resolution path is colordrop's own unit tests); the golden pins
+/// the LAYOUT and the chrome.
+#[test]
+fn palette_paints_the_sectioned_grid() {
+    dc_ui::i18n::pin_english();
+    use dc_ui::ribbon::palette::{palette_ui, PaletteParams};
+    // Six rows of ten: base / L80 / L60 / L40 / D25 / D50 across the
+    // Office-default columns, hand-resolved from the C0 constants.
+    let col = |base: &str, steps: [&str; 5]| -> Vec<egui::Color32> {
+        let mut v = vec![egui::Color32::from_hex(base).unwrap()];
+        v.extend(steps.iter().map(|s| egui::Color32::from_hex(s).unwrap()));
+        v
+    };
+    let grid = vec![
+        col("#FFFFFF", ["#F2F2F2", "#D9D9D9", "#BFBFBF", "#404040", "#000000"]),
+        col("#000000", ["#7F7F7F", "#595959", "#3F3F3F", "#262626", "#0D0D0D"]),
+        col("#E7E6E6", ["#F7F7F6", "#EFEFED", "#D0CECD", "#A6A5A4", "#595959"]),
+        col("#44546A", ["#D6DCE4", "#ADB9CA", "#8496B0", "#67748B", "#333F4F"]),
+        col("#5B9BD5", ["#DEEBF7", "#BD D7EE".replace(' ', "").as_str(), "#9DC3E6", "#2E75B6", "#1F4E79"]),
+        col("#ED7D31", ["#FBE5D6", "#F7CBAC", "#F4B183", "#C55A11", "#833C00"]),
+    ];
+    // The a11y names, 454-D6's slot+step law: the base row is the
+    // bare slot, the shaded rows carry the step.
+    let steps = ["", "Lighter 80%", "Lighter 60%", "Lighter 40%", "Darker 25%", "Darker 50%"];
+    let cols = [
+        "Background 1",
+        "Text 1",
+        "Background 2",
+        "Text 2",
+        "Accent 1",
+        "Accent 2",
+        "Accent 3",
+        "Accent 4",
+        "Accent 5",
+        "Accent 6",
+    ];
+    let grid_names: Vec<Vec<String>> = (0..6)
+        .map(|row| {
+            (0..10)
+                .map(|c| {
+                    if steps[row].is_empty() {
+                        cols[c].to_string()
+                    } else {
+                        format!("{}, {}", cols[c], steps[row])
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let standard: Vec<(String, String)> = [
+        ("#C00000", "Dark Red"),
+        ("#FF0000", "Red"),
+        ("#FFC000", "Orange"),
+        ("#FFFF00", "Yellow"),
+        ("#92D050", "Light Green"),
+        ("#00B050", "Green"),
+        ("#00B0F0", "Light Blue"),
+        ("#0070C0", "Blue"),
+        ("#002060", "Dark Blue"),
+        ("#7030A0", "Purple"),
+    ]
+    .iter()
+    .map(|(h, n)| (h.to_string(), n.to_string()))
+    .collect();
+    let recent = vec![
+        "#FACCA7".to_string(),
+        "#4E8EC2".to_string(),
+        "#92D050".to_string(),
+    ];
+    let params = PaletteParams {
+        use_default: "Use Default".into(),
+        theme_colors: "Theme Colors".into(),
+        standard_colors: "Standard Colors".into(),
+        recent_colors: "Recent Colors".into(),
+        none_label: Some("No Fill".into()),
+        more_colors: "More Colors…".into(),
+        grid: &grid,
+        grid_names: &grid_names,
+        standard: &standard,
+        recent: &recent,
+        // The current colour IS a grid swatch (accent 1 base) — its
+        // cell carries the accent outline in the golden.
+        current: Some(egui::Color32::from_hex("#5B9BD5").unwrap()),
+    };
+    let mut picks: Vec<dc_ui::ribbon::palette::PalettePick> = Vec::new();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(280.0, 420.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install(ui.ctx());
+            let mut on = |pick: dc_ui::ribbon::palette::PalettePick| {
+                picks.push(pick);
+            };
+            palette_ui(ui, &params, &mut on);
+        });
+    h.run();
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_color_palette",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}

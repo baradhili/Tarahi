@@ -24,6 +24,7 @@ pub mod developer;
 pub mod dropdown;
 pub mod home;
 pub mod insert;
+pub mod palette;
 pub mod review;
 pub mod view;
 
