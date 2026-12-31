@@ -131,19 +131,25 @@ pub(crate) fn paint_color_bar(ui: &egui::Ui, icon_r: egui::Rect, bar: ColorBar, 
         ColorBar::Slashed | ColorBar::DoubleSlashed => {
             painter.rect_filled(bar_r, 1.0, egui::Color32::WHITE);
             painter.rect_stroke(bar_r, 1.0, hair, egui::StrokeKind::Middle);
-            // One diagonal for none; two parallel for mixed.
-            let slash = |x_off: f32| {
+            // One full-width diagonal for none; two SHORT separated
+            // diagonals for mixed — both inside the bar (a 3 px offset
+            // of a 12 px span overlapped into one blob and ran past
+            // the edge; CodeRabbit on PR #724).
+            let slash = |x0: f32, x1: f32| {
                 painter.line_segment(
                     [
-                        egui::pos2(bar_r.left() + 2.0 + x_off, bar_r.bottom() - 0.5),
-                        egui::pos2(bar_r.right() - 2.0 + x_off, bar_r.top() + 0.5),
+                        egui::pos2(bar_r.left() + x0, bar_r.bottom() - 0.5),
+                        egui::pos2(bar_r.left() + x1, bar_r.top() + 0.5),
                     ],
                     egui::Stroke::new(1.1, ink),
                 );
             };
-            slash(0.0);
-            if bar == ColorBar::DoubleSlashed {
-                slash(3.0);
+            match bar {
+                ColorBar::Slashed => slash(2.0, 14.0),
+                _ => {
+                    slash(2.0, 6.5);
+                    slash(9.5, 14.0);
+                }
             }
         }
     }

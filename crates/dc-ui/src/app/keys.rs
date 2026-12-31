@@ -150,14 +150,18 @@ impl App {
                     save = true;
                 }
             }
-            if ctrl && i.key_pressed(egui::Key::Z) {
+            // #454: the More Colors picker's hex entry owns the
+            // keyboard when focused — a Ctrl+Z there must not undo
+            // the drawing behind it (CodeRabbit on PR #724).
+            let picker_owns = self.more_colors.is_some();
+            if ctrl && i.key_pressed(egui::Key::Z) && !picker_owns {
                 if i.modifiers.shift {
                     self.do_redo();
                 } else {
                     self.do_undo();
                 }
             }
-            if ctrl && i.key_pressed(egui::Key::Y) {
+            if ctrl && i.key_pressed(egui::Key::Y) && !picker_owns {
                 self.do_redo();
             }
             // #237: zoom to selection (Visio's Zoom ▸ Selected

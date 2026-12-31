@@ -690,8 +690,11 @@ impl super::App {
         // Esc cancels — the session is an app-owned surface and its
         // only other close paths are a commit, Cancel and the ✕
         // (egui's Window::open adds no Esc dismissal; CodeRabbit on
-        // PR #724).
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // PR #724). A higher modal (the Open-and-Repair report) owns
+        // the key first — handle_shortcuts yields to it, so this
+        // check must not fire ahead of it either (CodeRabbit on PR
+        // #724).
+        if self.repair_report.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.more_colors = None;
             return;
         }
