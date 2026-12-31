@@ -145,8 +145,14 @@ pub(crate) fn slot_hex(scheme: &ThemeSchemeColors, slot: ThemeSlot) -> String {
             _ => scheme.accent6.clone(),
         },
     };
-    doc.filter(|c| c.starts_with('#') && c.len() == 7)
-        .unwrap_or_else(|| slot.office_default().to_string())
+    // The renderer's own slot law (dc svg/mod.rs hex()): '#' + six
+    // ASCII hex digits — a multibyte byte-length-7 impostor would
+    // panic tint_via_engine's mid-character slice (CodeRabbit on
+    // #454 round 1).
+    doc.filter(|c| {
+        c.starts_with('#') && c.len() == 7 && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    })
+    .unwrap_or_else(|| slot.office_default().to_string())
 }
 
 /// `#RRGGBB` → the `TINT(RGB(r,g,b),arg)` result through the formula
@@ -501,6 +507,25 @@ mod tests {
         assert_eq!(slot_hex(&scheme, ThemeSlot::Accent(5)), "#123456");
         assert_eq!(slot_hex(&scheme, ThemeSlot::Text2), "#44546A");
         assert_eq!(slot_hex(&bare_scheme(), ThemeSlot::Accent(1)), "#5B9BD5");
+    }
+
+    /// A byte-length-7 NON-ASCII impostor ("#aéabc" — é is two bytes)
+    /// must fall to the Office default like any other garbage: the old
+    /// length-only check passed it and a tinted pick's byte slice then
+    /// panicked mid-character (CodeRabbit on #454 round 1).
+    #[test]
+    fn multibyte_slot_impostor_falls_to_the_default() {
+        let mut scheme = bare_scheme();
+        scheme.accent5 = Some("#a\u{e9}abc".into());
+        assert_eq!(slot_hex(&scheme, ThemeSlot::Accent(5)), "#4672C4");
+        // The whole tinted pick survives — no panic, a valid pair.
+        let (v, f) = write_for(
+            ColorTarget::Fill,
+            &Pick::Theme(ThemeSlot::Accent(5), ShadeStep::Lighter40),
+            &scheme,
+        );
+        assert!(v.starts_with('#') && v.len() == 7);
+        assert!(f.is_some());
     }
 }
 
