@@ -72,6 +72,19 @@ impl App {
     }
 
     pub(super) fn fmt_set_row(&mut self, section: &str, cell: &str, value: &str) {
+        self.fmt_set_row_cell_vf(section, cell, value, None);
+    }
+
+    /// #454 C5: [`Self::fmt_set_row`] carrying the cell's formula —
+    /// the theme picks' Character row-0 write (a literal passes
+    /// `None` and lands byte-identical to [`Self::fmt_set_row`]).
+    pub(super) fn fmt_set_row_cell_vf(
+        &mut self,
+        section: &str,
+        cell: &str,
+        value: &str,
+        f: Option<&str>,
+    ) {
         let targets = self.sel_set.clone();
         let mut cmds: Vec<Box<dyn dc_core::Command>> = Vec::new();
         for (page_id, sid) in targets {
@@ -84,7 +97,11 @@ impl App {
                 0,
                 dc_core::commands::RowSel::Ix(0),
                 cell,
-                vsdx::Cell::value(value.to_owned()),
+                vsdx::Cell {
+                    v: Some(value.to_owned()),
+                    f: f.map(str::to_owned),
+                    ..vsdx::Cell::default()
+                },
             )));
         }
         if !cmds.is_empty() {

@@ -7,7 +7,7 @@
 //! `Analysis/ribbon-colour-dropdown.md`, C0). No `App` here — the
 //! commit entry (C5) applies the pair.
 
-use super::ColorTarget;
+use super::*;
 use vsdx::formula::Env;
 use vsdx::model::ThemeSchemeColors;
 
@@ -203,6 +203,67 @@ pub(crate) fn write_for(
             }
             ColorTarget::Text => ("#000000".into(), Some("THEMEVAL(\"Dark\")".into())),
         },
+    }
+}
+
+impl super::App {
+    /// #454 C5 (DS-025): the palette's commit entry — one Macro per
+    /// pick across the selection. A literal rides today's
+    /// [`App::apply_color`] byte-for-byte (the identical-`Cell`
+    /// criterion, roundtrip-verifiable); a theme pick or Use Default
+    /// commits the `(V, F)` pair [`write_for`] computes against the
+    /// document's own scheme. The palette's No Fill / No Line row is
+    /// C4's [`App::commit_target_none`] — the popup wires that row
+    /// directly (C10).
+    #[allow(dead_code)] // the palette popup (C7/C10) is the caller
+    pub(super) fn apply_palette_pick(&mut self, target: ColorTarget, pick: &Pick) {
+        let Pick::Literal(hex) = pick else {
+            let scheme = match self.ed.as_ref() {
+                Some(ed) => ed.doc.theme_scheme_colors(),
+                None => ThemeSchemeColors::default(),
+            };
+            let (v, f) = write_for(target, pick, &scheme);
+            self.commit_color_cells(target, &v, f.as_deref());
+            return;
+        };
+        self.apply_color(target, hex);
+    }
+
+    /// Commit one `(V, F)` colour cell across the selection — the
+    /// sheet-cell path of [`App::apply_color`] generalized to carry a
+    /// formula, one Macro, the same undo-label law.
+    fn commit_color_cells(&mut self, target: ColorTarget, v: &str, f: Option<&str>) {
+        let cell_name = match target {
+            // Text stays the Character row-0 SetRowCell write (#73):
+            // first-edit materialization seeds the row, the formula
+            // rides the same row cell.
+            ColorTarget::Text => {
+                self.fmt_set_row_cell_vf("Character", "Color", v, f);
+                return;
+            }
+            ColorTarget::Fill => "FillForegnd",
+            ColorTarget::FillBkgnd => "FillBkgnd",
+            ColorTarget::Line => "LineColor",
+        };
+        let targets = self.sel_set.clone();
+        let mut cmds: Vec<Box<dyn dc_core::Command>> = Vec::new();
+        for (page_id, sid) in targets {
+            cmds.push(Box::new(SetCell::new(
+                Scope::Shape {
+                    page: page_id,
+                    shape: sid,
+                },
+                cell_name,
+                vsdx::Cell {
+                    v: Some(v.to_owned()),
+                    f: f.map(str::to_owned),
+                    ..vsdx::Cell::default()
+                },
+            )));
+        }
+        if !cmds.is_empty() {
+            self.apply(Macro::new(format!("set {cell_name}"), cmds));
+        }
     }
 }
 
@@ -402,5 +463,124 @@ mod tests {
         assert_eq!(slot_hex(&scheme, ThemeSlot::Accent(5)), "#123456");
         assert_eq!(slot_hex(&scheme, ThemeSlot::Text2), "#44546A");
         assert_eq!(slot_hex(&bare_scheme(), ThemeSlot::Accent(1)), "#5B9BD5");
+    }
+}
+
+/// The C5 gate, in-module: a literal pick through the entry writes
+/// the IDENTICAL `Cell` the old `apply_color` path wrote, and a theme
+/// pick lands its `THEMEGUARD(THEMEVAL(…))` pair as one undo step.
+#[cfg(test)]
+mod app_tests {
+    use super::*;
+    use vsdx::model::Shape;
+
+    fn app_with_two_selected_rects() -> (App, i64) {
+        let mut app = App::with_doc_opt(None);
+        app.do_new();
+        let mk = |id: i64| Shape {
+            id,
+            ..Shape::default()
+        };
+        let page_id;
+        {
+            let ed = app.ed.as_mut().unwrap();
+            page_id = ed.doc.pages[0].id;
+            ed.doc.pages[0].shapes.push(mk(1));
+            ed.doc.pages[0].shapes.push(mk(2));
+        }
+        app.sel = Some((page_id, 1));
+        app.sel_set = vec![(page_id, 1), (page_id, 2)];
+        (app, page_id)
+    }
+
+    fn cell_of(app: &App, page_id: i64, sid: i64, name: &str) -> Option<vsdx::Cell> {
+        app.ed.as_ref().unwrap().doc.pages
+            .iter()
+            .find(|p| p.id == page_id)
+            .unwrap()
+            .shapes
+            .iter()
+            .find(|s| s.id == sid)
+            .unwrap()
+            .sheet
+            .cell(name)
+            .cloned()
+    }
+
+    /// The literal pick's write is byte-identical to the window's
+    /// (plan §5.3 — the roundtrip-verifiable criterion).
+    #[test]
+    fn literal_pick_writes_the_cell_the_old_path_wrote() {
+        let (mut app, page_id) = app_with_two_selected_rects();
+        // The old path on the primary shape, the entry on the other —
+        // same selection, so the committed Cells must match exactly.
+        app.sel_set = vec![(page_id, 1)];
+        app.apply_color(ColorTarget::Line, "#FF0000");
+        let old = cell_of(&app, page_id, 1, "LineColor");
+        app.sel_set = vec![(page_id, 2)];
+        app.apply_palette_pick(ColorTarget::Line, &Pick::Literal("#FF0000".into()));
+        let new = cell_of(&app, page_id, 2, "LineColor");
+        assert_eq!(
+            old.as_ref().and_then(|c| c.v.as_deref()),
+            Some("#FF0000"),
+        );
+        assert_eq!(old, new, "the entry writes the identical Cell");
+        assert!(new.as_ref().unwrap().f.is_none(), "V only, no F");
+    }
+
+    /// A theme pick commits (V, F) — F the THEMEVAL formula, V the
+    /// engine's own evaluation — as ONE undo step, on the sheet cell
+    /// and on the Character row.
+    #[test]
+    fn theme_pick_commits_the_formula_pair_as_one_step() {
+        let (mut app, page_id) = app_with_two_selected_rects();
+        let undo0 = app.debug_undo_len();
+        let pick = Pick::Theme(ThemeSlot::Accent(5), ShadeStep::Lighter40);
+        app.apply_palette_pick(ColorTarget::Fill, &pick);
+        let c = cell_of(&app, page_id, 1, "FillForegnd").unwrap();
+        assert_eq!(
+            c.f.as_deref(),
+            Some("THEMEGUARD(TINT(THEMEVAL(\"AccentColor5\"),48))"),
+        );
+        assert!(c.v.as_deref().unwrap_or("").starts_with('#'));
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+        // Text rides the Character row-0 write, carrying the pair too.
+        app.apply_palette_pick(ColorTarget::Text, &pick);
+        assert_eq!(app.debug_undo_len(), undo0 + 2, "one undo step");
+        let ed = app.ed.as_ref().unwrap();
+        let page = ed.doc.pages.iter().find(|p| p.id == page_id).unwrap();
+        let color = page
+            .shapes
+            .iter()
+            .find(|s| s.id == 1)
+            .unwrap()
+            .sheet
+            .children
+            .iter()
+            .find_map(|c| match c {
+                vsdx::model::SheetChild::Section(sec) if sec.name == "Character" => {
+                    sec.rows.first().and_then(|r| r.cell("Color"))
+                }
+                _ => None,
+            })
+            .expect("first-edit materialization seeds the Character row");
+        assert!(!color.v.as_deref().unwrap_or_default().is_empty());
+        assert_eq!(
+            color.f.as_deref(),
+            Some("THEMEGUARD(TINT(THEMEVAL(\"AccentColor5\"),48))")
+        );
+    }
+
+    /// Use Default commits the witnessed fill form.
+    #[test]
+    fn use_default_commits_the_witnessed_fill_form() {
+        let (mut app, page_id) = app_with_two_selected_rects();
+        app.apply_palette_pick(ColorTarget::Fill, &Pick::Default);
+        let c = cell_of(&app, page_id, 1, "FillForegnd").unwrap();
+        assert_eq!(c.v.as_deref(), Some("#FFFFFF"));
+        assert_eq!(
+            c.f.as_deref(),
+            Some("THEMEGUARD(THEMEVAL(\"BackgroundColor\"))")
+        );
     }
 }
