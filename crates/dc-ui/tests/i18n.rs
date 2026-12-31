@@ -786,6 +786,7 @@ fn persian_shell_renders_the_open_color_palette() {
     harness.snapshot("i18n_persian_color_palette");
 }
 
+#[test]
 fn persian_shell_renders_the_open_flyout() {
     let _guard = LANG_LOCK.lock().unwrap();
     let _english = EnglishOnDrop;
