@@ -736,10 +736,6 @@ fn language_switch_renders_persian_shell() {
     harness.snapshot("i18n_persian_shell");
 }
 
-/// #452 A19: the fa golden of an open ribbon dropdown — the Developer
-/// tab's Show ShapeSheet flyout under the mirrored chrome (rows at
-/// the reading start = the RIGHT edge).
-#[test]
 /// #454 C15: the fa golden of the OPEN colour palette — the sectioned
 /// popup hanging off the Fill button under the Persian catalog. The
 /// grid MIRRORS (its column 0, "پس‌زمینه ۱" = Background 1, opens the
@@ -786,6 +782,9 @@ fn persian_shell_renders_the_open_color_palette() {
     harness.snapshot("i18n_persian_color_palette");
 }
 
+/// #452 A19: the fa golden of an open ribbon dropdown — the Developer
+/// tab's Show ShapeSheet flyout under the mirrored chrome (rows at
+/// the reading start = the RIGHT edge).
 #[test]
 fn persian_shell_renders_the_open_flyout() {
     let _guard = LANG_LOCK.lock().unwrap();
