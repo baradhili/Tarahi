@@ -7,6 +7,12 @@ a-ruler-subdivision = تقسیم‌بندی خط‌کش
 a-shape-intersection = محل تقاطع شکل‌ها
 about-name = طارحی
 about-tarahi = درباره طارحی
+accent-1 = شاخص ۱
+accent-2 = شاخص ۲
+accent-3 = شاخص ۳
+accent-4 = شاخص ۴
+accent-5 = شاخص ۵
+accent-6 = شاخص ۶
 # $what - نام کنش
 # $why - دلیل تعویق
 action-deferred = { $what } به تعویق افتاد: { $why }
@@ -157,6 +163,16 @@ close-stencil = بستن شابلون…
 closed-switched-to-name = بسته شد؛ به { $name } تغییر یافت
 closed-title = بسته شد: { $title }
 code = کد
+color-blue = آبی
+color-dark-blue = آبی تیره
+color-dark-red = قرمز تیره
+color-green = سبز
+color-light-blue = آبی روشن
+color-light-green = سبز روشن
+color-orange = نارنجی
+color-purple = بنفش
+color-red = قرمز
+color-yellow = زرد
 combo-font-substituted = { $family } قلم استاندارد نیست؛ نقش به‌صورت Calibri نمایش داده می‌شود
 combo-name-invalid = نام یک قلم را وارد کنید
 combo-pick-or-type = از فهرست کشویی انتخاب کنید یا برای تایپ روی کادر کلیک کنید
@@ -473,6 +489,15 @@ new-stencil-metric-tip = ساخت شابلون متریک جدید — برنا�
 new-stencil-us-units = شابلون جدید (واحدهای آمریکایی)
 new-stencil-us-units-tip = ساخت شابلون جدید با واحدهای آمریکایی — برنامه‌ریزی شده
 no-matching-commands = هیچ فرمان منطبقی وجود ندارد
+palette-color-label = رنگ:
+palette-more-colors = رنگ‌های بیشتر…
+palette-name = { $slot }، { $shade }
+palette-no-fill = بدون پرکنندگی
+palette-no-line = بدون خط
+palette-recent-colors = رنگ‌های اخیر
+palette-standard-colors = رنگ‌های استاندارد
+palette-theme-colors = رنگ‌های تم
+palette-use-default = پیش‌فرض
 pause-recording = توقف ضبط
 pause-recording-tip = توقف ضبط جاری — M7 (VBA)
 properties = خصیصه‌ها
@@ -1099,6 +1124,11 @@ set-connector-route-style = تنظیم سبک مسیر اتصال‌دهنده
 set-page-size = تنظیم اندازهٔ صفحه
 set-proofing-language = تنظیم زبان بازخوانی
 set-proofing-language-planned = تنظیم زبان بازخوانی — برنامه‌ریزی شده
+shade-darker-25 = تیره‌تر ۲۵٪
+shade-darker-50 = تیره‌تر ۵۰٪
+shade-lighter-40 = روشن‌تر ۴۰٪
+shade-lighter-60 = روشن‌تر ۶۰٪
+shade-lighter-80 = روشن‌تر ۸۰٪
 shape-behavior-planned = رفتار شکل — برنامه‌ریزی شده
 shape-data = دادهٔ شکل
 shape-data-menu = دادهٔ شکل…
@@ -1158,6 +1188,10 @@ size-the-container-to-its-member = هم‌اندازه‌کردن ظرف با ا
 slanted-tick = تیک مورب
 slide-show = نمایش اسلاید
 slide-show-f5 = نمایش اسلاید (F5)
+slot-background-1 = پس‌زمینه ۱
+slot-background-2 = پس‌زمینه ۲
+slot-text-1 = متن ۱
+slot-text-2 = متن ۲
 small-arrow = پیکان کوچک
 snap = جذب
 snap-conn-points = نقاط اتصال
@@ -1368,10 +1402,13 @@ undo-disband-container =
         [1] منحل کردن کانتینر (یک عضو آزاد شد)
        *[other] منحل کردن کانتینر ({ $n } عضو آزاد شد)
     }
+undo-fill-bkgnd = پرکنندگی پس‌زمینه
+undo-fill-color = رنگ پرکنندگی
 # $sid - شناسهٔ شکل کانکتور
 # $end - واژهٔ بومی‌شدهٔ نقطهٔ پایانی
 undo-glue-connector = چسباندن کانکتور { $sid } به { $end }
 undo-l = واگرد: { $l }
+undo-line-color = رنگ خط
 # $id - شناسهٔ کانکتور
 undo-move-connector = جابه‌جایی کانکتور { $id }
 # $end - واژهٔ بومی‌شدهٔ نقطهٔ پایانی

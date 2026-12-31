@@ -922,7 +922,9 @@ fn format_pane_edits_cells_for_whole_selection() {
         egui::PointerButton::Primary,
     );
     h.run();
-    h.get_by_label("#FFC000").click();
+    // #454 C12: the pane's button hosts the palette — the named
+    // Standard swatch (#FFC000 is Orange).
+    h.get_by_label("Orange").click();
     h.run();
     assert_eq!(
         h.state().debug_cell_for_test(sid, "Char.Color"),
