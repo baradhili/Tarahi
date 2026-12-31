@@ -1492,3 +1492,44 @@ fn palette_swatches_commit_by_click_and_enter() {
     h.run();
     assert_eq!(last(&picks), PalettePick::MoreColors);
 }
+
+/// #454 C11: the current-value bar's three states under the icon —
+/// filled (a uniform colour), slashed (the none read), double-slashed
+/// (a mixed selection) — one golden pinning all three side by side.
+#[test]
+fn color_bar_paints_the_three_states() {
+    dc_ui::i18n::pin_english();
+    use dc_ui::ribbon::control::ColorBar;
+    let mk = |bar: Option<ColorBar>| {
+        dc_ui::ribbon::RibbonButton::new(dc_ui::ribbon::Icon::Bucket, "Fill", dc_ui::ribbon::Action::FillMenu)
+            .color_bar(bar)
+    };
+    let buttons = vec![
+        ("uniform", mk(Some(ColorBar::Filled(egui::Color32::from_rgb(0xB5, 0xD8, 0x56))))),
+        ("none", mk(Some(ColorBar::Slashed))),
+        ("mixed", mk(Some(ColorBar::DoubleSlashed))),
+        ("absent", mk(None)),
+    ];
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(120.0, 130.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install(ui.ctx());
+            for (_name, b) in &buttons {
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+            }
+        });
+    h.run();
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_color_bar",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}

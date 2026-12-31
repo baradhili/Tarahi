@@ -662,6 +662,9 @@ pub struct App {
     /// #454 C10: the paint-time capture of the palette host button's
     /// rect — the dispatch anchors the popup below it.
     palette_anchor: Option<egui::Rect>,
+    /// #454 C11: the colour bars' snapshot cache, keyed by the
+    /// selection key (the textfmt_cache law).
+    color_cache: Option<(crate::app::selvalue::SelKey, crate::ribbon::control::ColorCtx)>,
     /// Most-recently-used files (start screen + backstage Open page).
     /// Ephemeral in the headless constructors; `App::new` swaps in the
     /// persistent on-disk list.

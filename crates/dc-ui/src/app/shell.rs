@@ -1506,10 +1506,40 @@ impl App {
                         Some(Self::textfmt_ctx_for(&ed.doc, page_id, &shapes))
                     })
                     .unwrap_or_default();
-                self.textfmt_cache = Some((key, v.clone()));
+                self.textfmt_cache = Some((key.clone(), v.clone()));
                 v
             }
         };
+        // #454 C11: the colour bars — the same SelKey cache law (an
+        // edit or a re-selection invalidates).
+        let colors = self
+            .color_cache
+            .as_ref()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+            .unwrap_or_else(|| {
+                let v = self
+                    .ed
+                    .as_ref()
+                    .and_then(|ed| {
+                        let page_id = self.page_id()?;
+                        let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
+                        let shapes: Vec<&vsdx::model::Shape> = self
+                            .sel_set
+                            .iter()
+                            .filter(|(p, _)| *p == page_id)
+                            .filter_map(|(_, sid)| {
+                                vsdx::model::find_shape_by_id(&page.shapes, *sid)
+                            })
+                            .collect();
+                        Some(crate::app::colordrop::color_ctx_for(
+                            &ed.doc, page, &shapes,
+                        ))
+                    })
+                    .unwrap_or_default();
+                self.color_cache = Some((key, v));
+                v
+            });
         let sel_count = self
             .sel_set
             .iter()
@@ -1559,6 +1589,7 @@ impl App {
             sel_container: self.sel_is_container(),
             container_highlight: self.container_highlight_on(),
             text,
+            colors,
             fonts_loading,
             font_families: font_families.unwrap_or_default(),
         }

@@ -8,6 +8,7 @@
 //! commit entry (C5) applies the pair.
 
 use super::*;
+use super::format::pattern_is_none;
 use vsdx::formula::Env;
 use vsdx::model::ThemeSchemeColors;
 
@@ -401,6 +402,93 @@ impl super::App {
         if !cmds.is_empty() {
             self.apply(Macro::new(format!("set {cell_name}"), cmds));
         }
+    }
+}
+
+/// #454 C11: one selected shape's colour read for `target` — the
+/// NONE marker when the target's pattern cell reads "none" (the
+/// slashed bar), else the C2-resolved colour. `None` when the shape
+/// cannot answer at all.
+#[allow(dead_code)]
+fn target_color_read(
+    doc: &vsdx::Document,
+    page: &vsdx::Page,
+    shape: &vsdx::model::Shape,
+    target: ColorTarget,
+) -> Option<Result<String, ()>> {
+    let chain: Vec<&vsdx::model::Shape> = shape_chain(doc, page.id, shape.id).unwrap_or_default();
+    let pattern_cell = match target {
+        ColorTarget::Text => None,
+        ColorTarget::Fill | ColorTarget::FillBkgnd => Some("FillPattern"),
+        ColorTarget::Line => Some("LinePattern"),
+    };
+    if let Some(cell) = pattern_cell {
+        let sheet = doc.effective_sheet(shape, &chain);
+        let v = sheet.cell(cell).and_then(|c| c.v.clone());
+        if pattern_is_none(v.as_deref()) {
+            return Some(Err(()));
+        }
+    }
+    let hex = match target {
+        ColorTarget::Text => {
+            let sheet = doc.effective_sheet(shape, &chain);
+            let cell = sheet
+                .sections_named("Character")
+                .first()
+                .and_then(|sec| sec.rows.first())
+                .and_then(|r| r.cell("Color"))?
+                .clone();
+            dc::svg::resolve_color_cell(
+                doc,
+                Some(page),
+                shape,
+                &chain,
+                "Color",
+                cell.v.as_deref().unwrap_or(""),
+                cell.f.as_deref(),
+            )
+        }
+        _ => {
+            let name = match target {
+                ColorTarget::Fill => "FillForegnd",
+                ColorTarget::FillBkgnd => "FillBkgnd",
+                ColorTarget::Line => "LineColor",
+                ColorTarget::Text => unreachable!(),
+            };
+            dc::svg::resolve_color_cell_named(doc, Some(page), shape, &chain, name)
+        }
+    };
+    Some(Ok(hex))
+}
+
+/// #454 C11 (DS-025): the three colour buttons' bar states across the
+/// selection — uniform colour fills, the none marker slashes, a
+/// disagreement double-slashes, and an unreadable/empty selection
+/// carries no bar. The A13 classification over
+/// [`target_color_read`].
+pub(crate) fn color_ctx_for(
+    doc: &vsdx::Document,
+    page: &vsdx::Page,
+    shapes: &[&vsdx::model::Shape],
+) -> crate::ribbon::control::ColorCtx {
+    use crate::ribbon::control::{ColorBar, ColorCtx};
+    use crate::app::selvalue::SelValue;
+    let bar_for = |target: ColorTarget| {
+        match SelValue::classify(shapes.iter().copied(), |sh| {
+            target_color_read(doc, page, sh, target)
+        }) {
+            SelValue::None => None,
+            SelValue::Mixed => Some(ColorBar::DoubleSlashed),
+            SelValue::Uniform(Err(())) => Some(ColorBar::Slashed),
+            SelValue::Uniform(Ok(hex)) => {
+                egui::Color32::from_hex(&hex).ok().map(ColorBar::Filled)
+            }
+        }
+    };
+    ColorCtx {
+        fill: bar_for(ColorTarget::Fill),
+        line: bar_for(ColorTarget::Line),
+        text: bar_for(ColorTarget::Text),
     }
 }
 
@@ -1088,5 +1176,108 @@ mod recent_tests {
             "Use Default is not an explicit colour pick"
         );
         let _ = page_id;
+    }
+}
+
+/// C11's read law: uniform colour fills the bar, the none pattern
+/// slashes, disagreement double-slashes, no selection reads none —
+/// and the text target never slashes (it has no pattern cell).
+#[cfg(test)]
+mod color_ctx_tests {
+    use super::*;
+    use crate::ribbon::control::ColorBar;
+    use vsdx::model::{Page, Section, Shape};
+
+    fn shape_with(id: i64, cells: &[(&str, &str)]) -> Shape {
+        let mut sh = Shape {
+            id,
+            ..Shape::default()
+        };
+        for (n, v) in cells {
+            sh.sheet.set_cell(n, vsdx::Cell::value(*v));
+        }
+        sh
+    }
+
+    fn doc_with(shapes: Vec<Shape>) -> (vsdx::Document, vsdx::Page) {
+        let mut doc = vsdx::Document::default();
+        let page = vsdx::Page {
+            id: 0,
+            shapes,
+            ..Page::default()
+        };
+        doc.pages.push(vsdx::Page {
+            id: 0,
+            ..Page::default()
+        });
+        (doc, page)
+    }
+
+    #[test]
+    fn color_ctx_reads_uniform_none_mixed_and_empty() {
+        let (doc, page) = doc_with(vec![
+            shape_with(1, &[("FillForegnd", "#0070C0"), ("LineColor", "#FF0000")]),
+            shape_with(2, &[("FillForegnd", "#0070C0"), ("LineColor", "#FF0000")]),
+        ]);
+        let shapes: Vec<&Shape> = page.shapes.iter().collect();
+        let ctx = color_ctx_for(&doc, &page, &shapes);
+        assert_eq!(
+            ctx.fill,
+            Some(ColorBar::Filled(egui::Color32::from_hex("#0070C0").unwrap())),
+            "a uniform colour fills the bar"
+        );
+        assert_eq!(
+            ctx.line,
+            Some(ColorBar::Filled(egui::Color32::from_hex("#FF0000").unwrap())),
+        );
+        // No Character row anywhere: the text read is unreadable → no
+        // bar (the text target has no none state to slash).
+        assert_eq!(ctx.text, None);
+
+        // A pattern 0 slashes; a colour disagreement double-slashes.
+        let (doc, page) = doc_with(vec![
+            shape_with(1, &[("FillForegnd", "#0070C0"), ("FillPattern", "0")]),
+            shape_with(2, &[("FillForegnd", "#FF0000")]),
+        ]);
+        let shapes: Vec<&Shape> = page.shapes.iter().collect();
+        let ctx = color_ctx_for(&doc, &page, &shapes);
+        assert_eq!(ctx.fill, Some(ColorBar::DoubleSlashed), "colour vs none is mixed");
+        let (doc, page) = doc_with(vec![shape_with(1, &[("FillPattern", "0")])]);
+        let shapes: Vec<&Shape> = page.shapes.iter().collect();
+        let ctx = color_ctx_for(&doc, &page, &shapes);
+        assert_eq!(ctx.fill, Some(ColorBar::Slashed), "the none read slashes");
+        // An absent LinePattern resolves through the chain to the No
+        // Style black — the bar shows what the renderer paints.
+        assert_eq!(
+            ctx.line,
+            Some(ColorBar::Filled(egui::Color32::from_hex("#000000").unwrap())),
+            "the default solid line is a filled black bar, not none"
+        );
+
+        // The empty selection: no bar at all.
+        let (doc, page) = doc_with(vec![shape_with(1, &[("FillForegnd", "#0070C0")])]);
+        let ctx = color_ctx_for(&doc, &page, &[]);
+        assert_eq!(ctx.fill, None, "no shapes read no bar");
+    }
+
+    #[test]
+    fn text_bar_reads_the_character_row() {
+        let mut sh = shape_with(1, &[]);
+        let mut row = vsdx::model::Row::default();
+        row.cells.push(("Color".into(), vsdx::Cell::value("#FF0000")));
+        let mut sec = vsdx::model::Section {
+            name: "Character".into(),
+            ..Section::default()
+        };
+        sec.rows.push(row);
+        sh.sheet.children.push(vsdx::model::SheetChild::Section(sec));
+        let (doc, page) = doc_with(vec![sh]);
+        let shapes: Vec<&Shape> = page.shapes.iter().collect();
+        let ctx = color_ctx_for(&doc, &page, &shapes);
+        assert_eq!(
+            ctx.text,
+            Some(ColorBar::Filled(egui::Color32::from_hex("#FF0000").unwrap())),
+            "the Character row-0 Color fills the text bar"
+        );
     }
 }
