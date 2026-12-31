@@ -601,12 +601,21 @@ impl super::App {
         })
         .align_alternatives(&[egui::RectAlign::TOP_END, egui::RectAlign::TOP_START])
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        // The open state is APP-BOUND (`open_bool`): an outside click
+        // or Esc sets the flag false through egui's own close path —
+        // the default Open kind marks the close but nothing persists
+        // it, and the popup would re-show every frame (CodeRabbit on
+        // PR #724).
+        let mut open = true;
+        let popup = popup.open_bool(&mut open);
         popup.show(|ui| {
             ui.set_min_width(250.0);
             crate::ribbon::palette::palette_ui(ui, &params, &mut |p| pick = Some(p));
         });
         if let Some(p) = pick {
             self.apply_palette_row(target, p);
+            self.palette_open = None;
+        } else if !open {
             self.palette_open = None;
         }
     }
@@ -640,59 +649,18 @@ impl super::App {
         }
     }
 
-    /// The selection's uniform colour for `target`, resolved through
-    /// C2's public resolver — `None` on a mixed or unreadable
-    /// selection (no accent outline; the C11 bar states mixed).
+    /// The selection's uniform colour for `target`, read through
+    /// [`target_color_read`]'s renderer-equivalent walks — `None` on
+    /// a mixed or unreadable selection (no accent outline; the C11
+    /// bar states mixed).
     fn uniform_target_color(&self, target: ColorTarget) -> Option<egui::Color32> {
         use crate::app::selvalue::SelValue;
         let ed = self.ed.as_ref()?;
         let page_id = self.page_id()?;
         let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
-        let chain_for = |shape: &vsdx::model::Shape| -> Vec<&vsdx::model::Shape> {
-            shape_chain(&ed.doc, page_id, shape.id).unwrap_or_default()
-        };
-        let resolved = match target {
-            ColorTarget::Text => {
-                // The Character row-0 cell, resolved by (v, f).
-                self.selection_value(&mut |sh: &vsdx::model::Shape| {
-                    let chain = chain_for(sh);
-                    let sheet = ed.doc.effective_sheet(sh, &chain);
-                    let cell = sheet
-                        .sections_named("Character")
-                        .first()
-                        .and_then(|sec| sec.rows.first())
-                        .and_then(|r| r.cell("Color"))?
-                        .clone();
-                    Some(dc::svg::resolve_color_cell(
-                        &ed.doc,
-                        Some(page),
-                        sh,
-                        &chain,
-                        "Color",
-                        cell.v.as_deref().unwrap_or(""),
-                        cell.f.as_deref(),
-                    ))
-                })
-            }
-            _ => {
-                let name = match target {
-                    ColorTarget::Fill => "FillForegnd",
-                    ColorTarget::FillBkgnd => "FillBkgnd",
-                    ColorTarget::Line => "LineColor",
-                    ColorTarget::Text => unreachable!(),
-                };
-                self.selection_value(&mut |sh: &vsdx::model::Shape| {
-                    let chain = chain_for(sh);
-                    Some(dc::svg::resolve_color_cell_named(
-                        &ed.doc,
-                        Some(page),
-                        sh,
-                        &chain,
-                        name,
-                    ))
-                })
-            }
-        };
+        let resolved = self.selection_value(&mut |sh: &vsdx::model::Shape| {
+            target_color_read(&ed.doc, page, sh, target).and_then(|r| r.ok())
+        });
         match resolved {
             SelValue::Uniform(hex) => egui::Color32::from_hex(&hex).ok(),
             _ => None,
@@ -719,6 +687,14 @@ impl super::App {
         let Some(session) = self.more_colors.as_mut() else {
             return;
         };
+        // Esc cancels — the session is an app-owned surface and its
+        // only other close paths are a commit, Cancel and the ✕
+        // (egui's Window::open adds no Esc dismissal; CodeRabbit on
+        // PR #724).
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.more_colors = None;
+            return;
+        }
         let mut open = true;
         let mut cancel = false;
         let mut commit: Option<String> = None;
@@ -758,7 +734,18 @@ impl super::App {
                 ui.horizontal(|ui| {
                     let strs = crate::i18n::strs();
                     if ui.button(strs.msg_ok()).clicked() {
-                        commit = Some(session.hex.clone());
+                        // An EMPTY entry commits the DRAFT — the color
+                        // the picker itself shows, which the user
+                        // accepted as-is (a nonempty entry must spell
+                        // a valid hex; CodeRabbit on PR #724).
+                        commit = Some(if session.hex.trim().is_empty() {
+                            format!(
+                                "#{:02X}{:02X}{:02X}",
+                                session.draft[0], session.draft[1], session.draft[2]
+                            )
+                        } else {
+                            session.hex.clone()
+                        });
                     }
                     if ui.button(strs.msg_cancel()).clicked() {
                         cancel = true;

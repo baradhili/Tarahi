@@ -869,7 +869,15 @@ fn persian_shell_renders_the_open_color_palette() {
         first.center().x > last.center().x,
         "the grid mirrors: Background 1 ({first:?}) opens the RIGHT edge, Accent 6 ({last:?}) trails"
     );
-    harness.snapshot("i18n_persian_color_palette");
+    // The house tolerance: the swatch hairlines' anti-aliasing
+    // differs by a few pixels on hosted runners (0 failing pixels at
+    // threshold 3.0 there).
+    harness.snapshot_options(
+        "i18n_persian_color_palette",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(2_000),
+    );
 }
 
 /// #452 A19: the fa golden of an open ribbon dropdown — the Developer

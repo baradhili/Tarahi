@@ -1554,10 +1554,13 @@ fn color_bar_paints_the_three_states() {
         });
     h.run();
     h.run();
+    // A tight budget: the golden is 120×130 and each bar is 16×3 —
+    // a missing bar must FAIL, not ride the allowance (the 10k house
+    // budget would swallow the whole image; CodeRabbit on PR #724).
     h.snapshot_options(
         "dc_ui_ribbon_color_bar",
         &egui_kittest::SnapshotOptions::new()
             .threshold(3.0)
-            .max_failed_pixels(10_000),
+            .max_failed_pixels(60),
     );
 }

@@ -227,9 +227,19 @@ impl App {
             self.reorder_open = false;
             return true;
         }
-        // #454 C12: the floating colour window is gone — the palette
-        // popup and the More Colors… picker manage their own Esc
-        // (their `shell_surface_open` arms).
+        // #454 C12/C14: the floating colour window is gone; its
+        // successors ride the same sweep — slideshow entry and the
+        // ordinary Esc dismiss the palette popup and the More
+        // Colors… picker (the windows' own Esc checks are the
+        // draw-order paths; CodeRabbit on PR #724).
+        if self.palette_open.is_some() {
+            self.palette_open = None;
+            return true;
+        }
+        if self.more_colors.is_some() {
+            self.more_colors = None;
+            return true;
+        }
         // The ShapeSheet WINDOWS (#190/#192): persistent surfaces like
         // the dialogs — Esc dismisses the most recently opened one
         // after the dialogs.

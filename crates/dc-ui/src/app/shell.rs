@@ -299,11 +299,21 @@ impl App {
             // single rect anchored every popup at Line's). The Format
             // pane hosts its rows directly (C12).
             Action::FillMenu | Action::LineMenu | Action::TextColorMenu => {
+                // A command invoked outside its tab (Tell Me, a
+                // keytip while another tab is up) has no rendered
+                // host — the popup falls back to the dispatch pointer
+                // (the Task Panes idiom; CodeRabbit on PR #724).
                 self.palette_anchor = self
                     .palette_anchors
                     .iter()
                     .find(|(host, _)| *host == a)
-                    .map(|(_, r)| *r);
+                    .map(|(_, r)| *r)
+                    .or_else(|| {
+                        Some(egui::Rect::from_min_size(
+                            self.pointer_last,
+                            egui::Vec2::ZERO,
+                        ))
+                    });
                 self.palette_open = Some(match a {
                     Action::FillMenu => ColorTarget::Fill,
                     Action::LineMenu => ColorTarget::Line,

@@ -229,8 +229,10 @@ fn swatch(
             egui::StrokeKind::Middle,
         );
     }
-    if resp.hovered() {
-        // Hover outlines the swatch (DS-025).
+    if resp.hovered() || resp.has_focus() {
+        // Hover outlines the swatch (DS-025); keyboard focus shows
+        // the same ring so Enter's target is visible with the
+        // pointer elsewhere (CodeRabbit on PR #724).
         painter.rect_stroke(
             r,
             2.0,
