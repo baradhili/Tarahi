@@ -628,6 +628,7 @@ impl App {
             || self.reorder_open
             || self.color_pick.is_some()
             || self.palette_open.is_some()
+            || self.more_colors.is_some()
             || !self.shapesheets.is_empty()
             || self.hyperlink_open.is_some()
             || self.shape_data_open.is_some()

@@ -425,6 +425,7 @@ get-help-on = Получить справку по запросу «{ $query }»
 group-dropdown-planned = Группирование — запланировано (раскрывающийся список)
 horizontal-scrollbar = Горизонтальная полоса прокрутки
 horizontal-size = Горизонтальный размер:
+hex = Hex
 
 insert-a-text-field = Вставить текстовое поле
 insert-field = Вставить поле

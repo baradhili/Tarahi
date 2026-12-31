@@ -663,6 +663,21 @@ impl App {
     pub fn debug_dispatch_for_test(&mut self, a: crate::ribbon::Action) {
         self.dispatch(a);
     }
+    /// #454 C9 tests: open the More Colors… picker against a target —
+    /// the route the palette's More Colors… row takes (C10's wiring;
+    /// until then the tests open it here).
+    #[doc(hidden)]
+    pub fn debug_open_more_colors_for_test(&mut self, page: i64, shape: i64) {
+        let _ = (page, shape);
+        self.more_colors = Some(crate::app::colordrop::MoreColorsSession {
+            target: ColorTarget::Fill,
+            draft: [255, 255, 255],
+            // The entry starts EMPTY: the draft shows in the picker,
+            // and typing a hex is the deliberate act (a garbage tail
+            // from a pre-filled field commits nothing).
+            hex: String::new(),
+        });
+    }
     /// #453 tests: the shape's OWN first-row cell of a Character /
     /// Paragraph section (row 0), as the committed string — `None`
     /// when the row or cell is not on the shape's sheet.

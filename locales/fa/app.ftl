@@ -429,6 +429,7 @@ get-help-on = دریافت راهنما دربارهٔ "{ $query }"
 group-dropdown-planned = گروه‌کردن — برنامه‌ریزی شده (فهرست کشویی)
 horizontal-scrollbar = نوار اسکرول افقی
 horizontal-size = اندازه افقی:
+hex = هگز
 
 insert-a-text-field = درج یک فیلد متنی
 insert-field = درج فیلد

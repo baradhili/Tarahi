@@ -413,6 +413,7 @@ get-help-on = "{ $query }"에 대한 도움말 보기
 group-dropdown-planned = 그룹 — 예정(드롭다운)
 horizontal-scrollbar = 가로 스크롤 막대
 horizontal-size = 가로 크기:
+hex = 16진
 
 insert-a-text-field = 텍스트 필드를 삽입합니다
 insert-field = 필드 삽입

@@ -410,6 +410,7 @@ get-help-on = 获取关于"{ $query }"的帮助
 group-dropdown-planned = 组合——计划中（下拉）
 horizontal-scrollbar = 水平滚动条
 horizontal-size = 水平大小：
+hex = 十六进制
 
 insert-a-text-field = 插入文本域
 insert-field = 插入域

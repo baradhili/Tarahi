@@ -459,6 +459,7 @@ get-help-on = Obtener ayuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planeado (desplegable)
 horizontal-scrollbar = Barra de desplazamiento horizontal
 horizontal-size = Tamaño horizontal:
+hex = Hex
 
 insert-a-text-field = Insertar un campo de texto
 insert-field = Insertar campo

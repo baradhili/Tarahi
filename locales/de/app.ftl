@@ -436,6 +436,7 @@ get-help-on = Hilfe zu "{ $query }" abrufen
 group-dropdown-planned = Gruppieren — geplant (Dropdown)
 horizontal-scrollbar = Horizontale Bildlaufleiste
 horizontal-size = Horizontale Größe:
+hex = Hexwert
 
 insert-a-text-field = Ein Textfeld einfügen
 insert-field = Feld einfügen

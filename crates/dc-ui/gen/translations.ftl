@@ -439,6 +439,7 @@ get-help-on = Hilfe zu "{ $query }" abrufen
 group-dropdown-planned = Gruppieren — geplant (Dropdown)
 horizontal-scrollbar = Horizontale Bildlaufleiste
 horizontal-size = Horizontale Größe:
+hex = Hexwert
 
 insert-a-text-field = Ein Textfeld einfügen
 insert-field = Feld einfügen
@@ -1971,6 +1972,7 @@ get-help-on = Get help on "{ $query }"
 group-dropdown-planned = Group — planned (dropdown)
 horizontal-scrollbar = Horizontal scrollbar
 horizontal-size = Horizontal size:
+hex = Hex
 
 insert-a-text-field = Insert a text field
 insert-field = Insert Field
@@ -3560,6 +3562,7 @@ get-help-on = Obtener ayuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planeado (desplegable)
 horizontal-scrollbar = Barra de desplazamiento horizontal
 horizontal-size = Tamaño horizontal:
+hex = Hex
 
 insert-a-text-field = Insertar un campo de texto
 insert-field = Insertar campo
@@ -5088,6 +5091,7 @@ get-help-on = دریافت راهنما دربارهٔ "{ $query }"
 group-dropdown-planned = گروه‌کردن — برنامه‌ریزی شده (فهرست کشویی)
 horizontal-scrollbar = نوار اسکرول افقی
 horizontal-size = اندازه افقی:
+hex = هگز
 
 insert-a-text-field = درج یک فیلد متنی
 insert-field = درج فیلد
@@ -6546,6 +6550,7 @@ get-help-on = 「{ $query }」のヘルプを表示
 group-dropdown-planned = グループ化 — 予定（ドロップダウン）
 horizontal-scrollbar = 水平スクロール バー
 horizontal-size = 横のサイズ：
+hex = 16進
 
 insert-a-text-field = 文字フィールドを挿入します
 insert-field = フィールドの挿入
@@ -7915,6 +7920,7 @@ get-help-on = "{ $query }"에 대한 도움말 보기
 group-dropdown-planned = 그룹 — 예정(드롭다운)
 horizontal-scrollbar = 가로 스크롤 막대
 horizontal-size = 가로 크기:
+hex = 16진
 
 insert-a-text-field = 텍스트 필드를 삽입합니다
 insert-field = 필드 삽입
@@ -9292,6 +9298,7 @@ get-help-on = Obter ajuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planejado (menu suspenso)
 horizontal-scrollbar = Barra de rolagem horizontal
 horizontal-size = Tamanho horizontal:
+hex = Hex
 
 insert-a-text-field = Inserir um campo de texto
 insert-field = Inserir Campo
@@ -10696,6 +10703,7 @@ get-help-on = Obter ajuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planeado (menu suspenso)
 horizontal-scrollbar = Barra de deslocamento horizontal
 horizontal-size = Tamanho horizontal:
+hex = Hex
 
 insert-a-text-field = Inserir um campo de texto
 insert-field = Inserir Campo
@@ -12105,6 +12113,7 @@ get-help-on = Получить справку по запросу «{ $query }»
 group-dropdown-planned = Группирование — запланировано (раскрывающийся список)
 horizontal-scrollbar = Горизонтальная полоса прокрутки
 horizontal-size = Горизонтальный размер:
+hex = Hex
 
 insert-a-text-field = Вставить текстовое поле
 insert-field = Вставить поле
@@ -13528,6 +13537,7 @@ get-help-on = 获取关于"{ $query }"的帮助
 group-dropdown-planned = 组合——计划中（下拉）
 horizontal-scrollbar = 水平滚动条
 horizontal-size = 水平大小：
+hex = 十六进制
 
 insert-a-text-field = 插入文本域
 insert-field = 插入域

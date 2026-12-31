@@ -656,6 +656,9 @@ pub struct App {
     /// Some refuses keytip arming (`shell_surface_open`), the rule
     /// every app-owned surface follows.
     palette_open: Option<ColorTarget>,
+    /// #454 C9: the open More Colors… picker session (the target its
+    /// literal commits to, the draft the sRGB picker edits).
+    more_colors: Option<colordrop::MoreColorsSession>,
     /// Most-recently-used files (start screen + backstage Open page).
     /// Ephemeral in the headless constructors; `App::new` swaps in the
     /// persistent on-disk list.
@@ -735,7 +738,7 @@ struct RepairReport {
 
 /// Which cell a ribbon palette click targets.
 #[derive(Clone, Copy, PartialEq)]
-enum ColorTarget {
+pub(crate) enum ColorTarget {
     Fill,
     FillBkgnd,
     Line,
@@ -1462,7 +1465,7 @@ fn find_master_by_name<'a>(doc: &'a Document, name: &str) -> Option<&'a vsdx::Ma
 mod backstage;
 mod central;
 mod comments;
-mod colordrop;
+pub(super) mod colordrop;
 mod connectors;
 mod construct;
 mod containers;

@@ -2802,6 +2802,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
         elements: &[],
     },
     MessageContract {
+        message: "hex",
+        attribute: None,
+        vars: &[],
+        bool_vars: &[],
+        elements: &[],
+    },
+    MessageContract {
         message: "insert-a-text-field",
         attribute: None,
         vars: &[],
@@ -8886,16 +8893,16 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..66203,
-            Self::En => 66203..130831,
-            Self::Es => 130831..200023,
-            Self::Fa => 200023..283106,
-            Self::Ja => 283106..354424,
-            Self::Ko => 354424..420041,
-            Self::PtBR => 420041..484809,
-            Self::PtPT => 484809..549697,
-            Self::Ru => 549697..644632,
-            Self::ZhHans => 644632..700932,
+            Self::De => 0..66217,
+            Self::En => 66217..130855,
+            Self::Es => 130855..200057,
+            Self::Fa => 200057..283153,
+            Self::Ja => 283153..354483,
+            Self::Ko => 354483..420112,
+            Self::PtBR => 420112..484890,
+            Self::PtPT => 484890..549788,
+            Self::Ru => 549788..644733,
+            Self::ZhHans => 644733..701052,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10495,6 +10502,9 @@ impl L10nLanguage {
     }
     pub fn msg_horizontal_size(&self) -> String {
         self.0.msg("horizontal-size", None).unwrap()
+    }
+    pub fn msg_hex(&self) -> String {
+        self.0.msg("hex", None).unwrap()
     }
     pub fn msg_insert_a_text_field(&self) -> String {
         self.0.msg("insert-a-text-field", None).unwrap()

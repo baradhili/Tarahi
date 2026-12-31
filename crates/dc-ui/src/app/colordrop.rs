@@ -311,6 +311,87 @@ impl super::App {
     }
 }
 
+/// #454 C9: the More Colors… picker's session — the target the
+/// literal commits to, the draft sRGB triple the picker edits, and
+/// the synced hex entry.
+pub(super) struct MoreColorsSession {
+    pub(super) target: ColorTarget,
+    pub(super) draft: [u8; 3],
+    pub(super) hex: String,
+}
+
+impl super::App {
+    /// #454 C9 (DS-025): the More Colors… picker window — an sRGB
+    /// picker and a hex entry committing a LITERAL through the palette
+    /// entry (which feeds Recent Colors, C6). There is no picker to
+    /// reuse; this window IS the picker (plan §1.2).
+    #[allow(dead_code)] // the palette popup (C10) opens it; C9 ships it
+    pub(super) fn more_colors_window(&mut self, ctx: &egui::Context) {
+        let Some(session) = self.more_colors.as_mut() else {
+            return;
+        };
+        let mut open = true;
+        let mut cancel = false;
+        let mut commit: Option<String> = None;
+        egui::Window::new("More Colors…")
+            .id(egui::Id::unique("dc-more-colors"))
+            .open(&mut open)
+            .show(ctx, |ui| {
+                // The draft drives the hex; a valid hex entry drives
+                // the draft back — the two stay one value.
+                let before = session.draft;
+                ui.horizontal(|ui| {
+                    ui.label("Color:");
+                    egui::color_picker::color_edit_button_srgb(ui, &mut session.draft);
+                    let hex_label = crate::i18n::strs().msg_hex();
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut session.hex)
+                            .desired_width(90.0)
+                            .hint_text("#RRGGBB"),
+                    );
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::TextInput,
+                            true,
+                            hex_label.clone(),
+                        )
+                    });
+                });
+                if session.draft != before {
+                    session.hex = format!(
+                        "#{:02X}{:02X}{:02X}",
+                        session.draft[0], session.draft[1], session.draft[2]
+                    );
+                }
+                if let Some(norm) = normalize_hex(&session.hex) {
+                    session.draft = [
+                        u8::from_str_radix(&norm[1..3], 16).unwrap_or(0),
+                        u8::from_str_radix(&norm[3..5], 16).unwrap_or(0),
+                        u8::from_str_radix(&norm[5..7], 16).unwrap_or(0),
+                    ];
+                }
+                ui.horizontal(|ui| {
+                    let strs = crate::i18n::strs();
+                    if ui.button(strs.msg_ok()).clicked() {
+                        commit = Some(session.hex.clone());
+                    }
+                    if ui.button(strs.msg_cancel()).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        // A validated hex commits; an invalid one keeps the window
+        // open (the draft is unchanged — nothing to commit).
+        if let Some(hex) = commit.and_then(|h| normalize_hex(&h)) {
+            let target = self.more_colors.as_ref().unwrap().target;
+            self.apply_palette_pick(target, &Pick::Literal(hex));
+            self.more_colors = None;
+        } else if cancel || !open {
+            self.more_colors = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

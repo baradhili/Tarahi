@@ -483,6 +483,7 @@ get-help-on = Get help on "{ $query }"
 group-dropdown-planned = Group — planned (dropdown)
 horizontal-scrollbar = Horizontal scrollbar
 horizontal-size = Horizontal size:
+hex = Hex
 
 insert-a-text-field = Insert a text field
 insert-field = Insert Field

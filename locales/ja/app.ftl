@@ -412,6 +412,7 @@ get-help-on = 「{ $query }」のヘルプを表示
 group-dropdown-planned = グループ化 — 予定（ドロップダウン）
 horizontal-scrollbar = 水平スクロール バー
 horizontal-size = 横のサイズ：
+hex = 16進
 
 insert-a-text-field = 文字フィールドを挿入します
 insert-field = フィールドの挿入
