@@ -303,26 +303,55 @@ pub(crate) fn write_for(
                 ),
             }
         }
-        Pick::Default => match target {
-            // Witnessed: FillForegnd V='#ffffff'
-            // F='THEMEGUARD(THEMEVAL("BackgroundColor"))' (C0 §1).
-            ColorTarget::Fill => (
-                "#FFFFFF".into(),
-                Some("THEMEGUARD(THEMEVAL(\"BackgroundColor\"))".into()),
-            ),
-            // Chosen, unwitnessed: the fallback-form spelling the
-            // corpus's FillBkgnd cells carry (FillBkgnd
-            // F='THEMEVAL("FillColor2",RGB(…))'), with the No Style
-            // white as its theme-less V.
-            ColorTarget::FillBkgnd => (
-                "#FFFFFF".into(),
-                Some("THEMEGUARD(THEMEVAL(\"FillColor2\",RGB(255,255,255)))".into()),
-            ),
-            // Documented only, unwitnessed (454-D4): the No Style line
-            // and text colors as the theme-less V.
-            ColorTarget::Line => ("#000000".into(), Some("THEMEVAL(\"LineColor\")".into())),
-            ColorTarget::Text => ("#000000".into(), Some("THEMEVAL(\"Dark\")".into())),
-        },
+        Pick::Default => {
+            // The cached V resolves the FORMULA against the document's
+            // own scheme (the witness law: Visio caches the color
+            // under the ACTIVE theme at pick time — the witness file's
+            // Use-Default V is the default theme's white); the
+            // constants are the theme-less fallbacks for selectors the
+            // scheme cannot answer (CodeRabbit on PR #724, round 3).
+            let resolved = |slot: &str, fallback: &str| -> String {
+                let hex = match slot {
+                    "BackgroundColor" => scheme.bkgnd.clone(),
+                    "LineColor" => scheme.accent1.clone(),
+                    "Dark" => scheme.dk1.clone(),
+                    // FillColor2 has no dc scheme slot — the fallback
+                    // stands (the #702 family, recorded in the C0
+                    // note).
+                    _ => None,
+                };
+                hex.filter(|c| {
+                    c.starts_with('#')
+                        && c.len() == 7
+                        && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .unwrap_or_else(|| fallback.to_string())
+            };
+            match target {
+                // Witnessed: FillForegnd V='#ffffff'
+                // F='THEMEGUARD(THEMEVAL("BackgroundColor"))' (C0 §1).
+                ColorTarget::Fill => (
+                    resolved("BackgroundColor", "#FFFFFF"),
+                    Some("THEMEGUARD(THEMEVAL(\"BackgroundColor\"))".into()),
+                ),
+                // Chosen, unwitnessed: the fallback-form spelling the
+                // corpus's FillBkgnd cells carry (FillBkgnd
+                // F='THEMEVAL("FillColor2",RGB(…))').
+                ColorTarget::FillBkgnd => (
+                    resolved("FillColor2", "#FFFFFF"),
+                    Some("THEMEGUARD(THEMEVAL(\"FillColor2\",RGB(255,255,255)))".into()),
+                ),
+                // Documented only, unwitnessed (454-D4).
+                ColorTarget::Line => (
+                    resolved("LineColor", "#000000"),
+                    Some("THEMEVAL(\"LineColor\")".into()),
+                ),
+                ColorTarget::Text => (
+                    resolved("Dark", "#000000"),
+                    Some("THEMEVAL(\"Dark\")".into()),
+                ),
+            }
+        }
     }
 }
 
@@ -690,11 +719,19 @@ impl super::App {
         // Esc cancels — the session is an app-owned surface and its
         // only other close paths are a commit, Cancel and the ✕
         // (egui's Window::open adds no Esc dismissal; CodeRabbit on
-        // PR #724). A higher modal (the Open-and-Repair report) owns
-        // the key first — handle_shortcuts yields to it, so this
-        // check must not fire ahead of it either (CodeRabbit on PR
-        // #724).
-        if self.repair_report.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // PR #724). The higher modals drawn later in the frame (the
+        // Open-and-Repair report, the confirm prompts, About) own the
+        // key first — this window sits early in the draw order, so it
+        // yields to them and CONSUMES the press it handles: one
+        // Escape must not cancel the picker AND the modal behind it
+        // (CodeRabbit on PR #724).
+        let higher_modal = self.repair_report.is_some()
+            || self.confirm_new
+            || self.confirm_close.is_some()
+            || self.about_open;
+        if !higher_modal
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.more_colors = None;
             return;
         }
@@ -803,13 +840,13 @@ mod tests {
             let quoted = format!("THEMEVAL(\"{name}\")");
             let slot = match name {
                 // The Use Default fill's selector: the scheme's bkgnd
-                // slot when readable, else the No Style white its V
-                // caches (the witnessed default).
+                // slot when readable — dc's law gives UP when it is
+                // not (no fallback argument), and the render keeps the
+                // cached V (the witnessed default).
                 "BackgroundColor" => scheme
                     .bkgnd
                     .clone()
-                    .filter(|c| c.starts_with('#') && c.len() == 7)
-                    .or_else(|| Some("#FFFFFF".into())),
+                    .filter(|c| c.starts_with('#') && c.len() == 7),
                 "Light" => Some(slot_hex(scheme, ThemeSlot::Background1)),
                 "Dark" => Some(slot_hex(scheme, ThemeSlot::Text1)),
                 "Light2" => Some(slot_hex(scheme, ThemeSlot::Background2)),
@@ -820,11 +857,13 @@ mod tests {
                 "AccentColor4" => Some(slot_hex(scheme, ThemeSlot::Accent(4))),
                 "AccentColor5" => Some(slot_hex(scheme, ThemeSlot::Accent(5))),
                 "AccentColor6" => Some(slot_hex(scheme, ThemeSlot::Accent(6))),
-                // LineColor/FillColor2 are palette-external selectors;
-                // their default-form V's don't ride a slot color, so
-                // the substitution test swaps in the V itself (they
-                // carry no TINT arithmetic to disturb).
-                "LineColor" => Some("#000000".into()),
+                // The renderer's own law: LineColor resolves accent1
+                // (theme_slot_color) or gives up on a slot-less scheme
+                // (no fallback argument — the cached V stands).
+                "LineColor" => scheme
+                    .accent1
+                    .clone()
+                    .filter(|c| c.starts_with('#') && c.len() == 7),
                 "FillColor2" => Some("#FFFFFF".into()),
                 // The loop's fixed name list covers every arm above.
                 _ => None,
@@ -901,21 +940,79 @@ mod tests {
             Some("THEMEGUARD(THEMEVAL(\"BackgroundColor\"))"),
             "the witnessed formula form"
         );
-        assert_eq!(eval_with_scheme(f.as_deref().unwrap(), &scheme), Some(v));
+        // The bare fixture carries no vt:bkgnd slot: dc's substitution
+        // gives up (no fallback argument) and the theme-less page
+        // keeps the cached V.
+        assert_eq!(
+            eval_with_scheme(f.as_deref().unwrap(), &scheme),
+            None,
+            "the unresolvable selector gives up; the cached V stands"
+        );
 
-        for (target, want_v, want_f) in [
-            (ColorTarget::Line, "#000000", "THEMEVAL(\"LineColor\")"),
-            (ColorTarget::Text, "#000000", "THEMEVAL(\"Dark\")"),
+        // Line on the BARE scheme: its selector carries no fallback
+        // argument and accent1 is empty, so dc's substitution gives
+        // UP — eval is None and the render keeps the cached V (the
+        // theme-less black). Text's Dark resolves through the same
+        // office-default law the V used, so it still evaluates to V;
+        // FillColor2 rides its own fallback argument (white).
+        for (target, want_v, want_f, want_eval) in [
+            (
+                ColorTarget::Line,
+                "#000000",
+                "THEMEVAL(\"LineColor\")",
+                None,
+            ),
+            (
+                ColorTarget::Text,
+                "#000000",
+                "THEMEVAL(\"Dark\")",
+                Some("#000000".to_string()),
+            ),
             (
                 ColorTarget::FillBkgnd,
                 "#FFFFFF",
                 "THEMEGUARD(THEMEVAL(\"FillColor2\",RGB(255,255,255)))",
+                Some("#FFFFFF".to_string()),
             ),
         ] {
             let (v, f) = write_for(target, &Pick::Default, &scheme);
             assert_eq!((v.as_str(), f.as_deref()), (want_v, Some(want_f)));
-            assert_eq!(eval_with_scheme(want_f, &scheme), Some(v));
+            assert_eq!(
+                eval_with_scheme(want_f, &scheme),
+                want_eval,
+                "{want_f}: the theme-less page keeps the cached V"
+            );
         }
+    }
+
+    /// A NON-default scheme's Use Default: the cached V resolves the
+    /// formula against the ACTIVE scheme (dk1 #123456 → Text's V is
+    /// #123456, not the theme-less black; Line rides accent1; Fill
+    /// rides bkgnd), while the FORMULAS are unchanged (CodeRabbit on
+    /// PR #724, round 3 — the reviewer's requested test case).
+    #[test]
+    fn use_default_v_resolves_against_the_active_scheme() {
+        let mut scheme = bare_scheme();
+        scheme.dk1 = Some("#123456".into());
+        scheme.accent1 = Some("#336699".into());
+        scheme.bkgnd = Some("#F0F0F0".into());
+        let (v, f) = write_for(ColorTarget::Text, &Pick::Default, &scheme);
+        assert_eq!(v, "#123456");
+        assert_eq!(f.as_deref(), Some("THEMEVAL(\"Dark\")"));
+        assert_eq!(eval_with_scheme(f.as_deref().unwrap(), &scheme), Some(v));
+        let (v, f) = write_for(ColorTarget::Line, &Pick::Default, &scheme);
+        assert_eq!(v, "#336699", "LineColor resolves accent1");
+        assert_eq!(eval_with_scheme(f.as_deref().unwrap(), &scheme), Some(v));
+        let (v, f) = write_for(ColorTarget::Fill, &Pick::Default, &scheme);
+        assert_eq!(v, "#F0F0F0");
+        assert_eq!(eval_with_scheme(f.as_deref().unwrap(), &scheme), Some(v));
+        // FillColor2 has no scheme slot — the theme-less white stands.
+        let (v, f) = write_for(ColorTarget::FillBkgnd, &Pick::Default, &scheme);
+        assert_eq!(v, "#FFFFFF");
+        assert_eq!(
+            f.as_deref(),
+            Some("THEMEGUARD(THEMEVAL(\"FillColor2\",RGB(255,255,255)))")
+        );
     }
 
     /// The theme pick FORM the corpus witnesses — modulo the

@@ -415,6 +415,10 @@ fn litscan_flags_unrouted_chrome_literals() {
         // are model vocabulary (#212 added the ShapeSheet-scope menu
         // label of the same English word).
         "Page".to_string(),
+        // #454: the THEMEVAL selector names the palette's Use-Default
+        // writes carry ("THEMEVAL(\"Dark\")" etc.) — formula/model
+        // vocabulary, never translated (the .vsdx law).
+        "Dark".to_string(),
         // The My Shapes FOLDER NAME on disk (Visio convention; never
         // translated — `my_shapes_path` joins it literally). The
         // More Shapes MENU label translates (#266); the directory
