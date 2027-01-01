@@ -147,7 +147,7 @@ vsdx = { version = "0.1.0", path = "../vsdx" }
 sha2 = "0.11"
 # #246 i18n: typed Fluent accessors generated from the project-level
 # `locales/` catalogs (see build.rs; the generated src/l10n.rs is committed).
-fluent-typed = "0.10"
+fluent-typed = "0.11"
 # #511: std::time::Instant/SystemTime PANIC on wasm32-unknown-unknown;
 # web-time re-exports std on native and the browser clock on wasm —
 # the same substitution egui itself makes (already in the lock
@@ -185,7 +185,7 @@ web-sys = { version = "0.3", features = [
 ] }
 
 [build-dependencies]
-fluent-typed = { version = "0.10", features = ["build"] }
+fluent-typed = { version = "0.11", features = ["build"] }
 
 # Windows: a VERSIONINFO resource and the app icon (#424) on
 # tarahi.exe, so installers and the ArtCraft Launcher can read the
