@@ -25,7 +25,7 @@ rusqlite = { version = "0.44", features = ["bundled", "limits"] }
 # library — the same CI-legs rule as rusqlite's `bundled`); W4.5a's
 # writer beside it.
 calamine = { version = "0.41", default-features = false }
-rust_xlsxwriter = { version = "0.107", default-features = false }
+rust_xlsxwriter = { version = "0.108", default-features = false }
 # #492: the validate --repair staging access rules on Windows (an
 # existing OUT's DACL onto the staging file, a private default for a
 # new one) — target-gated in dc, never built on Linux or wasm.
