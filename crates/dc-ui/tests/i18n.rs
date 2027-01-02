@@ -15,9 +15,36 @@ use dc_ui::app::App;
 use egui_kittest::kittest::Queryable;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 static LANG_LOCK: Mutex<()> = Mutex::new(());
+
+/// The language tests' serialization, poison-tolerant (#750): a test
+/// that panics while holding the guard poisons the mutex, and a plain
+/// `lock().unwrap()` then cascades PoisonError failures across every
+/// later test in this binary (CI run 53238940769: one golden failure
+/// took out seven RTL/tellme tests). The guard carries just `()`, and
+/// `EnglishOnDrop` has already restored the language on the panic
+/// path, so recovering via `into_inner` loses nothing while keeping
+/// the serialization.
+fn lang_lock() -> MutexGuard<'static, ()> {
+    LANG_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// #750 regression: a poisoned `LANG_LOCK` no longer cascades — a
+/// thread that dies holding the guard leaves the NEXT acquisition
+/// usable (the deliberate poison is the point; `join` swallows it).
+#[test]
+fn poisoned_lang_lock_recovers_for_the_next_test() {
+    let handle = std::thread::spawn(|| {
+        let _guard = LANG_LOCK.lock().unwrap();
+        panic!("poisoning the lock on purpose");
+    });
+    let _ = handle.join();
+    let _guard = lang_lock();
+}
 
 /// The shipped catalogs — every one must satisfy every structural
 /// check. A new language is a folder here plus its `language-name`.
@@ -571,7 +598,7 @@ fn unescape(raw: &str) -> String {
 /// the label lookup proves the catalog really drives the strings.
 #[test]
 fn language_switch_renders_german_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     // Pin FIRST, construct, then switch: the headless constructor pins
     // English, so the switch must come after it.
@@ -600,7 +627,7 @@ fn language_switch_renders_german_shell() {
 /// the translated chrome and the longer Spanish strings' fit.
 #[test]
 fn language_switch_renders_spanish_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -627,7 +654,7 @@ fn language_switch_renders_spanish_shell() {
 /// — tofu boxes or clipped labels fail it.
 #[test]
 fn language_switch_renders_zh_hans_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -656,7 +683,7 @@ fn language_switch_renders_zh_hans_shell() {
 /// boxes or clipped labels fail it.
 #[test]
 fn language_switch_renders_japanese_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -683,7 +710,7 @@ fn language_switch_renders_japanese_shell() {
 /// face carrying Hangul syllables — while the chrome stays LTR.
 #[test]
 fn language_switch_renders_korean_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -710,7 +737,7 @@ fn language_switch_renders_korean_shell() {
 /// chrome stays LTR — mirroring is the next #257 item.
 #[test]
 fn language_switch_renders_persian_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -748,7 +775,7 @@ fn language_switch_renders_persian_shell() {
 /// "شاخص ۶" (Accent 6) trailing, and the headers render translated.
 #[test]
 fn persian_shell_renders_the_open_color_palette() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
@@ -889,7 +916,7 @@ fn persian_shell_renders_the_open_color_palette() {
 /// the reading start = the RIGHT edge).
 #[test]
 fn persian_shell_renders_the_open_flyout() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -952,7 +979,7 @@ fn persian_shell_renders_the_open_flyout() {
 /// Persian chrome. Each pins a golden or a geometry fact.
 #[test]
 fn rtl_context_menu_mirrors_and_opens_leftward() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -989,7 +1016,7 @@ fn rtl_context_menu_mirrors_and_opens_leftward() {
 /// column reads first) and the content right-aligns.
 #[test]
 fn rtl_snap_glue_dialog_mirrors() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1034,7 +1061,7 @@ fn rtl_snap_glue_dialog_mirrors() {
 /// second surface.
 #[test]
 fn options_dialog_language_page_switches_the_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     // Pin FIRST, construct, then drive the dialog: the headless
     // constructor pins English, so the switch must come after it.
@@ -1080,7 +1107,7 @@ fn options_dialog_language_page_switches_the_shell() {
 /// The retry leg also pins that a retry lands the file.
 #[test]
 fn options_language_save_failure_warns_and_a_retry_persists() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let dir = tempfile::tempdir().unwrap();
@@ -1167,7 +1194,7 @@ fn options_language_save_failure_warns_and_a_retry_persists() {
 /// must fit; the golden pins the translated chrome).
 #[test]
 fn language_switch_renders_german_options_dialog() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     // Pin FIRST, construct, then switch: the headless constructor pins
     // English, so the switch must come after it.
@@ -1216,7 +1243,7 @@ fn language_switch_renders_german_options_dialog() {
 #[test]
 fn tellme_popup_mirrors_under_persian() {
     use egui_kittest::kittest::Queryable;
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1270,7 +1297,7 @@ fn tellme_popup_mirrors_under_persian() {
 #[test]
 fn tellme_matches_german_and_english_words() {
     use egui_kittest::kittest::Queryable;
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1308,6 +1335,49 @@ fn tellme_matches_german_and_english_words() {
     );
 }
 
+/// PR #749 review: under the Turkish catalog, typing `italik` must
+/// find the `İtalik` command — `to_lowercase` leaves a combining dot
+/// (U+0307) on the folded `İ`, so plain folding made every İ-initial
+/// Turkish label unreachable through search. The labels fold through
+/// [`dc_ui::i18n::search_fold`] on both sides of the match.
+#[test]
+fn tellme_matches_turkish_dotted_labels() {
+    use egui_kittest::kittest::Queryable;
+    let _guard = lang_lock();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let mut app = App::with_blank();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Tr);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    for _ in 0..6 {
+        harness.run();
+    }
+    // The button localizes under tr ("Bana Sor") — the german/fars
+    // tellme tests keep the English "Tell Me" only because those
+    // catalogs keep it.
+    harness.get_by_label("Bana Sor").click();
+    harness.run();
+    harness.get_by_label("Bana Sor").type_text("italik");
+    harness.run();
+    // The Home ribbon's own `İtalik` button is one exact match; the
+    // Tell Me results panel's row is the second. Before
+    // `i18n::search_fold` the typed query surfaced NEITHER — the
+    // combining dot on the folded `İ` blocked the match — so two or
+    // more exact matches is the pass condition (the blank shell
+    // renders exactly one).
+    let matches = harness.get_all_by_label_contains("İtalik").count();
+    assert!(
+        matches >= 2,
+        "the query `italik` must surface the `İtalik` row alongside the ribbon button (got {matches})"
+    );
+}
+
 /// Same harness, Russian catalog (#282's ru wave): Cyrillic renders
 /// through the shell's vendored OpenSans (it already carries the
 /// Cyrillic block — no extra fallback was needed for this language)
@@ -1315,7 +1385,7 @@ fn tellme_matches_german_and_english_words() {
 /// — tofu boxes or clipped labels fail it.
 #[test]
 fn language_switch_renders_russian_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1358,7 +1428,7 @@ fn language_switch_renders_russian_shell() {
 /// it.
 #[test]
 fn language_switch_renders_pt_br_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1385,7 +1455,7 @@ fn language_switch_renders_pt_br_shell() {
 /// not English's) renders.
 #[test]
 fn language_switch_renders_pt_pt_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1411,7 +1481,7 @@ fn language_switch_renders_pt_pt_shell() {
 /// chrome alone — tofu boxes or clipped labels fail it.
 #[test]
 fn language_switch_renders_french_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1437,7 +1507,7 @@ fn language_switch_renders_french_shell() {
 /// chrome alone — tofu boxes or clipped labels fail it.
 #[test]
 fn language_switch_renders_malay_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1465,7 +1535,7 @@ fn language_switch_renders_malay_shell() {
 /// translated, mirrored chrome — tofu boxes or clipped labels fail it.
 #[test]
 fn language_switch_renders_arabic_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1501,7 +1571,7 @@ fn language_switch_renders_arabic_shell() {
 /// what the golden watches.
 #[test]
 fn language_switch_renders_turkish_shell() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     let mut app = App::with_blank();
@@ -1528,7 +1598,7 @@ fn language_switch_renders_turkish_shell() {
 /// nav bar with them (first row at the visual right of last row).
 #[test]
 fn rtl_external_data_window_mirrors_its_columns() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     // Pin FIRST, construct, then switch.
     dc_ui::i18n::pin_english();
@@ -1643,7 +1713,7 @@ fn rtl_external_data_window_mirrors_its_columns() {
 /// label bidi-shaped in place.
 #[test]
 fn rtl_data_selector_mirrors_its_chrome() {
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     // Pin FIRST, construct, then switch.
     dc_ui::i18n::pin_english();
@@ -1768,7 +1838,7 @@ fn rtl_data_selector_mirrors_its_chrome() {
 fn persian_chrome_mirrors_the_submenu_side() {
     use dc_ui::ribbon::{Icon, MenuEntry, RibbonButton};
     use egui_kittest::kittest::Queryable;
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
@@ -1833,7 +1903,7 @@ fn persian_chrome_mirrors_the_submenu_side() {
 fn persian_submenu_bridge_holds_the_crossing() {
     use dc_ui::ribbon::{Icon, MenuEntry, RibbonButton};
     use egui_kittest::kittest::Queryable;
-    let _guard = LANG_LOCK.lock().unwrap();
+    let _guard = lang_lock();
     let _english = EnglishOnDrop;
     dc_ui::i18n::pin_english();
     dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);

@@ -148,6 +148,18 @@ pub fn to_chrome_upper(text: &str) -> String {
     chrome_upper_for(current(), text)
 }
 
+/// Locale-robust case folding for UI SEARCH matching. Rust's
+/// `to_lowercase` maps Turkish `İ` (U+0130) to `i` followed by
+/// U+0307 (COMBINING DOT ABOVE), so the typed query `italik` never
+/// matched the folded label of `İtalik`/`İncele`/`İleri` (PR #749
+/// review). Stripping U+0307 after folding is a no-op for every
+/// other language and every other character; BOTH sides of a
+/// comparison — the typed query and the candidate text — must fold
+/// through this helper so they land on the same form.
+pub fn search_fold(s: &str) -> String {
+    s.to_lowercase().replace('\u{307}', "")
+}
+
 /// The pure form of [`to_chrome_upper`] (testable without touching
 /// the process-global language).
 fn chrome_upper_for(lang: L10n, text: &str) -> String {
@@ -543,6 +555,18 @@ mod tests {
             "ÇIZIM GEZGINI"
         );
         assert_eq!(super::chrome_upper_for(L10n::Tr, "Shapes"), "SHAPES");
+    }
+
+    /// PR #749 review: search folding strips the combining dot that
+    /// `to_lowercase` leaves on Turkish `İ`, and is plain
+    /// `to_lowercase` for everything else.
+    #[test]
+    fn search_fold_strips_the_combining_dot() {
+        assert_eq!(super::search_fold("İtalik"), "italik");
+        assert_eq!(super::search_fold("italik"), "italik");
+        assert_eq!(super::search_fold("İncele"), "incele");
+        assert_eq!(super::search_fold("Raster"), "raster");
+        assert_eq!(super::search_fold("Größe"), "größe");
     }
 
     #[test]
