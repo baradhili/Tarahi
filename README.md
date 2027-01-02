@@ -32,8 +32,9 @@ It's sort of usable! How can you help?
 
 ## Languages
 
-The UI ships in fourteen languages — switch in Options ▸ Language; the
-first run follows the system locale:
+The UI ships in fourteen languages — switch in Options ▸ Language. The
+first run follows the POSIX locale (`LC_ALL` / `LC_MESSAGES` / `LANG`);
+with none set it starts in English:
 
 English (the reference catalog) · Deutsch · Español · Français ·
 Português (Brasil) · Português (Portugal) · Русский · Türkçe · Bahasa
