@@ -9012,12 +9012,13 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
 ];
 #[allow(dead_code)]
-static ALL_LANGS: [L10n; 10] = [
+static ALL_LANGS: [L10n; 11] = [
     // languages as an array
     L10n::De,
     L10n::En,
     L10n::Es,
     L10n::Fa,
+    L10n::Fr,
     L10n::Ja,
     L10n::Ko,
     L10n::PtBR,
@@ -9033,6 +9034,7 @@ pub enum L10n {
     En,
     Es,
     Fa,
+    Fr,
     Ja,
     Ko,
     PtBR,
@@ -9056,6 +9058,7 @@ impl FromStr for L10n {
             "en" => Ok(Self::En),
             "es" => Ok(Self::Es),
             "fa" => Ok(Self::Fa),
+            "fr" => Ok(Self::Fr),
             "ja" => Ok(Self::Ja),
             "ko" => Ok(Self::Ko),
             "pt-BR" => Ok(Self::PtBR),
@@ -9075,6 +9078,7 @@ impl Deref for L10n {
             Self::En => "en",
             Self::Es => "es",
             Self::Fa => "fa",
+            Self::Fr => "fr",
             Self::Ja => "ja",
             Self::Ko => "ko",
             Self::PtBR => "pt-BR",
@@ -9113,6 +9117,7 @@ impl L10n {
             Self::En => "English",
             Self::Es => "Español",
             Self::Fa => "فارسی",
+            Self::Fr => "Français",
             Self::Ja => "日本語",
             Self::Ko => "한국어",
             Self::PtBR => "Português (Brasil)",
@@ -9128,12 +9133,13 @@ impl L10n {
             Self::En => 67142..132669,
             Self::Es => 132669..202840,
             Self::Fa => 202840..287136,
-            Self::Ja => 287136..359447,
-            Self::Ko => 359447..426004,
-            Self::PtBR => 426004..491729,
-            Self::PtPT => 491729..557588,
-            Self::Ru => 557588..653775,
-            Self::ZhHans => 653775..710984,
+            Self::Fr => 287136..355001,
+            Self::Ja => 355001..427312,
+            Self::Ko => 427312..493869,
+            Self::PtBR => 493869..559594,
+            Self::PtPT => 559594..625453,
+            Self::Ru => 625453..721640,
+            Self::ZhHans => 721640..778849,
         }
     }
     /// Load a L10nLanguage from the embedded data.
