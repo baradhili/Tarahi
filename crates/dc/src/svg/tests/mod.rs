@@ -558,6 +558,7 @@ fn shape_1065() -> Shape {
 mod affine;
 mod ink;
 mod jumps;
+mod justify;
 mod page;
 mod shape_layer;
 mod text;

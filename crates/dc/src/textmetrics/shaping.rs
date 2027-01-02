@@ -115,6 +115,11 @@ pub(super) fn shape_glyph_advances_em(
         }
         let infos = buffer.glyph_infos();
         let positions = buffer.glyph_positions();
+        // Track the cluster start byte of the last charged missing-glyph
+        // cluster so repeated missing glyphs in one cluster (e.g. a base plus
+        // combining marks) short-circuit in O(1) before scanning for the upper
+        // cluster bound.
+        let mut last_missing_start: Option<usize> = None;
         for i in 0..buffer.len() {
             let info = &infos[i];
             if info.glyph_id == 0 {
@@ -122,15 +127,34 @@ pub(super) fn shape_glyph_advances_em(
                 // per-character fallback advance (usvg swaps a fallback
                 // font in here; the divergence is coverage-gap only —
                 // #146 keeps the documented per-character estimate).
-                let start = info.cluster as usize;
-                let next = infos.get(i + 1).map_or(sub.len(), |n| n.cluster as usize);
-                let (lo, hi) = if start <= next {
-                    (start, next)
-                } else {
-                    (next, start)
+                //
+                // In LTR runs clusters ascend (`c_0 <= c_1 <= ...`), so a
+                // glyph's byte range ends at the next strictly greater
+                // cluster (or `sub.len()`). In RTL runs harfrust emits
+                // glyphs in visual left-to-right order (descending clusters
+                // `c_0 >= c_1 >= ...`), so the enclosing upper bound lies to
+                // the LEFT (`k < i`, or `sub.len()` at `i == 0`); scanning
+                // forward would shift every cluster onto its neighbor and
+                // double-count the entire word on the final glyph.
+                let start = (info.cluster as usize).min(sub.len());
+                if start >= sub.len() || last_missing_start == Some(start) {
+                    continue;
+                }
+                let end = match direction {
+                    Direction::RightToLeft => (0..i)
+                        .rev()
+                        .find(|&k| (infos[k].cluster as usize) > start)
+                        .map_or(sub.len(), |k| (infos[k].cluster as usize).min(sub.len())),
+                    _ => infos[i + 1..]
+                        .iter()
+                        .find(|n| (n.cluster as usize) > start)
+                        .map_or(sub.len(), |n| (n.cluster as usize).min(sub.len())),
                 };
-                let hi = hi.min(sub.len());
-                out.extend(sub.get(lo..hi).unwrap_or("").chars().map(fallback));
+                if end <= start {
+                    continue;
+                }
+                last_missing_start = Some(start);
+                out.extend(sub[start..end].chars().map(fallback));
             } else {
                 out.push(positions[i].x_advance as f64 / face.upem);
             }

@@ -318,7 +318,8 @@ impl SheetTextMeasure {
         if !widths {
             return (lines, Vec::new());
         }
-        let ranges = crate::svg::line_char_ranges(text, &lines);
+        let line_ranges = crate::svg::line_char_ranges(text, &lines);
+        let ranges = &line_ranges;
         let widths = lines
             .iter()
             .zip(ranges)
@@ -383,6 +384,11 @@ impl SheetTextMeasure {
         let cased = crate::svg::case_applied(tb, trimmed);
         let layout = crate::svg::layout_text(&cased);
         let (lines, widths) = self.lines_at(&layout, width, true, self.runs.as_ref());
+        let line_ranges = if self.runs.is_some() && tb.halign == 3 {
+            crate::svg::line_char_ranges(&layout, &lines)
+        } else {
+            Vec::new()
+        };
         let height = self.lines_height(&layout, &lines, self.runs.as_ref())
             + tb.insets.2
             + tb.insets.3
@@ -392,22 +398,98 @@ impl SheetTextMeasure {
             .bullet
             .as_ref()
             .map(|_| crate::svg::bullet_stop_offset_in(tb).unwrap_or(tb.ind_first));
+        let (face, cs_face, size_l, size_r) = self.paint_metrics();
+        let mut fb_faces: Vec<crate::textmetrics::ResolvedFace> = Vec::new();
+        let mut wrap_runs_cache: Option<crate::svg::WrapRuns> = None;
         let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
-        for (l, w) in lines.iter().zip(widths) {
+        for (i, (l, w)) in lines.iter().zip(widths).enumerate() {
+            let is_last = i + 1 == lines.len() || lines[i + 1].first_of_para;
+            let justified = tb.halign == 3 && !is_last && crate::svg::line_justifiable(&l.text);
+            let hang_w = if justified && l.text.ends_with('\u{00A0}') {
+                if fb_faces.is_empty() {
+                    fb_faces.push(crate::textmetrics::resolve(
+                        Some("Vazirmatn"),
+                        tb.bold,
+                        tb.italic,
+                    ));
+                    for family in crate::CJK_FACE_ORDER {
+                        fb_faces.push(crate::textmetrics::resolve(
+                            Some(family),
+                            tb.bold,
+                            tb.italic,
+                        ));
+                    }
+                }
+                let fb_refs: Vec<&crate::textmetrics::ResolvedFace> = fb_faces.iter().collect();
+                let (f, z) = if l.rtl {
+                    (&cs_face, size_r)
+                } else {
+                    (&face, size_l)
+                };
+                if let (Some(r), Some((lo, _))) =
+                    (&self.runs, line_ranges.get(i).copied().flatten())
+                {
+                    let wr = wrap_runs_cache.get_or_insert_with(|| r.wrap_runs(&self.tb, &layout));
+                    let n = l.text.chars().count();
+                    let key = wr.key(lo + n.saturating_sub(1), l.rtl);
+                    wr.own_face(key, l.rtl).unwrap_or(f).width_in_runs(
+                        &fb_refs,
+                        "\u{00A0}",
+                        z * key.0,
+                    )
+                } else {
+                    f.width_in_runs(&fb_refs, "\u{00A0}", z)
+                }
+            } else {
+                0.0
+            };
             // As `emit_text` places the line: the band after its indent,
             // a bulleted first line as one unit with its bullet, an RTL
-            // line with start and end swapped and no indent.
+            // line with start and end swapped and no indent. Justified
+            // wrapped lines (#701) stretch to `right` when wider than their
+            // natural fit width, while any terminal hanging NBSP (#235)
+            // extends past the logical end margin.
             let (lo, w) = match stop {
                 Some(stop) if !l.rtl && l.first_of_para => {
                     let lo = match tb.halign {
                         0 | 3 => left + tb.ind_first,
                         _ => left,
                     };
-                    (lo, stop - tb.ind_first + w)
+                    let natural_w = stop - tb.ind_first + w;
+                    let unit_w = if justified {
+                        natural_w.max((right - lo).max(0.0) + hang_w)
+                    } else {
+                        natural_w
+                    };
+                    (lo, unit_w)
                 }
-                _ if l.rtl => (left, w),
-                _ if l.first_of_para => (left + crate::svg::unbulleted_first_offset_in(tb), w),
-                _ => (left + tb.ind_left, w),
+                _ if l.rtl => {
+                    let target_w = (right - left).max(0.0);
+                    let fit_w = (w - hang_w).max(0.0);
+                    if justified && fit_w + 1e-6 < target_w {
+                        (left - hang_w, target_w + hang_w)
+                    } else {
+                        (left, w)
+                    }
+                }
+                _ if l.first_of_para => {
+                    let band_lo = left + crate::svg::unbulleted_first_offset_in(tb);
+                    let eff_w = if justified {
+                        w.max((right - band_lo).max(0.0) + hang_w)
+                    } else {
+                        w
+                    };
+                    (band_lo, eff_w)
+                }
+                _ => {
+                    let band_lo = left + tb.ind_left;
+                    let eff_w = if justified {
+                        w.max((right - band_lo).max(0.0) + hang_w)
+                    } else {
+                        w
+                    };
+                    (band_lo, eff_w)
+                }
             };
             let x = match (tb.halign, l.rtl) {
                 (0 | 3, false) | (2, true) => lo,

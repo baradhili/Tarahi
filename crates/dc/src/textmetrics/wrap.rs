@@ -140,6 +140,19 @@ pub(crate) fn cjk_break_between(a: char, b: char) -> bool {
     (is_cjk_ideographic(a) || is_cjk_closing(a)) && !line_head_forbidden(b)
 }
 
+/// Base-aware CJK break predicate shared with the justification splitter:
+/// when `prev` is a combining mark, the boundary classifies through the
+/// tracked cluster `base` (so `A\u{0301}中` stays glued like `Á中`, while
+/// decomposed `カ\u{3099}ク` breaks before `ク` like `ガク`).
+pub(crate) fn cjk_break_after(prev: Option<char>, base: Option<char>, next: char) -> bool {
+    let left = if prev.is_some_and(is_combining) {
+        base
+    } else {
+        prev
+    };
+    left.is_some_and(|p| cjk_break_between(p, next))
+}
+
 /// One greedy-wrap token of a paragraph: `sep` is the separator
 /// content that precedes the token when it JOINS the current line
 /// (the one space of a word boundary, the ideographic space U+3000,
@@ -210,11 +223,6 @@ pub(crate) fn wrap_tokens(para: &str) -> Vec<WrapToken<'_>> {
         // (`-5`, `-x`) is a sign, not a break opportunity (UAX #14 LB20.1).
         let mut prev_at = 0usize;
         for (i, c) in part.char_indices() {
-            let left = if prev.is_some_and(is_combining) {
-                base
-            } else {
-                prev
-            };
             // A break after a hyphen inside a word (UAX #14 LB21: never
             // before one; LB25: never before a digit, so `2026-11` and
             // `-5` stay whole). Visio 2021 wraps `nsa1-ext` as
@@ -223,7 +231,7 @@ pub(crate) fn wrap_tokens(para: &str) -> Vec<WrapToken<'_>> {
                 && prev_at > 0
                 && !c.is_ascii_digit()
                 && !matches!(c, '-' | '\u{2010}');
-            if after_hyphen || left.is_some_and(|p| cjk_break_between(p, c)) {
+            if after_hyphen || cjk_break_after(prev, base, c) {
                 out.push(WrapToken {
                     sep: pending_sep,
                     tok: &part[sub_start..i],
