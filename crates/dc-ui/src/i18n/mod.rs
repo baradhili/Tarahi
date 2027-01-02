@@ -523,6 +523,7 @@ mod tests {
             L10n::PtBR,
             L10n::PtPT,
             L10n::Fr,
+            L10n::Ms,
         ] {
             let name = strs_for(lang).msg_drawing_n(1);
             let title = to_native_surface(&format!("{name} - Tarahi"));
@@ -547,6 +548,9 @@ mod tests {
         // #282 fr: single-script Latin — the plain code-prefix rule.
         assert_eq!(parse_locale("fr"), Some(L10n::Fr));
         assert_eq!(parse_locale("fr_FR.UTF-8"), Some(L10n::Fr));
+        // #282 ms: same single-script story.
+        assert_eq!(parse_locale("ms"), Some(L10n::Ms));
+        assert_eq!(parse_locale("ms_MY.UTF-8"), Some(L10n::Ms));
         // #282: Chinese resolves to the Simplified catalog — bare zh
         // (CLDR default), the simplified territories, and the script
         // subtag itself; the traditional variants carry no catalog

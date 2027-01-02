@@ -186,6 +186,9 @@ impl SpellState {
             // #282: French has a hunspell dictionary (hunspell-fr);
             // the stem scan falls back to en_US when none is installed.
             crate::l10n::L10n::Fr => "fr",
+            // #282: no maintained Malay hunspell dictionary — the ms
+            // UI checks English (the CJK treatment, #298).
+            crate::l10n::L10n::Ms => "en",
         }
     }
 
