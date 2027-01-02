@@ -22,8 +22,7 @@ static LANG_LOCK: Mutex<()> = Mutex::new(());
 /// The shipped catalogs — every one must satisfy every structural
 /// check. A new language is a folder here plus its `language-name`.
 const LOCALES: &[&str] = &[
-    "en", "de", "fa", "es", "zh-Hans", "ja", "ko", "ru", "pt-BR", "pt-PT", "fr", "ms", "ar",
-    "tr",
+    "en", "de", "fa", "es", "zh-Hans", "ja", "ko", "ru", "pt-BR", "pt-PT", "fr", "ms", "ar", "tr",
 ];
 
 /// Panic-safe: restores English even when an assertion fails mid-test,
