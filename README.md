@@ -30,6 +30,20 @@ It's sort of usable! How can you help?
    better Greptile.
 4. Spread the word!
 
+## Languages
+
+The UI ships in fourteen languages — switch in Options ▸ Language; the
+first run follows the system locale:
+
+English (the reference catalog) · Deutsch · Español · Français ·
+Português (Brasil) · Português (Portugal) · Русский · Türkçe · Bahasa
+Melayu · 简体中文 · 日本語 · 한국語 · فارسی (RTL) · العربية (RTL)
+
+The machine-authored catalogs carry a standing not-yet-natively-reviewed
+caveat (#282). Persian drawing terminology was clarified in #732 by
+[@kashkolitranslations-creator](https://github.com/kashkolitranslations-creator)
+(PersianBridge AI) — thank you!
+
 ## Workspace
 
 - **`crates/vsdx`** — the VSDX-family format library: OPC package access,
