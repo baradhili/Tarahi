@@ -9012,7 +9012,7 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
 ];
 #[allow(dead_code)]
-static ALL_LANGS: [L10n; 13] = [
+static ALL_LANGS: [L10n; 14] = [
     // languages as an array
     L10n::Ar,
     L10n::De,
@@ -9026,6 +9026,7 @@ static ALL_LANGS: [L10n; 13] = [
     L10n::PtBR,
     L10n::PtPT,
     L10n::Ru,
+    L10n::Tr,
     L10n::ZhHans,
 ];
 
@@ -9044,6 +9045,7 @@ pub enum L10n {
     PtBR,
     PtPT,
     Ru,
+    Tr,
     ZhHans,
 }
 
@@ -9070,6 +9072,7 @@ impl FromStr for L10n {
             "pt-BR" => Ok(Self::PtBR),
             "pt-PT" => Ok(Self::PtPT),
             "ru" => Ok(Self::Ru),
+            "tr" => Ok(Self::Tr),
             "zh-Hans" => Ok(Self::ZhHans),
             _ => Err(format!("Unknown language: {}", s)),
         }
@@ -9092,6 +9095,7 @@ impl Deref for L10n {
             Self::PtBR => "pt-BR",
             Self::PtPT => "pt-PT",
             Self::Ru => "ru",
+            Self::Tr => "tr",
             Self::ZhHans => "zh-Hans",
         }
     }
@@ -9133,6 +9137,7 @@ impl L10n {
             Self::PtBR => "Português (Brasil)",
             Self::PtPT => "Português (Portugal)",
             Self::Ru => "Русский",
+            Self::Tr => "Türkçe",
             Self::ZhHans => "简体中文",
         }
     }
@@ -9151,7 +9156,8 @@ impl L10n {
             Self::PtBR => 634259..699984,
             Self::PtPT => 699984..765843,
             Self::Ru => 765843..862030,
-            Self::ZhHans => 862030..919239,
+            Self::Tr => 862030..926617,
+            Self::ZhHans => 926617..983826,
         }
     }
     /// Load a L10nLanguage from the embedded data.

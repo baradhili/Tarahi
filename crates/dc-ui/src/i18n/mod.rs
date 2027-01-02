@@ -525,6 +525,7 @@ mod tests {
             L10n::Fr,
             L10n::Ms,
             L10n::Ar,
+            L10n::Tr,
         ] {
             let name = strs_for(lang).msg_drawing_n(1);
             let title = to_native_surface(&format!("{name} - Tarahi"));
@@ -557,6 +558,9 @@ mod tests {
         assert_eq!(parse_locale("ar"), Some(L10n::Ar));
         assert_eq!(parse_locale("ar_SA.UTF-8"), Some(L10n::Ar));
         assert_eq!(parse_locale("ar_EG.UTF-8"), Some(L10n::Ar));
+        // #282 tr: same single-script story.
+        assert_eq!(parse_locale("tr"), Some(L10n::Tr));
+        assert_eq!(parse_locale("tr_TR.UTF-8"), Some(L10n::Tr));
         // #282: Chinese resolves to the Simplified catalog — bare zh
         // (CLDR default), the simplified territories, and the script
         // subtag itself; the traditional variants carry no catalog

@@ -192,6 +192,9 @@ impl SpellState {
             // #282: Arabic has a hunspell dictionary (hunspell-ar);
             // the stem scan falls back to en_US when none is installed.
             crate::l10n::L10n::Ar => "ar",
+            // #282: Turkish has a hunspell dictionary (hunspell-tr);
+            // the stem scan falls back to en_US when none is installed.
+            crate::l10n::L10n::Tr => "tr",
         }
     }
 

@@ -23,6 +23,7 @@ static LANG_LOCK: Mutex<()> = Mutex::new(());
 /// check. A new language is a folder here plus its `language-name`.
 const LOCALES: &[&str] = &[
     "en", "de", "fa", "es", "zh-Hans", "ja", "ko", "ru", "pt-BR", "pt-PT", "fr", "ms", "ar",
+    "tr",
 ];
 
 /// Panic-safe: restores English even when an assertion fails mid-test,
@@ -1479,6 +1480,34 @@ fn language_switch_renders_arabic_shell() {
         "the File tab must mirror to the right edge (center x = {cx})"
     );
     harness.snapshot("i18n_arabic_shell");
+}
+
+/// Same harness, Turkish catalog (#282's tr wave): Latin script rides
+/// the shell's default faces, so the golden pins the translated
+/// chrome alone — tofu boxes or clipped labels fail it. Turkish's
+/// longer agglutinative strings and the dotted/dotless-i casing are
+/// what the golden watches.
+#[test]
+fn language_switch_renders_turkish_shell() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let mut app = App::with_blank();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Tr);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    for _ in 0..6 {
+        harness.run(); // let the canvas layer textures settle
+    }
+    // The Turkish catalog's File tab — the chrome must come from the
+    // catalog, not hardcoded English.
+    harness.get_by_label_contains("Dosya");
+    harness.snapshot("i18n_turkish_shell");
 }
 
 /// #32 W2.8: the External Data window under Persian mirrors — the
