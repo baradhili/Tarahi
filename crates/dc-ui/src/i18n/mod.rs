@@ -137,6 +137,34 @@ pub fn to_native_surface(text: &str) -> String {
         .collect()
 }
 
+/// Locale-aware uppercase for chrome that displays CATALOG text in
+/// caps (the Drawing Explorer's rotated title): Rust's
+/// `to_uppercase` is locale-independent, so the Turkish catalog's
+/// `Çizim Gezgini` came out `ÇIZIM GEZGINI` where Turkish casing
+/// requires `ÇİZİM GEZGİNİ` (PR #749 review). Turkish remaps
+/// dotted/dotless i (`i→İ`, `ı→I`) on top of std casing; every other
+/// language rides `to_uppercase` unchanged.
+pub fn to_chrome_upper(text: &str) -> String {
+    chrome_upper_for(current(), text)
+}
+
+/// The pure form of [`to_chrome_upper`] (testable without touching
+/// the process-global language).
+fn chrome_upper_for(lang: L10n, text: &str) -> String {
+    if lang != L10n::Tr {
+        return text.to_uppercase();
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'i' => out.push('İ'),
+            'ı' => out.push('I'),
+            other => out.extend(other.to_uppercase()),
+        }
+    }
+    out
+}
+
 /// The RTL language set (#257 item 3): the shell chrome mirrors for
 /// these. Arabic/Hebrew catalogs join the set with their folders.
 const RTL_LANGS: &[L10n] = &[L10n::Fa, L10n::Ar];
@@ -495,6 +523,28 @@ mod tests {
     /// shape away; on a NATIVE surface (the OS window title) the WM's
     /// font paints them as tofu. The boundary strips exactly
     /// U+2066–U+2069 and nothing else, for every shipped catalog.
+    /// PR #749 review: Turkish-aware chrome casing — `i→İ`, `ı→I`
+    /// under the Turkish catalog, std casing everywhere else.
+    #[test]
+    fn chrome_upper_maps_turkish_dotted_i() {
+        use crate::l10n::L10n;
+        assert_eq!(
+            super::chrome_upper_for(L10n::Tr, "Çizim Gezgini"),
+            "ÇİZİM GEZGİNİ"
+        );
+        // The dotless ı maps to I, not İ.
+        assert_eq!(
+            super::chrome_upper_for(L10n::Tr, "yapıştırma"),
+            "YAPIŞTIRMA"
+        );
+        // Every other language rides std casing.
+        assert_eq!(
+            super::chrome_upper_for(L10n::En, "Çizim Gezgini"),
+            "ÇIZIM GEZGINI"
+        );
+        assert_eq!(super::chrome_upper_for(L10n::Tr, "Shapes"), "SHAPES");
+    }
+
     #[test]
     fn native_surface_strips_bidi_isolation_marks() {
         let isolates = |s: &str| s.chars().any(|c| ('\u{2066}'..='\u{2069}').contains(&c));

@@ -7783,6 +7783,7 @@ auto-link-done = Lié automatiquement { $rows } { $rows ->
 auto-link-failed-recordset-e = { $name } : { $e }
 auto-link-none = Aucune forme ne correspondait à { $fields } — rien n'a été lié
 auto-link-recordset = { $name } : a lié { $linked } de { $total } { $total ->
+        [0] formes liées
         [one] forme
        *[other] formes
     } par { $field }
@@ -8400,6 +8401,7 @@ lasso-select-drag-a-freehand-tra = Sélection au lasso : tracez un contour à ma
 lasso-select-off = sélection au lasso désactivée
 lasso-selected-n-shape-s =
     { $n ->
+        [0] le lasso n'a sélectionné aucune forme
         [one] le lasso a sélectionné une forme
        *[other] le lasso a sélectionné { $n } formes
     }
@@ -8442,6 +8444,7 @@ link-data-tip = Lier les données aux formes — associe les lignes du jeu d'enr
 link-data-to-shapes = Lier les données aux formes
 link-data-unmatched =
     { $count ->
+        [0] aucune forme ne portait de valeur correspondante :
         [one] { $count } forme ne portait aucune valeur correspondante :
        *[other] { $count } formes ne portaient aucune valeur correspondante :
     }
@@ -8750,6 +8753,7 @@ select-the-container-s-members-p = Sélectionne les membres du conteneur — pr�
 select-the-shapes-to-contain-fir = sélectionnez d'abord les formes à contenir
 select-two-or-more-shapes-to-ali = sélectionnez au moins deux formes à aligner
 select-value-n-shapes = { $label } ({ $n ->
+    [0] aucune forme
     [one] une forme
    *[other] { $n } formes
 })
@@ -9034,6 +9038,7 @@ undo-delete-n-shapes =
 undo-delete-shape = suppression de la forme { $id }
 undo-disband-container =
     { $n ->
+        [0] dissolution du conteneur (aucun membre libéré)
         [one] dissolution du conteneur (un membre libéré)
        *[other] dissolution du conteneur ({ $n } membres libérés)
     }

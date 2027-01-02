@@ -160,7 +160,7 @@ impl App {
                 let title_h = ui.available_height();
                 let (tr, _) =
                     ui.allocate_exact_size(egui::vec2(20.0, title_h), egui::Sense::hover());
-                let title = strs.msg_drawing_explorer().to_uppercase();
+                let title = crate::i18n::to_chrome_upper(&strs.msg_drawing_explorer());
                 let gal = ui.painter().layout(
                     title,
                     egui::FontId::new(11.0, egui::FontFamily::Name("dc-semibold".into())),
