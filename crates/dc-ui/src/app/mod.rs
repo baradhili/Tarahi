@@ -644,8 +644,34 @@ pub struct App {
     /// The last canvas click placed a stencil master — a double-click
     /// completing that click pair must not open a text editor.
     placed_last_click: bool,
-    /// Fill/Line color palette target (opened from the ribbon).
-    color_pick: Option<ColorTarget>,
+    /// #454 C6: the palette's Recent Colors — in-session (never
+    /// persisted), bounded, newest first, deduped. Every explicit
+    /// palette pick (literal or theme, resolved) pushes its hex.
+    recent_colors: Vec<String>,
+    /// #454 C8/C10: the open palette popup's target — the ribbon
+    /// button's dispatch parks it here and the shell paints the
+    /// app-owned popup from it (the select_menu pattern). Its being
+    /// Some refuses keytip arming (`shell_surface_open`), the rule
+    /// every app-owned surface follows.
+    palette_open: Option<ColorTarget>,
+    /// #454 C9: the open More Colors… picker session (the target its
+    /// literal commits to, the draft the sRGB picker edits).
+    more_colors: Option<colordrop::MoreColorsSession>,
+    /// #454 C10: the paint-time capture of the palette host button's
+    /// rect — the dispatch anchors the popup below it.
+    palette_anchor: Option<egui::Rect>,
+    /// #454 C10 (CodeRabbit round 2): THIS frame's per-host captures —
+    /// each colour control records its own rect, keyed by action, so
+    /// the dispatch anchors the popup below the control that was
+    /// actually clicked (the last-writer-wins single rect was Line's
+    /// for all three on Home).
+    palette_anchors: Vec<(crate::ribbon::Action, egui::Rect)>,
+    /// #454 C11: the colour bars' snapshot cache, keyed by the
+    /// selection key (the textfmt_cache law).
+    color_cache: Option<(
+        crate::app::selvalue::SelKey,
+        crate::ribbon::control::ColorCtx,
+    )>,
     /// Most-recently-used files (start screen + backstage Open page).
     /// Ephemeral in the headless constructors; `App::new` swaps in the
     /// persistent on-disk list.
@@ -725,7 +751,7 @@ struct RepairReport {
 
 /// Which cell a ribbon palette click targets.
 #[derive(Clone, Copy, PartialEq)]
-enum ColorTarget {
+pub(crate) enum ColorTarget {
     Fill,
     FillBkgnd,
     Line,
@@ -1451,6 +1477,7 @@ fn find_master_by_name<'a>(doc: &'a Document, name: &str) -> Option<&'a vsdx::Ma
 // --- `crate::app::*` references inside and outside the crate are stable.
 mod backstage;
 mod central;
+pub(super) mod colordrop;
 mod comments;
 mod connectors;
 mod construct;

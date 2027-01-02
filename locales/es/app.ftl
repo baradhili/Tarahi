@@ -8,6 +8,12 @@ a-ruler-subdivision = una subdivisión de la regla
 a-shape-intersection = una intersección de formas
 about-name = Tarahi
 about-tarahi = Acerca de Tarahi
+accent-1 = Énfasis 1
+accent-2 = Énfasis 2
+accent-3 = Énfasis 3
+accent-4 = Énfasis 4
+accent-5 = Énfasis 5
+accent-6 = Énfasis 6
 # $what - el nombre de la acción
 # $why - el motivo de la postergación
 action-deferred = { $what } postergado: { $why }
@@ -171,15 +177,21 @@ closed-switched-to-name = cerrado; se cambió a { $name }
 # $title - argumento
 closed-title = se cerró { $title }
 code = Código
+color-blue = Azul
+color-dark-blue = Azul oscuro
+color-dark-red = Rojo oscuro
+color-green = Verde
+color-light-blue = Azul claro
+color-light-green = Verde claro
+color-orange = Naranja
+color-purple = Morado
+color-red = Rojo
+color-yellow = Amarillo
 combo-font-substituted = { $family } no es una fuente estándar; el dibujo muestra Calibri
 combo-name-invalid = Escriba un nombre de fuente
 combo-pick-or-type = Elija de la lista desplegable o haga clic en el cuadro para escribir
 combo-size-invalid = El tamaño debe ser un número entre 4 y 200 pt
 color = Color
-color-fill-bkgnd-window = Fondo de relleno
-color-fill-window = Color de relleno
-color-line-window = Color de línea
-color-text-window = Color de texto
 colors = Colores
 com-add-ins = Complementos COM
 comment-add = Agregar comentario
@@ -459,6 +471,7 @@ get-help-on = Obtener ayuda sobre "{ $query }"
 group-dropdown-planned = Agrupar — planeado (desplegable)
 horizontal-scrollbar = Barra de desplazamiento horizontal
 horizontal-size = Tamaño horizontal:
+hex = Hex
 
 insert-a-text-field = Insertar un campo de texto
 insert-field = Insertar campo
@@ -506,6 +519,15 @@ new-stencil-metric-tip = Crear una nueva galería métrica — planeado
 new-stencil-us-units = Nueva galería (unidades de EE. UU.)
 new-stencil-us-units-tip = Crear una nueva galería en unidades de EE. UU. — planeado
 no-matching-commands = No hay comandos coincidentes
+palette-color-label = Color:
+palette-more-colors = Más colores…
+palette-name = { $slot }, { $shade }
+palette-no-fill = Sin relleno
+palette-no-line = Sin línea
+palette-recent-colors = Colores recientes
+palette-standard-colors = Colores estándar
+palette-theme-colors = Colores del tema
+palette-use-default = Usar predeterminado
 pause-recording = Pausar grabación
 pause-recording-tip = Pausar la grabación en curso — M7 (VBA)
 properties = Propiedades
@@ -1171,6 +1193,11 @@ set-connector-route-style = establecer el estilo de ruta del conector
 set-page-size = establecer el tamaño de página
 set-proofing-language = Establecer idioma de corrección
 set-proofing-language-planned = Establecer idioma de corrección — planeado
+shade-darker-25 = Más oscuro 25 %
+shade-darker-50 = Más oscuro 50 %
+shade-lighter-40 = Más claro 40 %
+shade-lighter-60 = Más claro 60 %
+shade-lighter-80 = Más claro 80 %
 shape-behavior-planned = Comportamiento de la forma — planeado
 shape-data = Datos de forma
 shape-data-menu = Datos de forma…
@@ -1239,6 +1266,10 @@ size-the-container-to-its-member = Ajustar el contenedor a sus miembros — plan
 slanted-tick = Marca inclinada
 slide-show = Presentación con diapositivas
 slide-show-f5 = Presentación con diapositivas (F5)
+slot-background-1 = Fondo 1
+slot-background-2 = Fondo 2
+slot-text-1 = Texto 1
+slot-text-2 = Texto 2
 small-arrow = Flecha pequeña
 snap = Ajustar
 snap-conn-points = Puntos de conexión
@@ -1453,11 +1484,14 @@ undo-disband-container =
         [one] disolver el contenedor (un miembro liberado)
        *[other] disolver el contenedor ({ $n } miembros liberados)
     }
+undo-fill-bkgnd = establecer fondo de relleno
+undo-fill-color = establecer color de relleno
 # $sid - id de la forma del conector
 # $end - palabra localizada del extremo
 undo-glue-connector = conectar el conector { $sid } { $end }
 # $l - argumento
 undo-l = deshacer: { $l }
+undo-line-color = establecer color de línea
 # $id - id del conector
 undo-move-connector = mover el conector { $id }
 # $end - palabra localizada del extremo

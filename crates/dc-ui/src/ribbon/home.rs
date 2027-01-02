@@ -28,7 +28,7 @@ pub(crate) fn groups(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec
             .with_launcher()
             .launcher_tip(s.msg_paragraph_launcher_tip()),
         Group::new(s.msg_tools(), tools_cols(s, ctx)),
-        Group::new(s.msg_shape_styles(), shape_styles_cols(s, has_sel)),
+        Group::new(s.msg_shape_styles(), shape_styles_cols(s, ctx)),
         Group::new(s.msg_arrange(), arrange_cols(s, ctx, multi_sel, tri_sel)),
         // Visio's Editing group (FS 1, #115 phase 4's fidelity pass):
         // Change Shape as the large split button — the placeholder
@@ -247,12 +247,15 @@ fn font_grid(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> super::Col 
                 .collect::<Vec<_>>()
             })
             .tip(s.msg_text_case()),
-            // #150: wired to the shared palette like Fill/Line — a
-            // pick writes the Character row-0 Color cell across the
-            // selection (#73's ColorTarget::Text path).
+            // #150/#454 C10: the Text Color button hosts the shared
+            // palette (MenuSource::App — the caret the reference
+            // carries); a pick writes the Character row-0 Color cell
+            // across the selection (#73's ColorTarget::Text path).
             RibbonButton::new(Icon::TextColor, "", Action::TextColorMenu)
                 .alt(s.msg_text_color())
                 .enabled(has_sel)
+                .menu_app()
+                .color_bar(ctx.colors.text)
                 .tip(s.msg_text_color_tip()),
         ],
     ])
@@ -393,7 +396,8 @@ fn tools_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super:
     ]
 }
 
-fn shape_styles_cols(s: &'static crate::l10n::L10nLanguage, has_sel: bool) -> Vec<super::Col> {
+fn shape_styles_cols(s: &'static crate::l10n::L10nLanguage, ctx: &TabCtx) -> Vec<super::Col> {
+    let has_sel = ctx.has_sel;
     vec![
         big(
             RibbonButton::new(Icon::Theme, s.msg_quick_styles(), Action::Macros)
@@ -401,11 +405,22 @@ fn shape_styles_cols(s: &'static crate::l10n::L10nLanguage, has_sel: bool) -> Ve
                 .tip(s.msg_style_gallery_planned()),
         ),
         stack(vec![
+            // #454 C10: the Fill / Line buttons are Menu-kind palette
+            // hosts — the whole face opens the sectioned palette
+            // (MenuSource::App), which adds the caret neither had.
+            // #454 C11: each button's current-value bar — filled for
+            // a uniform colour, slashed on the none read,
+            // double-slashed on a mixed selection, absent with no
+            // selection.
             RibbonButton::new(Icon::Bucket, s.msg_fill(), Action::FillMenu)
                 .enabled(has_sel)
+                .menu_app()
+                .color_bar(ctx.colors.fill)
                 .tip(s.msg_shape_fill_color()),
             RibbonButton::new(Icon::Pen, s.msg_line(), Action::LineMenu)
                 .enabled(has_sel)
+                .menu_app()
+                .color_bar(ctx.colors.line)
                 .tip(s.msg_line_color_label()),
             RibbonButton::new(Icon::Effects, s.msg_effects(), Action::Macros)
                 .enabled(false)

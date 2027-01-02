@@ -922,7 +922,9 @@ fn format_pane_edits_cells_for_whole_selection() {
         egui::PointerButton::Primary,
     );
     h.run();
-    h.get_by_label("#FFC000").click();
+    // #454 C12: the pane's button hosts the palette — the named
+    // Standard swatch (#FFC000 is Orange).
+    h.get_by_label("Orange").click();
     h.run();
     assert_eq!(
         h.state().debug_cell_for_test(sid, "Char.Color"),
@@ -1022,13 +1024,14 @@ fn ribbon_text_color_button_writes_character_color() {
     let (_, sid) = h.state().debug_sel().expect("placed shape selected");
 
     // The icon-only ribbon button carries its name in the a11y label
-    // (#252 compact tier); the palette window it opens shares the
-    // "Text Color" title, so the button query runs while it is closed.
+    // (#252 compact tier); #454 C10 hosts the sectioned palette off
+    // the button (MenuSource::App), so the button query runs while it
+    // is closed.
     h.get_by_label("Text Color").click();
     h.run();
-    // The swatch click is also the palette-open assert (the label
-    // exists only inside the popup).
-    h.get_by_label("#FFC000").click();
+    // The named Standard swatch click is also the palette-open assert
+    // (the name exists only inside the popup; #FFC000 is Orange).
+    h.get_by_label("Orange").click();
     h.run();
     assert_eq!(
         h.state().debug_cell_for_test(sid, "Char.Color"),

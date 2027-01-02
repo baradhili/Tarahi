@@ -396,6 +396,10 @@ impl App {
         // the switch either (CodeRabbit on PR #716).
         self.tellme_doc_cache = None;
         self.textfmt_cache = None;
+        // #454 C11 (CodeRabbit on PR #724): the colour bars ride the
+        // same (version, selection) key — two drawings can sit at the
+        // same pair, so the bars must not survive the switch either.
+        self.color_cache = None;
         self.path = incoming.path;
         self.dirty = incoming.dirty;
         self.shapesheets = std::mem::take(&mut incoming.shapesheets);
@@ -546,6 +550,7 @@ impl App {
             // snapshot.
             self.tellme_doc_cache = None;
             self.textfmt_cache = None;
+            self.color_cache = None;
             self.path = next.path;
             self.dirty = next.dirty;
             self.shapesheets = next.shapesheets;

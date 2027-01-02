@@ -536,6 +536,7 @@ fn place_shape_with_text(h: &mut Harness<'_, App>, text: &str) -> i64 {
 
 mod align_windows;
 mod autoconnect;
+mod color_palette;
 mod connector_body;
 mod connectors;
 mod context_menus;

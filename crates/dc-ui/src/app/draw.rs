@@ -273,7 +273,8 @@ impl App {
         self.task_panes_menu(&ctx);
         self.find_menu(&ctx);
         self.select_menu(&ctx);
-        self.color_palette_window(&ctx);
+        self.more_colors_window(&ctx);
+        self.palette_popup(&ctx);
 
         // The eframe root Ui paints no background and eframe's clear
         // color is near-black, so the shell must own one: the panel

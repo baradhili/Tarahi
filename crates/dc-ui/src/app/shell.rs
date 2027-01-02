@@ -291,8 +291,30 @@ impl App {
             Action::ToggleDrawingExplorer => {
                 self.drawing_explorer_open = !self.drawing_explorer_open
             }
+            // #454 C10: the three colour buttons are Menu-kind
+            // palette hosts — the dispatch parks the target and the
+            // shell paints the app-owned popup below the button's
+            // paint-time rect (the per-host capture, resolved by the
+            // dispatched action — CodeRabbit round 2: the last-writer
+            // single rect anchored every popup at Line's). The Format
+            // pane hosts its rows directly (C12).
             Action::FillMenu | Action::LineMenu | Action::TextColorMenu => {
-                self.color_pick = Some(match a {
+                // A command invoked outside its tab (Tell Me, a
+                // keytip while another tab is up) has no rendered
+                // host — the popup falls back to the dispatch pointer
+                // (the Task Panes idiom; CodeRabbit on PR #724).
+                self.palette_anchor = self
+                    .palette_anchors
+                    .iter()
+                    .find(|(host, _)| *host == a)
+                    .map(|(_, r)| *r)
+                    .or_else(|| {
+                        Some(egui::Rect::from_min_size(
+                            self.pointer_last,
+                            egui::Vec2::ZERO,
+                        ))
+                    });
+                self.palette_open = Some(match a {
                     Action::FillMenu => ColorTarget::Fill,
                     Action::LineMenu => ColorTarget::Line,
                     // #150: the ribbon Text color button rides #73's
@@ -1330,6 +1352,9 @@ impl App {
         };
         let mut anchor_ix = 0usize;
         let badges = &mut self.keytips.badges;
+        // #454 C10: the palette host buttons' rects — the dispatch
+        // anchors the popup below the control's paint-time rect.
+        let mut palette_rects: Vec<(crate::ribbon::Action, egui::Rect)> = Vec::new();
         let mut arrow_popups = std::mem::take(&mut self.arrow_popups);
         arrow_popups.clear();
         crate::ribbon::content_row(
@@ -1355,6 +1380,17 @@ impl App {
                         b.arrow_label(),
                         popup_id.expect("the arrow zone carries its popup id"),
                     );
+                }
+                if zone == crate::ribbon::control::ControlZone::Face
+                    && b.enabled
+                    && matches!(
+                        b.action,
+                        crate::ribbon::Action::FillMenu
+                            | crate::ribbon::Action::LineMenu
+                            | crate::ribbon::Action::TextColorMenu
+                    )
+                {
+                    palette_rects.push((b.action, r));
                 }
                 // #452 (I2): the arrow zone of a zoned Split is its
                 // own badge — dropdown-suffixed label, and a Hit that
@@ -1385,6 +1421,7 @@ impl App {
             },
         );
         self.arrow_popups = arrow_popups;
+        self.palette_anchors = palette_rects;
         self.keytips.content_rect = Some(ui.max_rect());
         if let Some(label) = launcher {
             self.status = crate::i18n::strs().msg_label_dialog_planned_for_a_later(label);
@@ -1486,10 +1523,38 @@ impl App {
                         Some(Self::textfmt_ctx_for(&ed.doc, page_id, &shapes))
                     })
                     .unwrap_or_default();
-                self.textfmt_cache = Some((key, v.clone()));
+                self.textfmt_cache = Some((key.clone(), v.clone()));
                 v
             }
         };
+        // #454 C11: the colour bars — the same SelKey cache law (an
+        // edit or a re-selection invalidates).
+        let colors = self
+            .color_cache
+            .as_ref()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+            .unwrap_or_else(|| {
+                let v = self
+                    .ed
+                    .as_ref()
+                    .and_then(|ed| {
+                        let page_id = self.page_id()?;
+                        let page = ed.doc.pages.iter().find(|p| p.id == page_id)?;
+                        let shapes: Vec<&vsdx::model::Shape> = self
+                            .sel_set
+                            .iter()
+                            .filter(|(p, _)| *p == page_id)
+                            .filter_map(|(_, sid)| {
+                                vsdx::model::find_shape_by_id(&page.shapes, *sid)
+                            })
+                            .collect();
+                        Some(crate::app::colordrop::color_ctx_for(&ed.doc, page, &shapes))
+                    })
+                    .unwrap_or_default();
+                self.color_cache = Some((key, v));
+                v
+            });
         let sel_count = self
             .sel_set
             .iter()
@@ -1539,6 +1604,7 @@ impl App {
             sel_container: self.sel_is_container(),
             container_highlight: self.container_highlight_on(),
             text,
+            colors,
             fonts_loading,
             font_families: font_families.unwrap_or_default(),
         }

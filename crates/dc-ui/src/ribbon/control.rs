@@ -81,6 +81,80 @@ pub struct TextFmtCtx {
     pub size_pt: Option<f64>,
 }
 
+/// #454 C11 (DS-025): the current-value bar under a colour button's
+/// icon — a filled bar for a uniform value, a slashed bar for
+/// "none" (pattern 0), a double-slashed bar for a mixed selection.
+/// `None` (no bar) when nothing is selected or the read is
+/// unreadable. Read fresh from the selection through A13 on
+/// `version` change — never cached across edits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ColorBar {
+    /// Every selected shape agrees on this colour.
+    Filled(egui::Color32),
+    /// The target reads none (FillPattern / LinePattern 0).
+    Slashed,
+    /// The selected shapes disagree.
+    DoubleSlashed,
+}
+
+/// The three ribbon colour buttons' bar states, one per target
+/// (#454 C11) — `None` paints no bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ColorCtx {
+    /// The Shape Styles group's Fill button.
+    pub fill: Option<ColorBar>,
+    /// The Line button.
+    pub line: Option<ColorBar>,
+    /// The Font group's Text Color button.
+    pub text: Option<ColorBar>,
+}
+
+/// Paint the bar inside the icon slot's bottom edge (`icon_r`): a
+/// 16×3 strip with a hairline frame — filled for
+/// [`ColorBar::Filled`], white with the diagonal mark(s) for
+/// [`ColorBar::Slashed`] / [`ColorBar::DoubleSlashed`]. Big buttons
+/// have no bar (the three hosts are small controls).
+pub(crate) fn paint_color_bar(ui: &egui::Ui, icon_r: egui::Rect, bar: ColorBar, enabled: bool) {
+    let t = crate::theme::shell_tokens(ui.visuals());
+    let bar_r = egui::Rect::from_min_size(
+        egui::pos2(icon_r.left() + 1.0, icon_r.bottom() - 3.5),
+        egui::vec2(16.0, 3.0),
+    );
+    let ink = if enabled { t.label } else { t.label_disabled };
+    let hair = egui::Stroke::new(0.8, egui::Color32::from_gray(120));
+    let painter = ui.painter();
+    match bar {
+        ColorBar::Filled(c) => {
+            painter.rect_filled(bar_r, 1.0, c);
+            painter.rect_stroke(bar_r, 1.0, hair, egui::StrokeKind::Middle);
+        }
+        ColorBar::Slashed | ColorBar::DoubleSlashed => {
+            painter.rect_filled(bar_r, 1.0, egui::Color32::WHITE);
+            painter.rect_stroke(bar_r, 1.0, hair, egui::StrokeKind::Middle);
+            // One full-width diagonal for none; two SHORT separated
+            // diagonals for mixed — both inside the bar (a 3 px offset
+            // of a 12 px span overlapped into one blob and ran past
+            // the edge; CodeRabbit on PR #724).
+            let slash = |x0: f32, x1: f32| {
+                painter.line_segment(
+                    [
+                        egui::pos2(bar_r.left() + x0, bar_r.bottom() - 0.5),
+                        egui::pos2(bar_r.left() + x1, bar_r.top() + 0.5),
+                    ],
+                    egui::Stroke::new(1.1, ink),
+                );
+            };
+            match bar {
+                ColorBar::Slashed => slash(2.0, 14.0),
+                _ => {
+                    slash(2.0, 6.5);
+                    slash(9.5, 14.0);
+                }
+            }
+        }
+    }
+}
+
 /// Which zone of a zoned control an observation (badge rect, a11y
 /// node, keytip) belongs to (#452 A4, DS-023): a Split with rows is
 /// TWO controls — the face runs the command, the arrow strip opens

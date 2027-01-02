@@ -107,6 +107,46 @@ pub(crate) fn color_value_themed(
     themed_color_opt(doc, page, shape, chain, cell, v, f).unwrap_or_else(|| color_value(doc, v, f))
 }
 
+/// Resolve ONE colour cell to `#rrggbb` — the exact color the renderer
+/// would paint for the stored (`v`, `f`) pair on `cell` (#454 C2, the
+/// public single-cell resolver over the private themed walk). `v` is
+/// the cell's cached value (hex literal, palette/document-table index,
+/// or the `Themed` marker), `f` its formula when it carries one. The
+/// cell NAME decides the slot for a `Themed` cell (`FillForegnd`/
+/// `LineColor` draw accent1, `Color` lt1) and only THEMEVAL-bearing
+/// formulas re-evaluate against the page's scheme — everything else
+/// keeps the cached `V`, byte-for-byte the render walk's law.
+/// `shape` is the cell's owner and `chain` its ancestors (the same
+/// arguments [`Document::resolve_cell`] takes).
+pub fn resolve_color_cell(
+    doc: &Document,
+    page: Option<&vsdx::Page>,
+    shape: &vsdx::model::Shape,
+    chain: &[&vsdx::model::Shape],
+    cell: &str,
+    v: &str,
+    f: Option<&str>,
+) -> String {
+    color_value_themed(doc, page, shape, chain, cell, v, f)
+}
+
+/// [`resolve_color_cell`] for a colour cell found BY NAME through the
+/// page-aware walk (the sheet-level Fill/Line/Text cells): resolves
+/// the cell where the themed render resolves it — instance, master,
+/// style cascade — and falls to the no-color palette entry when
+/// nothing answers. Section row cells (`Character`'s `Color`) are not
+/// sheet cells; read the row and call [`resolve_color_cell`] with the
+/// row cell's `v`/`f`.
+pub fn resolve_color_cell_named(
+    doc: &Document,
+    page: Option<&vsdx::Page>,
+    shape: &vsdx::model::Shape,
+    chain: &[&vsdx::model::Shape],
+    cell: &str,
+) -> String {
+    themed_color_string(doc, page, shape, chain, cell)
+}
+
 /// The theme evaluation behind [`color_value_themed`], as an Option:
 /// `Some` when the page theme answers this cell's color, `None` when
 /// the caller keeps the cached V — or drops the cell outright (the
@@ -221,6 +261,14 @@ fn theme_slot_color(doc: &Document, prop: &str) -> Option<String> {
         "8" | "accentcolor6" => hex(&scheme.accent6),
         "backgroundcolor" => hex(&scheme.bkgnd),
         "textcolor" => hex(&scheme.lt1),
+        // The palette grid's Text 2 / Background 2 columns (#454): the
+        // OOXML dk2/lt2 slots the scheme parser already carries, under
+        // the Dark/Light naming the first two columns use. No Visio
+        // pick formula witnesses these selectors (the legacy record
+        // set has no text-2/background-2 fields) — chosen, unwitnessed,
+        // recorded in the C0 note.
+        "dark2" => hex(&scheme.dk2),
+        "light2" => hex(&scheme.lt2),
         p if p.starts_with("variantcolor") => p
             .strip_prefix("variantcolor")
             .and_then(|n| n.parse::<usize>().ok())

@@ -415,6 +415,10 @@ fn litscan_flags_unrouted_chrome_literals() {
         // are model vocabulary (#212 added the ShapeSheet-scope menu
         // label of the same English word).
         "Page".to_string(),
+        // #454: the THEMEVAL selector names the palette's Use-Default
+        // writes carry ("THEMEVAL(\"Dark\")" etc.) — formula/model
+        // vocabulary, never translated (the .vsdx law).
+        "Dark".to_string(),
         // The My Shapes FOLDER NAME on disk (Visio convention; never
         // translated — `my_shapes_path` joins it literally). The
         // More Shapes MENU label translates (#266); the directory
@@ -734,6 +738,150 @@ fn language_switch_renders_persian_shell() {
         "the File tab must mirror to the right edge (center x = {cx})"
     );
     harness.snapshot("i18n_persian_shell");
+}
+
+/// #454 C15: the fa golden of the OPEN colour palette — the sectioned
+/// popup painted under the Persian catalog (the widget drives the
+/// ROUTED strings; the whole-shell click path is the C10 interaction
+/// suite's). The grid MIRRORS: its column 0 ("پس‌زمینه ۱" =
+/// Background 1) opens the reading start — the RIGHT edge — with
+/// "شاخص ۶" (Accent 6) trailing, and the headers render translated.
+#[test]
+fn persian_shell_renders_the_open_color_palette() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Fa);
+    let s = dc_ui::i18n::strs();
+
+    // The 10×6 grid, rows-major, against the built-in Office scheme's
+    // fixture values (the RESOLVED pairs are colordrop's and C13's
+    // tests); the names ride the routed slot+step messages.
+    let mix = |base: egui::Color32, to: egui::Color32, k: f32| {
+        let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+        egui::Color32::from_rgb(
+            ch(base.r(), to.r()),
+            ch(base.g(), to.g()),
+            ch(base.b(), to.b()),
+        )
+    };
+    let ramp = |base: &str| -> Vec<egui::Color32> {
+        let b = egui::Color32::from_hex(base).unwrap();
+        vec![
+            b,
+            mix(b, egui::Color32::WHITE, 0.8),
+            mix(b, egui::Color32::WHITE, 0.6),
+            mix(b, egui::Color32::WHITE, 0.4),
+            mix(b, egui::Color32::BLACK, 0.25),
+            mix(b, egui::Color32::BLACK, 0.5),
+        ]
+    };
+    let columns: Vec<Vec<egui::Color32>> = [
+        "#FFFFFF", "#000000", "#E7E6E6", "#44546A", "#5B9BD5", "#ED7D31", "#A5A5A5", "#FFC000",
+        "#4672C4", "#70AD47",
+    ]
+    .iter()
+    .map(|base| ramp(base))
+    .collect();
+    let grid: Vec<Vec<egui::Color32>> = (0..6)
+        .map(|r| columns.iter().map(|col| col[r]).collect())
+        .collect();
+    let slots = [
+        s.msg_slot_background_1(),
+        s.msg_slot_text_1(),
+        s.msg_slot_background_2(),
+        s.msg_slot_text_2(),
+        s.msg_accent_1(),
+        s.msg_accent_2(),
+        s.msg_accent_3(),
+        s.msg_accent_4(),
+        s.msg_accent_5(),
+        s.msg_accent_6(),
+    ];
+    let shades = [
+        None,
+        Some(s.msg_shade_lighter_80()),
+        Some(s.msg_shade_lighter_60()),
+        Some(s.msg_shade_lighter_40()),
+        Some(s.msg_shade_darker_25()),
+        Some(s.msg_shade_darker_50()),
+    ];
+    let grid_names: Vec<Vec<String>> = (0..6)
+        .map(|row| {
+            slots
+                .iter()
+                .map(|slot| match shades[row].as_ref() {
+                    None => slot.clone(),
+                    Some(shade) => {
+                        // The composite's own bidi isolates stay out
+                        // of the a11y names (the routed law).
+                        s.msg_palette_name(slot, shade)
+                            .chars()
+                            .filter(|c| !matches!(c, '\u{2066}'..='\u{2069}'))
+                            .collect()
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let standard: Vec<(String, String)> = [
+        ("#C00000", s.msg_color_dark_red()),
+        ("#FF0000", s.msg_color_red()),
+        ("#FFC000", s.msg_color_orange()),
+        ("#FFFF00", s.msg_color_yellow()),
+        ("#92D050", s.msg_color_light_green()),
+        ("#00B050", s.msg_color_green()),
+        ("#00B0F0", s.msg_color_light_blue()),
+        ("#0070C0", s.msg_color_blue()),
+        ("#002060", s.msg_color_dark_blue()),
+        ("#7030A0", s.msg_color_purple()),
+    ]
+    .iter()
+    .map(|(h, n)| (h.to_string(), n.clone()))
+    .collect();
+    let recent: Vec<String> = vec!["#FACCA7".to_string(), "#4E8EC2".to_string()];
+    let params = dc_ui::ribbon::palette::PaletteParams {
+        use_default: s.msg_palette_use_default(),
+        theme_colors: s.msg_palette_theme_colors(),
+        standard_colors: s.msg_palette_standard_colors(),
+        recent_colors: s.msg_palette_recent_colors(),
+        none_label: Some(s.msg_palette_no_fill()),
+        more_colors: s.msg_palette_more_colors(),
+        grid: &grid,
+        grid_names: &grid_names,
+        standard: &standard,
+        recent: &recent,
+        // The selection's uniform white (the No Style fill) — the
+        // accent outline rides the Background 1 base cell.
+        current: Some(egui::Color32::from_rgb(0xFF, 0xFF, 0xFF)),
+    };
+
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(320.0, 560.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            let mut on = |_: dc_ui::ribbon::palette::PalettePick| {};
+            dc_ui::ribbon::palette::palette_ui(ui, &params, &mut on);
+        });
+    harness.run();
+    harness.run();
+    // The grid MIRRORS under fa: Background 1 opens the RIGHT edge.
+    let first = harness.get_by_label("پس‌زمینه ۱").rect();
+    let last = harness.get_by_label("شاخص ۶").rect();
+    assert!(
+        first.center().x > last.center().x,
+        "the grid mirrors: Background 1 ({first:?}) opens the RIGHT edge, Accent 6 ({last:?}) trails"
+    );
+    // The house tolerance: the swatch hairlines' anti-aliasing
+    // differs by a few pixels on hosted runners (0 failing pixels at
+    // threshold 3.0 there).
+    harness.snapshot_options(
+        "i18n_persian_color_palette",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(2_000),
+    );
 }
 
 /// #452 A19: the fa golden of an open ribbon dropdown — the Developer

@@ -10,6 +10,12 @@ a-ruler-subdivision = a ruler subdivision
 a-shape-intersection = a shape intersection
 about-name = Tarahi
 about-tarahi = About Tarahi
+accent-1 = Accent 1
+accent-2 = Accent 2
+accent-3 = Accent 3
+accent-4 = Accent 4
+accent-5 = Accent 5
+accent-6 = Accent 6
 # $what (String) - the action name
 # $why (String) - the deferral reason
 action-deferred = { $what } deferred: { $why }
@@ -182,16 +188,22 @@ closed-switched-to-name = closed; switched to { $name }
 # $title (String) - argument
 closed-title = closed { $title }
 code = Code
+color-blue = Blue
+color-dark-blue = Dark Blue
+color-dark-red = Dark Red
+color-green = Green
+color-light-blue = Light Blue
+color-light-green = Light Green
+color-orange = Orange
+color-purple = Purple
+color-red = Red
+color-yellow = Yellow
 # $family (String) - the committed family name
 combo-font-substituted = { $family } is not a stock font; the drawing shows Calibri
 combo-name-invalid = Enter a font name
 combo-pick-or-type = Pick from the dropdown, or click the box to type
 combo-size-invalid = Size must be a number from 4 to 200 pt
 color = Color
-color-fill-bkgnd-window = Fill Background
-color-fill-window = Fill Color
-color-line-window = Line Color
-color-text-window = Text Color
 colors = Colors
 com-add-ins = COM Add-ins
 comment-add = Add Comment
@@ -483,6 +495,7 @@ get-help-on = Get help on "{ $query }"
 group-dropdown-planned = Group — planned (dropdown)
 horizontal-scrollbar = Horizontal scrollbar
 horizontal-size = Horizontal size:
+hex = Hex
 
 insert-a-text-field = Insert a text field
 insert-field = Insert Field
@@ -531,6 +544,15 @@ new-stencil-metric-tip = Create a new metric stencil — planned
 new-stencil-us-units = New Stencil (US Units)
 new-stencil-us-units-tip = Create a new US-units stencil — planned
 no-matching-commands = No matching commands
+palette-color-label = Color:
+palette-more-colors = More Colors…
+palette-name = { $slot }, { $shade }
+palette-no-fill = No Fill
+palette-no-line = No Line
+palette-recent-colors = Recent Colors
+palette-standard-colors = Standard Colors
+palette-theme-colors = Theme Colors
+palette-use-default = Use Default
 pause-recording = Pause Recording
 pause-recording-tip = Pause the running recording — M7 (VBA)
 properties = Properties
@@ -1221,6 +1243,11 @@ set-connector-route-style = set connector route style
 set-page-size = set page size
 set-proofing-language = Set Proofing Language
 set-proofing-language-planned = Set proofing language — planned
+shade-darker-25 = Darker 25%
+shade-darker-50 = Darker 50%
+shade-lighter-40 = Lighter 40%
+shade-lighter-60 = Lighter 60%
+shade-lighter-80 = Lighter 80%
 shape-behavior-planned = Shape behavior — planned
 shape-data = Shape Data
 shape-data-menu = Shape Data…
@@ -1290,6 +1317,10 @@ size-the-container-to-its-member = Size the container to its members — planned
 slanted-tick = Slanted Tick
 slide-show = Slide Show
 slide-show-f5 = Slide Show (F5)
+slot-background-1 = Background 1
+slot-background-2 = Background 2
+slot-text-1 = Text 1
+slot-text-2 = Text 2
 small-arrow = Small Arrow
 snap = Snap
 snap-conn-points = Connection points
@@ -1508,11 +1539,14 @@ undo-disband-container =
         [one] disband container (one member released)
        *[other] disband container ({ $n } members released)
     }
+undo-fill-bkgnd = set fill background
+undo-fill-color = set fill color
 # $sid (Number) - connector shape id
 # $end (String) - localized endpoint word
 undo-glue-connector = glue connector { $sid } { $end }
 # $l (String) - argument
 undo-l = undo: { $l }
+undo-line-color = set line color
 # $id (Number) - connector id
 undo-move-connector = move connector { $id }
 # $end (String) - localized endpoint word

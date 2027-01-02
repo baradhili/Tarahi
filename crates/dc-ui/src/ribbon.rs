@@ -24,6 +24,7 @@ pub mod developer;
 pub mod dropdown;
 pub mod home;
 pub mod insert;
+pub mod palette;
 pub mod review;
 pub mod view;
 
@@ -76,6 +77,10 @@ pub struct TabCtx {
     /// values, computed through A13 once per selection/version
     /// change (`App::ribbon_ctx` caches it against the `SelKey`).
     pub text: control::TextFmtCtx,
+    /// #454 C11: the three colour buttons' current-value bar states,
+    /// read fresh from the selection through A13 (cached against the
+    /// SelKey like `text`).
+    pub colors: control::ColorCtx,
     /// #453 B10: the font enumeration's state — `true` while the
     /// background answer is pending (the combo's list then carries
     /// the disabled loading row).
@@ -1899,6 +1904,11 @@ pub struct RibbonButton {
     /// #452 A15: the Combo's inline-edit validator — `None` accepts
     /// any non-empty text.
     pub validator: Option<combo::ComboValidate>,
+    /// #454 C11 (DS-025): the current-value bar under the icon —
+    /// filled / slashed / double-slashed, read from the selection.
+    /// `None` paints no bar; big buttons ignore it (the three hosts
+    /// are small controls).
+    pub color_bar: Option<control::ColorBar>,
 }
 
 impl RibbonButton {
@@ -1918,7 +1928,14 @@ impl RibbonButton {
             menu: Vec::new(),
             value: String::new(),
             validator: None,
+            color_bar: None,
         }
+    }
+    /// #454 C11: the current-value bar under the icon; `None` paints
+    /// none.
+    pub fn color_bar(mut self, bar: Option<control::ColorBar>) -> Self {
+        self.color_bar = bar;
+        self
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Self {
         self.tip = tip.into();
@@ -2442,6 +2459,12 @@ impl RibbonButton {
             }
         } else {
             self.icon.paint(ui, icon_r, self.enabled);
+        }
+        // #454 C11: the current-value bar rides the icon's bottom
+        // edge (the rasters: Line's yellow bar, the font color's
+        // blue bar).
+        if let Some(bar) = self.color_bar {
+            control::paint_color_bar(ui, icon_r, bar, self.enabled);
         }
         // A combo disabled mid-edit drops the edit BEFORE the paint
         // decision — the disabled control still shows its VALUE this

@@ -171,6 +171,13 @@ impl App {
     /// confirm-close/new modals handle theirs. Returns true when one
     /// closed.
     pub(super) fn close_front_dialog(&mut self) -> bool {
+        // The confirm prompts and the Open-and-Repair report are the
+        // frontmost surfaces — their draw handlers own Escape; the
+        // sweep must not close a lesser dialog (the palette) on the
+        // same press (CodeRabbit on PR #724, round 4).
+        if self.confirm_close.is_some() || self.confirm_new || self.repair_report.is_some() {
+            return false;
+        }
         // #32 W2.8: the Data Selector's surfaces are modal — above
         // every dialog below — so they close first, frontmost first,
         // and yield to a document confirmation. (While one is up, its
@@ -227,8 +234,17 @@ impl App {
             self.reorder_open = false;
             return true;
         }
-        if self.color_pick.is_some() {
-            self.color_pick = None;
+        // #454 C12/C14: the floating colour window is gone; its
+        // successors ride the same sweep — slideshow entry and the
+        // ordinary Esc dismiss the palette popup and the More
+        // Colors… picker (the windows' own Esc checks are the
+        // draw-order paths; CodeRabbit on PR #724).
+        if self.palette_open.is_some() {
+            self.palette_open = None;
+            return true;
+        }
+        if self.more_colors.is_some() {
+            self.more_colors = None;
             return true;
         }
         // The ShapeSheet WINDOWS (#190/#192): persistent surfaces like

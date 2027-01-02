@@ -150,14 +150,20 @@ impl App {
                     save = true;
                 }
             }
-            if ctrl && i.key_pressed(egui::Key::Z) {
+            // #454: the More Colors picker's hex entry owns the
+            // keyboard while focused — a Ctrl+Z there must not undo
+            // the drawing behind it. The picker is MODELESS: with
+            // focus back on the canvas, undo works again (CodeRabbit
+            // on PR #724, round 4).
+            let picker_owns = self.more_colors.is_some() && kb_owned;
+            if ctrl && i.key_pressed(egui::Key::Z) && !picker_owns {
                 if i.modifiers.shift {
                     self.do_redo();
                 } else {
                     self.do_undo();
                 }
             }
-            if ctrl && i.key_pressed(egui::Key::Y) {
+            if ctrl && i.key_pressed(egui::Key::Y) && !picker_owns {
                 self.do_redo();
             }
             // #237: zoom to selection (Visio's Zoom ▸ Selected
@@ -626,7 +632,8 @@ impl App {
             || self.contgal_open
             || self.backgrounds_open
             || self.reorder_open
-            || self.color_pick.is_some()
+            || self.palette_open.is_some()
+            || self.more_colors.is_some()
             || !self.shapesheets.is_empty()
             || self.hyperlink_open.is_some()
             || self.shape_data_open.is_some()

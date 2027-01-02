@@ -1245,3 +1245,18 @@ fn underlay_chain_reserves_its_bytes_against_the_store_budget() {
         "the reservation drops with the chain"
     );
 }
+
+/// #454 C8: an open palette popup is an app-owned surface — keytips
+/// refuse to arm over it (`shell_surface_open`), the rule every
+/// dialog and app popup follows.
+#[test]
+fn open_palette_refuses_keytip_arming() {
+    let mut app = App::with_doc_opt(None);
+    app.do_new();
+    assert!(!app.shell_surface_open(), "no surface without a palette");
+    app.palette_open = Some(ColorTarget::Fill);
+    assert!(
+        app.shell_surface_open(),
+        "the open palette popup refuses Alt arming"
+    );
+}

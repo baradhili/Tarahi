@@ -51,7 +51,11 @@ fn run_shell_mode(name: &str, app: App, dark: bool) {
 #[test]
 fn shell_snapshot_home() {
     let tmp = tempfile::tempdir().unwrap();
-    run_shell("dc_ui_shell_home", App::with_doc(&fixture(tmp.path())));
+    // #454 C15: the fixture shape selected — the colour buttons are
+    // enabled and carry their carets and current-value bars.
+    let mut app = App::with_doc(&fixture(tmp.path()));
+    app.debug_select_shape_for_test(1);
+    run_shell("dc_ui_shell_home", app);
 }
 
 /// #62: tiered ruler ticks at a second density — zoomed in 2×, the
@@ -71,11 +75,10 @@ fn shell_snapshot_rulers_zoomed() {
 #[test]
 fn shell_snapshot_home_dark() {
     let tmp = tempfile::tempdir().unwrap();
-    run_shell_mode(
-        "dc_ui_shell_home_dark",
-        App::with_doc(&fixture(tmp.path())),
-        true,
-    );
+    // #454 C15: the selection, as the light-mode home golden.
+    let mut app = App::with_doc(&fixture(tmp.path()));
+    app.debug_select_shape_for_test(1);
+    run_shell_mode("dc_ui_shell_home_dark", app, true);
 }
 
 /// GitHub #52: the blank drawing (stencil pane + empty page) in dark

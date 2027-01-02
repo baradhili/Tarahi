@@ -1200,3 +1200,367 @@ fn submenu_opens_from_the_keyboard() {
         "the cascade closes once focus leaves the row and its child"
     );
 }
+
+/// The palette fixture's 10×6 theme grid: ten columns (Background 1,
+/// Text 1, Background 2, Text 2, Accent 1–6) × six shade rows (base,
+/// Lighter 80/60/40, Darker 25/50), mixed from a base color — fixture
+/// values (the REAL resolved pairs are colordrop's and C13's tests).
+fn palette_fixture_grid() -> Vec<Vec<egui::Color32>> {
+    let mix = |base: egui::Color32, to: egui::Color32, k: f32| {
+        let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+        egui::Color32::from_rgb(
+            ch(base.r(), to.r()),
+            ch(base.g(), to.g()),
+            ch(base.b(), to.b()),
+        )
+    };
+    let ramp = |base: &str| -> Vec<egui::Color32> {
+        let b = egui::Color32::from_hex(base).unwrap();
+        let white = egui::Color32::WHITE;
+        let black = egui::Color32::BLACK;
+        vec![
+            b,
+            mix(b, white, 0.8),
+            mix(b, white, 0.6),
+            mix(b, white, 0.4),
+            mix(b, black, 0.25),
+            mix(b, black, 0.5),
+        ]
+    };
+    let columns: Vec<Vec<egui::Color32>> = [
+        "#FFFFFF", "#000000", "#E7E6E6", "#44546A", "#5B9BD5", "#ED7D31", "#A5A5A5", "#FFC000",
+        "#4672C4", "#70AD47",
+    ]
+    .iter()
+    .map(|base| ramp(base))
+    .collect();
+    // Rows-major: row r holds every column's shade r.
+    (0..6)
+        .map(|r| columns.iter().map(|col| col[r]).collect())
+        .collect()
+}
+
+/// #454 C7: the sectioned colour palette's paint — sections in the
+/// raster order, the 6×10 theme grid, the ten standard swatches, the
+/// recent row, the none and More Colors… rows, the current colour's
+/// accent outline. The grid colors here are fixture values (the
+/// resolution path is colordrop's own unit tests); the golden pins
+/// the LAYOUT and the chrome.
+#[test]
+fn palette_paints_the_sectioned_grid() {
+    dc_ui::i18n::pin_english();
+    use dc_ui::ribbon::palette::{palette_ui, PaletteParams};
+    // Six rows of ten: base / L80 / L60 / L40 / D25 / D50 across the
+    // Office-default columns, hand-resolved from the C0 constants.
+    let grid = palette_fixture_grid();
+    // The a11y names, 454-D6's slot+step law: the base row is the
+    // bare slot, the shaded rows carry the step.
+    let steps = [
+        "",
+        "Lighter 80%",
+        "Lighter 60%",
+        "Lighter 40%",
+        "Darker 25%",
+        "Darker 50%",
+    ];
+    let cols = [
+        "Background 1",
+        "Text 1",
+        "Background 2",
+        "Text 2",
+        "Accent 1",
+        "Accent 2",
+        "Accent 3",
+        "Accent 4",
+        "Accent 5",
+        "Accent 6",
+    ];
+    let grid_names: Vec<Vec<String>> = (0..6)
+        .map(|row| {
+            (0..10)
+                .map(|c| {
+                    if steps[row].is_empty() {
+                        cols[c].to_string()
+                    } else {
+                        format!("{}, {}", cols[c], steps[row])
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let standard: Vec<(String, String)> = [
+        ("#C00000", "Dark Red"),
+        ("#FF0000", "Red"),
+        ("#FFC000", "Orange"),
+        ("#FFFF00", "Yellow"),
+        ("#92D050", "Light Green"),
+        ("#00B050", "Green"),
+        ("#00B0F0", "Light Blue"),
+        ("#0070C0", "Blue"),
+        ("#002060", "Dark Blue"),
+        ("#7030A0", "Purple"),
+    ]
+    .iter()
+    .map(|(h, n)| (h.to_string(), n.to_string()))
+    .collect();
+    let recent = vec![
+        "#FACCA7".to_string(),
+        "#4E8EC2".to_string(),
+        "#92D050".to_string(),
+    ];
+    let params = PaletteParams {
+        use_default: "Use Default".into(),
+        theme_colors: "Theme Colors".into(),
+        standard_colors: "Standard Colors".into(),
+        recent_colors: "Recent Colors".into(),
+        none_label: Some("No Fill".into()),
+        more_colors: "More Colors…".into(),
+        grid: &grid,
+        grid_names: &grid_names,
+        standard: &standard,
+        recent: &recent,
+        // The current colour IS a grid swatch (accent 1 base) — its
+        // cell carries the accent outline in the golden.
+        current: Some(egui::Color32::from_hex("#5B9BD5").unwrap()),
+    };
+    let mut picks: Vec<dc_ui::ribbon::palette::PalettePick> = Vec::new();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(280.0, 420.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install(ui.ctx());
+            let mut on = |pick: dc_ui::ribbon::palette::PalettePick| {
+                picks.push(pick);
+            };
+            palette_ui(ui, &params, &mut on);
+        });
+    h.run();
+    h.run();
+    h.snapshot_options(
+        "dc_ui_ribbon_color_palette",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(10_000),
+    );
+}
+
+/// #454 C8: the palette's behaviour — swatches carry their accessible
+/// names, a CLICK commits (the theme swatch reports its LOGICAL
+/// column/row), Enter on a focused swatch commits too (no mouse-only
+/// gesture), and the Standard/Use Default/none/More Colors… rows all
+/// report their picks. The close itself rides the popup wiring (C10's
+/// interaction tests); here the callback IS the commit under test.
+#[test]
+fn palette_swatches_commit_by_click_and_enter() {
+    use dc_ui::ribbon::palette::{palette_ui, PaletteParams, PalettePick};
+    dc_ui::i18n::pin_english();
+    let grid = palette_fixture_grid();
+    let steps = [
+        "",
+        "Lighter 80%",
+        "Lighter 60%",
+        "Lighter 40%",
+        "Darker 25%",
+        "Darker 50%",
+    ];
+    let cols = [
+        "Background 1",
+        "Text 1",
+        "Background 2",
+        "Text 2",
+        "Accent 1",
+        "Accent 2",
+        "Accent 3",
+        "Accent 4",
+        "Accent 5",
+        "Accent 6",
+    ];
+    let grid_names: Vec<Vec<String>> = (0..6)
+        .map(|row| {
+            (0..10)
+                .map(|c| {
+                    if steps[row].is_empty() {
+                        cols[c].to_string()
+                    } else {
+                        format!("{}, {}", cols[c], steps[row])
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let standard: Vec<(String, String)> = [
+        ("#C00000", "Dark Red"),
+        ("#FF0000", "Red"),
+        ("#FFC000", "Orange"),
+        ("#FFFF00", "Yellow"),
+        ("#92D050", "Light Green"),
+        ("#00B050", "Green"),
+        ("#00B0F0", "Light Blue"),
+        ("#0070C0", "Blue"),
+        ("#002060", "Dark Blue"),
+        ("#7030A0", "Purple"),
+    ]
+    .iter()
+    .map(|(h, n)| (h.to_string(), n.to_string()))
+    .collect();
+    let recent: Vec<String> = vec![];
+    let params = PaletteParams {
+        use_default: "Use Default".into(),
+        theme_colors: "Theme Colors".into(),
+        standard_colors: "Standard Colors".into(),
+        recent_colors: "Recent Colors".into(),
+        none_label: Some("No Fill".into()),
+        more_colors: "More Colors…".into(),
+        grid: &grid,
+        grid_names: &grid_names,
+        standard: &standard,
+        recent: &recent,
+        current: None,
+    };
+    // The picks land in a shared log the closure can push into.
+    let picks: std::rc::Rc<std::cell::RefCell<Vec<PalettePick>>> = Default::default();
+    let sink = picks.clone();
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(280.0, 460.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install(ui.ctx());
+            let sink = sink.clone();
+            let mut on = move |pick: PalettePick| {
+                sink.borrow_mut().push(pick);
+            };
+            palette_ui(ui, &params, &mut on);
+        });
+    h.run();
+    h.run();
+
+    use egui_kittest::kittest::Queryable;
+    let last = |picks: &std::rc::Rc<std::cell::RefCell<Vec<PalettePick>>>| {
+        picks.borrow_mut().pop().expect("a pick landed")
+    };
+    // The a11y name law: a shaded swatch is reachable by its
+    // slot+step name (C8's first gate).
+    // Enter on the focused swatch commits (keyboard parity).
+    h.get_by_label("Accent 1, Darker 25%").focus();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(
+        last(&picks),
+        PalettePick::Theme { col: 4, row: 4 },
+        "Enter committed Accent 1, Darker 25%"
+    );
+
+    // A click commits its logical column/row.
+    let n: Vec<_> = h.get_all_by_label_contains("Use Default").collect();
+    let m: Vec<_> = h.get_all_by_label_contains("Theme Colors").collect();
+    eprintln!(
+        "DBG after enter: 'Use Default': {}  'Theme Colors': {}",
+        n.len(),
+        m.len()
+    );
+    drop(n);
+    drop(m);
+    h.run();
+    for probe_label in [
+        "Background 1",
+        "Accent 1",
+        "Accent 2",
+        "Accent 3",
+        "Accent 6",
+    ] {
+        let n = h.get_all_by_label_contains(probe_label).count();
+        eprintln!("DBG '{probe_label}': {n}");
+    }
+    let all: Vec<_> = h.get_all_by_label_contains("Accent").collect();
+    eprintln!("DBG 'Accent' node count: {}", all.len());
+    struct DebugFn<F: Fn(&mut std::fmt::Formatter<'_>) -> std::fmt::Result>(F);
+    impl<F: Fn(&mut std::fmt::Formatter<'_>) -> std::fmt::Result> std::fmt::Debug for DebugFn<F> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            (self.0)(f)
+        }
+    }
+    for (i, n) in all.iter().enumerate().take(4) {
+        let s = format!(
+            "{:?}",
+            DebugFn(|f| { egui_kittest::kittest::debug_fmt_node(n, f) })
+        );
+        eprintln!("DBG node {i}: {}", s.lines().next().unwrap_or(""));
+        eprintln!("DBG node {i} rect: {:?}", n.rect());
+    }
+    h.get_by_label("Accent 5, Lighter 40%").click();
+    h.run();
+    assert_eq!(
+        last(&picks),
+        PalettePick::Theme { col: 8, row: 3 },
+        "the click reports the logical (col, row)"
+    );
+
+    // The rows and the fixed swatches report their picks.
+    h.get_by_label("Blue").click();
+    h.run();
+    assert_eq!(
+        last(&picks),
+        PalettePick::Literal("#0070C0".into()),
+        "a Standard swatch carries its hex"
+    );
+    h.get_by_label("Use Default").click();
+    h.run();
+    assert_eq!(last(&picks), PalettePick::UseDefault);
+    h.get_by_label("No Fill").click();
+    h.run();
+    assert_eq!(last(&picks), PalettePick::None);
+    h.get_by_label("More Colors…").click();
+    h.run();
+    assert_eq!(last(&picks), PalettePick::MoreColors);
+}
+
+/// #454 C11: the current-value bar's three states under the icon —
+/// filled (a uniform colour), slashed (the none read), double-slashed
+/// (a mixed selection) — one golden pinning all three side by side.
+#[test]
+fn color_bar_paints_the_three_states() {
+    dc_ui::i18n::pin_english();
+    use dc_ui::ribbon::control::ColorBar;
+    let mk = |bar: Option<ColorBar>| {
+        dc_ui::ribbon::RibbonButton::new(
+            dc_ui::ribbon::Icon::Bucket,
+            "Fill",
+            dc_ui::ribbon::Action::FillMenu,
+        )
+        .color_bar(bar)
+    };
+    let buttons = vec![
+        (
+            "uniform",
+            mk(Some(ColorBar::Filled(egui::Color32::from_rgb(
+                0xB5, 0xD8, 0x56,
+            )))),
+        ),
+        ("none", mk(Some(ColorBar::Slashed))),
+        ("mixed", mk(Some(ColorBar::DoubleSlashed))),
+        ("absent", mk(None)),
+    ];
+    let mut h = common::kittest_harness()
+        .with_size(egui::vec2(120.0, 130.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install(ui.ctx());
+            for (_name, b) in &buttons {
+                b.show_small(
+                    ui,
+                    &mut |_, _, _, _| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                    &mut |_| {},
+                );
+            }
+        });
+    h.run();
+    h.run();
+    // A tight budget: the golden is 120×130 and each bar is 16×3 —
+    // a missing bar must FAIL, not ride the allowance (the 10k house
+    // budget would swallow the whole image; CodeRabbit on PR #724).
+    h.snapshot_options(
+        "dc_ui_ribbon_color_bar",
+        &egui_kittest::SnapshotOptions::new()
+            .threshold(3.0)
+            .max_failed_pixels(60),
+    );
+}

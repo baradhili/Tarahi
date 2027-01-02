@@ -72,6 +72,19 @@ impl App {
     }
 
     pub(super) fn fmt_set_row(&mut self, section: &str, cell: &str, value: &str) {
+        self.fmt_set_row_cell_vf(section, cell, value, None);
+    }
+
+    /// #454 C5: [`Self::fmt_set_row`] carrying the cell's formula —
+    /// the theme picks' Character row-0 write (a literal passes
+    /// `None` and lands byte-identical to [`Self::fmt_set_row`]).
+    pub(super) fn fmt_set_row_cell_vf(
+        &mut self,
+        section: &str,
+        cell: &str,
+        value: &str,
+        f: Option<&str>,
+    ) {
         let targets = self.sel_set.clone();
         let mut cmds: Vec<Box<dyn dc_core::Command>> = Vec::new();
         for (page_id, sid) in targets {
@@ -84,7 +97,11 @@ impl App {
                 0,
                 dc_core::commands::RowSel::Ix(0),
                 cell,
-                vsdx::Cell::value(value.to_owned()),
+                vsdx::Cell {
+                    v: Some(value.to_owned()),
+                    f: f.map(str::to_owned),
+                    ..vsdx::Cell::default()
+                },
             )));
         }
         if !cmds.is_empty() {
@@ -150,7 +167,9 @@ impl App {
         );
         ui.add_space(4.0);
         let mut bufs = std::mem::take(&mut self.fmt_bufs);
-        let mut color_pick: Option<ColorTarget> = None;
+        // #454 C12: the pane's colour rows HOST the palette — the
+        // clicked button's rect is the popup's anchor.
+        let mut palette_host: Option<(ColorTarget, egui::Rect)> = None;
         let mut set_cell: Option<(String, String)> = None;
         let mut set_row: Option<(String, String, String)> = None;
         // #149 item 2: a targeted open (a mini-toolbar Format icon)
@@ -168,23 +187,19 @@ impl App {
             let fill_rsp = fill_hdr.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(crate::i18n::strs().msg_foreground());
-                    if ui
-                        .button(
-                            self.eff_cell_str("FillForegnd")
-                                .unwrap_or_else(|| "—".into()),
-                        )
-                        .clicked()
-                    {
-                        color_pick = Some(ColorTarget::Fill);
+                    let r = ui.button(
+                        self.eff_cell_str("FillForegnd")
+                            .unwrap_or_else(|| "—".into()),
+                    );
+                    if r.clicked() {
+                        palette_host = Some((ColorTarget::Fill, r.rect));
                     }
                 });
                 ui.horizontal(|ui| {
                     ui.label(crate::i18n::strs().msg_background());
-                    if ui
-                        .button(self.eff_cell_str("FillBkgnd").unwrap_or_else(|| "—".into()))
-                        .clicked()
-                    {
-                        color_pick = Some(ColorTarget::FillBkgnd);
+                    let r = ui.button(self.eff_cell_str("FillBkgnd").unwrap_or_else(|| "—".into()));
+                    if r.clicked() {
+                        palette_host = Some((ColorTarget::FillBkgnd, r.rect));
                     }
                 });
                 let cur = self
@@ -225,11 +240,9 @@ impl App {
             let line_rsp = line_hdr.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(crate::i18n::strs().msg_color());
-                    if ui
-                        .button(self.eff_cell_str("LineColor").unwrap_or_else(|| "—".into()))
-                        .clicked()
-                    {
-                        color_pick = Some(ColorTarget::Line);
+                    let r = ui.button(self.eff_cell_str("LineColor").unwrap_or_else(|| "—".into()));
+                    if r.clicked() {
+                        palette_host = Some((ColorTarget::Line, r.rect));
                     }
                 });
                 ui.horizontal(|ui| {
@@ -461,14 +474,12 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.label(crate::i18n::strs().msg_color());
-                    if ui
-                        .button(
-                            self.eff_row_str("Character", "Color")
-                                .unwrap_or_else(|| "—".into()),
-                        )
-                        .clicked()
-                    {
-                        color_pick = Some(ColorTarget::Text);
+                    let r = ui.button(
+                        self.eff_row_str("Character", "Color")
+                            .unwrap_or_else(|| "—".into()),
+                    );
+                    if r.clicked() {
+                        palette_host = Some((ColorTarget::Text, r.rect));
                     }
                 });
                 let cur = self
@@ -499,8 +510,9 @@ impl App {
         }
 
         self.fmt_bufs = bufs;
-        if let Some(target) = color_pick {
-            self.color_pick = Some(target);
+        if let Some((target, rect)) = palette_host {
+            self.palette_open = Some(target);
+            self.palette_anchor = Some(rect);
         }
         if let Some((name, v)) = set_cell {
             self.fmt_set_cell(&name, &v);
@@ -615,71 +627,186 @@ impl App {
             )));
         }
         if !cmds.is_empty() {
-            self.apply(Macro::new(format!("set {cell_name}"), cmds));
+            let s = crate::i18n::strs();
+            let label = match target {
+                ColorTarget::Fill => s.msg_undo_fill_color(),
+                ColorTarget::FillBkgnd => s.msg_undo_fill_bkgnd(),
+                ColorTarget::Line => s.msg_undo_line_color(),
+                // Handled by the row write above.
+                ColorTarget::Text => unreachable!("text color writes a row cell"),
+            };
+            self.apply(Macro::new(label, cmds));
+        }
+    }
+
+    /// #454 C4 (DS-025): the palette's No Fill / No Line rows —
+    /// pattern 0 on every selected shape as ONE Macro, exactly the
+    /// cells the pane's pattern dropdowns write (the `0` = None row).
+    /// Text has no "none" (the palette shows no such row for it).
+    #[allow(dead_code)] // C5 (apply_palette_pick) is the caller; C4 ships the cells
+    pub(super) fn commit_target_none(&mut self, target: ColorTarget) {
+        match target {
+            ColorTarget::Text => {}
+            ColorTarget::Fill | ColorTarget::FillBkgnd => self.fmt_set_cell("FillPattern", "0"),
+            ColorTarget::Line => self.fmt_set_cell("LinePattern", "0"),
         }
     }
 }
 
-impl App {
-    /// The Visio theme palette shown by the ribbon Fill/Line/Text
-    /// color buttons and the Format pane's color rows.
-    pub(super) fn color_palette_window(&mut self, ctx: &egui::Context) {
-        let Some(target) = self.color_pick else {
-            return;
+/// #454 C4: the none-read behind the palette's No Fill / No Line row
+/// and the slashed current-value bar — the target's pattern cell is
+/// exactly `"0"`. An ABSENT cell is the default solid pattern, not
+/// none; anything else paints.
+#[allow(dead_code)] // the palette's row paint (C7) and bar (C11) read it
+pub(crate) fn pattern_is_none(v: Option<&str>) -> bool {
+    v.map(str::trim) == Some("0")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vsdx::model::{Cell, Shape};
+
+    /// A headless app with one blank document and one rectangle on its
+    /// page, selected — the fixture the none commits run against.
+    fn app_with_selected_rect() -> App {
+        let mut app = App::with_doc_opt(None);
+        app.do_new();
+        let mut sh = Shape {
+            id: 1,
+            ..Shape::default()
         };
-        let mut open = true;
-        let title = match target {
-            ColorTarget::Fill => crate::i18n::strs().msg_color_fill_window(),
-            ColorTarget::FillBkgnd => crate::i18n::strs().msg_color_fill_bkgnd_window(),
-            ColorTarget::Line => crate::i18n::strs().msg_color_line_window(),
-            ColorTarget::Text => crate::i18n::strs().msg_color_text_window(),
+        sh.sheet.set_cell("FillPattern", Cell::value("1"));
+        sh.sheet.set_cell("LinePattern", Cell::value("1"));
+        let page_id = app.ed.as_ref().unwrap().doc.pages[0].id;
+        app.ed.as_mut().unwrap().doc.pages[0].shapes.push(sh);
+        app.sel = Some((page_id, 1));
+        app.sel_set = vec![(page_id, 1)];
+        app
+    }
+
+    /// The none-read's law: exactly "0" is none; an absent cell (the
+    /// default solid) and any other value paint.
+    #[test]
+    fn pattern_is_none_reads_only_zero() {
+        assert!(pattern_is_none(Some("0")));
+        assert!(pattern_is_none(Some(" 0 ")));
+        assert!(!pattern_is_none(Some("1")));
+        assert!(!pattern_is_none(None));
+    }
+
+    /// No Fill commits FillPattern 0 across the selection as one undo
+    /// step; the none-read flips; undo restores the solid.
+    #[test]
+    fn no_fill_commits_pattern_zero_as_one_step() {
+        let mut app = app_with_selected_rect();
+        let page_id = app.sel.unwrap().0;
+        let cell = |app: &App, name: &str| {
+            app.ed
+                .as_ref()
+                .unwrap()
+                .doc
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .unwrap()
+                .shapes
+                .iter()
+                .find(|s| s.id == 1)
+                .unwrap()
+                .sheet
+                .cell(name)
+                .and_then(|c| c.v.clone())
         };
-        egui::Window::new(title)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                // #257 item 3: the dialog pass mirrors the window (the
-                // swatch grid itself is symmetric — the palette sweep
-                // stays LTR either way).
-                ui.with_layout(dialog_dir(), |ui| {
-                    let theme_colors = [
-                        "#000000", "#FFFFFF", "#EEEEEE", "#969696", "#4472C4", "#5B9BD5",
-                        "#70AD47", "#ED7D31", "#FFC000", "#FF0000", "#7030A0", "#00B0F0",
-                        "#FFF2CC", "#DEEAF6", "#E2EFDA", "#FCE4D6",
-                    ];
-                    egui::Grid::new("theme-palette")
-                        .num_columns(8)
-                        .spacing([6.0, 6.0])
-                        .show(ui, |ui| {
-                            for (i, c) in theme_colors.iter().enumerate() {
-                                // from_hex requires the leading '#'.
-                                let color =
-                                    egui::Color32::from_hex(c).unwrap_or(egui::Color32::GRAY);
-                                let (r, resp) =
-                                    ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::click());
-                                resp.widget_info(|| {
-                                    egui::WidgetInfo::labeled(egui::Role::Button, true, c)
-                                });
-                                ui.painter().rect_filled(r, 2.0, color);
-                                ui.painter().rect_stroke(
-                                    r,
-                                    2.0,
-                                    Stroke::new(1.0, Color32::from_gray(120)),
-                                    egui::StrokeKind::Middle,
-                                );
-                                if resp.clicked() {
-                                    self.apply_color(target, c);
-                                    self.color_pick = None;
-                                }
-                                if i % 8 == 7 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
-                });
-            });
-        if !open {
-            self.color_pick = None;
+        assert_eq!(cell(&app, "FillPattern").as_deref(), Some("1"));
+        let undo0 = app.debug_undo_len();
+        app.commit_target_none(ColorTarget::Fill);
+        assert_eq!(
+            cell(&app, "FillPattern").as_deref(),
+            Some("0"),
+            "the No Fill row commits the pane's own none cell"
+        );
+        assert!(
+            pattern_is_none(cell(&app, "FillPattern").as_deref()),
+            "the none-read follows the commit"
+        );
+        assert_eq!(app.debug_undo_len(), undo0 + 1, "one undo step");
+        app.do_undo();
+        assert_eq!(cell(&app, "FillPattern").as_deref(), Some("1"));
+    }
+
+    /// No Line commits LinePattern 0; the text target has no none.
+    #[test]
+    fn no_line_commits_line_pattern_and_text_has_no_none() {
+        let mut app = app_with_selected_rect();
+        let page_id = app.sel.unwrap().0;
+        let cell = |app: &App, name: &str| {
+            app.ed
+                .as_ref()
+                .unwrap()
+                .doc
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .unwrap()
+                .shapes
+                .iter()
+                .find(|s| s.id == 1)
+                .unwrap()
+                .sheet
+                .cell(name)
+                .and_then(|c| c.v.clone())
+        };
+        let undo0 = app.debug_undo_len();
+        app.commit_target_none(ColorTarget::Line);
+        assert_eq!(cell(&app, "LinePattern").as_deref(), Some("0"));
+        assert_eq!(app.debug_undo_len(), undo0 + 1);
+        // Text: the no-op arm — no command, no undo step, no cell.
+        let undo1 = app.debug_undo_len();
+        app.commit_target_none(ColorTarget::Text);
+        assert_eq!(app.debug_undo_len(), undo1, "text carries no none row");
+    }
+
+    /// A multi-selection commits every shape in the one Macro.
+    #[test]
+    fn no_fill_sweeps_the_whole_selection() {
+        let mut app = App::with_doc_opt(None);
+        app.do_new();
+        let mut a = Shape {
+            id: 1,
+            ..Shape::default()
+        };
+        a.sheet.set_cell("FillPattern", Cell::value("1"));
+        let mut b = Shape {
+            id: 2,
+            ..Shape::default()
+        };
+        b.sheet.set_cell("FillPattern", Cell::value("3"));
+        {
+            let ed = app.ed.as_mut().unwrap();
+            let page_id = ed.doc.pages[0].id;
+            ed.doc.pages[0].shapes.push(a);
+            ed.doc.pages[0].shapes.push(b);
+            app.sel = Some((page_id, 1));
+            app.sel_set = vec![(page_id, 1), (page_id, 2)];
         }
+        app.commit_target_none(ColorTarget::Fill);
+        let ed = app.ed.as_ref().unwrap();
+        for sid in [1, 2] {
+            assert_eq!(
+                ed.doc.pages[0]
+                    .shapes
+                    .iter()
+                    .find(|s| s.id == sid)
+                    .unwrap()
+                    .sheet
+                    .cell("FillPattern")
+                    .and_then(|c| c.v.clone())
+                    .as_deref(),
+                Some("0"),
+                "shape {sid} joins the none"
+            );
+        }
+        assert_eq!(ed.doc.pages.len(), 1);
     }
 }
