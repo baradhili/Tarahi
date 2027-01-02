@@ -858,7 +858,7 @@ only-png-and-jpeg-pictures-are-s = فقط تصاویر PNG و JPEG پشتیبا�
 open-2-prong = دوشاخهٔ باز
 open-a-visio-file = بازکردن یک پروندهٔ Visio…
 open-and-repair = بازکردن و تعمیر
-open-and-repair-desc = بازکردن نمودار آسیب‌دیده: اگر باز نشد، بستهٔ فایل را بررسی و بخش‌هایی را که تعمیرشان ایمن است اصلاح کنید
+open-and-repair-desc = بازکردن نمودار آسیب‌دیده: اگر باز نشود، بستهٔ فایل بررسی و بخش‌هایی که تعمیرشان ایمن است اصلاح می‌شوند
 open-barbed = خاردار باز
 open-circle = دایرهٔ باز
 open-diamond = لوزی باز
@@ -1296,7 +1296,7 @@ table-cells-skipped-in-container-move = { $n ->
 }
 table-mixed-selection-refused = جابه‌جایی رد شد: انتخاب شامل یک سلول جدول است — برای جابه‌جایی بقیه، انتخاب سلول را لغو کنید
 table-ungrouped-one-way = واگروه‌سازی جدول انجام شد: سلول‌ها اکنون مستطیل‌های ساده هستند — شبکه از بین رفته و گروه‌بندی دوباره جدول را بازنمی‌گرداند
-tarahi-v-cargo-pkg-version-clean = طارحی نسخهٔ { $version } — نقاشیِ سازگار با Visio به روش Cleanroom
+tarahi-v-cargo-pkg-version-clean = طارحی نسخهٔ { $version } — نمودارسازیِ سازگار با Visio به روش Cleanroom
 task-panes = قاب‌های کاری
 task-panes-tip = نمایش یا پنهان‌سازی قاب‌های کاری (پان و بزرگ‌نمایی، اندازه و موقعیت)
 tell-me = Tell Me
