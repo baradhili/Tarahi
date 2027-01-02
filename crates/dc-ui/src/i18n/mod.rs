@@ -139,7 +139,7 @@ pub fn to_native_surface(text: &str) -> String {
 
 /// The RTL language set (#257 item 3): the shell chrome mirrors for
 /// these. Arabic/Hebrew catalogs join the set with their folders.
-const RTL_LANGS: &[L10n] = &[L10n::Fa];
+const RTL_LANGS: &[L10n] = &[L10n::Fa, L10n::Ar];
 
 /// True while the current language reads right-to-left: the shell
 /// mirrors its chrome for it (ribbon order, panel sides, strip and
@@ -524,6 +524,7 @@ mod tests {
             L10n::PtPT,
             L10n::Fr,
             L10n::Ms,
+            L10n::Ar,
         ] {
             let name = strs_for(lang).msg_drawing_n(1);
             let title = to_native_surface(&format!("{name} - Tarahi"));
@@ -551,6 +552,11 @@ mod tests {
         // #282 ms: same single-script story.
         assert_eq!(parse_locale("ms"), Some(L10n::Ms));
         assert_eq!(parse_locale("ms_MY.UTF-8"), Some(L10n::Ms));
+        // #282 ar: same single-script story — and Arabic joins the
+        // RTL set (the chrome mirrors for it, like fa).
+        assert_eq!(parse_locale("ar"), Some(L10n::Ar));
+        assert_eq!(parse_locale("ar_SA.UTF-8"), Some(L10n::Ar));
+        assert_eq!(parse_locale("ar_EG.UTF-8"), Some(L10n::Ar));
         // #282: Chinese resolves to the Simplified catalog — bare zh
         // (CLDR default), the simplified territories, and the script
         // subtag itself; the traditional variants carry no catalog

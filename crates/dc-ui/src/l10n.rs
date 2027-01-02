@@ -9012,8 +9012,9 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
 ];
 #[allow(dead_code)]
-static ALL_LANGS: [L10n; 12] = [
+static ALL_LANGS: [L10n; 13] = [
     // languages as an array
+    L10n::Ar,
     L10n::De,
     L10n::En,
     L10n::Es,
@@ -9031,6 +9032,7 @@ static ALL_LANGS: [L10n; 12] = [
 /// The languages that have translations available.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum L10n {
+    Ar,
     De,
     En,
     Es,
@@ -9056,6 +9058,7 @@ impl FromStr for L10n {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
+            "ar" => Ok(Self::Ar),
             "de" => Ok(Self::De),
             "en" => Ok(Self::En),
             "es" => Ok(Self::Es),
@@ -9077,6 +9080,7 @@ impl Deref for L10n {
     type Target = str;
     fn deref(&self) -> &Self::Target {
         match self {
+            Self::Ar => "ar",
             Self::De => "de",
             Self::En => "en",
             Self::Es => "es",
@@ -9117,6 +9121,7 @@ impl L10n {
     /// The language name as defined in the ftl message "language-name".
     pub fn language_name(&self) -> &'static str {
         match self {
+            Self::Ar => "العربية",
             Self::De => "Deutsch",
             Self::En => "English",
             Self::Es => "Español",
@@ -9134,18 +9139,19 @@ impl L10n {
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..67142,
-            Self::En => 67142..132669,
-            Self::Es => 132669..202840,
-            Self::Fa => 202840..287136,
-            Self::Fr => 287136..355001,
-            Self::Ja => 355001..427312,
-            Self::Ko => 427312..493869,
-            Self::Ms => 493869..554096,
-            Self::PtBR => 554096..619821,
-            Self::PtPT => 619821..685680,
-            Self::Ru => 685680..781867,
-            Self::ZhHans => 781867..839076,
+            Self::Ar => 0..80166,
+            Self::De => 80166..147308,
+            Self::En => 147308..212835,
+            Self::Es => 212835..283006,
+            Self::Fa => 283006..367302,
+            Self::Fr => 367302..435167,
+            Self::Ja => 435167..507478,
+            Self::Ko => 507478..574035,
+            Self::Ms => 574035..634259,
+            Self::PtBR => 634259..699984,
+            Self::PtPT => 699984..765843,
+            Self::Ru => 765843..862030,
+            Self::ZhHans => 862030..919239,
         }
     }
     /// Load a L10nLanguage from the embedded data.

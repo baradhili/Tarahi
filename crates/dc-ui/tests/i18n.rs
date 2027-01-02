@@ -22,7 +22,7 @@ static LANG_LOCK: Mutex<()> = Mutex::new(());
 /// The shipped catalogs — every one must satisfy every structural
 /// check. A new language is a folder here plus its `language-name`.
 const LOCALES: &[&str] = &[
-    "en", "de", "fa", "es", "zh-Hans", "ja", "ko", "ru", "pt-BR", "pt-PT", "fr", "ms",
+    "en", "de", "fa", "es", "zh-Hans", "ja", "ko", "ru", "pt-BR", "pt-PT", "fr", "ms", "ar",
 ];
 
 /// Panic-safe: restores English even when an assertion fails mid-test,
@@ -1443,6 +1443,42 @@ fn language_switch_renders_malay_shell() {
     // catalog, not hardcoded English.
     harness.get_by_label_contains("Fail");
     harness.snapshot("i18n_malay_shell");
+}
+
+/// Same harness, Arabic catalog (#282's ar wave): the Arabic-script
+/// glyphs render through the vendored Vazirmatn fallback (the #257
+/// drop covers the whole script) while the chrome mirrors — Arabic
+/// joins the RTL set with Persian (#257 item 3). The golden pins the
+/// translated, mirrored chrome — tofu boxes or clipped labels fail it.
+#[test]
+fn language_switch_renders_arabic_shell() {
+    let _guard = LANG_LOCK.lock().unwrap();
+    let _english = EnglishOnDrop;
+    dc_ui::i18n::pin_english();
+    let mut app = App::with_blank();
+    dc_ui::i18n::set_language_ephemeral(dc_ui::i18n::L10n::Ar);
+    dc_ui::svgimg::pin_determinism_for_tests();
+    let mut harness = common::kittest_harness()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(move |ui| {
+            dc_ui::theme::install_for(ui.ctx(), egui::ThemePreference::Light);
+            app.draw(ui);
+        });
+    for _ in 0..6 {
+        harness.run(); // let the canvas layer textures settle
+    }
+    // The Arabic catalog's word for the File tab, and the mirrored
+    // chrome: the File tab hugs the RIGHT edge, like Persian's.
+    let file_tab = harness
+        .get_all_by_label_contains("ملف")
+        .next()
+        .expect("File tab node");
+    let cx = file_tab.rect().center().x;
+    assert!(
+        cx > 1280.0 * 0.75,
+        "the File tab must mirror to the right edge (center x = {cx})"
+    );
+    harness.snapshot("i18n_arabic_shell");
 }
 
 /// #32 W2.8: the External Data window under Persian mirrors — the
