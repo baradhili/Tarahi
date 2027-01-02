@@ -9272,7 +9272,7 @@ impl L10nLanguage {
     }
     pub fn msg_add_name_prop_row_test<'a, F0: Into<FluentValue<'a>>>(&self, name: F0) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("name", name);
+        _args.set("name", name.into());
         self.0.msg("add-name-prop-row-test", Some(_args)).unwrap()
     }
     pub fn msg_add_to_new_container(&self) -> String {
@@ -9477,7 +9477,7 @@ impl L10nLanguage {
     }
     pub fn msg_auto_link_none<'a, F0: Into<FluentValue<'a>>>(&self, fields: F0) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("fields", fields);
+        _args.set("fields", fields.into());
         self.0.msg("auto-link-none", Some(_args)).unwrap()
     }
     /// $name (String) - the recordset's name
@@ -9532,7 +9532,7 @@ impl L10nLanguage {
     }
     pub fn msg_background_page_name<'a, F0: Into<FluentValue<'a>>>(&self, name: F0) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("name", name);
+        _args.set("name", name.into());
         self.0.msg("background-page-name", Some(_args)).unwrap()
     }
     pub fn msg_background_pages(&self) -> String {
@@ -9886,8 +9886,8 @@ impl L10nLanguage {
         hit: F1,
     ) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("next_ix", next_ix);
-        _args.set("hit", hit);
+        _args.set("next_ix", next_ix.into());
+        _args.set("hit", hit.into());
         self.0
             .msg("connection-point-next-ix-added-t", Some(_args))
             .unwrap()
@@ -11064,7 +11064,7 @@ impl L10nLanguage {
     }
     pub fn msg_export_failed_e<'a, F0: Into<FluentValue<'a>>>(&self, e: F0) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("e", e);
+        _args.set("e", e.into());
         self.0.msg("export-failed-e", Some(_args)).unwrap()
     }
     pub fn msg_export_failed_worker_lost(&self) -> String {
@@ -11116,8 +11116,8 @@ impl L10nLanguage {
         total: F1,
     ) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("done", done);
-        _args.set("total", total);
+        _args.set("done", done.into());
+        _args.set("total", total.into());
         self.0
             .msg("extracting-built-in-stencils-to", Some(_args))
             .unwrap()
@@ -11913,8 +11913,8 @@ impl L10nLanguage {
         id: F1,
     ) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("name", name);
-        _args.set("id", id);
+        _args.set("name", name.into());
+        _args.set("id", id.into());
         self.0.msg("name-page-id", Some(_args)).unwrap()
     }
     pub fn msg_name_u_master_id<'a, F0: Into<FluentValue<'a>>, F1: Into<FluentValue<'a>>>(
@@ -11923,8 +11923,8 @@ impl L10nLanguage {
         id: F1,
     ) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("name_u", name_u);
-        _args.set("id", id);
+        _args.set("name_u", name_u.into());
+        _args.set("id", id.into());
         self.0.msg("name-u-master-id", Some(_args)).unwrap()
     }
     pub fn msg_new_background_page(&self) -> String {
@@ -13156,8 +13156,8 @@ impl L10nLanguage {
         f: F1,
     ) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("size_cell", size_cell);
-        _args.set("f", f);
+        _args.set("size_cell", size_cell.into());
+        _args.set("f", f.into());
         self.0
             .msg("size-cell-is-formula-driven-f", Some(_args))
             .unwrap()
@@ -13259,17 +13259,17 @@ impl L10nLanguage {
     }
     pub fn msg_sp_refused<'a, F0: Into<FluentValue<'a>>>(&self, reason: F0) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("reason", reason);
+        _args.set("reason", reason.into());
         self.0.msg("sp-refused", Some(_args)).unwrap()
     }
     pub fn msg_sp_undo_angle<'a, F0: Into<FluentValue<'a>>>(&self, shape: F0) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("shape", shape);
+        _args.set("shape", shape.into());
         self.0.msg("sp-undo-angle", Some(_args)).unwrap()
     }
     pub fn msg_sp_undo_position<'a, F0: Into<FluentValue<'a>>>(&self, shape: F0) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("shape", shape);
+        _args.set("shape", shape.into());
         self.0.msg("sp-undo-position", Some(_args)).unwrap()
     }
     pub fn msg_sp_width(&self) -> String {
