@@ -612,6 +612,12 @@ impl super::App {
             current,
         };
         let mut pick: Option<crate::ribbon::palette::PalettePick> = None;
+        // The higher modals drawn later in the frame own Escape — the
+        // palette defers to them (CodeRabbit on PR #724, round 4).
+        let higher_modal = self.repair_report.is_some()
+            || self.confirm_new
+            || self.confirm_close.is_some()
+            || self.about_open;
         let rtl = crate::i18n::rtl();
         let popup = egui::Popup::new(
             egui::Id::unique("dc-color-palette"),
@@ -641,6 +647,13 @@ impl super::App {
             ui.set_min_width(250.0);
             crate::ribbon::palette::palette_ui(ui, &params, &mut |p| pick = Some(p));
         });
+        // A higher modal (the confirm prompts, the Open-and-Repair
+        // report, About) owns Escape — egui's open_bool closed the
+        // popup on the same press, but the modal is frontmost: the
+        // palette survives (CodeRabbit on PR #724, round 4).
+        if higher_modal && !open {
+            open = true;
+        }
         if let Some(p) = pick {
             self.apply_palette_row(target, p);
             self.palette_open = None;

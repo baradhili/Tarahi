@@ -151,9 +151,11 @@ impl App {
                 }
             }
             // #454: the More Colors picker's hex entry owns the
-            // keyboard when focused — a Ctrl+Z there must not undo
-            // the drawing behind it (CodeRabbit on PR #724).
-            let picker_owns = self.more_colors.is_some();
+            // keyboard while focused — a Ctrl+Z there must not undo
+            // the drawing behind it. The picker is MODELESS: with
+            // focus back on the canvas, undo works again (CodeRabbit
+            // on PR #724, round 4).
+            let picker_owns = self.more_colors.is_some() && kb_owned;
             if ctrl && i.key_pressed(egui::Key::Z) && !picker_owns {
                 if i.modifiers.shift {
                     self.do_redo();

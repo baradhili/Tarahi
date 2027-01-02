@@ -171,6 +171,13 @@ impl App {
     /// confirm-close/new modals handle theirs. Returns true when one
     /// closed.
     pub(super) fn close_front_dialog(&mut self) -> bool {
+        // The confirm prompts and the Open-and-Repair report are the
+        // frontmost surfaces — their draw handlers own Escape; the
+        // sweep must not close a lesser dialog (the palette) on the
+        // same press (CodeRabbit on PR #724, round 4).
+        if self.confirm_close.is_some() || self.confirm_new || self.repair_report.is_some() {
+            return false;
+        }
         // #32 W2.8: the Data Selector's surfaces are modal — above
         // every dialog below — so they close first, frontmost first,
         // and yield to a document confirmation. (While one is up, its

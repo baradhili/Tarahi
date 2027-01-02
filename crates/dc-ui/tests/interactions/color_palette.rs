@@ -141,6 +141,33 @@ fn fill_button_palette_opens_commits_and_closes() {
     );
     assert_eq!(h.state().debug_undo_len(), undo0 + 3, "one step per pick");
 
+    // The same replacement law on LINE (sheet cell) and TEXT
+    // (Character row-0) — every target's formula cell stays editable
+    // by the next pick (CodeRabbit on PR #724's repeated question).
+    h.get_by_label("Line").click();
+    h.run();
+    h.get_by_label("Red").click();
+    h.run();
+    let cell = h.state().debug_cell(page, shape, "LineColor");
+    assert_eq!(
+        cell.as_ref().map(|(v, _)| v.as_str()),
+        Some("#FF0000"),
+        "the line literal replaces the formula"
+    );
+    h.get_by_label("Text Color").click();
+    h.run();
+    h.get_by_label("Red").click();
+    h.run();
+    let char_color = h
+        .state()
+        .debug_textfmt_row_cell(page, shape, "Character", "Color");
+    assert_eq!(
+        char_color.as_deref(),
+        Some("#FF0000"),
+        "the text literal replaces the formula row"
+    );
+    assert_eq!(h.state().debug_undo_len(), undo0 + 5, "one step per pick");
+
     // NO FILL: the pane's none cell.
     h.get_by_label("Fill").click();
     h.run();
