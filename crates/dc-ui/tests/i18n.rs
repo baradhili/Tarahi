@@ -928,7 +928,20 @@ fn persian_shell_renders_the_open_flyout() {
         r.top() >= btn.bottom() && r.top() < btn.bottom() + 60.0,
         "the flyout hangs just below its control (row {r:?} vs button {btn:?})"
     );
-    harness.snapshot("i18n_persian_ribbon_flyout");
+    harness.snapshot_options(
+        "i18n_persian_ribbon_flyout",
+        &egui_kittest::SnapshotOptions::new().max_failed_pixels(
+            // The #732 fa-terminology golden's flyout text lands one
+            // glyph-quad edge on a half-pixel boundary that the Metal
+            // and DX12 rasterizers round the other way (CI macOS AND
+            // Windows measured IDENTICAL histograms: exactly ONE pixel
+            // over the 0.6 YIQ threshold, 473 at 0.4, byte-exact
+            // histogram deltas below — Vulkan/Linux renders the golden
+            // exactly). Same shape as the russian shell golden's
+            // allowance; Linux stays at zero.
+            egui_kittest::OsThreshold::new(0).macos(1).windows(1),
+        ),
+    );
 }
 
 /// #257 item 4 (the RTL test sweep): per-surface mirrored coverage
