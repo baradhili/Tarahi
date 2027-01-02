@@ -584,6 +584,55 @@ mod tests {
         );
     }
 
+    /// #701: RTL runs whose glyphs are missing from the primary face (Carlito
+    /// has no Arabic/Hebrew glyphs) emit descending clusters from harfrust.
+    /// Missing-glyph cluster attribution must scan backward for the upper
+    /// cluster bound in RTL so each word charges its exact character count and
+    /// multi-word widths stay strictly additive (not double-counting the final
+    /// glyph or shifting initial letters onto spaces).
+    #[test]
+    fn rtl_missing_glyphs_measure_exact_and_additive() {
+        let f = resolve(Some("Carlito"), false, false);
+        let sp = f.width_in(" ", 1.0);
+        assert!(
+            !f.covers('\u{0645}') && !f.covers('\u{05D0}'),
+            "Carlito lacks Arabic and Hebrew glyphs"
+        );
+        // 3 Arabic letters ("متن") must charge 3× UNCOVERED_EM (1.65), not 5× (2.75).
+        let matn = "\u{0645}\u{062A}\u{0646}";
+        let ein = "\u{0627}\u{06CC}\u{0646}";
+        let w_matn = f.width_in(matn, 1.0);
+        let w_ein = f.width_in(ein, 1.0);
+        assert!(
+            (w_matn - 3.0 * UNCOVERED_EM).abs() < 1e-12,
+            "3-char RTL word must charge 3× UNCOVERED_EM: got {w_matn}"
+        );
+        assert!(
+            (f.width_in(&format!("{matn} {ein}"), 1.0) - (w_matn + sp + w_ein)).abs() < 1e-12,
+            "multi-word RTL missing-glyph width must equal sum of words + spaces"
+        );
+        // Same additivity check for Hebrew and composed_width_in.
+        let ab = "\u{05D0}\u{05D1}";
+        let gd = "\u{05D2}\u{05D3}";
+        assert!(
+            (f.composed_width_in(&format!("{ab} {gd}"), 1.0)
+                - (f.composed_width_in(ab, 1.0)
+                    + f.composed_width_in(" ", 1.0)
+                    + f.composed_width_in(gd, 1.0)))
+            .abs()
+                < 1e-12,
+            "Hebrew composed RTL missing-glyph width must be additive"
+        );
+        // Repeated combining marks on a missing base share one cluster and
+        // must charge only the cluster's characters once (not per glyph).
+        let base = "\u{0645}";
+        let stacked = format!("{base}\u{064E}\u{064F}\u{0650}\u{0651}");
+        assert!(
+            (f.width_in(&stacked, 1.0) - 5.0 * UNCOVERED_EM).abs() < 1e-12,
+            "base + 4 combining marks in one cluster must charge 5× UNCOVERED_EM once"
+        );
+    }
+
     /// The resolved (style, weight) of a face, for assertions about
     /// WHICH face a chain picks (#145 verification).
     fn resolved_style(font: Option<&str>, bold: bool, italic: bool) -> (fontdb::Style, u16) {

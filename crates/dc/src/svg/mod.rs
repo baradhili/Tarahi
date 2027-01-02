@@ -15,6 +15,7 @@ const PX_PER_IN: f64 = 96.0;
 mod affine;
 mod ink;
 mod jumps;
+mod justify;
 mod master;
 mod page;
 mod shape_layer;
@@ -30,6 +31,7 @@ mod text;
 // items are re-exported by name below.)
 pub(crate) use affine::*;
 pub(crate) use jumps::*;
+pub(crate) use justify::line_justifiable;
 pub(crate) use shape_layer::*;
 pub(crate) use text::*;
 

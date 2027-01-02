@@ -372,7 +372,7 @@ pub(crate) fn resolve_text_block_for_page(
     let small_caps = style_bits & 8 != 0;
 
     // Paragraph alignment: Visio HorzAlign 0 = left, 1 = center, 2 = right,
-    // 3 = justify (rendered as left). Absent cell → Visio default 1 (center).
+    // 3 = justify. Absent cell → Visio default 1 (center).
     // Sections inherit separately from cells: a sub-shape that carries e.g.
     // Character but no Paragraph still takes Paragraph from its master shape
     // (`MasterShape` link) — effective_sheet stops at the instance sheet
@@ -1608,72 +1608,143 @@ pub(crate) fn emit_text(
     let mut deco = String::new();
     for (line_no, (line, slot)) in lines.iter().zip(&slots).enumerate() {
         let range = line_ranges.get(line_no).copied().flatten();
-        let rtl_segs = match (&runs, range) {
-            (Some(r), Some((lo, _))) if line.rtl => rtl_run_segs(r, &line.text, lo),
-            _ => None,
+        let is_last_of_para = line_no + 1 == lines.len() || lines[line_no + 1].first_of_para;
+        let jpieces = if halign == 3 && !is_last_of_para {
+            let p = justify::justify_pieces(&line.text);
+            (p.len() >= 2).then_some(p)
+        } else {
+            None
         };
+        let cs_family = if line.rtl {
+            font_family_attr(cs_chain)
+        } else {
+            String::new()
+        };
+        let mut rtl_segs: Option<Vec<RunSeg>> = None;
+        let mut justified_svg: Option<(String, String)> = None;
+        let mut ltr_bulleted = false;
+        let mut ltr_line_left = 0.0;
+        let mut ltr_line_w = 0.0;
+        let mut measured_line_w = false;
+        let mut justified_w: Option<f64> = None;
         let (content, line_x, line_attrs, pre, y) = if line.rtl {
             any_rtl = true;
-            // The RTL line paints with the complex-script pair; its
-            // visual LEFT edge per the start/end mapping, computed
-            // from the line's own shaped width. The face/size ride
-            // the tspan — a block may mix direction lines and the
-            // element-level attrs stay Latin. (Bullets and paragraph
-            // indents stay unwitnessed on RTL lines — #231 open
-            // questions — so RTL keeps the plain band placement.)
-            let lw = match &rtl_segs {
-                Some(segs) => segs.iter().map(|g| g.width).sum(),
-                None => cs_face.width_in_runs(&fb_chain, &line.text, cs_paint_size),
-            };
-            let content = format!("\u{2067}{}\u{2069}", line.text);
-            let vx = match halign {
-                0 | 3 => right_x - lw, // start (reading order) = visual right edge
-                2 => left_x,           // end (reading order) = visual left edge
-                _ => x,                // center: the shared center
-            };
-            // PR #269 review: a right-aligned (halign 2) block anchors
-            // the ELEMENT "end", but this line sits at the block's
-            // visual LEFT edge — the inherited "end" would swing its
-            // glyphs further left, outside the block. It anchors
-            // itself "start" there. `font_family_attr` returns the
-            // COMPLETE attribute (leading space included) — wrapping
-            // it in another font-family="" nested the quotes and
-            // emitted malformed XML.
-            let attrs = format!(
-                "{}{}",
-                if halign == 2 {
-                    r#" text-anchor="start""#
-                } else {
-                    ""
-                },
-                if (cs_paint_size - paint_size).abs() > 1e-9 {
-                    format!(
-                        r#" font-size="{cs_paint_size:.4}"{}"#,
-                        font_family_attr(cs_chain)
-                    )
-                } else {
-                    font_family_attr(cs_chain)
-                }
-            );
             let line_size = effective_cs_size(&tb) * run_scale(line_no);
             let y = top + line_size * 0.8 - script_r.map_or(0.0, |(_, shift)| shift * line_size);
-            // The RTL line's laid-out extent joins the #229 background
-            // union too (PR review, wave 4) — an all-RTL block must
-            // still paint its text background. The extent follows the
-            // line's EFFECTIVE anchor (CodeRabbit local review): a
-            // centered RTL line anchors middle at vx, so its extent
-            // runs half a line width to each side; start/end anchors
-            // place vx at an edge.
-            let span = match halign {
-                // Centered: vx is the line's middle.
-                1 => (vx - lw / 2.0, vx + lw / 2.0),
-                _ => (vx, vx + lw),
+            // #701: justified wrapped RTL lines distribute inter-word gaps
+            // right-to-left across [left_x, right_x]; non-last check already
+            // gated `jpieces`.
+            let rtl_plain_attrs = if (cs_paint_size - paint_size).abs() > 1e-9 {
+                format!(
+                    r#" font-size="{cs_paint_size:.4}"{}"#,
+                    font_family_attr(cs_chain)
+                )
+            } else {
+                font_family_attr(cs_chain)
             };
-            bkgnd_span = Some(match bkgnd_span {
-                Some((a, b)) => (a.min(span.0), b.max(span.1)),
-                None => span,
-            });
-            (content, vx, attrs, String::new(), y)
+            if let Some(jline) = jpieces.as_deref().and_then(|pieces| {
+                justify::layout_rtl(&justify::RtlCtx {
+                    line_text: &line.text,
+                    pieces,
+                    runs: runs.as_ref().zip(range).map(|(r, (lo, _))| (r, lo)),
+                    tb: &tb,
+                    cs_face: &cs_face,
+                    fb_chain: &fb_chain,
+                    cs_paint_size,
+                    paint_size,
+                    script_cs,
+                    cs_family: &cs_family,
+                    attrs: &rtl_plain_attrs,
+                    default_color: &color,
+                    left_x,
+                    right_x,
+                    y,
+                })
+            }) {
+                let hang_w = if line.text.ends_with('\u{00A0}') {
+                    match (&runs, range) {
+                        (Some(r), Some((lo, _))) => {
+                            let hchars = line.text.chars().count();
+                            let hst = r.style_at(lo + hchars.saturating_sub(1));
+                            let hrs = &r.styles[hst];
+                            let hfs = hrs.cs_size.map_or(cs_paint_size, |z| {
+                                z * script_cs.map_or(1.0, |(red, _)| red)
+                            });
+                            let cs_font = tb.cs_font.as_deref().or(tb.font.as_deref());
+                            let hface = crate::textmetrics::resolve(
+                                cs_font,
+                                hrs.bold.unwrap_or(tb.bold),
+                                hrs.italic.unwrap_or(tb.italic),
+                            );
+                            hface.width_in_runs(&fb_chain, "\u{00A0}", hfs)
+                        }
+                        _ => cs_face.width_in_runs(&fb_chain, "\u{00A0}", cs_paint_size),
+                    }
+                } else {
+                    0.0
+                };
+                bkgnd_span = Some(match bkgnd_span {
+                    Some((a, b)) => (a.min(left_x - hang_w), b.max(right_x)),
+                    None => (left_x - hang_w, right_x),
+                });
+                justified_svg = Some((jline.tspans, jline.deco));
+                (String::new(), left_x, String::new(), String::new(), y)
+            } else {
+                rtl_segs = match (&runs, range) {
+                    (Some(r), Some((lo, _))) => rtl_run_segs(r, &line.text, lo),
+                    _ => None,
+                };
+                // The RTL line paints with the complex-script pair; its
+                // visual LEFT edge per the start/end mapping, computed
+                // from the line's own shaped width. The face/size ride
+                // the tspan — a block may mix direction lines and the
+                // element-level attrs stay Latin. (Bullets and paragraph
+                // indents stay unwitnessed on RTL lines — #231 open
+                // questions — so RTL keeps the plain band placement.)
+                let lw = match &rtl_segs {
+                    Some(segs) => segs.iter().map(|g| g.width).sum(),
+                    None => cs_face.width_in_runs(&fb_chain, &line.text, cs_paint_size),
+                };
+                let content = format!("\u{2067}{}\u{2069}", line.text);
+                let vx = match halign {
+                    0 | 3 => right_x - lw, // start (reading order) = visual right edge
+                    2 => left_x,           // end (reading order) = visual left edge
+                    _ => x,                // center: the shared center
+                };
+                // PR #269 review: a right-aligned (halign 2) block anchors
+                // the ELEMENT "end", but this line sits at the block's
+                // visual LEFT edge — the inherited "end" would swing its
+                // glyphs further left, outside the block. It anchors
+                // itself "start" there. `font_family_attr` returns the
+                // COMPLETE attribute (leading space included) — wrapping
+                // it in another font-family="" nested the quotes and
+                // emitted malformed XML.
+                let attrs = format!(
+                    "{}{rtl_plain_attrs}",
+                    if halign == 2 {
+                        r#" text-anchor="start""#
+                    } else {
+                        ""
+                    }
+                );
+                // The RTL line's laid-out extent joins the #229 background
+                // union too (PR review, wave 4) — an all-RTL block must
+                // still paint its text background. The extent follows the
+                // line's EFFECTIVE anchor (CodeRabbit local review): a
+                // centered RTL line anchors middle at vx, so its extent
+                // runs half a line width to each side; start/end anchors
+                // place vx at an edge.
+                let span = match halign {
+                    // Centered: vx is the line's middle.
+                    1 => (vx - lw / 2.0, vx + lw / 2.0),
+                    _ => (vx, vx + lw),
+                };
+                bkgnd_span = Some(match bkgnd_span {
+                    Some((a, b)) => (a.min(span.0), b.max(span.1)),
+                    None => span,
+                });
+                (content, vx, attrs, String::new(), y)
+            }
         } else {
             // This line's baseline FIRST (the bullet glyph hangs off
             // it): its slot top plus ITS OWN effective ascent
@@ -1685,29 +1756,6 @@ pub(crate) fn emit_text(
             // NOMINAL size.
             let line_size = size * run_scale(line_no);
             let y = top + line_size * 0.8 - script_l.map_or(0.0, |(_, shift)| shift * line_size);
-            // LTR line placement: every line lays out in an indented
-            // band — a bulleted paragraph's first line carries
-            // bullet+gap+text as ONE unit anchored at the tab stop
-            // (left-anchored override there: the stop is an absolute
-            // x), other first lines take IndFirst and wrapped lines
-            // take IndLeft (#231, PR review wave 4: the wrap reserves
-            // exactly these offsets, so the paint must honor them).
-            // Under the inherited `end` anchor a tspan's x is where
-            // the glyphs END — halign 2 keeps the anchor and derives
-            // the left edge from the line width.
-            // Measure through the same fallback chain the LTR wrap
-            // used: the primary face gives a missing-glyph estimate
-            // for CJK spans it lacks, mis-placing centered/right
-            // lines, bullet units, and TextBkgnd spans (CodeRabbit
-            // PR review). Latin-only lines keep their width — the
-            // chain falls back to `width_in` when the face covers
-            // the whole line.
-            let line_w = match (&runs, range) {
-                (Some(r), Some((lo, _))) => {
-                    run_segs(r, &line.text, lo).iter().map(|g| g.width).sum()
-                }
-                _ => face.width_in_runs(&fb_chain, &line.text, paint_size),
-            };
             let bulleted = line.first_of_para && bullet_layout.is_some();
             let band_off = if bulleted {
                 // The unit math below places the line outright.
@@ -1718,6 +1766,21 @@ pub(crate) fn emit_text(
                 tb.ind_left
             };
             let band_lo = left_x + band_off;
+            // Only measure `line_w` up front when center/right alignment
+            // (including the `_` centered fallback for e.g. HorzAlign = 4)
+            // needs it; left/justify placement anchors at `band_lo` / `bl.x`
+            // directly.
+            let needs_line_w = !matches!(halign, 0 | 3);
+            let line_w = if needs_line_w {
+                match (&runs, range) {
+                    (Some(r), Some((lo, _))) => {
+                        run_segs(r, &line.text, lo).iter().map(|g| g.width).sum()
+                    }
+                    _ => face.width_in_runs(&fb_chain, &line.text, paint_size),
+                }
+            } else {
+                0.0
+            };
             let (lx, line_left) = if bulleted {
                 let bl = bullet_layout.as_ref().unwrap();
                 // Centered/right-aligned first lines align
@@ -1798,108 +1861,167 @@ pub(crate) fn emit_text(
             } else {
                 String::new()
             };
-            // The laid-out line spans bullet .. gap .. text: a
-            // bulleted first line's right edge is the TEXT's end (the
-            // anchor), not bullet_x + width (PR #284 review, round 2 —
-            // the gap and the tab offset were left outside the #229
-            // background).
-            let span = if bulleted {
-                (line_left, lx + line_w)
-            } else {
-                (line_left, line_left + line_w)
-            };
-            bkgnd_span = Some(match bkgnd_span {
-                Some((a, b)) => (a.min(span.0), b.max(span.1)),
-                None => span,
-            });
             let attrs = if bulleted {
                 r#" text-anchor="start""#.to_string()
             } else {
                 String::new()
             };
+            ltr_bulleted = bulleted;
+            ltr_line_left = line_left;
+            ltr_line_w = line_w;
+            measured_line_w = needs_line_w;
             (line.text.clone(), lx, attrs, pre, y)
         };
         let _ = write!(body, "{pre}");
-        // A bulleted first line anchors "start" at its text x (its only
-        // line attribute); it keeps its runs too (Greptile on PR #350).
-        let run_line = match (&runs, range) {
-            (Some(r), _) if line.rtl => rtl_segs.map(|segs| (r, segs)),
-            (Some(r), Some((lo, _))) if content == line.text => {
-                Some((r, run_segs(r, &content, lo)))
+        let mut extra_deco = String::new();
+        // #701: LTR justification (plain or run-styled) when `halign == 3`
+        // on a wrapped non-last line.
+        if justified_svg.is_none() && !line.rtl {
+            let target_w = (right_x - line_x).max(0.0);
+            let jltr = jpieces.as_deref().and_then(|pieces| match (&runs, range) {
+                (Some(r), Some((lo, _))) if content == line.text => {
+                    justify::layout_runs_ltr(&justify::LtrRunCtx {
+                        line_text: &line.text,
+                        pieces,
+                        runs: r,
+                        lo,
+                        tb: &tb,
+                        fb_chain: &fb_chain,
+                        paint_size,
+                        reduce,
+                        default_color: &color,
+                        lx: line_x,
+                        target_w,
+                        y,
+                    })
+                }
+                (Some(_), None) => None,
+                _ => justify::layout_plain_ltr(&justify::PlainLtrCtx {
+                    line_text: &line.text,
+                    pieces,
+                    face: &face,
+                    fb_chain: &fb_chain,
+                    paint_size,
+                    lx: line_x,
+                    target_w,
+                    y,
+                    line_attrs: &line_attrs,
+                }),
+            });
+            if let Some(jline) = jltr {
+                body.push_str(&jline.tspans);
+                extra_deco = jline.deco;
+                justified_w = Some(jline.painted_w);
             }
-            _ => None,
-        };
-        if let Some((r, segs)) = run_line {
-            // One positioned chunk per run (its own fill/weight even in
-            // the PDF export, which paints a chunk in one style);
-            // underline/strike-through as real lines after the text.
-            let line_w: f64 = segs.iter().map(|g| g.width).sum();
-            // An RTL line's x is its visual left edge, except centered.
-            let line_anchor = if line.rtl {
-                if anchor == "middle" {
-                    "middle"
+        }
+        if let Some((jtspans, jdeco)) = justified_svg {
+            body.push_str(&jtspans);
+            extra_deco = jdeco;
+        } else if justified_w.is_none() {
+            // A bulleted first line anchors "start" at its text x (its only
+            // line attribute); it keeps its runs too (Greptile on PR #350).
+            let ltr_segs = match (&runs, range) {
+                (Some(r), Some((lo, _))) if !line.rtl && content == line.text => {
+                    Some(run_segs(r, &content, lo))
+                }
+                _ => None,
+            };
+            let run_line = if line.rtl {
+                runs.as_ref().zip(rtl_segs.as_ref())
+            } else {
+                runs.as_ref().zip(ltr_segs.as_ref())
+            };
+            if let Some((r, segs)) = run_line {
+                // One positioned chunk per run (its own fill/weight even in
+                // the PDF export, which paints a chunk in one style);
+                // underline/strike-through as real lines after the text.
+                let line_w: f64 = segs.iter().map(|g| g.width).sum();
+                if !line.rtl {
+                    ltr_line_w = line_w;
+                }
+                // An RTL line's x is its visual left edge, except centered.
+                let line_anchor = if line.rtl {
+                    if anchor == "middle" {
+                        "middle"
+                    } else {
+                        "start"
+                    }
+                } else if line_attrs.is_empty() {
+                    anchor
                 } else {
                     "start"
-                }
-            } else if line_attrs.is_empty() {
-                anchor
-            } else {
-                "start"
-            };
-            let cs_family = if line.rtl {
-                font_family_attr(cs_chain)
-            } else {
-                String::new()
-            };
-            let mut x = match line_anchor {
-                "start" => line_x,
-                "end" => line_x - line_w,
-                _ => line_x - line_w / 2.0,
-            };
-            for seg in &segs {
-                let (fs, seg_w) = (seg.size, seg.width);
-                let rs = &r.styles[seg.style];
-                let own_size = if line.rtl {
-                    ((fs - paint_size).abs() > 1e-9).then_some(fs)
-                } else {
-                    rs.size.map(|z| z * reduce)
                 };
+                let mut x = match line_anchor {
+                    "start" => line_x,
+                    "end" => line_x - line_w,
+                    _ => line_x - line_w / 2.0,
+                };
+                for seg in segs {
+                    let (fs, seg_w) = (seg.size, seg.width);
+                    let rs = &r.styles[seg.style];
+                    let own_size = if line.rtl {
+                        ((fs - paint_size).abs() > 1e-9).then_some(fs)
+                    } else {
+                        rs.size.map(|z| z * reduce)
+                    };
+                    let _ = write!(
+                        body,
+                        r#"<tspan x="{x:.4}" y="{y:.4}" text-anchor="start"{cs_family}{}>{}</tspan>"#,
+                        rs.attrs(own_size),
+                        escape_text(&seg.text)
+                    );
+                    let ink = rs.color.as_deref().unwrap_or(&color);
+                    for (on, dy) in [(rs.underline, 0.11), (rs.strike, -0.27)] {
+                        if on && !seg.blank {
+                            let _ = write!(
+                                deco,
+                                r#"<line x1="{x:.4}" y1="{yy:.4}" x2="{x2:.4}" y2="{yy:.4}" stroke="{c}" stroke-width="{w:.5}"/>"#,
+                                yy = y + dy * fs,
+                                x2 = x + seg_w,
+                                c = escape_attr(ink),
+                                // The canvas stroke floor applies (#355):
+                                // a rule on small text fades like any
+                                // other hairline when zoomed out. Five
+                                // decimals, the precision every other
+                                // stroked width writes and the cache's
+                                // reuse tolerance assumes (CodeRabbit on
+                                // the #355 wave).
+                                w = floored_stroke(fs * 0.06),
+                            );
+                        }
+                    }
+                    x += seg_w;
+                }
+            } else {
+                if !line.rtl && !measured_line_w {
+                    ltr_line_w = face.width_in_runs(&fb_chain, &content, paint_size);
+                }
                 let _ = write!(
                     body,
-                    r#"<tspan x="{x:.4}" y="{y:.4}" text-anchor="start"{cs_family}{}>{}</tspan>"#,
-                    rs.attrs(own_size),
-                    escape_text(&seg.text)
+                    r#"<tspan x="{line_x:.4}" y="{y:.4}"{}>{}</tspan>"#,
+                    line_attrs,
+                    escape_text(&content)
                 );
-                let ink = rs.color.as_deref().unwrap_or(&color);
-                for (on, dy) in [(rs.underline, 0.11), (rs.strike, -0.27)] {
-                    if on && !seg.blank {
-                        let _ = write!(
-                            deco,
-                            r#"<line x1="{x:.4}" y1="{yy:.4}" x2="{x2:.4}" y2="{yy:.4}" stroke="{c}" stroke-width="{w:.5}"/>"#,
-                            yy = y + dy * fs,
-                            x2 = x + seg_w,
-                            c = escape_attr(ink),
-                            // The canvas stroke floor applies (#355):
-                            // a rule on small text fades like any
-                            // other hairline when zoomed out. Five
-                            // decimals, the precision every other
-                            // stroked width writes and the cache's
-                            // reuse tolerance assumes (CodeRabbit on
-                            // the #355 wave).
-                            w = floored_stroke(fs * 0.06),
-                        );
-                    }
-                }
-                x += seg_w;
             }
-        } else {
-            let _ = write!(
-                body,
-                r#"<tspan x="{line_x:.4}" y="{y:.4}"{}>{}</tspan>"#,
-                line_attrs,
-                escape_text(&content)
-            );
         }
+        if !line.rtl {
+            // The laid-out line spans bullet .. gap .. text: a
+            // bulleted first line's right edge is the TEXT's end (the
+            // anchor), not bullet_x + width (PR #284 review, round 2 —
+            // the gap and the tab offset were left outside the #229
+            // background).
+            let painted_w = justified_w.unwrap_or(ltr_line_w);
+            let span = if ltr_bulleted {
+                (ltr_line_left, line_x + painted_w)
+            } else {
+                (ltr_line_left, ltr_line_left + painted_w)
+            };
+            bkgnd_span = Some(match bkgnd_span {
+                Some((a, b)) => (a.min(span.0), b.max(span.1)),
+                None => span,
+            });
+        }
+        deco.push_str(&extra_deco);
         top += slot;
     }
     // Flip-aware block rotation (issue #19): the counter-scale keeps the
@@ -1999,22 +2121,22 @@ pub(crate) fn emit_text(
 /// One Character row's look where it differs from the block (its
 /// first row): `None` = as the block.
 #[derive(Debug, Clone, PartialEq, Default)]
-struct RunStyle {
-    color: Option<String>,
-    bold: Option<bool>,
-    italic: Option<bool>,
-    size: Option<f64>,
+pub(super) struct RunStyle {
+    pub(super) color: Option<String>,
+    pub(super) bold: Option<bool>,
+    pub(super) italic: Option<bool>,
+    pub(super) size: Option<f64>,
     /// The size in an RTL paragraph (`ComplexScriptSize`).
-    cs_size: Option<f64>,
-    underline: bool,
-    strike: bool,
+    pub(super) cs_size: Option<f64>,
+    pub(super) underline: bool,
+    pub(super) strike: bool,
 }
 
 impl RunStyle {
     /// `size` is the run's own paint size, if it differs: with the
     /// Character.Pos reduction the run was measured with, so a super- or
     /// subscript run draws at the same reduced size (Greptile on PR #350).
-    fn attrs(&self, size: Option<f64>) -> String {
+    pub(super) fn attrs(&self, size: Option<f64>) -> String {
         let mut a = String::new();
         if let Some(c) = &self.color {
             let _ = write!(a, r#" fill="{}""#, escape_attr(c));
@@ -2044,12 +2166,12 @@ impl RunStyle {
 /// character (tabs count four, like the layout) and the styles.
 #[derive(Clone)]
 pub(crate) struct TextRuns {
-    per_char: Vec<usize>,
-    styles: Vec<RunStyle>,
+    pub(super) per_char: Vec<usize>,
+    pub(super) styles: Vec<RunStyle>,
 }
 
 impl TextRuns {
-    fn style_at(&self, i: usize) -> usize {
+    pub(super) fn style_at(&self, i: usize) -> usize {
         self.per_char.get(i).copied().unwrap_or(0)
     }
 
@@ -2328,7 +2450,7 @@ pub(crate) fn line_char_ranges(text: &str, lines: &[WrapLine]) -> Vec<Option<(us
 /// An RTL line's stretches of one style and one direction, in visual
 /// order from the left: character range and whether it reads right to
 /// left. `None` for a line the bidi algorithm splits into paragraphs.
-fn rtl_visual_stretches(
+pub(super) fn rtl_visual_stretches(
     line: &str,
     style_at: impl Fn(usize) -> usize,
 ) -> Option<Vec<(usize, usize, bool)>> {
