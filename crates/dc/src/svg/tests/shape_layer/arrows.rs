@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// #72 + #199 + #185: arrowheads render per value at their
+/// measured physical sizes — each gallery entry emits its own
+/// head group matching the 600 dpi Visio print (open heads 14–22
+/// stroke, the dimension set composes ticks with rings/dots, 12
+/// is the single wide V, 43 the double chevron), the head scales
+/// with the LineWeight + C[size] unit law, and 0/46–50 emit none.
 #[test]
 fn arrow_heads_render_per_value_and_scale() {
     let doc = Document::default();

@@ -2,12 +2,6 @@
 
 use super::*;
 
-/// #72 + #199 + #185: arrowheads render per value at their
-/// measured physical sizes — each gallery entry emits its own
-/// head group matching the 600 dpi Visio print (open heads 14–22
-/// stroke, the dimension set composes ticks with rings/dots, 12
-/// is the single wide V, 43 the double chevron), the head scales
-/// with the LineWeight + C[size] unit law, and 0/46–50 emit none.
 /// #218 review round: fractional NURBS controls (xType/yType = 0)
 /// in the MASTER frame scale exactly once — a fraction lands at
 /// gx·W instance units (gx·mw master units through the one
