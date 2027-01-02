@@ -183,6 +183,18 @@ impl SpellState {
             // back to en_US when neither is installed.
             crate::l10n::L10n::PtBR => "pt_BR",
             crate::l10n::L10n::PtPT => "pt_PT",
+            // #282: French has a hunspell dictionary (hunspell-fr);
+            // the stem scan falls back to en_US when none is installed.
+            crate::l10n::L10n::Fr => "fr",
+            // #282: no maintained Malay hunspell dictionary — the ms
+            // UI checks English (the CJK treatment, #298).
+            crate::l10n::L10n::Ms => "en",
+            // #282: Arabic has a hunspell dictionary (hunspell-ar);
+            // the stem scan falls back to en_US when none is installed.
+            crate::l10n::L10n::Ar => "ar",
+            // #282: Turkish has a hunspell dictionary (hunspell-tr);
+            // the stem scan falls back to en_US when none is installed.
+            crate::l10n::L10n::Tr => "tr",
         }
     }
 

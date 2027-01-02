@@ -30,6 +30,21 @@ It's sort of usable! How can you help?
    better Greptile.
 4. Spread the word!
 
+## Languages
+
+The UI ships in fourteen languages — switch in Options ▸ Language. The
+first run follows the POSIX locale (`LC_ALL` / `LC_MESSAGES` / `LANG`);
+with none set it starts in English:
+
+English (the reference catalog) · Deutsch · Español · Français ·
+Português (Brasil) · Português (Portugal) · Русский · Türkçe · Bahasa
+Melayu · 简体中文 · 日本語 · 한국語 · فارسی (RTL) · العربية (RTL)
+
+The machine-authored catalogs carry a standing not-yet-natively-reviewed
+caveat (#282). Persian drawing terminology was clarified in #732 by
+[@kashkolitranslations-creator](https://github.com/kashkolitranslations-creator)
+(PersianBridge AI) — thank you!
+
 ## Workspace
 
 - **`crates/vsdx`** — the VSDX-family format library: OPC package access,
@@ -57,8 +72,9 @@ It's sort of usable! How can you help?
   Actions), ShapeSheet inspector, the Data tab (Quick Import, Link
   Data to Shapes, Automatically Link, Refresh Data… over the External
   Data window — #32 W2.8/W2.9, desktop only: the web build carries no
-  readers #511), ten UI languages including RTL Persian,
-  off-thread progressive rasterization, and headless kittest pixel/
+  readers #511), fourteen UI languages including RTL Persian and
+  Arabic, off-thread progressive rasterization, and headless kittest
+  pixel/
   interaction tests.
 - **`third_party/craft-ui`** — vendored egui widget library (see its
   README for provenance).
@@ -210,8 +226,8 @@ and has deepened through the 0.2.x waves (v0.2.27 current):
   mode (#130), bounded pan with keyboard-accessible scrollbars (#286 #287).
 - **Shell fidelity** — per-tab ribbon sweep against Visio reference
   screenshots (#252), backstage New/Open/Export, offline starter templates
-  with a New-page section (#111), ten UI languages including RTL Persian
-  and CJK with vendored fonts (#282).
+  with a New-page section (#111), fourteen UI languages including RTL
+  Persian and Arabic and CJK with vendored fonts (#282).
 - **Data linking** — the recordset lifecycle end to end (#32): the
   `dc data import/link/refresh` CLI (W2.1–W2.7), the External Data
   window with per-recordset sources and keyed-diff refreshes (W2.8),

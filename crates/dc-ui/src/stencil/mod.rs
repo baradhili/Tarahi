@@ -47,7 +47,7 @@ fn matches(m: &vsdx::Master, q: &str) -> bool {
     q.is_empty()
         || m.name_u
             .as_deref()
-            .map(|n| n.to_lowercase().contains(q))
+            .map(|n| crate::i18n::search_fold(n).contains(q))
             .unwrap_or(false)
 }
 
@@ -379,7 +379,7 @@ impl Stencil {
         }
         let mut wrap_width = self.last_wrap_width;
         let mut cols = self.last_cols.max(1);
-        let q = self.search.to_lowercase();
+        let q = crate::i18n::search_fold(&self.search);
         // An active search turns the pane into a results view (#86):
         // zero-match entries hide entirely, matches force their grid
         // open, and every entry's own collapsed flag is untouched —

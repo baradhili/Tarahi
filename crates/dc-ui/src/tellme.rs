@@ -434,7 +434,10 @@ fn try_rows() -> Vec<PanelRow> {
 /// match nothing — the idle "Try" list (step 6) is the caller's to
 /// show.
 pub fn search<'a>(reg: &'a [CommandEntry], query: &str) -> Vec<&'a CommandEntry> {
-    let tokens: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(crate::i18n::search_fold)
+        .collect();
     if tokens.is_empty() {
         return Vec::new();
     }
@@ -464,7 +467,7 @@ fn token_rank(e: &CommandEntry, token: &str) -> Option<MatchRank> {
         .chain(e.keywords.iter().copied());
     let mut best = None;
     for s in strings {
-        let l = s.to_lowercase();
+        let l = crate::i18n::search_fold(s);
         let r = if l.starts_with(token) {
             MatchRank::Prefix
         } else if words(&l).any(|w| w.starts_with(token)) {

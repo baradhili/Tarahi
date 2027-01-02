@@ -9012,32 +9012,40 @@ pub static MESSAGE_CONTRACTS: &[MessageContract] = &[
     },
 ];
 #[allow(dead_code)]
-static ALL_LANGS: [L10n; 10] = [
+static ALL_LANGS: [L10n; 14] = [
     // languages as an array
+    L10n::Ar,
     L10n::De,
     L10n::En,
     L10n::Es,
     L10n::Fa,
+    L10n::Fr,
     L10n::Ja,
     L10n::Ko,
+    L10n::Ms,
     L10n::PtBR,
     L10n::PtPT,
     L10n::Ru,
+    L10n::Tr,
     L10n::ZhHans,
 ];
 
 /// The languages that have translations available.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum L10n {
+    Ar,
     De,
     En,
     Es,
     Fa,
+    Fr,
     Ja,
     Ko,
+    Ms,
     PtBR,
     PtPT,
     Ru,
+    Tr,
     ZhHans,
 }
 
@@ -9052,15 +9060,19 @@ impl FromStr for L10n {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
+            "ar" => Ok(Self::Ar),
             "de" => Ok(Self::De),
             "en" => Ok(Self::En),
             "es" => Ok(Self::Es),
             "fa" => Ok(Self::Fa),
+            "fr" => Ok(Self::Fr),
             "ja" => Ok(Self::Ja),
             "ko" => Ok(Self::Ko),
+            "ms" => Ok(Self::Ms),
             "pt-BR" => Ok(Self::PtBR),
             "pt-PT" => Ok(Self::PtPT),
             "ru" => Ok(Self::Ru),
+            "tr" => Ok(Self::Tr),
             "zh-Hans" => Ok(Self::ZhHans),
             _ => Err(format!("Unknown language: {}", s)),
         }
@@ -9071,15 +9083,19 @@ impl Deref for L10n {
     type Target = str;
     fn deref(&self) -> &Self::Target {
         match self {
+            Self::Ar => "ar",
             Self::De => "de",
             Self::En => "en",
             Self::Es => "es",
             Self::Fa => "fa",
+            Self::Fr => "fr",
             Self::Ja => "ja",
             Self::Ko => "ko",
+            Self::Ms => "ms",
             Self::PtBR => "pt-BR",
             Self::PtPT => "pt-PT",
             Self::Ru => "ru",
+            Self::Tr => "tr",
             Self::ZhHans => "zh-Hans",
         }
     }
@@ -9109,31 +9125,39 @@ impl L10n {
     /// The language name as defined in the ftl message "language-name".
     pub fn language_name(&self) -> &'static str {
         match self {
+            Self::Ar => "العربية",
             Self::De => "Deutsch",
             Self::En => "English",
             Self::Es => "Español",
             Self::Fa => "فارسی",
+            Self::Fr => "Français",
             Self::Ja => "日本語",
             Self::Ko => "한국어",
+            Self::Ms => "Bahasa Melayu",
             Self::PtBR => "Português (Brasil)",
             Self::PtPT => "Português (Portugal)",
             Self::Ru => "Русский",
+            Self::Tr => "Türkçe",
             Self::ZhHans => "简体中文",
         }
     }
 
     fn byte_range(&self) -> std::ops::Range<usize> {
         match self {
-            Self::De => 0..67142,
-            Self::En => 67142..132669,
-            Self::Es => 132669..202840,
-            Self::Fa => 202840..287136,
-            Self::Ja => 287136..359447,
-            Self::Ko => 359447..426004,
-            Self::PtBR => 426004..491729,
-            Self::PtPT => 491729..557588,
-            Self::Ru => 557588..653775,
-            Self::ZhHans => 653775..710984,
+            Self::Ar => 0..80166,
+            Self::De => 80166..147308,
+            Self::En => 147308..212835,
+            Self::Es => 212835..283006,
+            Self::Fa => 283006..367302,
+            Self::Fr => 367302..435390,
+            Self::Ja => 435390..507701,
+            Self::Ko => 507701..574258,
+            Self::Ms => 574258..634482,
+            Self::PtBR => 634482..700207,
+            Self::PtPT => 700207..766066,
+            Self::Ru => 766066..862253,
+            Self::Tr => 862253..926840,
+            Self::ZhHans => 926840..984049,
         }
     }
     /// Load a L10nLanguage from the embedded data.

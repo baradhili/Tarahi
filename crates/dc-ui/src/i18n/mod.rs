@@ -137,9 +137,49 @@ pub fn to_native_surface(text: &str) -> String {
         .collect()
 }
 
+/// Locale-aware uppercase for chrome that displays CATALOG text in
+/// caps (the Drawing Explorer's rotated title): Rust's
+/// `to_uppercase` is locale-independent, so the Turkish catalog's
+/// `Çizim Gezgini` came out `ÇIZIM GEZGINI` where Turkish casing
+/// requires `ÇİZİM GEZGİNİ` (PR #749 review). Turkish remaps
+/// dotted/dotless i (`i→İ`, `ı→I`) on top of std casing; every other
+/// language rides `to_uppercase` unchanged.
+pub fn to_chrome_upper(text: &str) -> String {
+    chrome_upper_for(current(), text)
+}
+
+/// Locale-robust case folding for UI SEARCH matching. Rust's
+/// `to_lowercase` maps Turkish `İ` (U+0130) to `i` followed by
+/// U+0307 (COMBINING DOT ABOVE), so the typed query `italik` never
+/// matched the folded label of `İtalik`/`İncele`/`İleri` (PR #749
+/// review). Stripping U+0307 after folding is a no-op for every
+/// other language and every other character; BOTH sides of a
+/// comparison — the typed query and the candidate text — must fold
+/// through this helper so they land on the same form.
+pub fn search_fold(s: &str) -> String {
+    s.to_lowercase().replace('\u{307}', "")
+}
+
+/// The pure form of [`to_chrome_upper`] (testable without touching
+/// the process-global language).
+fn chrome_upper_for(lang: L10n, text: &str) -> String {
+    if lang != L10n::Tr {
+        return text.to_uppercase();
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'i' => out.push('İ'),
+            'ı' => out.push('I'),
+            other => out.extend(other.to_uppercase()),
+        }
+    }
+    out
+}
+
 /// The RTL language set (#257 item 3): the shell chrome mirrors for
 /// these. Arabic/Hebrew catalogs join the set with their folders.
-const RTL_LANGS: &[L10n] = &[L10n::Fa];
+const RTL_LANGS: &[L10n] = &[L10n::Fa, L10n::Ar];
 
 /// True while the current language reads right-to-left: the shell
 /// mirrors its chrome for it (ribbon order, panel sides, strip and
@@ -495,6 +535,40 @@ mod tests {
     /// shape away; on a NATIVE surface (the OS window title) the WM's
     /// font paints them as tofu. The boundary strips exactly
     /// U+2066–U+2069 and nothing else, for every shipped catalog.
+    /// PR #749 review: Turkish-aware chrome casing — `i→İ`, `ı→I`
+    /// under the Turkish catalog, std casing everywhere else.
+    #[test]
+    fn chrome_upper_maps_turkish_dotted_i() {
+        use crate::l10n::L10n;
+        assert_eq!(
+            super::chrome_upper_for(L10n::Tr, "Çizim Gezgini"),
+            "ÇİZİM GEZGİNİ"
+        );
+        // The dotless ı maps to I, not İ.
+        assert_eq!(
+            super::chrome_upper_for(L10n::Tr, "yapıştırma"),
+            "YAPIŞTIRMA"
+        );
+        // Every other language rides std casing.
+        assert_eq!(
+            super::chrome_upper_for(L10n::En, "Çizim Gezgini"),
+            "ÇIZIM GEZGINI"
+        );
+        assert_eq!(super::chrome_upper_for(L10n::Tr, "Shapes"), "SHAPES");
+    }
+
+    /// PR #749 review: search folding strips the combining dot that
+    /// `to_lowercase` leaves on Turkish `İ`, and is plain
+    /// `to_lowercase` for everything else.
+    #[test]
+    fn search_fold_strips_the_combining_dot() {
+        assert_eq!(super::search_fold("İtalik"), "italik");
+        assert_eq!(super::search_fold("italik"), "italik");
+        assert_eq!(super::search_fold("İncele"), "incele");
+        assert_eq!(super::search_fold("Raster"), "raster");
+        assert_eq!(super::search_fold("Größe"), "größe");
+    }
+
     #[test]
     fn native_surface_strips_bidi_isolation_marks() {
         let isolates = |s: &str| s.chars().any(|c| ('\u{2066}'..='\u{2069}').contains(&c));
@@ -522,6 +596,10 @@ mod tests {
             L10n::Ru,
             L10n::PtBR,
             L10n::PtPT,
+            L10n::Fr,
+            L10n::Ms,
+            L10n::Ar,
+            L10n::Tr,
         ] {
             let name = strs_for(lang).msg_drawing_n(1);
             let title = to_native_surface(&format!("{name} - Tarahi"));
@@ -543,7 +621,20 @@ mod tests {
         assert_eq!(parse_locale("de_DE.UTF-8"), Some(L10n::De));
         assert_eq!(parse_locale("en"), Some(L10n::En));
         assert_eq!(parse_locale("C"), None);
-        assert_eq!(parse_locale("fr_FR.UTF-8"), None);
+        // #282 fr: single-script Latin — the plain code-prefix rule.
+        assert_eq!(parse_locale("fr"), Some(L10n::Fr));
+        assert_eq!(parse_locale("fr_FR.UTF-8"), Some(L10n::Fr));
+        // #282 ms: same single-script story.
+        assert_eq!(parse_locale("ms"), Some(L10n::Ms));
+        assert_eq!(parse_locale("ms_MY.UTF-8"), Some(L10n::Ms));
+        // #282 ar: same single-script story — and Arabic joins the
+        // RTL set (the chrome mirrors for it, like fa).
+        assert_eq!(parse_locale("ar"), Some(L10n::Ar));
+        assert_eq!(parse_locale("ar_SA.UTF-8"), Some(L10n::Ar));
+        assert_eq!(parse_locale("ar_EG.UTF-8"), Some(L10n::Ar));
+        // #282 tr: same single-script story.
+        assert_eq!(parse_locale("tr"), Some(L10n::Tr));
+        assert_eq!(parse_locale("tr_TR.UTF-8"), Some(L10n::Tr));
         // #282: Chinese resolves to the Simplified catalog — bare zh
         // (CLDR default), the simplified territories, and the script
         // subtag itself; the traditional variants carry no catalog

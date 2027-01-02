@@ -1,6 +1,1431 @@
 
 ## ########## Resource: app ###############
 
+### سلاسل واجهة Tarahi — العربية.
+###
+### المعرفات تعكس locales/en/app.ftl واحدًا لواحد (المجموعة نفسها والترتيب
+### نفسه)؛ هذا الملف يحمل القيم فقط. الرسالة الناقصة تجعل الواجهة ترجع
+### إلى السطر الإنجليزي، ويفشل اختبار البوابة على ذلك. مسودة أولى آلية
+### (مثل de/fa) — لم تُراجَع من متحدث أصلي بعد.
+a-ruler-subdivision = تقسيم المسطرة
+a-shape-intersection = تقاطع شكل
+about-name = Tarahi
+about-tarahi = حول Tarahi
+accent-1 = تمييز 1
+accent-2 = تمييز 2
+accent-3 = تمييز 3
+accent-4 = تمييز 4
+accent-5 = تمييز 5
+accent-6 = تمييز 6
+action-deferred = تم تأجيل { $what }: { $why }
+action-display-only = { $what } للعرض فقط
+active = نشط
+add = إضافة
+add-a-comment = إضافة تعليق
+add-connection-point-next-ix-on = إضافة نقطة اتصال { $next_ix } على الشكل { $hit }
+add-in-hosting-arrives-with-m8 = تصل استضافة الوظائف الإضافية مع M8
+add-ins = الوظائف الإضافية
+add-line-jumps-to = إضافة قفزات خط إلى:
+add-name-prop-row-test = إضافة صف خصائص { $name } (اختبار)
+add-to-new-container = إضافة إلى حاوية جديدة
+add-to-quick-shapes = إضافة إلى الأشكال السريعة
+add-to-underlying-container = إضافة إلى الحاوية الأساسية
+added-to-quick-shapes = أُضيف إلى الأشكال السريعة
+advanced = خيارات متقدمة
+align-against-the-page-instead-o = المحاذاة بالنسبة للصفحة بدلاً من التحديد الأول
+align-bottom = أسفل
+align-bottom-edges = محاذاة الحواف السفلية
+align-bottom-kind = أسفل
+align-center = محاذاة للوسط
+align-horizontal-middles = محاذاة المنتصفات الأفقية
+align-left = يسار
+align-left-edges-first-selected = محاذاة الحواف اليسرى (الأول المحدد أو الصفحة)
+align-right = يمين
+align-right-edges = محاذاة الحواف اليمنى
+align-top = أعلى
+align-top-edges = محاذاة الحواف العلوية
+align-top-kind = أعلى
+align-vertical-centers = محاذاة المراكز العمودية
+align-word-bottom = أسفل
+align-word-centers = مراكز
+align-word-left = يسار
+align-word-middles = منتصفات
+align-word-right = يمين
+align-word-top = أعلى
+aligning-to-the-first-selected-s = المحاذاة إلى أول شكل محدد
+aligning-to-the-page = المحاذاة إلى الصفحة
+alignment-and-spacing-hints-whil = تلميحات المحاذاة والتباعد أثناء السحب
+alignment-boxes = مربعات المحاذاة
+all-categories = الكل
+all-changes-saved = تم حفظ جميع التغييرات
+all-pages = جميع الصفحات
+all-pages-page-count = جميع الصفحات ({ $page_count })
+already-aligned = محاذى بالفعل
+applies-to-the-ribbon-menus-and = ينطبق على الشريط والقوائم ومربعات الحوار. نص الرسم غير متأثر.
+apply = تطبيق
+apply-custom-size = تطبيق حجم مخصص
+area-select = تحديد المنطقة
+area-select-planned = تحديد المنطقة — مخطط له (#628)
+arrange = ترتيب
+arrange-all = ترتيب الكل
+arrange-windows-planned = ترتيب النوافذ — مخطط له
+assign-a-background-page-behind = تعيين صفحة خلفية خلف هذه الصفحة
+auto-layout-planned = تخطيط تلقائي — مخطط له
+auto-page-size-planned = حجم صفحة تلقائي — مخطط له
+auto-size = حجم تلقائي
+autoadd-pick = إضافة شكل (الأشكال السريعة)
+autoconnect = التوصيل التلقائي
+autoconnect-needs-a-2d-shape = يحتاج التوصيل التلقائي إلى شكل ثنائي الأبعاد
+autoconnect-tip = تشغيل التوصيل التلقائي أو إيقافه. عند تشغيله، يؤدي النقر فوق سهم التوصيل التلقائي إلى إنشاء نسخة وربطها.
+autocorrect-options = خيارات التصحيح التلقائي
+autocorrect-options-planned = خيارات التصحيح التلقائي — مخطط له
+autolink-after-refresh = الربط التلقائي بعد التحديث
+autolink-after-refresh-tip = الربط التلقائي بعد التحديث — مخطط له (#604)
+automatic-resize = تغيير الحجم تلقائيًا
+auto-link-done = تم ربط { $rows ->
+        [zero] 0 صفوف
+        [one] صف واحد
+        [two] صفّين
+        [few] { $rows } صفوف
+        [many] { $rows } صفًّا
+       *[other] { $rows } صف
+    } تلقائيًا حسب المفتاح: { $keys }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = لم يتطابق أي شكل حسب { $fields } — لم يُربط شيء
+auto-link-recordset = { $name }: تم ربط { $linked } من { $total } { $total ->
+        [zero] أشكال
+        [one] شكل
+        [two] شكلين
+        [few] أشكال
+        [many] شكلًا
+       *[other] شكل
+    } حسب { $field }
+auto-link-shared = الصفحة { $page } الشكل { $shape }: { $columns } أنشأتها عدة مجموعات سجلات — قيم الربط الأحدث هي المعتمدة
+auto-link-tip = الربط التلقائي — بمحاولة واحدة: تتم مطابقة صفوف مجموعة السجلات مع الأشكال التي يحمل حقل بيانات الشكل الذي يحمل الاسم نفسه المفتاح
+automatically-link = الربط التلقائي
+background = الخلفية
+background-cleared = أُزيلت الخلفية
+background-page-name = صفحة الخلفية: { $name }
+background-pages = صفحات الخلفية
+backgrounds = الخلفيات
+behavior = السلوك
+blank-drawing = رسم فارغ
+builtin-template-tip = يبدأ رسمًا جديدًا بلا عنوان من هذا القالب المضمن — دون تنزيل.
+builtin-templates = القوالب المضمنة
+bold = غامق
+boolean-shape-operations-planned = عمليات الأشكال المنطقية — مخطط له
+border-title = الإطار والعنوان
+borders-titles-planned = الإطارات والعناوين — مخطط له
+bring-forward = تقديم للأمام
+bring-forward-planned = تقديم للأمام — مخطط له
+bring-to-front = إحضار إلى المقدمة
+browse = استعراض…
+browse-for-an-existing-visio-pac = استعراض حزمة Visio موجودة.
+builtin-extracted-summary = الاستنسيلات المضمنة: استُخرج { $ok }، وفشل { $failed } — تُستخدم النسخ المضمنة
+builtin-extracted-to = استُخرجت { $n } ملفات استنسيل مضمنة إلى My Shapes/Built-ins
+builtin-stencil-failed = فشل تحميل الاستنسيل المضمن: { $title }
+bullets = تعداد نقطي
+cad-drawing = رسم CAD
+cad-drawing-import-planned-later = استيراد رسوم CAD — مخطط له (مرحلة لاحقة)
+callout = تعليق توضيحي
+callouts-planned = التعليقات التوضيحية — مخطط له
+cancel = إلغاء
+category-aws = AWS
+category-azure = Azure
+category-business = الأعمال
+category-engineering = الهندسة
+category-floor-plans = مخططات الطوابق
+category-flowcharts = المخططات الانسيابية
+category-general = عام
+category-networks = الشبكات
+category-schedules = الجداول الزمنية
+category-software-database = البرامج وقواعد البيانات
+cell-is-formula-driven = { $name } محكوم بصيغة ({ $f })
+center = وسط
+change-shape = تغيير الشكل
+change-shape-done = تم تغيير الشكل
+change-shape-done-dropped = { $n ->
+    [zero] تم تغيير الشكل
+    [one] تم تغيير الشكل؛ تعذر نقل اتصال واحد
+    [two] تم تغيير الشكل؛ تعذر نقل اتصالين
+    [few] تم تغيير الشكل؛ تعذر نقل { $n } اتصالات
+    [many] تم تغيير الشكل؛ تعذر نقل { $n } اتصالًا
+   *[other] تم تغيير الشكل؛ تعذر نقل { $n } اتصال
+}.
+change-shape-pick-a-master = اختر ماسترًا لتبديل الشكل المحدد:
+change-shape-pick-a-shape = حدد شكلًا أولاً، ثم تغيير الشكل.
+change-shape-tip = تغيير الشكل (تبديل الماستر مع الإبقاء على النص والبيانات؛ تنقل الاتصالات المطابقة)
+chart = مخطط
+charts-planned-later-milestone = المخططات — مخطط له (مرحلة لاحقة)
+checking-the-clipboard-for-a-pic = جارٍ التحقق من الحافظة بحثًا عن صورة…
+choose-the-display-language-for = اختر لغة عرض الشريط والقوائم ومربعات الحوار
+classic-arrow = سهم كلاسيكي
+click-a-shape-to-add-a-connectio = انقر فوق شكل لإضافة نقطة اتصال
+clipboard = الحافظة
+clipboard-image-could-not-be-enc = تعذر ترميز صورة الحافظة
+clipboard-planned-for-a-later-mi = الحافظة — مخطط له لمرحلة لاحقة
+clipboard-probe-failed = فشل التحقق من الحافظة
+close = إغلاق
+close-group = × إغلاق المجموعة
+close-stencil = إغلاق الاستنسيل...
+closed-switched-to-name = أُغلق؛ تم التبديل إلى { $name }
+closed-title = أُغلق { $title }
+code = الرمز
+color-blue = أزرق
+color-dark-blue = أزرق داكن
+color-dark-red = أحمر داكن
+color-green = أخضر
+color-light-blue = أزرق فاتح
+color-light-green = أخضر فاتح
+color-orange = برتقالي
+color-purple = بنفسجي
+color-red = أحمر
+color-yellow = أصفر
+combo-font-substituted = { $family } ليس خطًا قياسيًا؛ يعرض الرسم Calibri
+combo-name-invalid = أدخل اسم خط
+combo-pick-or-type = اختر من القائمة المنسدلة، أو انقر فوق المربع للكتابة
+combo-size-invalid = يجب أن يكون الحجم رقمًا من 4 إلى 200 pt
+color = اللون
+colors = الألوان
+com-add-ins = وظائف COM الإضافية
+comment-add = إضافة تعليق
+comment-add-inline = إضافة تعليق
+comment-new = تعليق جديد
+comments = التعليقات
+comments-on-shape-target-count = التعليقات على الشكل { $target } ({ $count })
+comments-planned = التعليقات — مخطط له
+configure-snap-and-glue-targets = تكوين أهداف الالتقاط والالتصاق
+conn-point = نقطة اتصال
+conn-points = نقاط الاتصال
+connection-point-ix-is-inherited = نقطة الاتصال { $ix } موروثة من الماستر — حررها هناك
+connection-point-ix-removed = أُزيلت نقطة الاتصال { $ix }
+connection-point-ix-selected-del = تم تحديد نقطة الاتصال { $ix } (يزيلها Delete)
+connection-point-next-ix-added-t = أُضيفت نقطة الاتصال { $next_ix } إلى الشكل { $hit }
+connection-point-tool-off = أداة نقطة الاتصال متوقفة
+connector = موصل
+connector-drawn-free-ends = رُسم موصل (أطراف حرة)
+connector-end-released = أُفرج عن طرف الموصل
+connector-glued-at-both-ends = ملصق الموصل عند الطرفين
+connector-glued-at-one-end = ملصق الموصل عند طرف واحد
+connector-glued-shape = التصق الموصل بالشكل { $id }
+connector-glued-shape-point = التصق الموصل بنقطة اتصال الشكل { $id }
+connector-is-glued-at-both-ends = الموصل ملصق عند الطرفين — اسحب بعد نصف قطر الالتقاط لتحريره، أو اسحب طرفًا أو أشكاله
+connector-move-refused-reason = تم رفض نقل الموصل: { $reason }
+connector-moved-release-ends-glu = تم نقل الموصل — أُفرج عن { $release_ends } من الأطراف الملصقة بعد تجاوز نصف قطر الالتقاط
+connector-stays-glued = يبقى الموصل ملصقًا بالشكل { $id }
+connector-tool-drag-from-one-sha = أداة الموصل: اسحب من شكل إلى آخر (Esc للإنهاء)
+connector-tool-status = أداة الموصل — ارسم موصلًا بين أشكال أو نقاط (Esc للإنهاء)
+connector-tool-tip = أداة الموصل — ارسم موصلًا بين أشكال أو نقاط
+connectors = الموصلات
+connpoint-tool-status = أداة نقطة الاتصال: انقر فوق شكل لإضافة نقطة اتصال
+container = حاوية
+container-flyout =   الحاوية  ‹
+container-margins-planned = هوامش الحاوية — مخطط له
+container-style-style-applied = طُبق نمط الحاوية { $style }
+container-style-style-not-found = لم يُعثر على نمط الحاوية { $style }
+container-styles = أنماط الحاويات
+container-tools = أدوات الحاوية
+containers = الحاويات…
+containers-planned = الحاويات — مخطط له
+containers-wrap-tip = التفاف التحديد في نمط حاوية
+contgal-prompt = التفاف التحديد في نمط حاوية:
+controls = عناصر التحكم
+copy = نسخ
+copy-as-picture = نسخ كصورة
+copy-as-picture-failed-e = فشل النسخ كصورة: { $e }
+copy-as-picture-menu = نسخ كصورة…
+copy-picture = نسخ الصورة
+copy-planned = نسخ — مخطط له
+copy-the-selection-s-formatting = ينسخ تنسيق التحديد إلى الشكل التالي الذي تنقر فوقه؛ انقر نقرًا مزدوجًا لمواصلة النسخ حتى Esc
+could-not-open-address-e = تعذر فتح { $address }: { $e }
+could-not-read-path = تعذر قراءة { $path }: { $e }
+create-a-background-page-planned = إنشاء صفحة خلفية — مخطط له (تعيّنها «تصميم ▸ الخلفيات» اليوم)
+create-new-data-graphic = إنشاء رسم بيانات جديد
+crow-s-foot = قدم الغراب
+crow-s-foot-tick = قدم الغراب + علامة
+current = الحالي:
+current-page = الصفحة الحالية
+curve-control-customized-row-row = تم تخصيص عنصر تحكم المنحنى — استُبدلت صيغة مسار الصف { $row_ix } بالقيمة المسحوبة
+curved-connector = موصل منحني
+custom = مخصص
+custom-import = استيراد مخصص
+custom-import-tip = استيراد مخصص — مخطط له (#605)
+cut = قص
+cut-planned = قص — مخطط له
+dash = شرطة
+dash-dot = شرطة ونقطة
+dash-dot-dot = شرطة ونقطتان
+data = بيانات
+data-drag-rows-tip = اسحب الصفوف إلى الصفحة لربط البيانات بالأشكال الموجودة أو لإضافة أشكال مرتبطة جديدة — مخطط له
+data-first-row = الصف الأول
+data-graphics = رسوم البيانات
+data-graphics-m6 = رسوم البيانات (M6)
+data-last-row = الصف الأخير
+data-next-row = الصف التالي
+data-no-recordsets = لا يحمل هذا المستند أي مجموعات سجلات.
+data-previous-row = الصف السابق
+data-refresh-all-done = تم تحديث البيانات — { $done } من { $total } مجموعة سجلات
+data-refresh-all-failed = { $name }: { $e }
+data-refresh-all-no-sources = لا تحمل أي مجموعة سجلات مصدرًا مسمى — سمِّ واحدة في نافذة البيانات الخارجية
+data-refresh-all-skipped = (لا يوجد مصدر مسمى لـ { $skipped } منها — سمِّ واحدة في نافذة البيانات الخارجية)
+data-refresh-conflict-row = تعارض تحديث — يحمل الشكل المرتبط تحريرات محلية يحتفظ بها التسوية
+data-refresh-failed-e = فشل التحديث: { $e }
+data-refresh-stale = تغير الرسم أثناء قراءة البيانات — أعد تشغيل التحديث
+data-refreshed-summary = تم تحديث البيانات — { $updated } محدث، { $added } مضاف، { $removed } محذوف، { $conflicts } معلم
+data-refreshing = جارٍ تحديث البيانات…
+data-source-files = مصادر البيانات (CSV وJSON ومصنف Excel وSQLite)
+data-source-label = المصدر:
+data-source-missing = سمِّ ملف مصدر مجموعة السجلات للتحديث.
+data-table-label = الجدول:
+data-table-missing = سمِّ الجدول المطلوب قراءته من مصدر SQLite هذا.
+data-web-refresh = يتطلب التحديث ملف مصدر محليًا — غير متوفر في بنية الويب.
+data-worksheet-label = ورقة العمل:
+date-time = التاريخ والوقت
+date-time-field-planned = حقل التاريخ والوقت — مخطط له
+decrease-indent = تقليل المسافة البادئة
+default-stencil-failed = فشل تحميل الاستنسيل الافتراضي { $entry }: { $e }
+define-shape-data = تعريف بيانات الشكل
+define-shape-data-m6 = تعريف بيانات الشكل (M6)
+delete = حذف
+delete-comment = حذف التعليق
+delete-comment-planned = حذف التعليق — مخطط له
+delete-page = حذف الصفحة
+design = تصميم
+design-mode = وضع التصميم
+design-mode-likely-cut-scope-cal = وضع التصميم — على الأرجح مستبعد (قرار نطاق في #252)
+developer = المطور
+downloading-template-name = جارٍ تنزيل { $name }…
+diagram-design = DIAGRAM · DESIGN
+diagram-parts = أجزاء المخطط
+diamond-dot = معين + نقطة
+diamond-ring = معين + حلقة
+disband-container = حل الحاوية
+discard-new = تجاهل وجديد
+display-data-graphics = عرض رسوم البيانات
+display-language = لغة العرض:
+display-options = خيارات العرض
+dist-h = المسافة الأفقية
+dist-v = المسافة العمودية
+distribute-horizontal-spacing = توزيع التباعد الأفقي
+distribute-needs-three-or-more-s = التوزيع يحتاج إلى ثلاثة أشكال أو أكثر
+distribute-vertical-spacing = توزيع التباعد العمودي
+document-closed = أُغلق المستند
+document-inspection-arrives-with = يصل فحص المستندات في مرحلة لاحقة
+document-masters = ماسترات المستند
+document-protection-arrives-with = تصل حماية المستندات في مرحلة لاحقة
+document-recovery = استرداد المستندات
+document-sheet-name = المستند
+document-stencil = استنسيل المستند
+document-stencil-planned = استنسيل المستند — مخطط له
+don-t-save = عدم الحفظ
+dot = نقطة
+double-arrow-filled = سهم مزدوج (مصمت)
+double-arrow-open = سهم مزدوج (مفتوح)
+double-tick = علامتان
+double-tick-dot = علامتان + نقطة
+double-tick-ring = علامتان + حلقة
+drawing-aids = أدوات الرسم المساعدة
+drawing-explorer = مستكشف الرسم
+drawing-explorer-close-tip = إغلاق مستكشف الرسم
+drawing-explorer-pin-tip = تثبيت مستكشف الرسم — مخطط له
+drawing-explorer-tip = إظهار مستكشف الرسم أو إخفاؤه
+drawing-n = رسم{ $n }
+drawing-scale-planned = مقياس الرسم — مخطط له
+drawings-you-open-will-appear-he = الرسوم التي تفتحها ستظهر هنا.
+ds-all-columns = (كل الأعمدة)
+ds-all-data = (كل البيانات)
+ds-back = < السابق
+ds-check-all = تحديد الكل
+ds-check-column-hint = لتحديد عمود، ضع علامة في المربع الموجود بجانب اسم العمود:
+ds-click-finish = انقر فوق «إنهاء» للمتابعة.
+ds-column-name = اسم العمود
+ds-columns-include = الأعمدة المراد تضمينها:
+ds-connect-data = الاتصال بالبيانات
+ds-connect-excel = الاتصال بمصنف Microsoft Excel
+ds-done = تم
+ds-filter-hint = للتصفية بمعيار محدد، انقر فوق السهم الموجود بجانب رأس العمود:
+ds-filter-rows-title = تصفية الصفوف
+ds-finish = إنهاء
+ds-first-row-headings = يحتوي الصف الأول من البيانات على رؤوس الأعمدة
+ds-identified-by = تُعرف صفوف بياناتي بشكل فريد بالقيمة أو القيم الموجودة في العمود أو الأعمدة التالية:
+ds-identify-changes = اختر كيفية تعرف التغييرات في البيانات:
+ds-next = التالي >
+ds-no-unique-id = لا تحتوي صفوف بياناتي على معرف فريد. استخدم ترتيب الصفوف لتعرف التغييرات.
+ds-rows-include = الصفوف المراد تضمينها:
+ds-sample-values = قيم عينة
+ds-select-columns = تحديد الأعمدة…
+ds-select-columns-rows = حدد الأعمدة والصفوف المراد تضمينها.
+ds-select-columns-title = تحديد الأعمدة
+ds-select-custom-range = تحديد نطاق مخصص…
+ds-select-rows = تحديد الصفوف…
+ds-select-workbook = <تحديد مصنف Excel>
+ds-sharepoint-note = ملاحظة: لتحديث بيانات رسم مخزن في SharePoint، يجب أن يكون مصنف Excel على موقع SharePoint نفسه الذي يوجد عليه الرسم، ويجب أن يكون Excel Services ممكنًا على ذلك الموقع.
+ds-source-access = قاعدة بيانات Microsoft Access
+ds-source-excel = مصنف Microsoft Excel
+ds-source-oledb = مصدر بيانات OLEDB أو ODBC آخر
+ds-source-previous = اتصال تم إنشاؤه مسبقًا
+ds-source-sharepoint = قائمة Microsoft SharePoint Foundation
+ds-source-sqlserver = قاعدة بيانات Microsoft SQL Server
+ds-success = تم استيراد بياناتك بنجاح.
+ds-title = محدد البيانات
+ds-uncheck-all = إلغاء تحديد الكل
+ds-unique-id-intro = من الممكن تحديث المخطط إذا تغيرت البيانات. غالبًا يمكن استخدام أعمدة مثل «الاسم» أو «المعرف» لتعريف الصفوف بشكل فريد عند تحديثها.
+ds-unique-id-title = تكوين معرف التحديث الفريد
+ds-what-data = ما البيانات التي تريد استخدامها؟
+ds-what-workbook = ما المصنف الذي تريد استيراده؟
+ds-what-worksheet = ما ورقة العمل أو النطاق الذي تريد استخدامه؟
+duplicate = تكرار
+duplicate-page = تكرار الصفحة
+dynamic-grid = الشبكة الديناميكية
+edit = تحرير
+edit-comment = تحرير التعليق
+edit-data-graphic = تحرير رسم البيانات
+edit-hyperlink = تحرير ارتباط تشعبي
+edit-text = تحرير النص…
+edit-the-selected-shape-s-hyperl = تحرير الارتباطات التشعبية للشكل المحدد (Ctrl+K)
+editing = تحرير
+editing-text-of-shape-shape-id = جارٍ تحرير نص الشكل { $shape_id }
+effects = التأثيرات
+ellipse-tool = أداة القطع الناقص
+ellipse-tool-planned = أداة القطع الناقص — مخطط له
+endpoint-begin = البداية
+endpoint-drag-refused-reason = تم رفض سحب الطرف: { $reason }
+endpoint-end = النهاية
+endpoint-glued-to = التصقت نقطة النهاية عند { $hit }
+endpoint-moved-but-name-is-formu = تم نقل الطرف، ولكن { $name } محكوم بصيغة وتم الحفاظ عليه
+enter-a-field-formula-first = أدخل صيغة حقل أولاً.
+field-cat-custom-formula = صيغة مخصصة
+field-cat-date-time = التاريخ/الوقت
+field-cat-document-info = معلومات المستند
+field-cat-geometry = الهندسة
+field-cat-object-info = معلومات العنصر
+field-cat-page-info = معلومات الصفحة
+field-cat-shape-data = بيانات الشكل
+field-category = الفئة:
+field-creation-date = تاريخ الإنشاء
+field-creator = المنشئ
+field-description = الوصف
+field-fmt-feet-inches = الأقدام والبوصات
+field-fmt-full-date = تاريخ كامل
+field-fmt-general = عام
+field-fmt-long-date = تاريخ طويل
+field-fmt-month-year = شهر وسنة
+field-fmt-number-0 = رقم: 0
+field-fmt-number-0-00 = رقم: 0.00
+field-fmt-number-0-00-unit = رقم مع وحدة: 0.00
+field-fmt-number-0-unit = رقم مع وحدة: 0
+field-fmt-percent = نسبة مئوية
+field-fmt-short-date = تاريخ قصير
+field-fmt-text = نص
+field-fmt-uppercase-text = نص بأحرف كبيرة
+field-format = التنسيق:
+field-formula = الصيغة:
+field-height = الارتفاع
+field-inserted-no-preview = أُدرج الحقل — يظهر عندما يمكن حل صيغته. الصيغ مثل NOW() تحتاج قيمة مخزنة مؤقتًا من Visio.
+field-keywords = الكلمات الأساسية
+field-last-edit-date = تاريخ آخر تحرير
+field-last-save-date = تاريخ آخر حفظ
+field-master-name = اسم الماستر
+field-no-entries = لا تحتوي هذه الفئة على حقول.
+field-page-name = اسم الصفحة
+field-page-number = رقم الصفحة
+field-preview = المعاينة:
+field-subject = الموضوع
+field-title = العنوان
+field-width = العرض
+fill-patterns = أنماط التعبئة
+foreground-pages = الصفحات الأمامية
+get-help-on = الحصول على تعليمات حول «{ $query }»
+group-dropdown-planned = التجميع — مخطط له (قائمة منسدلة)
+horizontal-scrollbar = شريط التمرير الأفقي
+horizontal-size = الحجم الأفقي:
+hex = سداسي عشري
+insert-a-text-field = إدراج حقل نص
+insert-field = إدراج حقل
+insert-tip = إدراج عنصر تحكم في الصفحة — قرار نطاق ActiveX
+key-column-tip = المفتاح الأساسي — تتم مطابقة الصفوف بهذا العمود عند التحديث
+line-ends = نهايات الخط
+line-jump-style = نمط قفزة الخط:
+line-jump-style-set = تم تعيين نمط قفزة الخط إلى { $style }
+line-patterns = أنماط الخط
+lj-code-horizontal = الخطوط الأفقية
+lj-code-last-displayed = آخر خط معروض
+lj-code-last-routed = آخر خط تم توجيهه
+lj-code-none = بلا
+lj-code-vertical = الخطوط العمودية
+lj-style-2-sides = جانبان
+lj-style-3-sides = ثلاثة جوانب
+lj-style-4-sides = أربعة جوانب
+lj-style-5-sides = خمسة جوانب
+lj-style-6-sides = ستة جوانب
+lj-style-7-sides = سبعة جوانب
+lj-style-arc = قوس
+lj-style-gap = فجوة
+lj-style-square = مربع
+master-explorer = مستكشف الماستر
+master-explorer-tip = مستكشف الماستر — مخطط له
+masters = الماسترات
+new-stencil-metric = استنسيل جديد (متري)
+new-stencil-metric-tip = إنشاء استنسيل متري جديد — مخطط له
+new-stencil-us-units = استنسيل جديد (وحدات أمريكية)
+new-stencil-us-units-tip = إنشاء استنسيل جديد بوحدات أمريكية — مخطط له
+no-matching-commands = لا توجد أوامر مطابقة
+palette-color-label = اللون:
+palette-more-colors = ألوان إضافية…
+palette-name = { $slot }، { $shade }
+palette-no-fill = بلا تعبئة
+palette-no-line = بلا خط
+palette-recent-colors = الألوان الأخيرة
+palette-standard-colors = الألوان القياسية
+palette-theme-colors = ألوان السمة
+palette-use-default = استخدام الافتراضي
+pause-recording = إيقاف التسجيل مؤقتًا
+pause-recording-tip = إيقاف التسجيل الجاري مؤقتًا — M7 (VBA)
+properties = الخصائص
+properties-tip = ورقة خصائص عنصر التحكم — قرار نطاق ActiveX
+quick-import-already = يحمل هذا المستند مجموعة سجلات بالفعل — دمج ثانية مخطط له (#605)
+quick-import-cancelled = أُلغي الاستيراد السريع
+quick-import-done = استُورد { $name } — { $rows } صفوف
+quick-import-failed-e = فشل الاستيراد السريع: { $e }
+quick-import-graphics = تطبيق رسوم البيانات
+quick-import-hint = ملف CSV أو JSON أو مصنف Excel أو SQLite
+quick-import-identifying = تعرف البيانات داخل { $file }
+quick-import-importing-rows = استيراد صفوف البيانات
+quick-import-linking = ربط البيانات بأشكال المخطط
+quick-import-running = جارٍ استيراد البيانات…
+quick-import-stale = تغير الرسم أثناء قراءة البيانات — أعد تشغيل الاستيراد
+quick-import-tip = الاستيراد السريع — استيراد مصدر CSV أو JSON أو مصنف Excel أو SQLite إلى الرسم
+quick-import-title = الاستيراد السريع للبيانات إلى Tarahi
+record-macro = تسجيل ماكرو
+record-macro-tip = تسجيل ماكرو — M7 (VBA)
+rectangle = مستطيل
+rectangle-tip = مستطيل، قطع ناقص، خط، شكل حر، قوس، قلم رصاص — مخطط له
+refresh-all-tip = تحديث الكل — تحديث كل مجموعة سجلات بيانات حُدد مصدرها في نافذة البيانات الخارجية
+refresh-data = تحديث
+refresh-data-choose = حدّث مجموعات السجلات المحددة بعلامة من مصادرها المسماة:
+refresh-data-ellipsis = تحديث البيانات…
+refresh-data-no-source = لا يوجد مصدر مسمى
+refresh-data-tip = تحديث البيانات… — حدّث مجموعات السجلات التي تختارها من مصادرها المسماة
+refresh-data-title = تحديث البيانات
+ribbon-arrow-zone = { $label } (قائمة منسدلة)
+routing-appearance = المظهر:
+routing-deferred = توجيه الموصلات غير متوفر بعد.
+routing-direction = الاتجاه:
+routing-group = التوجيه
+routing-overlap = التداخل:
+routing-right-angle = زاوية قائمة
+routing-separate = الفصل:
+routing-straight = مستقيم
+routing-style = النمط:
+routing-unrelated-lines = خطوط غير مرتبطة
+routing-using-style = استخدام نمط التوجيه
+select-a-shape-to-insert-a-field = حدد شكلًا لإدراج حقل.
+even-horizontal-spacing-3-shapes = تباعد أفقي متساوٍ (3+ أشكال)
+even-vertical-spacing-3-shapes = تباعد عمودي متساوٍ (3+ أشكال)
+eventdblclick-f-macro-and-naviga = EventDblClick '{ $f }' — تصل إجراءات الماكرو والتنقل في مرحلة لاحقة
+export-entry-desc = حفظ الرسم بتنسيق آخر
+export-failed-e = فشل التصدير: { $e }
+export-failed-worker-lost = فشل التصدير: فُقدت العملية العاملة
+export-finished = انتهى التصدير.
+export-page-sub = حفظ الرسم بتنسيق آخر.
+export-pdf-hint = مستند بنص قابل للتحديد (جميع الصفحات في ملف واحد)
+export-png-hint = صورة نقطية بالكثافة المختارة
+export-save-as-label = حفظ باسم
+export-start = تصدير…
+export-svg-hint = رسومات متجهة — تنسيق العارض الأصلي
+exported-files =
+    { $n ->
+        [zero] تم تصدير 0 ملفات.
+        [one] تم تصدير ملف واحد.
+        [two] تم تصدير ملفين.
+        [few] تم تصدير { $n } ملفات.
+        [many] تم تصدير { $n } ملفًا.
+       *[other] تم تصدير { $n } ملف.
+    }
+exporting = جارٍ التصدير…
+external-data = بيانات خارجية
+external-data-window = نافذة البيانات الخارجية
+extracting-built-in-stencils-to = جارٍ استخراج الاستنسيلات المضمنة إلى My Shapes ({ $done }/{ $total })…
+file = ملف
+files-you-open-will-appear-here = الملفات التي تفتحها ستظهر هنا.
+fill = تعبئة
+filled-arrow-plain = سهم مصمت (عادي)
+filled-circle = دائرة مصمتة
+filled-square = مربع مصمت
+filter-pdf = PDF (مستند)
+filter-png = PNG (صورة نقطية)
+filter-svg = SVG (رسومات متجهة)
+find = بحث
+find-any-character = أي حرف
+find-caret-character = حرف علامة الإقحان
+find-ellipsis = بحث…
+find-manual-return = إرجاع يدوي
+find-next = بحث عن التالي
+find-not-found = لم يتم العثور على سلسلة البحث.
+find-optional-hyphen = شرطة اختيارية
+find-shape-data = بيانات الشكل
+find-shape-name = اسم الشكل
+find-shape-text = نص الشكل
+find-tab-character = حرف علامة الجدولة
+find-user-defined-cell = خلية معرفة من قبل المستخدم
+find-what = البحث عن:
+find-whole-words-only = البحث عن كلمات كاملة فقط
+fine-dash = شرطة رفيعة
+fine-dot = نقطة رفيعة
+first-page = الصفحة الأولى
+fit-page-window-tip = ملاءمة الصفحة للنافذة الحالية.
+fit-the-page-width-in-the-window = ملاءمة عرض الصفحة في النافذة
+fit-the-whole-page-in-the-window = ملاءمة الصفحة كاملة في النافذة
+fit-to-contents = ملاءمة للمحتويات
+flip = قلب
+flip-horizontal = قلب أفقي
+flip-vertical = قلب عمودي
+font = الخط
+font-decrease = تقليل حجم الخط
+font-decrease-tip = تقليل حجم الخط
+font-increase = زيادة حجم الخط
+font-increase-tip = زيادة حجم الخط
+font-launcher-tip = الخط (F11)
+fonts-loading = جارٍ تحميل الخطوط…
+font-size = حجم الخط
+font-size-tip = حجم الخط
+foreground = المقدمة
+fork-ring = شوكة + حلقة
+format-painter = نسخ التنسيق
+format-painter-cancelled = أُلغي نسخ التنسيق
+format-painter-click-a-shape-to = نسخ التنسيق: انقر فوق شكل لتطبيق تنسيق الشكل { $sid }
+format-painter-click-shapes-to-a = نسخ التنسيق: انقر فوق الأشكال لتطبيق تنسيق الشكل { $sid } (Esc للإنهاء)
+format-shape = تنسيق الشكل
+format-shape-fill = تنسيق تعبئة الشكل…
+format-shape-line = تنسيق خط الشكل…
+format-shape-menu = تنسيق الشكل…
+format-shape-text = تنسيق نص الشكل…
+found-in = وُجد في: { $page }، { $shape }
+freeform = شكل حر
+freeform-drag-on-the-page-to-dra = شكل حر: اسحب في الصفحة لرسم هندسة حرة (Esc للإنهاء)
+freeform-off = الشكل الحر متوقف
+freeform-shape-id = الشكل الحر { $id }
+freeform-shape-created-segs-segm =
+    { $segs ->
+        [zero] تم إنشاء شكل حر (0 مقاطع — اسحب مقابض الرأس لتحريره)
+        [one] تم إنشاء شكل حر (مقطع واحد — اسحب مقابض الرأس لتحريره)
+        [two] تم إنشاء شكل حر (مقطعان — اسحب مقابض الرأس لتحريره)
+        [few] تم إنشاء شكل حر ({ $segs } مقاطع — اسحب مقابض الرأس لتحريره)
+        [many] تم إنشاء شكل حر ({ $segs } مقطعًا — اسحب مقابض الرأس لتحريره)
+       *[other] تم إنشاء شكل حر ({ $segs } مقطع — اسحب مقابض الرأس لتحريره)
+    }
+freeform-stroke-too-short-to-dra = الخط الحر قصير جدًا للرسم
+glue = التصاق
+glue-to = التصاق بـ:
+go = انتقال
+gradient-horiz = تدرج أفقي
+gradient-radial = تدرج شعاعي
+gradient-vert = تدرج عمودي
+grid = الشبكة
+group = تجميع
+group-breadcrumb = الصفحة › { $names }
+group-flyout =   التجميع  ‹
+group-needs-2-shapes-on-the-page = يحتاج التجميع إلى شكلين أو أكثر في الصفحة
+group-the-selection-one-undo-ste = تجميع التحديد (خطوة تراجع واحدة؛ يتداخل في مجموعة موجودة)
+grow-with-the-members-planned = النمو مع الأعضاء — مخطط له
+guide-added-horizontal = أُضيف دليل أفقي عند { $v }
+guide-added-point = أُضيفت نقطة دليل عند { $v }
+guide-added-vertical = أُضيف دليل عمودي عند { $v }
+guide-id = الدليل { $id }
+guides = الدلائل
+guides-planned-113-s-objects-exi = الدلائل — مخطط له (عناصر #113 موجودة؛ المفتاح مخطط له)
+heading-style = نمط العنوان
+heading-style-gallery-planned = معرض أنماط العنوان — مخطط له
+height = الارتفاع
+height-not-resized-guard = لم يُغير حجم الارتفاع: { $g } (العرض فقط)
+help = تعليمات
+help-about = تعليمات / حول
+high-192-dpi = مرتفع (192 dpi)
+highlight-members = تمييز الأعضاء
+hl-address = العنوان
+hl-description = الوصف
+hl-subaddress = العنوان الفرعي
+home = الصفحة الرئيسية
+hyperlink = ارتباط تشعبي
+hyperlink-menu = ارتباط تشعبي…
+hyperlink-new = جديد…
+hyperlink-pages = الصفحات…
+hyperlinks = الارتباطات التشعبية
+illustrations = الرسوم التوضيحية
+increase-indent = زيادة المسافة البادئة
+info = معلومات
+inherited = موروث
+inherited-from-the-shape-s-maste = موروث من ماستر الشكل — حرره لتجاوزه على هذا الشكل
+insert = إدراج
+insert-a-png-or-jpeg-picture-fro = إدراج صورة PNG أو JPEG من ملف
+insert-page = إدراج صفحة…
+insert-pages = الصفحات
+inspect-drawing = فحص الرسم…
+italic = مائل
+justify = ضبط
+keytip-unavailable = { $key } غير متوفر
+label-a-choice-cannot-contain = { $label }: لا يمكن أن يحتوي الخيار على ';'
+label-dialog-planned-for-a-later = مربع حوار { $label } — مخطط له لمرحلة لاحقة
+label-not-a-number = { $label }: ليس رقمًا
+landscape = أفقي
+language = اللغة
+language-name = العربية
+language-settings-planned = إعدادات اللغة — مخطط له
+launch-renderer-failed = فشل تهيئة عارض الرسومات، لذا لا يمكن بدء التطبيق. التفاصيل: { $details }
+lasso-select = التحديد بالقنص
+lasso-select-drag-a-freehand-tra = التحديد بالقنص: اسحب مسارًا حرًا حول الأشكال (Esc للإنهاء)
+lasso-select-off = التحديد بالقنص متوقف
+lasso-selected-n-shape-s =
+    { $n ->
+        [zero] حدد القنص 0 أشكال
+        [one] حدد القنص شكلًا واحدًا
+        [two] حدد القنص شكلين
+        [few] حدد القنص { $n } أشكال
+        [many] حدد القنص { $n } شكلًا
+       *[other] حدد القنص { $n } شكل
+    }
+last-page = الصفحة الأخيرة
+layer = طبقة
+layer-composite-failed = الطبقة { $id }: { $e }
+layer-ix-fallback = الطبقة { $ix }
+layers = الطبقات
+layers-planned = الطبقات — مخطط له
+layout = تخطيط
+layout-options = خيارات التخطيط
+layout-options-planned = خيارات التخطيط — مخطط له
+layout-size = حجم التخطيط
+layout-size-planned = حجم التخطيط — مخطط له
+layout-spacing-planned = تباعد التخطيط — مخطط له
+legend = وسيلة الإيضاح
+legends-m6-visio-paints-legend-o = وسائل الإيضاح (M6؛ يرسم Visio وسيلة الإيضاح عند الإدراج، لا عند البيانات)
+line = خط
+line-color-label = لون الخط
+line-jump-factor-set = حجم قفزة الخط ×{ $factor }
+line-jumps = قفزات الخط
+line-jumps-hidden = قفزات الخط مخفية
+line-jumps-shown = قفزات الخط مرئية
+line-move-refused-reason = تم رفض نقل الخط: { $reason }
+line-moved-but-name-is-formula-d = تم نقل الخط، ولكن { $name } محكوم بصيغة وتم الحفاظ عليه
+line-tool = أداة الخط
+line-tool-planned = أداة الخط — مخطط له
+line-weight = سماكة الخط
+link-data-done = تم ربط { $linked } من { $total } شكل حسب { $field }
+link-data-failed-e = فشل الربط: { $e }
+link-data-heading = ربط صفوف مجموعة السجلات بالأشكال
+link-data-match-by = المطابقة حسب حقل بيانات الشكل:
+link-data-match-hint = الحقل الذي تطابق قيمه مفتاح مجموعة السجلات
+link-data-none = لم يتطابق أي شكل حسب { $field } — لم يُربط شيء
+link-data-recordset = مجموعة السجلات:
+link-data-run = ربط
+link-data-tip = ربط البيانات بالأشكال — يربط صفوف مجموعة السجلات بالأشكال عبر حقل بيانات شكل مطابق
+link-data-to-shapes = ربط البيانات بالأشكال
+link-data-unmatched =
+    { $count ->
+        [zero] 0 أشكال لم تحمل أي قيمة مطابقة:
+        [one] شكل واحد لم يحمل أي قيمة مطابقة:
+        [two] شكلان لم يحملا أي قيمة مطابقة:
+        [few] { $count } أشكال لم تحمل أي قيمة مطابقة:
+        [many] { $count } شكلًا لم يحمل أي قيمة مطابقة:
+       *[other] { $count } شكل لم يحمل أي قيمة مطابقة:
+    }
+link-data-unmatched-no-value = الصفحة { $page } الشكل { $shape }: بلا قيمة { $field }
+link-data-unmatched-value = الصفحة { $page } الشكل { $shape }: { $value }
+links = الارتباطات
+location = الموقع
+lock-container = قفل الحاوية
+lock-is-set-protection-section = { $lock } مضبوط (مقطع Protection)
+lock-the-container-against-membe = قفل الحاوية ضد تحريرات العضوية — مخطط له
+long-arrow = سهم طويل
+long-dash = شرطة طويلة
+macro-record-tip = لا يوجد ماكرو قيد التسجيل حاليًا.
+macro-security = أمان الماكرو
+macro-security-m7 = أمان الماكرو — M7
+macros = وحدات الماكرو
+macros-arrive-with-m7-vba-vsdm-m = تصل وحدات الماكرو مع M7 (مرحلة VBA/.vsdm)
+manage-reports = إدارة التقارير
+margins = الهوامش
+markup = الترميز
+markup-tracking-planned-no-marku = تتبع الترميز — مخطط له (لا يوجد نموذج ترميز بعد)
+master = ماستر
+master-armed-click-place = الماستر { $id } جاهز — انقر فوق اللوحة لوضعه
+master-mid = الماستر { $mid }
+match-case = مطابقة حالة الأحرف
+match-character-width = مطابقة عرض الحرف
+member-highlight-off = تمييز الأعضاء متوقف
+member-highlight-on = تمييز الأعضاء قيد التشغيل
+membership = العضوية
+metric-stencils = الاستنسيلات المترية
+middle = منتصف
+more-shapes = أشكال إضافية
+move-container-and-members = نقل الحاوية والأعضاء
+move-down = نقل لأسفل
+move-line-endpoint-shape-shape-i = نقل نقطة نهاية الخط (الشكل { $shape_id })
+move-shapes = نقل الأشكال
+move-up = نقل لأعلى
+my-shapes = My Shapes
+my-shapes-tip = فتح استنسيل من مجلد My Shapes لديك
+my-templates = قوالبي
+my-templates-tip = احفظ ملف .vstx في { $path } ليظهر هنا.
+name = الاسم
+name-page-id = { $name } (الصفحة { $id })
+name-u-master-id = { $name_u } (الماستر { $id })
+new-background-page = صفحة خلفية جديدة
+new-blank-drawing = رسم فارغ جديد
+new-blank-drawing-unsaved = رسم فارغ جديد (غير محفوظ)
+new-choice = خيار جديد
+new-drawing-from-name = رسم جديد من { $name }
+new-page = صفحة جديدة
+new-page-note = انقر فوق قالب لبدء رسم جديد. القوالب المضمنة متاحة دائمًا؛ وتُنزَّل القوالب عبر الإنترنت إلى My Shapes عند أول استخدام.
+new-window = نافذة جديدة
+new-window-planned-single-window = نافذة جديدة — مخطط له (نافذة واحدة حاليًا)
+next-comment = التعليق التالي
+next-comment-planned = التعليق التالي — مخطط له
+next-page = الصفحة التالية
+no-background = بلا خلفية
+no-background-pages-right-click = لا توجد صفحات خلفية. انقر بالزر الأيمن فوق علامة تبويب صفحة واختر «تعيين كخلفية».
+no-comments-on-this-shape-yet = لا توجد تعليقات على هذا الشكل بعد.
+no-document-open = لا يوجد مستند مفتوح
+no-formula = بلا صيغة
+no-hyperlinks-on-this-shape = لا توجد ارتباطات تشعبية على هذا الشكل.
+no-keytip-key = لا يوجد تلميح مفتاح { $key }
+no-matching-shapes = لا توجد أشكال مطابقة.
+no-picture-on-the-clipboard = لا توجد صورة في الحافظة
+no-shapes = لا توجد أشكال.
+no-templates-match = لا توجد قوالب تطابق «{ $q }».
+none = بلا
+not-saved-yet = لم يُحفظ بعد
+nothing-on-this-page-matches-the = (لا شيء في هذه الصفحة يطابق المعيار)
+nothing-selected-to-copy = لا شيء محدد للنسخ
+nothing-to-redo = لا شيء لإعادة التنفيذ
+nothing-to-undo = لا شيء للتراجع
+nudge-selection = إزاحة التحديد
+numbering = الترقيم
+numbering-planned = الترقيم — مخطط له
+nurbs-control-customized-the-e-f = تم تخصيص عنصر تحكم NURBS — تم نقل نقطة التحكم في صيغة E
+ok = موافق
+online-pictures = الصور عبر الإنترنت
+online-pictures-planned = الصور عبر الإنترنت — مخطط له
+only-png-and-jpeg-pictures-are-s = الصور المدعومة هي PNG وJPEG فقط
+open-2-prong = شوكة مفتوحة برأسين
+open-a-visio-file = فتح ملف Visio…
+open-and-repair = فتح وإصلاح
+open-and-repair-desc = فتح رسم تالف: إذا فشل فتحه، يُشخَّص الحزمة ويُصلح ما هو آمن
+open-barbed = سهم مسنن مفتوح
+open-circle = دائرة مفتوحة
+open-diamond = معين مفتوح
+open-double-chevron-large = شيفرون مزدوج مفتوح (كبير)
+open-existing-stencil = فتح استنسيل موجود...
+open-failed-e = فشل الفتح: { $e }
+open-failed-no-pages = فشل الفتح: { $path } بلا صفحات
+open-failed-the-load-worker-died = فشل الفتح: توقفت العملية العاملة للتحميل
+open-file-cta = فتح ملف…
+open-file-title = فتح ملف
+open-fork = شوكة مفتوحة
+open-group-label = فتح { $group_label }
+open-square = مربع مفتوح
+open-stencil-failed-e = فشل فتح الاستنسيل: { $e }
+open-triangle-convex-base = مثلث مفتوح (قاعدة محدبة)
+open-triangle-large = مثلث مفتوح (كبير)
+open-triangle-medium = مثلث مفتوح (متوسط)
+open-triangle-medium-large = مثلث مفتوح (متوسط-كبير)
+open-triangle-small = مثلث مفتوح (صغير)
+open-v-tall = شكل V مفتوح (طويل)
+open-vsdx-vstx-vssx-ctrl-o = فتح .vsdx / .vstx / .vssx (Ctrl+O)
+open-wide = سهم مفتوح عريض
+opened-address = تم فتح { $address }
+opened-builtin-metric = تم فتح { $title } (متري)
+opened-builtin-myshapes = تم فتح { $title } (My Shapes)
+opened-file-with-repairs = تم فتح { $file } مع { $count ->
+    [zero] 0 إصلاحات
+    [one] إصلاح واحد
+    [two] إصلاحين
+    [few] { $count } إصلاحات
+    [many] { $count } إصلاحًا
+   *[other] { $count } إصلاح
+  }
+opened-group = تم فتح المجموعة { $name } — Esc أو «إغلاق المجموعة» للرجوع
+opened-path = تم فتح { $path }
+opened-stencil-stem = تم فتح الاستنسيل { $stem }
+opening-file = جارٍ فتح { $name }…
+operations = عمليات
+options = خيارات
+options-advanced = متقدمة
+options-autorecover-location = موقع ملف الاسترداد التلقائي:
+options-autorecover-location-hint = اتركه فارغًا لاستخدام الموقع الافتراضي.
+options-customize-ribbon = تخصيص الشريط
+options-default-marker = (افتراضي)
+options-editing-languages = اختيار لغات التحرير
+options-editing-languages-planned = لغات التحرير — مخطط له
+options-entry-desc = يفتح مربع حوار «خيارات» لتغيير تفضيلات التطبيق.
+options-general = عام
+options-initials = الأحرف الأولى:
+options-language-save-failed = تعذر حفظ اختيار اللغة على القرص — ينطبق على هذه الجلسة فقط. اختر «موافق» مجددًا بعد التحقق من أذونات الملف.
+options-match-system-locale = مطابقة الإعدادات المحلية للنظام
+options-minutes = دقيقة
+options-page-desc-addins = اعرض الوظائف الإضافية المثبتة وأدِرها.
+options-page-desc-advanced = تعيين خيارات متقدمة للتحرير والرسم والعرض.
+options-page-desc-customize-ribbon = إضافة علامات تبويب وأوامر إلى الشريط أو إزالتها منه.
+options-page-desc-general = تغيير الخيارات الأكثر استخدامًا، مثل تفاصيل المستخدم وسمة التطبيق.
+options-page-desc-language = اختر اللغة التي يعرض التطبيق ويحرر بها.
+options-page-desc-proofing = اختر كيفية تصحيح الإملاء أثناء عملك.
+options-page-desc-quick-access-toolbar = اختر أوامر شريط أدوات الوصول السريع.
+options-page-desc-save = اختر كيفية حفظ المستندات، بما في ذلك إعدادات الاسترداد التلقائي.
+options-proofing = التدقيق
+options-quick-access-toolbar = شريط أدوات الوصول السريع
+options-save-autorecover = حفظ معلومات الاسترداد التلقائي كل:
+options-settings-save-failed = تعذر حفظ إعداداتك على القرص — تنطبق على هذه الجلسة فقط. اختر «موافق» مجددًا بعد التحقق من أذونات الملف.
+options-theme = السمة
+options-theme-dark = داكن
+options-theme-follow-os = اتباع نظام التشغيل
+options-theme-light = فاتح
+options-theme-web-note = يبدأ بنية الويب دائمًا بالسمة الفاتحة؛ اكتشاف سمة نظام التشغيل غير متوفر.
+options-user-name = اسم المستخدم:
+orientation = الاتجاه
+output-file = ملف الإخراج
+page-breaks = فواصل الصفحات
+page-breaks-planned = فواصل الصفحات — مخطط له
+page-name = اسم الصفحة
+page-name-is-a-foreground-page-a = الصفحة { $name } أصبحت صفحة أمامية مجددًا
+page-name-marked-as-a-background = وُضعت علامة على الصفحة { $name } كخلفية
+page-not-found = لم يتم العثور على الصفحة { $sub }
+page-number = رقم الصفحة
+page-number-field-planned = حقل رقم الصفحة — مخطط له
+page-setup = إعداد الصفحة
+page-setup-menu = إعداد الصفحة…
+page-size = حجم الصفحة
+page-size-iso-ansi-presets-or-cu = حجم الصفحة — إعدادات مسبقة ISO/ANSI أو مخصص
+page-size-set = حجم الصفحة { $w } × { $h }
+page-tab-tooltip = الصفحة { $n } (المعرف { $id })
+page-width = عرض الصفحة
+paint-formatting-onto-shape-to = تطبيق التنسيق على الشكل { $to }
+painter-cells = تم نسخ { $n } خلايا تنسيق إلى الشكل { $to }
+painter-cells-sticky = تم نسخ { $n } خلايا تنسيق إلى الشكل { $to } (انقر فوق مزيد من الأشكال، Esc للإنهاء)
+pan = تحريك
+pan-off = أداة التحريك متوقفة
+pan-tip = أداة التحريك — اسحب الصفحة لتحريك العرض (يعيد Esc إلى المؤشر)
+pan-zoom = التحريك والتكبير
+pan-zoom-tip = نظرة عامة على الصفحة — اسحب مستطيل العرض للتحريك، وانقر في مكان آخر لإعادة التمركز
+paragraph = فقرة
+paragraph-launcher-tip = فقرة
+paste = لصق
+pick-an-output-file-first = اختر ملف إخراج أولاً
+picture-copied = تم نسخ الصورة ({ $w }×{ $h } px عند { $factor }×)
+picture-inserted = تم إدراج الصورة ({ $w }×{ $h } px عند { $w_in }×{ $h_in } بوصة)
+pictures = الصور
+pointer-tool = أداة المؤشر
+pointer-tool-select-and-drag-esc = أداة المؤشر — تحديد وسحب (Esc من أداة الموصل)
+portrait = عمودي
+presentation-mode = وضع التقديم
+preset-sizes = الأحجام المحددة مسبقًا
+previous-comment = التعليق السابق
+previous-comment-planned = التعليق السابق — مخطط له
+previous-page = الصفحة السابقة
+print-384-dpi = طباعة (384 dpi)
+print-stub = طباعة…
+print-the-current-drawing = طباعة الرسم الحالي
+printing-arrives-with-m6 = تصل الطباعة مع M6
+proofing = التدقيق
+protect-drawing = حماية الرسم…
+protection = الحماية
+quick-import = الاستيراد السريع
+quick-shapes = الأشكال السريعة
+quick-styles = الأنماط السريعة
+rail-export = تصدير
+rail-new = جديد
+rail-print = طباعة
+re-layout-page = إعادة تخطيط الصفحة
+recent = الأخيرة
+recovery-discard = تجاهل
+recovery-description = تم استرداد المستندات التالية. استعد واحدة لمواصلة العمل عليها، أو تجاهلها لحذف النسخة المستردة.
+recovery-recovered-at = تم الاسترداد في { $ts }
+recovery-restore = استعادة
+repair-report-heading = فُتح { $file } مع إصلاحات:
+rectangle-tool = أداة المستطيل
+rectangle-tool-planned = أداة المستطيل — مخطط له
+redo-ctrl-y = إعادة (Ctrl+Y)
+redo-l = إعادة: { $l }
+refresh-all = تحديث الكل
+release-the-members-and-delete-t = تحرير الأعضاء وحذف الحاوية (خطوة تراجع واحدة)
+remove = إزالة
+remove-background-mark = إزالة علامة الخلفية
+remove-connection-point-ix = إزالة نقطة الاتصال { $ix }
+remove-from-quick-shapes = إزالة من الأشكال السريعة
+removed-from-quick-shapes = أُزيل من الأشكال السريعة
+rename-page = إعادة تسمية الصفحة
+rendering-scrim = جارٍ العرض…
+reorder-pages = إعادة ترتيب الصفحات
+reorder-pages-menu = إعادة ترتيب الصفحات…
+replace = استبدال
+replace-all = استبدال الكل
+replace-ellipsis = استبدال…
+replace-with = استبدال بـ:
+replacements-made = { $count ->
+  [zero] أُجريت 0 استبدالات
+  [one] أُجري استبدال واحد
+  [two] أُجري استبدالان
+  [few] أُجريت { $count } استبدالات
+  [many] أُجري { $count } استبدالًا
+ *[other] أُجري { $count } استبدال
+}
+reply = رد
+report-definitions-planned = تعريفات التقارير — مخطط له
+reports = التقارير
+resize-refused-shape-is-protecte = تم رفض تغيير الحجم: الشكل محمي
+resolution = الدقة
+resolution-dpi = الدقة (dpi):
+review = مراجعة
+review-new-comment = تعليق جديد
+reviewing-pane = جزء المراجعة
+reviewing-pane-planned = جزء المراجعة — مخطط له
+right-angle-connector = موصل بزاوية قائمة
+ring = حلقة
+ring-tick = حلقة + علامة
+rotate-left = تدوير لليسار
+rotate-left-90 = تدوير لليسار 90 درجة
+rotate-right = تدوير لليمين
+rotate-right-90 = تدوير لليمين 90 درجة
+rotate-shapes = تدوير الأشكال
+rotate-the-selection-90-clockwis = تدوير التحديد 90 درجة باتجاه عقارب الساعة
+rotate-the-selection-90-counter = تدوير التحديد 90 درجة عكس اتجاه عقارب الساعة
+rounding = التدوير
+rtl-text-menu = نص من اليمين إلى اليسار
+rtl-text-off = تم تعيين النص من اليسار إلى اليمين
+rtl-text-on = تم تعيين النص من اليمين إلى اليسار
+ruler-subdivisions = تقسيمات المسطرة
+rulers = المسطرة
+save = حفظ
+save-as = حفظ باسم
+save-changes = حفظ التغييرات؟
+save-changes-to-name = حفظ التغييرات في { $name }؟
+save-ctrl-s = حفظ (Ctrl+S)
+save-failed-e = فشل الحفظ: { $e }
+save-new = حفظ وجديد
+saved-path = تم حفظ { $path }
+scale = المقياس
+screen-96-dpi = شاشة (96 dpi)
+scroll-left = تمرير لليسار
+scroll-right = تمرير لليمين
+search = بحث
+search-in = البحث في
+search-results = نتائج البحث
+search-shapes = البحث عن أشكال
+search-templates = البحث عن قوالب
+select = تحديد
+select-a-container-to-disband = حدد حاوية لحلها
+select-a-format = حدد تنسيقًا
+select-a-group-to-ungroup = حدد مجموعة لإلغاء تجميعها
+select-a-shape-to-copy-formattin = حدد شكلًا لنسخ التنسيق منه أولاً
+select-a-shape-to-edit-its-hyper = حدد شكلًا لتحرير ارتباطاته التشعبية
+select-all = تحديد الكل
+select-by = تحديد حسب
+select-by-type = تحديد حسب النوع
+select-by-type-menu = تحديد حسب النوع…
+select-by-type-pick-a-criterion = التحديد حسب النوع: اختر معيارًا وقيمة
+select-contents = تحديد المحتويات
+select-every-shape-on-the-page-c = تحديد كل شكل في الصفحة (Ctrl+A)
+select-shapes-by-type-master-or = تحديد الأشكال حسب النوع أو الماستر أو الطبقة
+select-the-container-s-members-p = تحديد أعضاء الحاوية — مخطط له
+select-the-shapes-to-contain-fir = حدد الأشكال المطلوب احتواؤها أولاً
+select-two-or-more-shapes-to-ali = حدد شكلين أو أكثر للمحاذاة
+select-value-n-shapes = { $label } ({ $n ->
+    [zero] 0 أشكال
+    [one] شكل واحد
+    [two] شكلان
+    [few] { $n } أشكال
+    [many] { $n } شكلًا
+   *[other] { $n } شكل
+})
+selected-all-shapes = تم تحديد جميع الأشكال
+selected-n-by-criterion =
+    { $n ->
+        [zero] تم تحديد 0 أشكال حسب { $crit }
+        [one] تم تحديد شكل واحد حسب { $crit }
+        [two] تم تحديد شكلين حسب { $crit }
+        [few] تم تحديد { $n } أشكال حسب { $crit }
+        [many] تم تحديد { $n } شكلًا حسب { $crit }
+       *[other] تم تحديد { $n } شكل حسب { $crit }
+    }
+selected-shape-shape-id = تم تحديد الشكل { $shape_id }
+selection = التحديد
+selection-pane = جزء التحديد
+selection-pane-planned-112-shell = جزء التحديد — مخطط له (عمق الغلاف #112)
+send-backward = تأخير للخلف
+send-backward-planned = تأخير للخلف — مخطط له
+send-the-drawing-to-a-printer-or = إرسال الرسم إلى طابعة أو حفظه كملف PDF.
+send-to-back = إرسال إلى الخلف
+set-as-background = تعيين كخلفية
+set-connector-route-style = تعيين نمط مسار الموصل
+set-page-size = تعيين حجم الصفحة
+set-proofing-language = تعيين لغة التدقيق
+set-proofing-language-planned = تعيين لغة التدقيق — مخطط له
+shade-darker-25 = أغمق 25%
+shade-darker-50 = أغمق 50%
+shade-lighter-40 = أفتح 40%
+shade-lighter-60 = أفتح 60%
+shade-lighter-80 = أفتح 80%
+shape-behavior-planned = سلوك الشكل — مخطط له
+shape-data = بيانات الشكل
+shape-data-menu = بيانات الشكل…
+shape-data-window = نافذة بيانات الشكل
+shape-data-window-m6 = نافذة بيانات الشكل (M6)
+shape-design = تصميم الشكل
+shape-dup-id-connected-to-sid-au = الشكل { $dup_id } متصل بـ { $sid } (التوصيل التلقائي)
+shape-effects-planned = تأثيرات الشكل — مخطط له
+shape-extensions = ملحقات الشكل
+shape-fill-color = لون تعبئة الشكل
+shape-handles = مقابض الشكل
+shape-id-fallback = Sheet.{ $id }
+shape-id-s-alignment-box = مربع محاذاة الشكل { $id }
+shape-id-s-connection-point = نقطة اتصال الشكل { $id }
+shape-id-s-extension = ملحق الشكل { $id }
+shape-id-s-handle = مقبض الشكل { $id }
+shape-id-s-vertex = رأس الشكل { $id }
+shape-intersections = تقاطعات الأشكال
+shape-name = اسم الشكل
+shape-name-tip = إعادة تسمية الشكل المحدد — مخطط له
+shape-protection-planned = حماية الشكل — مخطط له
+shape-report = تقرير الأشكال
+shape-reports-planned = تقارير الأشكال — مخطط له
+shape-sid = الشكل { $sid }
+shape-styles = أنماط الأشكال
+shape-text = نص الشكل
+shape-type = نوع الشكل
+shape-vertices = رؤوس الشكل
+shapes = أشكال
+shapesheet-name = ShapeSheet — { $name }
+shapesheet-scope-document = المستند
+shapesheet-scope-page = الصفحة
+shapesheet-scope-shape = الشكل
+share = مشاركة
+share-a-copy = مشاركة نسخة…
+share-a-copy-of-the-drawing = مشاركة نسخة من الرسم
+share-a-copy-of-the-drawing-with = مشاركة نسخة من الرسم مع أشخاص آخرين.
+sharing-arrives-with-m6 = تصل المشاركة مع M6
+short-dash = شرطة قصيرة
+show = إظهار
+show-connection-points-planned-m = إظهار نقاط الاتصال — مخطط له (نُقل من «إظهار»؛ يسرده Visio هنا)
+show-hide = إظهار/إخفاء
+show-hide-comments = إظهار/إخفاء التعليقات
+show-hide-comments-planned-view = إظهار/إخفاء التعليقات — مخطط له (مفتاح «عرض» موصول اليوم)
+show-hide-data-graphics-on-the-p = إظهار/إخفاء رسوم البيانات في الصفحة (M6)
+show-markup = إظهار الترميز
+show-markup-planned = إظهار الترميز — مخطط له
+show-shapesheet = إظهار ShapeSheet
+show-shapesheet-menu-tip = إظهار ShapeSheet للشكل أو الصفحة أو المستند
+size = الحجم
+size-cell-is-formula-driven-f = { $size_cell } محكوم بصيغة ({ $f })
+size-position = الحجم والموضع
+size-position-tip = عرض موضع وحجم وزاوية التحديد وتحريرها
+size-pt = الحجم (pt)
+size-the-container-to-its-member = ضبط حجم الحاوية على أعضائها — مخطط له
+slanted-tick = علامة مائلة
+slide-show = عرض الشرائح
+slide-show-f5 = عرض الشرائح (F5)
+slot-background-1 = خلفية 1
+slot-background-2 = خلفية 2
+slot-text-1 = نص 1
+slot-text-2 = نص 2
+small-arrow = سهم صغير
+snap = الالتقاط
+snap-conn-points = نقاط الاتصال
+snap-dynamic-grid = الشبكة الديناميكية
+snap-glue = الالتقاط والالتصاق
+snap-glue-page = الصفحة
+snap-strength = قوة الالتقاط
+snap-strength-note = القوة بوحدات بكسل الشاشة وتنطبق لكل هدف التقاط. تُحفظ لهذا التطبيق، لا في الرسم.
+snap-to = الالتقاط إلى:
+snapglue-note = تُحفظ الإعدادات في الرسم. الدلائل كهدف تصل مع #113؛ والتصاق الموصلات مع #108.
+solid = متصل
+sp-angle = زاوية الدوران
+sp-begin-x = بداية X
+sp-begin-y = بداية Y
+sp-end-x = نهاية X
+sp-end-y = نهاية Y
+sp-height = ارتفاع الشكل
+sp-length = طول الخط
+sp-member-position-read-only = يتم تحرير موضع عضو المجموعة داخل مجموعته
+sp-no-selection = حدد شكلًا لعرض حجمه وموضعه
+sp-refused = لم يتغير: { $reason }
+sp-undo-angle = تدوير الشكل { $shape }
+sp-undo-position = تحديد موضع الشكل { $shape }
+sp-width = عرض الشكل
+sp-x = الموضع X
+sp-y = الموضع Y
+spacing = التباعد
+special = خاص
+spell-add = إضافة
+spell-change = تغيير
+spell-change-all = تغيير الكل
+spell-check-complete = اكتمل التدقيق الإملائي.
+spell-dict-failed = فشل تحميل قاموس التدقيق الإملائي.
+spell-dialog-title = تدقيق إملائي
+spell-ignore = تجاهل
+spell-ignore-all = تجاهل الكل
+spell-no-suggestions = لا توجد اقتراحات
+spell-not-in-dictionary = ليس في القاموس:
+spell-shape-counter = الشكل {$n} من {$total}
+spell-suggestions = الاقتراحات:
+spelling = التدقيق الإملائي
+spelling-tip = التدقيق الإملائي (F7)
+splash-wordmark = tarahi
+split = تقسيم
+split-view-planned = عرض مقسوم — مخطط له
+ss-empty-sheet = لا يحتوي ShapeSheet هذا على خلايا.
+ss-section-1d-endpoints = نقاط النهاية 1-D
+ss-section-additional-cells = خلايا إضافية
+ss-section-connection-points = نقاط الاتصال
+ss-section-control-points = نقاط التحكم
+ss-section-document-properties = خصائص المستند
+ss-section-fill-gradient-stops = محطات تدرج التعبئة
+ss-section-geometry-n = الهندسة { $ix }
+ss-section-layer-membership = عضوية الطبقة
+ss-section-line-gradient-stops = محطات تدرج الخط
+ss-section-page-layout = تخطيط الصفحة
+ss-section-page-properties = خصائص الصفحة
+ss-section-print-setup = إعداد الطباعة
+ss-section-ruler-grid = المسطرة والشبكة
+ss-section-shape-data = بيانات الشكل
+ss-section-smart-tags = العلامات الذكية
+ss-section-text-fields = حقول النص
+ss-section-text-transform = تحويل النص
+ss-section-user-defined-cells = خلايا معرفة من قبل المستخدم
+ss-shape-not-found = لم يتم العثور على الشكل
+ss-view-formulas = الصيغ
+ss-view-formulas-tip = عرض صيغة كل خلية
+ss-view-values = القيم
+ss-view-values-tip = عرض القيمة المحسوبة لكل خلية
+stamp-tool = أداة الختم
+stamp-tool-planned = أداة الختم — مخطط له
+start-an-empty-drawing = بدء رسم فارغ
+start-an-empty-drawing-on-a-lett = بدء رسم فارغ على صفحة بحجم Letter.
+start-an-empty-us-letter-drawing = بدء رسم فارغ بحجم Letter الأمريكي (Ctrl+N)
+status = الحالة
+stealth-dart = سهم خفي
+stencil = استنسيل
+stencil-fallback = استنسيل
+stencil-stem-is-already-open-exp = الاستنسيل { $stem } مفتوح بالفعل — تم توسيعه
+straight-connector = موصل مستقيم
+strikethrough = يتوسطه خط
+style = نمط
+style-gallery-planned = معرض الأنماط — مخطط له
+styles = الأنماط
+sub-address-page = صفحة العنوان الفرعي
+svg-copied-n-bytes-vector-paste = تم نسخ SVG ({ $n } بايت، متجه — الصقه في برامج تحرير تقبل نص SVG)
+swap-portrait-landscape-swaps-wi = تبديل عمودي/أفقي (يبدل العرض والارتفاع)
+switch-documents-the-tab-strip-s = تبديل المستندات — يقوم بذلك اليوم قائمة «نافذة» في شريط علامات التبويب (#192)
+switch-windows = تبديل النوافذ
+switched-to-name = تم التبديل إلى { $name }
+symbol = رمز
+symbol-planned = رمز — مخطط له
+table-cell-delete-refused = تم رفض حذف الخلية: خلايا الجدول جزء من شبكتها
+table-cell-resize-refused = تم رفض تغيير حجم الخلية: أحجام خلايا الجدول مملوكة للشبكة — تغيير حجم الصفوف أو الأعمدة غير مدعوم بعد
+table-cell-move-refused = تم رفض نقل الخلية: مواضع خلايا الجدول مملوكة للشبكة
+table-cells-skipped-in-container-move = { $n ->
+    [zero] تخطى نقل الحاوية 0 خلايا جدول — مواضعها مملوكة للشبكة
+    [one] تخطى نقل الحاوية خلية الجدول — موضعها مملوك للشبكة
+    [two] تخطى نقل الحاوية خليتي الجدول — موضعاهما مملوكان للشبكة
+    [few] تخطى نقل الحاوية { $n } خلايا جدول — مواضعها مملوكة للشبكة
+    [many] تخطى نقل الحاوية { $n } خلية جدول — مواضعها مملوكة للشبكة
+   *[other] تخطى نقل الحاوية { $n } خلية جدول — مواضعها مملوكة للشبكة
+}
+table-mixed-selection-refused = تم رفض النقل: يحتوي التحديد على خلية جدول — ألغِ تحديد الخلية لنقل الباقي
+table-ungrouped-one-way = تم إلغاء تجميع الجدول: الخلايا الآن مستطيلات بسيطة — اختفت الشبكة ولن تعيد إعادة التجميع الجدول
+tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — مخططات متوافقة مع Visio بطريقة cleanroom
+task-panes = أجزاء المهام
+task-panes-tip = إظهار أجزاء المهام أو إخفاؤها (التحريك والتكبير، الحجم والموضع)
+tell-me = أخبرني
+tell-me-tip = أخبرني (Alt+Q)
+tell-me-what-you-want-to-do = أخبرني بما تريد القيام به
+tellme-in-this-document = في هذا المستند
+template-download-deferred = انتهى تنزيل { $name } — اختره مجددًا من المعرض عندما تكون مستعدًا.
+template-download-failed-e = فشل تنزيل القالب: { $e }
+template-download-in-progress = تنزيل قالب قيد التقدم بالفعل.
+template-download-tip = لم يُنزَّل بعد — انقر لجلبه من معرض قوالب Microsoft العام.
+template-open-tip = بدء رسم جديد من هذا القالب.
+template-storage-missing = لا يوجد موقع لتخزين القوالب — My Shapes غير متوفر.
+text = نص
+text-align-left = محاذاة لليسار
+text-align-right = محاذاة لليمين
+text-box = مربع نص
+text-case = تغيير حالة الأحرف
+text-case-all-caps = كل الأحرف كبيرة
+text-case-capitalize-each-word = أحرف أول كل كلمة كبيرة
+text-case-normal = عادي
+text-case-small-caps = أحرف كبيرة صغيرة
+text-color = لون النص
+text-color-tip = لون نص التحديد
+text-direction = اتجاه النص
+text-direction-planned = اتجاه النص — مخطط له
+text-field = حقل نص
+text-shapes-planned = أشكال النص — مخطط له
+text-tool = أداة النص
+text-tool-planned-double-click-e = أداة النص — مخطط له (النقر المزدوج يحرر النص اليوم)
+the-current-drawing-has-unsaved = يحتوي الرسم الحالي على تغييرات غير محفوظة.
+the-drawing = الرسم
+the-grid = الشبكة
+the-last-page-cannot-be-deleted = لا يمكن حذف الصفحة الأخيرة
+the-link-has-no-address = الارتباط بلا عنوان
+the-picture-could-not-be-decoded = تعذر فك ترميز الصورة
+the-picture-lands-on-the-clipboa = تصل الصورة إلى الحافظة كصورة نقطية PNG.
+the-svg-markup-lands-on-the-clip = يصل ترميز SVG إلى الحافظة كنص متجه.
+theme-variants-planned = متغيرات السمة — مخطط له
+themes = السمات
+themes-planned-gallery-folds-bro = السمات — مخطط له (يعرض المعرض «استعراض السمات» وألوان/تأثيرات/موصلات السمة)
+thesaurus = قاموس المرادفات
+thesaurus-planned = قاموس المرادفات — مخطط له
+this-page-is-itself-a-background = (هذه الصفحة نفسها صفحة خلفية)
+this-page-renders-behind = تُعرض هذه الصفحة خلف:
+tick = علامة
+tick-chevron = علامة + شيفرون
+tick-dot = علامة + نقطة
+tick-double-chevron = علامة + شيفرون مزدوج
+tick-ring = علامة + حلقة
+tint-the-container-s-members-whi = تظليل أعضاء الحاوية أثناء تحديدها
+title = العنوان
+title-planned = العنوان — مخطط له
+to-page = إلى الصفحة
+toggle-member-highlight = تبديل تمييز الأعضاء
+tools = الأدوات
+track-markup = تتبع الترميز
+translate = ترجمة
+translate-planned = ترجمة — مخطط له
+transparent-background = خلفية شفافة
+triple-tick = علامة ثلاثية
+triple-tick-dot = علامة ثلاثية + نقطة
+triple-tick-ring = علامة ثلاثية + حلقة
+try-header = جرب
+try-page-orientation = غيّر اتجاه الصفحة
+try-grid = شغّل الشبكة أو أوقفها
+try-whole-page = التكبير إلى الصفحة كاملة
+try-connectors = ارسم موصلات بين الأشكال
+underline = تسطير
+undo-add-choice = إضافة الخيار { $v } إلى { $name }
+undo-add-connector = إضافة الموصل { $id }
+undo-add-n-to-container =
+    { $n ->
+        [zero] إضافة 0 أشكال إلى الحاوية { $c }
+        [one] إضافة شكل واحد إلى الحاوية { $c }
+        [two] إضافة شكلين إلى الحاوية { $c }
+        [few] إضافة { $n } أشكال إلى الحاوية { $c }
+        [many] إضافة { $n } شكلًا إلى الحاوية { $c }
+       *[other] إضافة { $n } شكل إلى الحاوية { $c }
+    }
+undo-align-what = محاذاة { $what }
+undo-apply-container-style = تطبيق نمط الحاوية { $style }
+undo-autoconnect = توصيل تلقائي للشكل { $id }
+undo-ctrl-z = تراجع (Ctrl+Z)
+undo-delete-n-shapes =
+    { $n ->
+        [zero] حذف 0 أشكال
+        [one] حذف شكل واحد
+        [two] حذف شكلين
+        [few] حذف { $n } أشكال
+        [many] حذف { $n } شكلًا
+       *[other] حذف { $n } شكل
+    }
+undo-delete-shape = حذف الشكل { $id }
+undo-disband-container =
+    { $n ->
+        [zero] حل الحاوية (0 أعضاء محررين)
+        [one] حل الحاوية (عضو واحد محرَّر)
+        [two] حل الحاوية (عضوان محرَّران)
+        [few] حل الحاوية ({ $n } أعضاء محرَّرين)
+        [many] حل الحاوية ({ $n } عضوًا محرَّرًا)
+       *[other] حل الحاوية ({ $n } عضو محرَّر)
+    }
+undo-fill-bkgnd = تعيين خلفية التعبئة
+undo-fill-color = تعيين لون التعبئة
+undo-glue-connector = إلصاق الموصل { $sid } عند { $end }
+undo-l = تراجع: { $l }
+undo-line-color = تعيين لون الخط
+undo-move-connector = نقل الموصل { $id }
+undo-move-endpoint = نقل نقطة { $end }
+undo-move-guide = نقل الدليل { $id }
+undo-move-line-shape = نقل شكل الخط { $id }
+undo-move-shape = نقل الشكل { $id }
+undo-move-vertex = نقل الرأس { $n }
+undo-resize-shape = تغيير حجم الشكل { $id }
+undo-set-cell = تعيين { $name }
+undo-set-section-cell = تعيين { $section }.{ $cell }
+undo-text-align = تعيين محاذاة الفقرة
+undo-text-bold = تبديل الغامق
+undo-text-bullets = تبديل التعداد النقطي
+undo-text-case = تعيين حالة الأحرف
+undo-text-font = تعيين الخط
+undo-text-indent = تعيين المسافة البادئة للفقرة
+undo-text-italic = تبديل المائل
+undo-text-size = تعيين حجم الخط
+undo-text-strikethrough = تبديل يتوسطه خط
+undo-text-underline = تبديل التسطير
+undo-ungroup-n =
+    { $n ->
+        [zero] إلغاء تجميع 0 مجموعات
+        [one] إلغاء تجميع مجموعة واحدة
+        [two] إلغاء تجميع مجموعتين
+        [few] إلغاء تجميع { $n } مجموعات
+        [many] إلغاء تجميع { $n } مجموعة
+       *[other] إلغاء تجميع { $n } مجموعة
+    }
+unglue-connectors =
+    { $n ->
+        [zero] أُلغي التصاق 0 موصلات
+        [one] أُلغي التصاق موصل واحد
+        [two] أُلغي التصاق موصلين
+        [few] أُلغي التصاق { $n } موصلات
+        [many] أُلغي التصاق { $n } موصلًا
+       *[other] أُلغي التصاق { $n } موصل
+    }
+ungroup = إلغاء التجميع
+ungroup-the-selected-group-s = إلغاء تجميع المجموعة أو المجموعات المحددة
+unsaved-changes = تغييرات غير محفوظة
+untitled = بلا عنوان
+use-relative-paths-for-hyperlink = استخدام مسارات نسبية للارتباطات التشعبية
+value = القيمة:
+variant-colors-planned = ألوان المتغير — مخطط له
+variant-connectors-planned = موصلات المتغير — مخطط له
+variant-effects-planned = تأثيرات المتغير — مخطط له
+variants = المتغيرات
+vba-arrives-with-m7-vsdm = يصل VBA مع M7 (.vsdm)
+vector-svg = متجه (SVG)
+vertex-drag-refused = تم رفض سحب الرأس: { $cell } محكوم بصيغة — حرر الصيغة لتغييره
+vertical-scrollbar = شريط التمرير العمودي
+vertical-size = الحجم العمودي:
+view = عرض
+view-code = عرض الرمز
+view-code-tip = تحرير رمز عنصر التحكم — M7 (VBA)
+views = طرق العرض
+visio-drawing = رسم Visio
+visio-stencil = استنسيل Visio
+visio-template = قالب Visio
+visio-vsdx-family = Visio (عائلة VSDX)
+visual-aids = الوسائل المرئية
+visual-basic = Visual Basic
+weight = السماكة
+went-to-page = تم الانتقال إلى الصفحة { $sub }
+whole-page = الصفحة كاملة
+wide-arrow = سهم عريض
+width = العرض
+width-not-resized-guard = لم يُغير حجم العرض: { $g } (الارتفاع فقط)
+window = نافذة
+window-n = النافذة { $n }
+word-count = عدد الكلمات
+word-count-planned = عدد الكلمات — مخطط له
+worker-lost = فُقدت العملية العاملة
+wrap-the-selection-in-this-conta = التفاف التحديد في نمط الحاوية هذا
+x-cancel-placement = x لإلغاء الوضع
+zoom = تكبير/تصغير
+zoom-in = تكبير
+zoom-in-tip = تكبير
+zoom-level-tip = مستوى التكبير. انقر لفتح مربع حوار التكبير.
+zoom-menu = تكبير…
+zoom-out = تصغير
+zoom-out-tip = تصغير
+zoom-percent = النسبة المئوية:
+zoom-to-selection-shift-z = التكبير إلى التحديد (Shift+Z)
+
+
+## ########## Resource: app ###############
+
 ### Tarahi UI strings — Deutsch.
 ###
 ### IDs mirror locales/en.ftl 1:1 (same set, same order); this file
@@ -6268,6 +7693,1441 @@ zoom-to-selection-shift-z = بزرگ‌نمایی به گزینش (Shift+Z)
 
 ## ########## Resource: app ###############
 
+### Chaînes d'interface Tarahi — Français.
+###
+### Les identifiants reflètent locales/en/app.ftl un à un (même ensemble,
+### même ordre) ; ce fichier ne porte que les valeurs. Un message manquant
+### retombe sur la ligne anglaise et fait échouer le test de contrôle.
+### Première passe rédigée à la machine — pas encore relue par un natif.
+a-ruler-subdivision = une subdivision de règle
+a-shape-intersection = une intersection de formes
+about-name = Tarahi
+about-tarahi = À propos de Tarahi
+accent-1 = Accent 1
+accent-2 = Accent 2
+accent-3 = Accent 3
+accent-4 = Accent 4
+accent-5 = Accent 5
+accent-6 = Accent 6
+action-deferred = { $what } reporté : { $why }
+action-display-only = { $what } est en affichage seul
+active = Actif
+add = Ajouter
+add-a-comment = Ajouter un commentaire
+add-connection-point-next-ix-on = ajouter le point de connexion { $next_ix } sur la forme { $hit }
+add-in-hosting-arrives-with-m8 = L'hébergement des compléments arrive avec M8
+add-ins = Compléments
+add-line-jumps-to = Ajouter des déviations de lignes à :
+
+add-name-prop-row-test = ajouter la ligne prop { $name } (test)
+add-to-new-container = Ajouter à un nouveau conteneur
+add-to-quick-shapes = Ajouter aux Formes rapides
+add-to-underlying-container = Ajouter au conteneur sous-jacent
+added-to-quick-shapes = ajouté aux Formes rapides
+advanced = Avancé
+align-against-the-page-instead-o = Aligner par rapport à la page au lieu de la sélection principale
+align-bottom = Bas
+align-bottom-edges = Aligner les bords inférieurs
+align-bottom-kind = bas
+align-center = Aligner au centre
+align-horizontal-middles = Aligner les milieux horizontaux
+align-left = Gauche
+align-left-edges-first-selected = Aligner les bords gauches (première sélection ou page)
+align-right = Droite
+align-right-edges = Aligner les bords droits
+align-top = Haut
+align-top-edges = Aligner les bords supérieurs
+align-top-kind = haut
+align-vertical-centers = Aligner les centres verticaux
+align-word-bottom = bas
+align-word-centers = centres
+align-word-left = gauche
+align-word-middles = milieux
+align-word-right = droite
+align-word-top = haut
+aligning-to-the-first-selected-s = alignement sur la première forme sélectionnée
+aligning-to-the-page = alignement sur la page
+alignment-and-spacing-hints-whil = Repères d'alignement et d'espacement pendant le glissement
+alignment-boxes = Zones d'alignement
+all-categories = Toutes
+all-changes-saved = Toutes les modifications enregistrées
+all-pages = Toutes les pages
+
+all-pages-page-count = Toutes les pages ({ $page_count })
+already-aligned = déjà aligné
+applies-to-the-ribbon-menus-and = S'applique au ruban, aux menus et aux boîtes de dialogue. Le texte du dessin n'est pas affecté.
+apply = Appliquer
+apply-custom-size = Appliquer la taille personnalisée
+area-select = Sélection par zone
+area-select-planned = Sélection par zone — prévu (#628)
+arrange = Organiser
+arrange-all = Tout organiser
+arrange-windows-planned = Organiser les fenêtres — prévu
+assign-a-background-page-behind = Assigner une page d'arrière-plan derrière celle-ci
+auto-layout-planned = Disposition automatique — prévu
+auto-page-size-planned = Taille de page automatique — prévu
+auto-size = Taille automatique
+autoadd-pick = Ajouter une forme (Formes rapides)
+autoconnect = Connexion automatique
+autoconnect-needs-a-2d-shape = La connexion automatique nécessite une forme 2D
+autoconnect-tip = Active ou désactive la connexion automatique. Lorsqu'elle est active, cliquer sur une flèche de connexion automatique crée et connecte une copie.
+autocorrect-options = Options de correction automatique
+autocorrect-options-planned = Options de correction automatique — prévu
+autolink-after-refresh = Liaison automatique après actualisation
+autolink-after-refresh-tip = Liaison automatique après actualisation — prévu (#604)
+automatic-resize = Redimensionnement automatique
+auto-link-done = Lié automatiquement { $rows } { $rows ->
+        [one] ligne
+       *[other] lignes
+    } par clé : { $keys }
+auto-link-failed-recordset-e = { $name } : { $e }
+auto-link-none = Aucune forme ne correspondait à { $fields } — rien n'a été lié
+auto-link-recordset = { $name } : a lié { $linked } de { $total } { $total ->
+        [0] formes liées
+        [one] forme
+       *[other] formes
+    } par { $field }
+auto-link-shared = page { $page } forme { $shape } : { $columns } créés par plusieurs jeux d'enregistrements — les valeurs du dernier lien prévalent
+auto-link-tip = Liaison automatique — en un clic : fait correspondre les lignes du jeu d'enregistrements aux formes dont le champ de données de forme homonyme porte la clé
+automatically-link = Lier automatiquement
+background = Arrière-plan
+background-cleared = arrière-plan effacé
+background-page-name = page d'arrière-plan : { $name }
+background-pages = Pages d'arrière-plan
+backgrounds = Arrière-plans
+behavior = Comportement
+blank-drawing = Dessin vierge
+builtin-template-tip = Démarre un nouveau dessin sans titre à partir de ce modèle intégré — aucun téléchargement nécessaire.
+builtin-templates = Modèles intégrés
+bold = Gras
+boolean-shape-operations-planned = Opérations booléennes sur les formes — prévu
+border-title = Bordure et titre
+borders-titles-planned = Bordures et titres — prévu
+bring-forward = Avancer
+bring-forward-planned = Avancer — prévu
+bring-to-front = Premier plan
+browse = Parcourir…
+browse-for-an-existing-visio-pac = Rechercher un package Visio existant.
+builtin-extracted-summary = Gabarits intégrés : { $ok } extraits, { $failed } en échec — les copies intégrées sont utilisées
+builtin-extracted-to = { $n } fichiers de gabarits intégrés extraits vers My Shapes/Built-ins
+builtin-stencil-failed = échec du chargement du gabarit intégré : { $title }
+bullets = Puces
+cad-drawing = Dessin CAD
+cad-drawing-import-planned-later = Importation de dessins CAD — prévu (jalon ultérieur)
+callout = Légende
+callouts-planned = Légendes — prévu
+cancel = Annuler
+category-aws = AWS
+category-azure = Azure
+category-business = Entreprise
+category-engineering = Ingénierie
+category-floor-plans = Plans d'étage
+category-flowcharts = Diagrammes de flux
+category-general = Général
+category-networks = Réseaux
+category-schedules = Plannings
+category-software-database = Logiciels et bases de données
+cell-is-formula-driven = { $name } est piloté par une formule ({ $f })
+center = Centrer
+change-shape = Modifier la forme
+
+change-shape-done = Forme modifiée
+change-shape-done-dropped = { $n ->
+    [one] Forme modifiée ; { $n } connexion n'a pas pu être conservée
+   *[other] Forme modifiée ; { $n } connexions n'ont pas pu être conservées
+}.
+change-shape-pick-a-master = Choisissez un masque pour permuter la forme sélectionnée :
+change-shape-pick-a-shape = Sélectionnez d'abord une forme, puis Modifier la forme.
+
+change-shape-tip = Modifier la forme (permute le masque en conservant le texte et les données ; les connexions correspondantes sont conservées)
+chart = Graphique
+charts-planned-later-milestone = Graphiques — prévu (jalon ultérieur)
+checking-the-clipboard-for-a-pic = recherche d'une image dans le presse-papiers…
+choose-the-display-language-for = Choisissez la langue d'affichage du ruban, des menus et des boîtes de dialogue
+classic-arrow = Flèche classique
+click-a-shape-to-add-a-connectio = cliquez sur une forme pour ajouter un point de connexion
+clipboard = Presse-papiers
+clipboard-image-could-not-be-enc = impossible d'encoder l'image du presse-papiers
+clipboard-planned-for-a-later-mi = Presse-papiers — prévu pour un jalon ultérieur
+clipboard-probe-failed = échec de la détection du presse-papiers
+close = Fermer
+close-group = × Fermer le groupe
+close-stencil = Fermer le gabarit...
+closed-switched-to-name = fermé ; basculé vers { $name }
+closed-title = { $title } fermé
+code = Code
+color-blue = Bleu
+color-dark-blue = Bleu foncé
+color-dark-red = Rouge foncé
+color-green = Vert
+color-light-blue = Bleu clair
+color-light-green = Vert clair
+color-orange = Orange
+color-purple = Violet
+color-red = Rouge
+color-yellow = Jaune
+combo-font-substituted = { $family } n'est pas une police standard ; le dessin affiche Calibri
+combo-name-invalid = Entrez un nom de police
+combo-pick-or-type = Choisissez dans la liste déroulante, ou cliquez dans la zone pour taper
+combo-size-invalid = La taille doit être un nombre de 4 à 200 pt
+color = Couleur
+colors = Couleurs
+com-add-ins = Compléments COM
+comment-add = Ajouter un commentaire
+comment-add-inline = ajouter un commentaire
+comment-new = Nouveau commentaire
+comments = Commentaires
+comments-on-shape-target-count = Commentaires sur la forme { $target } ({ $count })
+comments-planned = Commentaires — prévu
+configure-snap-and-glue-targets = Configurer les cibles d'alignement et de collage
+conn-point = Point conn.
+conn-points = Points de connexion
+connection-point-ix-is-inherited = le point de connexion { $ix } est hérité du masque — modifiez-le là
+connection-point-ix-removed = point de connexion { $ix } supprimé
+connection-point-ix-selected-del = point de connexion { $ix } sélectionné (Suppr le supprime)
+connection-point-next-ix-added-t = point de connexion { $next_ix } ajouté à la forme { $hit }
+connection-point-tool-off = outil Point de connexion désactivé
+connector = Connecteur
+connector-drawn-free-ends = connecteur tracé (extrémités libres)
+connector-end-released = extrémité du connecteur libérée
+connector-glued-at-both-ends = connecteur collé aux deux extrémités
+connector-glued-at-one-end = connecteur collé à une extrémité
+connector-glued-shape = connecteur collé à la forme { $id }
+connector-glued-shape-point = connecteur collé au point de connexion de la forme { $id }
+connector-is-glued-at-both-ends = le connecteur est collé aux deux extrémités — faites-le glisser au-delà du rayon d'alignement pour le libérer, ou faites glisser une extrémité ou ses formes
+connector-move-refused-reason = déplacement du connecteur refusé : { $reason }
+connector-moved-release-ends-glu = connecteur déplacé — { $release_ends } extrémité(s) collée(s) libérée(s) au-delà du rayon d'alignement
+connector-stays-glued = le connecteur reste collé à la forme { $id }
+connector-tool-drag-from-one-sha = Outil Connecteur : faites glisser d'une forme vers une autre (Esc pour terminer)
+connector-tool-status = Outil Connecteur — tracez un connecteur entre des formes ou des points (Esc pour terminer)
+connector-tool-tip = Outil Connecteur — tracez un connecteur entre des formes ou des points
+connectors = Connecteurs
+connpoint-tool-status = Outil Point de connexion : cliquez sur une forme pour ajouter un point de connexion
+container = Conteneur
+container-flyout =   Conteneur  ›
+container-margins-planned = Marges du conteneur — prévu
+container-style-style-applied = style de conteneur { $style } appliqué
+container-style-style-not-found = style de conteneur { $style } introuvable
+container-styles = Styles de conteneur
+container-tools = Outils de conteneur
+containers = Conteneurs…
+containers-planned = Conteneurs — prévu
+containers-wrap-tip = Enveloppe la sélection dans un style de conteneur
+contgal-prompt = Enveloppez la sélection dans un style de conteneur :
+controls = Contrôles
+copy = Copier
+copy-as-picture = Copier en tant qu'image
+copy-as-picture-failed-e = échec de la copie en tant qu'image : { $e }
+copy-as-picture-menu = Copier en tant qu'image…
+copy-picture = Copier l'image
+copy-planned = Copier — prévu
+copy-the-selection-s-formatting = Copie la mise en forme de la sélection sur la prochaine forme sur laquelle vous cliquez ; double-cliquez pour continuer à appliquer jusqu'à Esc
+could-not-open-address-e = impossible d'ouvrir { $address } : { $e }
+could-not-read-path = impossible de lire { $path } : { $e }
+create-a-background-page-planned = Créer une page d'arrière-plan — prévu (Création ▸ Arrière-plans l'assigne aujourd'hui)
+create-new-data-graphic = Créer un graphique de données
+crow-s-foot = Patte de corbeau
+crow-s-foot-tick = Patte de corbeau + coche
+current = Actuel :
+current-page = Page actuelle
+curve-control-customized-row-row = contrôle de courbe personnalisé — la formule d'acheminement de la ligne { $row_ix } remplacée par la valeur déplacée
+curved-connector = Connecteur courbe
+custom = Personnalisé
+custom-import = Importation personnalisée
+custom-import-tip = Importation personnalisée — prévu (#605)
+cut = Couper
+cut-planned = Couper — prévu
+dash = Tiret
+dash-dot = Tiret-point
+dash-dot-dot = Tiret-point-point
+data = Données
+data-drag-rows-tip = Faites glisser des lignes sur la page pour lier des données à des formes existantes ou pour ajouter de nouvelles formes liées — prévu
+data-first-row = Première ligne
+data-graphics = Graphiques de données
+data-graphics-m6 = Graphiques de données (M6)
+data-last-row = Dernière ligne
+data-next-row = Ligne suivante
+data-no-recordsets = Ce document ne contient aucun jeu d'enregistrements.
+data-previous-row = Ligne précédente
+data-refresh-all-done = Données actualisées — { $done } sur { $total } jeux d'enregistrements
+data-refresh-all-failed = { $name } : { $e }
+data-refresh-all-no-sources = Aucun jeu d'enregistrements n'a de source nommée — nommez-en une dans la fenêtre Données externes
+data-refresh-all-skipped = (pas de source nommée pour { $skipped } d'entre eux — nommez-en une dans la fenêtre Données externes)
+data-refresh-conflict-row = Conflit d'actualisation — la forme liée contient des modifications locales, conservées par la réconciliation
+data-refresh-failed-e = Échec de l'actualisation : { $e }
+data-refresh-stale = Le dessin a changé pendant la lecture des données — relancez l'actualisation
+data-refreshed-summary = Données actualisées — { $updated } mises à jour, { $added } ajoutées, { $removed } supprimées, { $conflicts } signalées
+data-refreshing = Actualisation des données…
+data-source-files = Sources de données (CSV, JSON, classeur Excel, SQLite)
+data-source-label = Source :
+data-source-missing = Nommez le fichier source du jeu d'enregistrements pour actualiser.
+data-table-label = Table :
+data-table-missing = Nommez la table à lire dans cette source SQLite.
+data-web-refresh = L'actualisation nécessite un fichier source local — non disponible dans la version web.
+data-worksheet-label = Feuille :
+date-time = Date et heure
+date-time-field-planned = Champ de date et d'heure — prévu
+decrease-indent = Diminuer le retrait
+default-stencil-failed = échec du chargement du gabarit par défaut { $entry } : { $e }
+define-shape-data = Définir les données de forme
+define-shape-data-m6 = Définir les données de forme (M6)
+delete = Supprimer
+delete-comment = Supprimer le commentaire
+delete-comment-planned = Supprimer le commentaire — prévu
+delete-page = Supprimer la page
+design = Création
+design-mode = Mode Création
+design-mode-likely-cut-scope-cal = Mode Création — probablement exclu (décision de périmètre sur #252)
+developer = Développeur
+downloading-template-name = Téléchargement de { $name }…
+diagram-design = DIAGRAMME · CRÉATION
+diagram-parts = Composants de diagramme
+diamond-dot = Losange + point
+diamond-ring = Losange + anneau
+disband-container = Dissoudre le conteneur
+discard-new = Abandonner et nouveau
+display-data-graphics = Afficher les graphiques de données
+display-language = Langue d'affichage :
+display-options = Options d'affichage
+dist-h = Dist H
+dist-v = Dist V
+distribute-horizontal-spacing = répartition de l'espacement horizontal
+distribute-needs-three-or-more-s = la répartition nécessite au moins trois formes
+distribute-vertical-spacing = répartition de l'espacement vertical
+document-closed = document fermé
+document-inspection-arrives-with = L'inspection des documents arrive dans un jalon ultérieur
+document-masters = Masques du document
+document-protection-arrives-with = La protection des documents arrive dans un jalon ultérieur
+document-recovery = Récupération de documents
+
+document-sheet-name = Document
+document-stencil = Gabarit de document
+document-stencil-planned = Gabarit de document — prévu
+don-t-save = Ne pas enregistrer
+dot = Point
+double-arrow-filled = Double flèche (pleine)
+double-arrow-open = Double flèche (ouverte)
+double-tick = Coche double
+double-tick-dot = Coche double + point
+double-tick-ring = Coche double + anneau
+drawing-aids = Aides au dessin
+drawing-explorer = Explorateur de dessin
+drawing-explorer-close-tip = Fermer l'Explorateur de dessin
+drawing-explorer-pin-tip = Épingler l'Explorateur de dessin — prévu
+drawing-explorer-tip = Afficher ou masquer l'Explorateur de dessin
+drawing-n = Dessin{ $n }
+drawing-scale-planned = Échelle du dessin — prévu
+drawings-you-open-will-appear-he = Les dessins que vous ouvrez apparaissent ici.
+ds-all-columns = (Toutes les colonnes)
+ds-all-data = (Toutes les données)
+ds-back = < Précédent
+ds-check-all = Tout cocher
+ds-check-column-hint = Pour sélectionner une colonne, cochez la case en regard du nom de colonne :
+ds-click-finish = Cliquez sur Terminer pour continuer.
+ds-column-name = Nom de colonne
+ds-columns-include = Colonnes à inclure :
+ds-connect-data = Se connecter aux données
+ds-connect-excel = Se connecter à un classeur Microsoft Excel
+ds-done = Terminé
+ds-filter-hint = Pour filtrer selon un critère précis, cliquez sur la flèche en regard de l'en-tête de colonne :
+ds-filter-rows-title = Filtrer les lignes
+ds-finish = Terminer
+ds-first-row-headings = La première ligne de données contient les en-têtes de colonne
+ds-identified-by = Les lignes de mes données sont identifiées de manière unique par la ou les valeurs des colonnes suivantes :
+ds-identify-changes = Choisissez comment identifier les modifications dans les données :
+ds-next = Suivant >
+ds-no-unique-id = Les lignes de mes données n'ont pas d'identificateur unique. Utilisez l'ordre des lignes pour identifier les modifications.
+ds-rows-include = Lignes à inclure :
+ds-sample-values = Exemples de valeurs
+ds-select-columns = Sélectionner les colonnes…
+ds-select-columns-rows = Sélectionnez les colonnes et les lignes à inclure.
+ds-select-columns-title = Sélectionner les colonnes
+ds-select-custom-range = Sélectionner une plage personnalisée…
+ds-select-rows = Sélectionner les lignes…
+ds-select-workbook = <Sélectionner un classeur Excel>
+ds-sharepoint-note = Remarque : pour actualiser les données d'un dessin stocké dans SharePoint, le classeur Excel doit se trouver sur le même site SharePoint que le dessin, et Excel Services doit y être activé.
+ds-source-access = Base de données Microsoft Access
+ds-source-excel = Classeur Microsoft Excel
+ds-source-oledb = Autre source de données OLEDB ou ODBC
+ds-source-previous = Connexion créée précédemment
+ds-source-sharepoint = Liste Microsoft SharePoint Foundation
+ds-source-sqlserver = Base de données Microsoft SQL Server
+ds-success = Vos données ont été importées correctement.
+ds-title = Sélecteur de données
+ds-uncheck-all = Tout décocher
+ds-unique-id-intro = Il est possible de mettre à jour votre diagramme si les données changent. Des colonnes telles que Nom ou ID permettent souvent d'identifier les lignes de manière unique lors des mises à jour.
+ds-unique-id-title = Configurer l'identificateur unique d'actualisation
+ds-what-data = Quelles données voulez-vous utiliser ?
+ds-what-workbook = Quel classeur voulez-vous importer ?
+ds-what-worksheet = Quelle feuille ou plage voulez-vous utiliser ?
+duplicate = Dupliquer
+duplicate-page = Dupliquer la page
+dynamic-grid = Grille dynamique
+edit = Modifier
+edit-comment = Modifier le commentaire
+edit-data-graphic = Modifier le graphique de données
+edit-hyperlink = modifier le lien hypertexte
+edit-text = Modifier le texte…
+edit-the-selected-shape-s-hyperl = Modifiez les liens hypertexte de la forme sélectionnée (Ctrl+K)
+editing = Édition
+editing-text-of-shape-shape-id = modification du texte de la forme { $shape_id }
+effects = Effets
+ellipse-tool = Outil Ellipse
+ellipse-tool-planned = Outil Ellipse — prévu
+endpoint-begin = début
+endpoint-drag-refused-reason = déplacement de l'extrémité refusé : { $reason }
+endpoint-end = fin
+endpoint-glued-to = extrémité collée à { $hit }
+endpoint-moved-but-name-is-formu = extrémité déplacée, mais { $name } est piloté par une formule et a été conservé
+enter-a-field-formula-first = Entrez d'abord une formule de champ.
+field-cat-custom-formula = Formule personnalisée
+field-cat-date-time = Date/Heure
+field-cat-document-info = Informations sur le document
+field-cat-geometry = Géométrie
+field-cat-object-info = Informations sur l'objet
+field-cat-page-info = Informations sur la page
+field-cat-shape-data = Données de forme
+field-category = Catégorie :
+field-creation-date = Date de création
+field-creator = Créateur
+field-description = Description
+field-fmt-feet-inches = Pieds et pouces
+field-fmt-full-date = Date complète
+field-fmt-general = Général
+field-fmt-long-date = Date longue
+field-fmt-month-year = Mois année
+field-fmt-number-0 = Nombre : 0
+field-fmt-number-0-00 = Nombre : 0,00
+field-fmt-number-0-00-unit = Nombre avec unité : 0,00
+field-fmt-number-0-unit = Nombre avec unité : 0
+field-fmt-percent = Pourcentage
+field-fmt-short-date = Date courte
+field-fmt-text = Texte
+field-fmt-uppercase-text = Texte en MAJUSCULES
+field-format = Format :
+field-formula = Formule :
+field-height = Hauteur
+field-inserted-no-preview = Champ inséré — il s'affiche lorsque sa formule peut être résolue. Les formules comme NOW() ont besoin d'une valeur mise en cache par Visio.
+field-keywords = Mots clés
+field-last-edit-date = Date de la dernière modification
+field-last-save-date = Date du dernier enregistrement
+field-master-name = Nom du masque
+field-no-entries = Cette catégorie ne contient aucun champ.
+field-page-name = Nom de la page
+field-page-number = Numéro de page
+field-preview = Aperçu :
+field-subject = Objet
+field-title = Titre
+field-width = Largeur
+fill-patterns = Motifs de remplissage
+foreground-pages = Pages de premier plan
+get-help-on = Obtenir de l'aide sur "{ $query }"
+group-dropdown-planned = Grouper — prévu (menu déroulant)
+horizontal-scrollbar = Barre de défilement horizontale
+horizontal-size = Taille horizontale :
+hex = Hex
+
+insert-a-text-field = Insérer un champ de texte
+insert-field = Insérer un champ
+insert-tip = Insère un contrôle sur la page — décision de périmètre ActiveX
+key-column-tip = Clé primaire — les lignes sont appariées via cette colonne lors de l'actualisation
+line-ends = Extrémités de ligne
+line-jump-style = Style de déviation de ligne :
+
+line-jump-style-set = style de déviation de ligne défini sur { $style }
+
+line-patterns = Motifs de ligne
+lj-code-horizontal = Lignes horizontales
+
+lj-code-last-displayed = Dernière ligne affichée
+
+lj-code-last-routed = Dernière ligne acheminée
+
+lj-code-none = Aucune
+
+lj-code-vertical = Lignes verticales
+
+lj-style-2-sides = 2 côtés
+
+lj-style-3-sides = 3 côtés
+
+lj-style-4-sides = 4 côtés
+
+lj-style-5-sides = 5 côtés
+
+lj-style-6-sides = 6 côtés
+
+lj-style-7-sides = 7 côtés
+
+lj-style-arc = Arc
+
+lj-style-gap = Espace
+
+lj-style-square = Carré
+
+master-explorer = Explorateur de masques
+master-explorer-tip = Explorateur de masques — prévu
+masters = Masques
+new-stencil-metric = Nouveau gabarit (métrique)
+new-stencil-metric-tip = Créer un nouveau gabarit métrique — prévu
+new-stencil-us-units = Nouveau gabarit (unités américaines)
+new-stencil-us-units-tip = Créer un nouveau gabarit en unités américaines — prévu
+no-matching-commands = Aucune commande correspondante
+palette-color-label = Couleur :
+palette-more-colors = Autres couleurs…
+palette-name = { $slot }, { $shade }
+palette-no-fill = Aucun remplissage
+palette-no-line = Aucune ligne
+palette-recent-colors = Couleurs récentes
+palette-standard-colors = Couleurs standard
+palette-theme-colors = Couleurs du thème
+palette-use-default = Utiliser la valeur par défaut
+pause-recording = Interrompre l'enregistrement
+pause-recording-tip = Interrompt l'enregistrement en cours — M7 (VBA)
+properties = Propriétés
+properties-tip = Feuille de propriétés du contrôle — décision de périmètre ActiveX
+quick-import-already = Ce document contient déjà un jeu d'enregistrements — la fusion d'un second est prévue (#605)
+quick-import-cancelled = Importation rapide annulée
+quick-import-done = { $name } importé — { $rows } lignes
+quick-import-failed-e = Échec de l'importation rapide : { $e }
+quick-import-graphics = Application des graphiques de données
+quick-import-hint = Un fichier CSV, JSON, un classeur Excel ou SQLite
+quick-import-identifying = Identification des données dans { $file }
+quick-import-importing-rows = Importation des lignes de données
+quick-import-linking = Liaison des données aux formes du diagramme
+quick-import-running = Importation des données…
+quick-import-stale = Le dessin a changé pendant la lecture des données — relancez l'importation
+quick-import-tip = Importation rapide — importe dans le dessin une source CSV, JSON, un classeur Excel ou SQLite
+quick-import-title = Importation rapide de données dans Tarahi
+record-macro = Enregistrer une macro
+record-macro-tip = Enregistre une macro — M7 (VBA)
+rectangle = Rectangle
+rectangle-tip = Rectangle, Ellipse, Ligne, Forme libre, Arc, Crayon — prévu
+refresh-all-tip = Actualiser tout — actualise tous les jeux d'enregistrements dont la source est nommée dans la fenêtre Données externes
+refresh-data = Actualiser
+refresh-data-choose = Actualisez les jeux d'enregistrements cochés depuis leurs sources nommées :
+refresh-data-ellipsis = Actualiser les données…
+refresh-data-no-source = aucune source nommée
+refresh-data-tip = Actualiser les données… — actualise les jeux d'enregistrements choisis depuis leurs sources nommées
+refresh-data-title = Actualiser les données
+
+ribbon-arrow-zone = { $label } (menu déroulant)
+routing-appearance = Apparence :
+
+routing-deferred = L'acheminement des connecteurs n'est pas encore disponible.
+
+routing-direction = Sens :
+
+routing-group = Acheminement
+
+routing-overlap = Chevauchement :
+
+routing-right-angle = Angle droit
+
+routing-separate = Séparer :
+
+routing-straight = Droit
+
+routing-style = Style :
+
+routing-unrelated-lines = Lignes sans relation
+
+routing-using-style = Selon le style d'acheminement
+
+select-a-shape-to-insert-a-field = Sélectionnez une forme pour insérer un champ.
+
+even-horizontal-spacing-3-shapes = Espacement horizontal régulier (3+ formes)
+even-vertical-spacing-3-shapes = Espacement vertical régulier (3+ formes)
+eventdblclick-f-macro-and-naviga = EventDblClick '{ $f }' — les actions de macro et de navigation arrivent dans un jalon ultérieur
+export-entry-desc = Enregistre le dessin dans un autre format
+export-failed-e = Échec de l'exportation : { $e }
+export-failed-worker-lost = Échec de l'exportation : processus d'arrière-plan perdu
+export-finished = Exportation terminée.
+export-page-sub = Enregistre le dessin dans un autre format.
+export-pdf-hint = Document avec texte sélectionnable (toutes les pages dans un seul fichier)
+export-png-hint = Image raster à la densité choisie
+export-save-as-label = Enregistrer sous
+export-start = Exporter…
+export-svg-hint = Graphiques vectoriels — le format propre au moteur de rendu
+exported-files =
+    { $n ->
+        [one] { $n } fichier exporté.
+       *[other] { $n } fichiers exportés.
+    }
+exporting = Exportation…
+external-data = Données externes
+external-data-window = Fenêtre Données externes
+extracting-built-in-stencils-to = Extraction des gabarits intégrés vers My Shapes ({ $done }/{ $total })…
+file = Fichier
+files-you-open-will-appear-here = Les fichiers que vous ouvrez apparaissent ici.
+fill = Remplissage
+filled-arrow-plain = Flèche pleine (simple)
+filled-circle = Cercle plein
+filled-square = Carré plein
+filter-pdf = PDF (document)
+filter-png = PNG (image raster)
+filter-svg = SVG (graphiques vectoriels)
+find = Rechercher
+find-any-character = N'importe quel caractère
+
+find-caret-character = Caractère d'insertion
+
+find-ellipsis = Rechercher…
+
+find-manual-return = Retour manuel
+
+find-next = Rechercher suivant
+
+find-not-found = La chaîne recherchée est introuvable.
+
+find-optional-hyphen = Trait d'union conditionnel
+
+find-shape-data = Données de forme
+
+find-shape-name = Nom de forme
+
+find-shape-text = Texte de forme
+
+find-tab-character = Caractère de tabulation
+
+find-user-defined-cell = Cellule définie par l'utilisateur
+
+find-what = Rechercher :
+
+find-whole-words-only = Mots entiers uniquement
+
+fine-dash = Tiret fin
+fine-dot = Point fin
+first-page = Première page
+fit-page-window-tip = Ajuste la page à la fenêtre active.
+fit-the-page-width-in-the-window = Ajuster la largeur de la page à la fenêtre
+fit-the-whole-page-in-the-window = Ajuster toute la page à la fenêtre
+fit-to-contents = Ajuster au contenu
+flip = Retourner
+flip-horizontal = Retourner horizontalement
+flip-vertical = Retourner verticalement
+font = Police
+font-decrease = Réduire la taille de police
+font-decrease-tip = Réduit la taille de police
+font-increase = Augmenter la taille de police
+font-increase-tip = Augmente la taille de police
+font-launcher-tip = Police (F11)
+fonts-loading = Chargement des polices…
+font-size = taille de police
+font-size-tip = Taille de police
+foreground = Premier plan
+fork-ring = Fourche + anneau
+format-painter = Reproduire la mise en forme
+format-painter-cancelled = reproduction de la mise en forme annulée
+format-painter-click-a-shape-to = reproduction de mise en forme : cliquez sur une forme pour appliquer la mise en forme de la forme { $sid }
+format-painter-click-shapes-to-a = reproduction de mise en forme : cliquez sur des formes pour appliquer la mise en forme de la forme { $sid } (Esc pour terminer)
+format-shape = Mettre en forme la forme
+format-shape-fill = Mettre en forme le remplissage de la forme…
+format-shape-line = Mettre en forme la ligne de la forme…
+format-shape-menu = Mettre en forme la forme…
+format-shape-text = Mettre en forme le texte de la forme…
+found-in = Trouvé dans : { $page }, { $shape }
+
+freeform = Forme libre
+freeform-drag-on-the-page-to-dra = Forme libre : dessinez à main levée en faisant glisser sur la page (Esc pour terminer)
+freeform-off = forme libre désactivée
+freeform-shape-id = forme libre { $id }
+freeform-shape-created-segs-segm =
+    { $segs ->
+        [one] forme libre créée (un segment — faites glisser les poignées de sommet pour la modifier)
+       *[other] forme libre créée ({ $segs } segments — faites glisser les poignées de sommet pour la modifier)
+    }
+freeform-stroke-too-short-to-dra = le tracé de forme libre est trop court pour être dessiné
+glue = Collage
+glue-to = Coller à :
+go = Aller
+gradient-horiz = Dégradé horiz.
+gradient-radial = Dégradé radial
+gradient-vert = Dégradé vert.
+grid = Grille
+group = Grouper
+group-breadcrumb = Page › { $names }
+group-flyout =   Groupe  ›
+group-needs-2-shapes-on-the-page = Grouper nécessite au moins 2 formes sur la page
+group-the-selection-one-undo-ste = Groupe la sélection (une étape d'annulation ; s'imbrique dans un groupe existant)
+grow-with-the-members-planned = Grandit avec les membres — prévu
+guide-added-horizontal = repère horizontal à { $v } ajouté
+guide-added-point = point de repère à { $v } ajouté
+guide-added-vertical = repère vertical à { $v } ajouté
+guide-id = repère { $id }
+guides = Repères
+guides-planned-113-s-objects-exi = Repères — prévu (les objets du #113 existent ; le commutateur est prévu)
+heading-style = Style de titre
+heading-style-gallery-planned = Galerie de styles de titre — prévu
+height = Hauteur
+height-not-resized-guard = hauteur non redimensionnée : { $g } (largeur uniquement)
+help = Aide
+
+help-about = Aide / À propos
+high-192-dpi = Élevée (192 dpi)
+highlight-members = Mettre en surbrillance les membres
+hl-address = Adresse
+hl-description = Description
+hl-subaddress = Sous-adresse
+home = Accueil
+hyperlink = Lien hypertexte
+hyperlink-menu = Lien hypertexte…
+hyperlink-new = Nouveau…
+hyperlink-pages = Pages…
+hyperlinks = Liens hypertexte
+illustrations = Illustrations
+increase-indent = Augmenter le retrait
+info = Informations
+inherited = hérité
+inherited-from-the-shape-s-maste = Hérité du masque de la forme — modifiez-le là pour le remplacer sur cette forme
+insert = Insertion
+insert-a-png-or-jpeg-picture-fro = Insère une image PNG ou JPEG à partir d'un fichier
+insert-page = Insérer une page…
+insert-pages = Pages
+inspect-drawing = Inspecter le dessin…
+italic = Italique
+justify = Justifier
+keytip-unavailable = { $key } n'est pas disponible
+label-a-choice-cannot-contain = { $label } : un choix ne peut pas contenir ';'
+label-dialog-planned-for-a-later = Boîte de dialogue { $label } — prévu pour un jalon ultérieur
+label-not-a-number = { $label } : n'est pas un nombre
+landscape = Paysage
+language = Langue
+language-name = Français
+language-settings-planned = Paramètres de langue — prévu
+launch-renderer-failed = Le moteur de rendu graphique n'a pas pu s'initialiser ; l'application ne peut donc pas démarrer. Détails : { $details }
+lasso-select = Sélection au lasso
+lasso-select-drag-a-freehand-tra = Sélection au lasso : tracez un contour à main levée autour des formes (Esc pour terminer)
+lasso-select-off = sélection au lasso désactivée
+lasso-selected-n-shape-s =
+    { $n ->
+        [0] le lasso n'a sélectionné aucune forme
+        [one] le lasso a sélectionné une forme
+       *[other] le lasso a sélectionné { $n } formes
+    }
+last-page = Dernière page
+layer = Calque
+layer-composite-failed = calque { $id } : { $e }
+layer-ix-fallback = calque { $ix }
+layers = Calques
+
+layers-planned = Calques — prévu
+
+layout = Disposition
+layout-options = Options de disposition
+layout-options-planned = Options de disposition — prévu
+layout-size = Taille de disposition
+layout-size-planned = Taille de disposition — prévu
+layout-spacing-planned = Espacement de disposition — prévu
+legend = Légende
+legends-m6-visio-paints-legend-o = Légendes (M6 ; Visio place Légende dans Insertion, pas dans Données)
+line = Ligne
+line-color-label = Couleur de ligne
+line-jump-factor-set = taille de déviation ×{ $factor }
+line-jumps = Déviations de lignes
+line-jumps-hidden = déviations de lignes masquées
+line-jumps-shown = déviations de lignes affichées
+line-move-refused-reason = déplacement de la ligne refusé : { $reason }
+line-moved-but-name-is-formula-d = ligne déplacée, mais { $name } est piloté par une formule et a été conservé
+line-tool = Outil Ligne
+line-tool-planned = Outil Ligne — prévu
+line-weight = Épaisseur de ligne
+link-data-done = { $linked } sur { $total } formes liées via { $field }
+link-data-failed-e = Échec de la liaison : { $e }
+link-data-heading = Liez les lignes du jeu d'enregistrements aux formes
+link-data-match-by = Correspondre via le champ de données de forme :
+link-data-match-hint = Le champ dont les valeurs correspondent à la clé du jeu d'enregistrements
+link-data-none = Aucune forme ne correspondait à { $field } — rien n'a été lié
+link-data-recordset = Jeu d'enregistrements :
+link-data-run = Lier
+link-data-tip = Lier les données aux formes — associe les lignes du jeu d'enregistrements aux formes via un champ de données de forme correspondant
+link-data-to-shapes = Lier les données aux formes
+link-data-unmatched =
+    { $count ->
+        [0] aucune forme ne portait de valeur correspondante :
+        [one] { $count } forme ne portait aucune valeur correspondante :
+       *[other] { $count } formes ne portaient aucune valeur correspondante :
+    }
+link-data-unmatched-no-value = page { $page } forme { $shape } : pas de valeur { $field }
+link-data-unmatched-value = page { $page } forme { $shape } : { $value }
+links = Liens
+location = Emplacement
+lock-container = Verrouiller le conteneur
+lock-is-set-protection-section = { $lock } est défini (section Protection)
+lock-the-container-against-membe = Verrouille le conteneur contre les modifications d'appartenance — prévu
+long-arrow = Flèche longue
+long-dash = Tiret long
+macro-record-tip = Aucune macro n'est en cours d'enregistrement.
+macro-security = Sécurité des macros
+macro-security-m7 = Sécurité des macros — M7
+macros = Macros
+macros-arrive-with-m7-vba-vsdm-m = les macros arrivent avec M7 (jalon VBA/.vsdm)
+manage-reports = Gérer les rapports
+margins = Marges
+markup = Marques de révision
+markup-tracking-planned-no-marku = Suivi des marques de révision — prévu (pas encore de modèle de marques)
+master = Masque
+master-armed-click-place = masque { $id } armé — cliquez sur la zone de dessin pour le placer
+master-mid = masque { $mid }
+match-case = Respecter la casse
+
+match-character-width = Respecter la largeur des caractères
+
+member-highlight-off = mise en surbrillance des membres désactivée
+member-highlight-on = mise en surbrillance des membres activée
+membership = Appartenance
+metric-stencils = Gabarits métriques
+middle = Milieu
+more-shapes = Autres formes
+move-container-and-members = déplacement du conteneur et de ses membres
+move-down = Descendre
+move-line-endpoint-shape-shape-i = déplacement de l'extrémité de la ligne (forme { $shape_id })
+move-shapes = déplacement des formes
+move-up = Monter
+my-shapes = My Shapes
+my-shapes-tip = Ouvre un gabarit depuis votre dossier My Shapes
+my-templates = Mes modèles
+my-templates-tip = Enregistrez un fichier .vstx dans { $path } pour le lister ici.
+name = Nom
+name-page-id = { $name } (page { $id })
+name-u-master-id = { $name_u } (masque { $id })
+new-background-page = Nouvelle page d'arrière-plan
+new-blank-drawing = Nouveau dessin vierge
+new-blank-drawing-unsaved = nouveau dessin vierge (non enregistré)
+new-choice = nouveau choix
+new-drawing-from-name = nouveau dessin à partir de { $name }
+new-page = Nouvelle page
+new-page-note = Cliquez sur un modèle pour démarrer un nouveau dessin. Les modèles intégrés sont toujours disponibles ; ceux en ligne se téléchargent dans My Shapes à la première utilisation.
+new-window = Nouvelle fenêtre
+new-window-planned-single-window = Nouvelle fenêtre — prévu (fenêtre unique aujourd'hui)
+next-comment = Commentaire suivant
+next-comment-planned = Commentaire suivant — prévu
+next-page = Page suivante
+no-background = Aucun arrière-plan
+no-background-pages-right-click = Aucune page d'arrière-plan. Cliquez avec le bouton droit sur un onglet de page et choisissez "Définir comme arrière-plan".
+no-comments-on-this-shape-yet = Aucun commentaire sur cette forme pour l'instant.
+no-document-open = Aucun document ouvert
+no-formula = Aucune formule
+no-hyperlinks-on-this-shape = Aucun lien hypertexte sur cette forme.
+no-keytip-key = aucun KeyTip { $key }
+no-matching-shapes = Aucune forme correspondante.
+no-picture-on-the-clipboard = aucune image dans le presse-papiers
+no-shapes = Aucune forme.
+no-templates-match = Aucun modèle ne correspond à « { $q } ».
+none = Aucun
+not-saved-yet = Pas encore enregistré
+nothing-on-this-page-matches-the = (rien sur cette page ne correspond au critère)
+nothing-selected-to-copy = aucune sélection à copier
+nothing-to-redo = rien à rétablir
+nothing-to-undo = rien à annuler
+nudge-selection = décalage de la sélection
+numbering = Numérotation
+numbering-planned = Numérotation — prévu
+nurbs-control-customized-the-e-f = contrôle NURBS personnalisé — le point de contrôle de la formule E a été déplacé
+ok = OK
+online-pictures = Images en ligne
+online-pictures-planned = Images en ligne — prévu
+only-png-and-jpeg-pictures-are-s = seules les images PNG et JPEG sont prises en charge
+open-2-prong = Ouvert à deux pointes
+open-a-visio-file = Ouvrir un fichier Visio…
+open-and-repair = Ouvrir et réparer
+open-and-repair-desc = Ouvre un dessin endommagé : si l'ouverture échoue, diagnostique le package et répare ce qui peut l'être sans risque
+open-barbed = Ouvert à barbes
+open-circle = Cercle ouvert
+open-diamond = Losange ouvert
+open-double-chevron-large = Double chevron ouvert (grand)
+open-existing-stencil = Ouvrir un gabarit existant...
+open-failed-e = échec de l'ouverture : { $e }
+open-failed-no-pages = échec de l'ouverture : { $path } n'a aucune page
+open-failed-the-load-worker-died = échec de l'ouverture : le processus de chargement a cessé
+open-file-cta = Ouvrir un fichier…
+open-file-title = Ouvrir un fichier
+open-fork = Fourche ouverte
+open-group-label = Ouvrir { $group_label }
+open-square = Carré ouvert
+open-stencil-failed-e = échec de l'ouverture du gabarit : { $e }
+open-triangle-convex-base = Triangle ouvert (base convexe)
+open-triangle-large = Triangle ouvert (grand)
+open-triangle-medium = Triangle ouvert (moyen)
+open-triangle-medium-large = Triangle ouvert (moyen-grand)
+open-triangle-small = Triangle ouvert (petit)
+open-v-tall = V ouverte (haute)
+open-vsdx-vstx-vssx-ctrl-o = Ouvrir .vsdx / .vstx / .vssx (Ctrl+O)
+open-wide = Ouvert large
+opened-address = { $address } ouvert
+opened-builtin-metric = { $title } ouvert (métrique)
+opened-builtin-myshapes = { $title } ouvert (My Shapes)
+opened-file-with-repairs = { $file } ouvert avec { $count ->
+    [one] { $count } réparation
+   *[other] { $count } réparations
+  }
+opened-group = Groupe { $name } ouvert — Esc ou Fermer le groupe pour revenir
+opened-path = { $path } ouvert
+opened-stencil-stem = gabarit { $stem } ouvert
+opening-file = Ouverture de { $name }…
+operations = Opérations
+options = Options
+options-advanced = Avancé
+options-autorecover-location = Emplacement du fichier de récupération automatique :
+options-autorecover-location-hint = Laissez vide pour utiliser l'emplacement par défaut.
+options-customize-ribbon = Personnaliser le ruban
+options-default-marker = (par défaut)
+options-editing-languages = Choisir les langues d'édition
+options-editing-languages-planned = Langues d'édition — prévu
+options-entry-desc = Ouvre la boîte de dialogue Options pour modifier les préférences de l'application.
+options-general = Général
+options-initials = Initiales :
+options-language-save-failed = Impossible d'enregistrer le choix de langue sur le disque — il ne s'applique qu'à cette session. Choisissez OK à nouveau après avoir vérifié les autorisations du fichier.
+options-match-system-locale = Correspondre aux paramètres régionaux du système
+options-minutes = minutes
+options-page-desc-addins = Affichez et gérez les compléments installés.
+options-page-desc-advanced = Définissez les options avancées d'édition, de dessin et d'affichage.
+options-page-desc-customize-ribbon = Ajoutez ou supprimez des onglets et des commandes du ruban.
+options-page-desc-general = Modifiez les options les plus utilisées, comme vos informations utilisateur et le thème de l'application.
+options-page-desc-language = Choisissez la langue d'affichage et d'édition de l'application.
+options-page-desc-proofing = Choisissez comment l'orthographe est corrigée pendant votre travail.
+options-page-desc-quick-access-toolbar = Choisissez les commandes de la barre d'outils Accès rapide.
+options-page-desc-save = Choisissez comment les documents sont enregistrés, y compris la récupération automatique.
+options-proofing = Vérification
+options-quick-access-toolbar = Barre d'outils Accès rapide
+options-save-autorecover = Enregistrer les informations de récupération automatique toutes les :
+options-settings-save-failed = Impossible d'enregistrer vos paramètres sur le disque — ils ne s'appliquent qu'à cette session. Choisissez OK à nouveau après avoir vérifié les autorisations du fichier.
+options-theme = Thème
+options-theme-dark = Sombre
+options-theme-follow-os = Suivre le système d'exploitation
+options-theme-light = Clair
+options-theme-web-note = La version web démarre toujours avec le thème clair ; la détection du thème du système d'exploitation n'est pas disponible.
+options-user-name = Nom d'utilisateur :
+orientation = Orientation
+output-file = Fichier de sortie
+page-breaks = Sauts de page
+page-breaks-planned = Sauts de page — prévu
+page-name = Nom de page
+page-name-is-a-foreground-page-a = la page { $name } est de nouveau une page de premier plan
+page-name-marked-as-a-background = la page { $name } a été marquée comme arrière-plan
+page-not-found = page { $sub } introuvable
+page-number = Numéro de page
+page-number-field-planned = Champ de numéro de page — prévu
+page-setup = Mise en page
+page-setup-menu = Mise en page…
+page-size = Taille de la page
+page-size-iso-ansi-presets-or-cu = Taille de page — présélections ISO/ANSI ou personnalisée
+page-size-set = taille de page { $w } × { $h }
+page-tab-tooltip = page { $n } (id { $id })
+page-width = Largeur de page
+paint-formatting-onto-shape-to = application de la mise en forme à la forme { $to }
+painter-cells = { $n } cellules de mise en forme copiées vers la forme { $to }
+painter-cells-sticky = { $n } cellules de mise en forme copiées vers la forme { $to } (cliquez sur d'autres formes, Esc pour terminer)
+pan = Panoramique
+pan-off = outil panoramique désactivé
+pan-tip = Outil Panoramique — faites glisser la page pour déplacer la vue (Esc ramène au pointeur)
+pan-zoom = Panoramique et zoom
+pan-zoom-tip = Vue d'ensemble de la page — faites glisser le rectangle de vue pour vous déplacer, cliquez ailleurs pour recentrer
+
+paragraph = Paragraphe
+paragraph-launcher-tip = Paragraphe
+paste = Coller
+pick-an-output-file-first = Choisissez d'abord un fichier de sortie
+picture-copied = image copiée ({ $w }×{ $h } px à { $factor }×)
+picture-inserted = image insérée ({ $w }×{ $h } px à { $w_in }×{ $h_in } in)
+pictures = Images
+pointer-tool = Outil Pointeur
+pointer-tool-select-and-drag-esc = Outil Pointeur — sélectionnez et faites glisser (Esc pour quitter l'outil Connecteur)
+portrait = Portrait
+presentation-mode = Mode Présentation
+preset-sizes = Tailles prédéfinies
+previous-comment = Commentaire précédent
+previous-comment-planned = Commentaire précédent — prévu
+previous-page = Page précédente
+print-384-dpi = Impression (384 dpi)
+print-stub = Imprimer…
+print-the-current-drawing = Imprimer le dessin actuel
+printing-arrives-with-m6 = L'impression arrive avec M6
+proofing = Vérification
+protect-drawing = Protéger le dessin…
+protection = Protection
+quick-import = Importation rapide
+quick-shapes = Formes rapides
+quick-styles = Styles rapides
+rail-export = Exporter
+rail-new = Nouveau
+rail-print = Imprimer
+re-layout-page = Réorganiser la page
+recent = Récents
+recovery-discard = Abandonner
+recovery-description = Les documents suivants ont été récupérés. Restaurez-en un pour continuer à travailler dessus, ou abandonnez-le pour supprimer la copie récupérée.
+recovery-recovered-at = Récupéré le { $ts }
+recovery-restore = Restaurer
+repair-report-heading = { $file } a été ouvert avec des réparations :
+
+rectangle-tool = Outil Rectangle
+rectangle-tool-planned = Outil Rectangle — prévu
+redo-ctrl-y = Rétablir (Ctrl+Y)
+redo-l = rétablir : { $l }
+refresh-all = Actualiser tout
+release-the-members-and-delete-t = Libère les membres et supprime le conteneur (une étape d'annulation)
+remove = Retirer
+remove-background-mark = Retirer la marque d'arrière-plan
+remove-connection-point-ix = retrait du point de connexion { $ix }
+remove-from-quick-shapes = Retirer des Formes rapides
+removed-from-quick-shapes = retiré des Formes rapides
+rename-page = Renommer la page
+rendering-scrim = Rendu…
+reorder-pages = Réorganiser les pages
+reorder-pages-menu = Réorganiser les pages…
+replace = Remplacer
+
+replace-all = Remplacer tout
+
+replace-ellipsis = Remplacer…
+
+replace-with = Remplacer par :
+
+replacements-made = { $count ->
+  [one] 1 remplacement effectué
+ *[other] { $count } remplacements effectués
+}
+
+reply = Répondre
+report-definitions-planned = Définitions de rapports — prévu
+reports = Rapports
+resize-refused-shape-is-protecte = redimensionnement refusé : la forme est protégée
+resolution = Résolution
+resolution-dpi = Résolution (dpi) :
+review = Révision
+review-new-comment = Nouveau commentaire
+reviewing-pane = Volet Révision
+reviewing-pane-planned = Volet Révision — prévu
+right-angle-connector = Connecteur à angle droit
+ring = Anneau
+ring-tick = Anneau + coche
+rotate-left = Pivoter à gauche
+rotate-left-90 = Pivoter à gauche de 90°
+rotate-right = Pivoter à droite
+rotate-right-90 = Pivoter à droite de 90°
+rotate-shapes = rotation des formes
+rotate-the-selection-90-clockwis = Fait pivoter la sélection de 90° dans le sens horaire
+rotate-the-selection-90-counter = Fait pivoter la sélection de 90° dans le sens antihoraire
+rounding = Arrondi
+rtl-text-menu = Texte de droite à gauche
+rtl-text-off = texte défini de gauche à droite
+rtl-text-on = texte défini de droite à gauche
+ruler-subdivisions = Subdivisions de règle
+rulers = Règles
+save = Enregistrer
+save-as = Enregistrer sous
+save-changes = Enregistrer les modifications ?
+save-changes-to-name = Enregistrer les modifications apportées à { $name } ?
+save-ctrl-s = Enregistrer (Ctrl+S)
+save-failed-e = échec de l'enregistrement : { $e }
+save-new = Enregistrer et nouveau
+saved-path = { $path } enregistré
+scale = Échelle
+screen-96-dpi = Écran (96 dpi)
+scroll-left = Faire défiler vers la gauche
+
+scroll-right = Faire défiler vers la droite
+
+search = Rechercher
+
+search-in = Rechercher dans
+
+search-results = Résultats de la recherche
+search-shapes = Rechercher des formes
+search-templates = Rechercher des modèles
+select = Sélectionner
+select-a-container-to-disband = Sélectionnez un conteneur à dissoudre
+select-a-format = Sélectionnez un format
+select-a-group-to-ungroup = Sélectionnez un groupe à dissocier
+select-a-shape-to-copy-formattin = sélectionnez d'abord une forme de laquelle copier la mise en forme
+select-a-shape-to-edit-its-hyper = Sélectionnez une forme pour modifier ses liens hypertexte
+select-all = Sélectionner tout
+select-by = Sélectionner par
+select-by-type = Sélectionner par type
+select-by-type-menu = Sélectionner par type…
+select-by-type-pick-a-criterion = sélection par type : choisissez un critère et une valeur
+select-contents = Sélectionner le contenu
+select-every-shape-on-the-page-c = Sélectionner toutes les formes de la page (Ctrl+A)
+select-shapes-by-type-master-or = Sélectionner des formes par type, masque ou calque
+select-the-container-s-members-p = Sélectionne les membres du conteneur — prévu
+select-the-shapes-to-contain-fir = sélectionnez d'abord les formes à contenir
+select-two-or-more-shapes-to-ali = sélectionnez au moins deux formes à aligner
+select-value-n-shapes = { $label } ({ $n ->
+    [0] aucune forme
+    [one] une forme
+   *[other] { $n } formes
+})
+selected-all-shapes = toutes les formes sélectionnées
+selected-n-by-criterion =
+    { $n ->
+        [one] une forme sélectionnée selon { $crit }
+       *[other] { $n } formes sélectionnées selon { $crit }
+    }
+selected-shape-shape-id = forme { $shape_id } sélectionnée
+selection = Sélection
+selection-pane = Volet Sélection
+selection-pane-planned-112-shell = Volet Sélection — prévu (profondeur de shell #112)
+send-backward = Reculer
+send-backward-planned = Reculer — prévu
+send-the-drawing-to-a-printer-or = Envoie le dessin vers une imprimante ou l'enregistre au format PDF.
+send-to-back = Arrière-plan
+set-as-background = Définir comme arrière-plan
+set-connector-route-style = définition du style d'acheminement du connecteur
+set-page-size = définition de la taille de page
+set-proofing-language = Définir la langue de vérification
+set-proofing-language-planned = Définir la langue de vérification — prévu
+shade-darker-25 = Plus foncé 25 %
+shade-darker-50 = Plus foncé 50 %
+shade-lighter-40 = Plus clair 40 %
+shade-lighter-60 = Plus clair 60 %
+shade-lighter-80 = Plus clair 80 %
+shape-behavior-planned = Comportement de la forme — prévu
+shape-data = Données de forme
+shape-data-menu = Données de forme…
+shape-data-window = Fenêtre Données de forme
+shape-data-window-m6 = Fenêtre Données de forme (M6)
+shape-design = Création de forme
+shape-dup-id-connected-to-sid-au = forme { $dup_id } connectée à { $sid } (connexion automatique)
+shape-effects-planned = Effets de forme — prévu
+shape-extensions = Extensions de forme
+shape-fill-color = Couleur de remplissage de la forme
+shape-handles = Poignées de forme
+shape-id-fallback = Feuille.{ $id }
+
+shape-id-s-alignment-box = zone d'alignement de la forme { $id }
+shape-id-s-connection-point = point de connexion de la forme { $id }
+shape-id-s-extension = extension de la forme { $id }
+shape-id-s-handle = poignée de la forme { $id }
+shape-id-s-vertex = sommet de la forme { $id }
+shape-intersections = Intersections de formes
+shape-name = Nom de la forme
+shape-name-tip = Renommer la forme sélectionnée — prévu
+shape-protection-planned = Protection de la forme — prévu
+shape-report = Rapport de formes
+shape-reports-planned = Rapports de formes — prévu
+shape-sid = forme { $sid }
+shape-styles = Styles de forme
+shape-text = Texte de la forme
+shape-type = Type de forme
+shape-vertices = Sommets de forme
+shapes = Formes
+shapesheet-name = ShapeSheet — { $name }
+shapesheet-scope-document = Document
+shapesheet-scope-page = Page
+shapesheet-scope-shape = Forme
+share = Partager
+share-a-copy = Partager une copie…
+share-a-copy-of-the-drawing = Partager une copie du dessin
+share-a-copy-of-the-drawing-with = Partage une copie du dessin avec d'autres personnes.
+sharing-arrives-with-m6 = Le partage arrive avec M6
+short-dash = Tiret court
+show = Afficher
+show-connection-points-planned-m = Afficher les points de connexion — prévu (déplacé depuis Afficher ; Visio le liste ici)
+show-hide = Afficher/Masquer
+show-hide-comments = Afficher/Masquer les commentaires
+show-hide-comments-planned-view = Afficher/Masquer les commentaires — prévu (le commutateur d'Affichage est fonctionnel aujourd'hui)
+show-hide-data-graphics-on-the-p = Afficher/Masquer les graphiques de données sur la page (M6)
+show-markup = Afficher les marques de révision
+show-markup-planned = Afficher les marques de révision — prévu
+show-shapesheet = Afficher la ShapeSheet
+show-shapesheet-menu-tip = Affiche la ShapeSheet de la forme, de la page ou du document
+size = Taille
+size-cell-is-formula-driven-f = { $size_cell } est piloté par une formule ({ $f })
+size-position = Taille et position
+size-position-tip = Affiche et modifie la position, la taille et l'angle de la sélection
+size-pt = Taille (pt)
+size-the-container-to-its-member = Ajuste le conteneur à ses membres — prévu
+slanted-tick = Coche inclinée
+slide-show = Diaporama
+slide-show-f5 = Diaporama (F5)
+slot-background-1 = Arrière-plan 1
+slot-background-2 = Arrière-plan 2
+slot-text-1 = Texte 1
+slot-text-2 = Texte 2
+small-arrow = Petite flèche
+snap = Alignement
+snap-conn-points = Points de connexion
+snap-dynamic-grid = Grille dynamique
+snap-glue = Alignement et collage
+snap-glue-page = Page
+snap-strength = Force d'alignement
+snap-strength-note = Les forces s'expriment en pixels d'écran et s'appliquent par cible d'alignement. Elles sont enregistrées pour cette application, pas dans le dessin.
+snap-to = Aligner sur :
+snapglue-note = Les paramètres sont stockés dans le dessin. Les repères comme cibles arrivent avec #113 ; le collage des connecteurs avec #108.
+solid = Uni
+sp-angle = Angle de rotation
+sp-begin-x = Début X
+sp-begin-y = Début Y
+sp-end-x = Fin X
+sp-end-y = Fin Y
+sp-height = Hauteur de la forme
+sp-length = Longueur de la ligne
+sp-member-position-read-only = La position d'un membre de groupe se modifie à l'intérieur de son groupe
+sp-no-selection = Sélectionnez une forme pour voir sa taille et sa position
+sp-refused = Non modifié : { $reason }
+sp-undo-angle = Rotation de la forme { $shape }
+sp-undo-position = Positionnement de la forme { $shape }
+sp-width = Largeur de la forme
+sp-x = Position X
+sp-y = Position Y
+spacing = Espacement
+special = Spécial
+
+spell-add = Ajouter
+spell-change = Changer
+spell-change-all = Changer tout
+spell-check-complete = Vérification de l'orthographe terminée.
+spell-dict-failed = Le chargement du dictionnaire d'orthographe a échoué.
+spell-dialog-title = Orthographe
+spell-ignore = Ignorer
+spell-ignore-all = Ignorer tout
+spell-no-suggestions = Aucune suggestion
+spell-not-in-dictionary = Absent du dictionnaire :
+spell-shape-counter = Forme {$n} sur {$total}
+spell-suggestions = Suggestions :
+spelling = Orthographe
+spelling-tip = Orthographe (F7)
+splash-wordmark = tarahi
+split = Fractionner
+split-view-planned = Vue fractionnée — prévu
+ss-empty-sheet = Cette ShapeSheet ne contient aucune cellule.
+ss-section-1d-endpoints = Points de terminaison 1D
+ss-section-additional-cells = Cellules supplémentaires
+ss-section-connection-points = Points de connexion
+ss-section-control-points = Points de contrôle
+ss-section-document-properties = Propriétés du document
+ss-section-fill-gradient-stops = Points d'arrêt du dégradé de remplissage
+ss-section-geometry-n = Géométrie { $ix }
+ss-section-layer-membership = Appartenance au calque
+ss-section-line-gradient-stops = Points d'arrêt du dégradé de ligne
+ss-section-page-layout = Mise en page
+ss-section-page-properties = Propriétés de la page
+ss-section-print-setup = Configuration de l'impression
+ss-section-ruler-grid = Règle et grille
+ss-section-shape-data = Données de forme
+ss-section-smart-tags = Balises actives
+ss-section-text-fields = Champs de texte
+ss-section-text-transform = Transformation du texte
+ss-section-user-defined-cells = Cellules définies par l'utilisateur
+ss-shape-not-found = forme introuvable
+ss-view-formulas = Formules
+ss-view-formulas-tip = Affiche la formule de chaque cellule
+ss-view-values = Valeurs
+ss-view-values-tip = Affiche la valeur évaluée de chaque cellule
+stamp-tool = Outil Tampon
+stamp-tool-planned = Outil Tampon — prévu
+start-an-empty-drawing = Démarrer un dessin vierge
+start-an-empty-drawing-on-a-lett = Démarre un dessin vierge sur une page au format lettre.
+start-an-empty-us-letter-drawing = Démarre un dessin vierge au format Lettre US (Ctrl+N)
+status = État
+stealth-dart = Dard furtif
+stencil = Gabarit
+stencil-fallback = gabarit
+stencil-stem-is-already-open-exp = le gabarit { $stem } est déjà ouvert — développé
+straight-connector = Connecteur droit
+strikethrough = Barré
+style = Style
+style-gallery-planned = Galerie de styles — prévu
+styles = Styles
+sub-address-page = Page de sous-adresse
+svg-copied-n-bytes-vector-paste = SVG copié ({ $n } octets, vectoriel — collez dans des éditeurs qui acceptent le texte SVG)
+swap-portrait-landscape-swaps-wi = Permute portrait/paysage (échange largeur et hauteur)
+switch-documents-the-tab-strip-s = Changer de document — le menu Fenêtre de la bande d'onglets le fait aujourd'hui (#192)
+switch-windows = Changer de fenêtre
+switched-to-name = basculé vers { $name }
+symbol = Symbole
+symbol-planned = Symbole — prévu
+table-cell-delete-refused = suppression de cellule refusée : les cellules de table font partie de leur grille
+table-cell-resize-refused = redimensionnement de cellule refusé : les tailles des cellules de table appartiennent à la grille — le redimensionnement des lignes ou colonnes n'est pas encore pris en charge
+table-cell-move-refused = déplacement de cellule refusé : les positions des cellules de table appartiennent à la grille
+table-cells-skipped-in-container-move = { $n ->
+    [one] le déplacement du conteneur a ignoré la cellule de table — sa position appartient à la grille
+   *[other] le déplacement du conteneur a ignoré { $n } cellules de table — leurs positions appartiennent à la grille
+}
+table-mixed-selection-refused = déplacement refusé : la sélection contient une cellule de table — désélectionnez la cellule pour déplacer le reste
+table-ungrouped-one-way = table dissociée : les cellules sont désormais de simples rectangles — la grille a disparu et un regroupement ne restaurera pas la table
+tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — création de diagrammes compatible Visio en salle blanche
+task-panes = Volets de tâches
+task-panes-tip = Affiche ou masque les volets de tâches (Panoramique et zoom, Taille et position)
+tell-me = Tell Me
+tell-me-tip = Tell Me (Alt+Q)
+tell-me-what-you-want-to-do = Dites-moi ce que vous voulez faire
+tellme-in-this-document = Dans ce document
+template-download-deferred = { $name } a terminé son téléchargement — choisissez-le à nouveau dans la galerie quand vous êtes prêt.
+template-download-failed-e = Échec du téléchargement du modèle : { $e }
+template-download-in-progress = Un téléchargement de modèle est déjà en cours.
+template-download-tip = Pas encore téléchargé — cliquez pour le récupérer depuis la galerie publique de modèles de Microsoft.
+template-open-tip = Démarre un nouveau dessin à partir de ce modèle.
+template-storage-missing = Aucun emplacement de stockage des modèles — My Shapes est indisponible.
+text = Texte
+text-align-left = Aligner à gauche
+text-align-right = Aligner à droite
+text-box = Zone de texte
+text-case = Changer la casse
+text-case-all-caps = Majuscules
+text-case-capitalize-each-word = Capitaliser chaque mot
+text-case-normal = Normal
+
+text-case-small-caps = Petites majuscules
+
+text-color = Couleur du texte
+text-color-tip = Couleur du texte de la sélection
+text-direction = Sens du texte
+
+text-direction-planned = Sens du texte — prévu
+
+text-field = Champ de texte
+text-shapes-planned = Formes de texte — prévu
+text-tool = Outil Texte
+text-tool-planned-double-click-e = Outil Texte — prévu (le double-clic modifie le texte aujourd'hui)
+the-current-drawing-has-unsaved = Le dessin actuel contient des modifications non enregistrées.
+the-drawing = le dessin
+the-grid = la grille
+the-last-page-cannot-be-deleted = la dernière page ne peut pas être supprimée
+the-link-has-no-address = le lien n'a pas d'adresse
+the-picture-could-not-be-decoded = l'image n'a pas pu être décodée
+the-picture-lands-on-the-clipboa = L'image arrive dans le presse-papiers sous forme d'image bitmap PNG.
+the-svg-markup-lands-on-the-clip = Le balisage SVG arrive dans le presse-papiers sous forme de texte vectoriel.
+theme-variants-planned = Variantes de thème — prévu
+themes = Thèmes
+themes-planned-gallery-folds-bro = Thèmes — prévu (la galerie regroupe Rechercher un thème, Couleurs/Effets/Connecteurs du thème)
+thesaurus = Thésaurus
+thesaurus-planned = Thésaurus — prévu
+this-page-is-itself-a-background = (cette page est elle-même une page d'arrière-plan)
+this-page-renders-behind = Cette page s'affiche derrière :
+tick = Coche
+tick-chevron = Coche + chevron
+tick-dot = Coche + point
+tick-double-chevron = Coche + double chevron
+tick-ring = Coche + anneau
+tint-the-container-s-members-whi = Teinte les membres du conteneur pendant sa sélection
+title = Titre
+title-planned = Titre — prévu
+to-page = Vers la page
+toggle-member-highlight = bascule de la mise en surbrillance des membres
+tools = Outils
+track-markup = Suivre les marques de révision
+translate = Traduire
+translate-planned = Traduire — prévu
+transparent-background = Arrière-plan transparent
+triple-tick = Coche triple
+triple-tick-dot = Coche triple + point
+triple-tick-ring = Coche triple + anneau
+try-header = Essayer
+try-page-orientation = Changez l'orientation de la page
+try-grid = Activez ou désactivez la grille
+try-whole-page = Effectuez un zoom sur toute la page
+try-connectors = Tracez des connecteurs entre les formes
+underline = Souligné
+undo-add-choice = ajout du choix { $v } à { $name }
+undo-add-connector = ajout du connecteur { $id }
+undo-add-n-to-container =
+    { $n ->
+        [one] ajout d'une forme au conteneur { $c }
+       *[other] ajout de { $n } formes au conteneur { $c }
+    }
+undo-align-what = alignement sur { $what }
+undo-apply-container-style = application du style de conteneur { $style }
+undo-autoconnect = connexion automatique de la forme { $id }
+undo-ctrl-z = Annuler (Ctrl+Z)
+undo-delete-n-shapes =
+    { $n ->
+        [one] suppression d'une forme
+       *[other] suppression de { $n } formes
+    }
+undo-delete-shape = suppression de la forme { $id }
+undo-disband-container =
+    { $n ->
+        [0] dissolution du conteneur (aucun membre libéré)
+        [one] dissolution du conteneur (un membre libéré)
+       *[other] dissolution du conteneur ({ $n } membres libérés)
+    }
+undo-fill-bkgnd = définition de l'arrière-plan de remplissage
+undo-fill-color = définition de la couleur de remplissage
+undo-glue-connector = collage du connecteur { $sid } { $end }
+undo-l = annulation : { $l }
+undo-line-color = définition de la couleur de ligne
+undo-move-connector = déplacement du connecteur { $id }
+undo-move-endpoint = déplacement de l'extrémité { $end }
+undo-move-guide = déplacement du repère { $id }
+undo-move-line-shape = déplacement de la forme de ligne { $id }
+undo-move-shape = déplacement de la forme { $id }
+undo-move-vertex = déplacement du sommet { $n }
+undo-resize-shape = redimensionnement de la forme { $id }
+undo-set-cell = définition de { $name }
+undo-set-section-cell = définition de { $section }.{ $cell }
+undo-text-align = définition de l'alignement de paragraphe
+undo-text-bold = bascule du gras
+undo-text-bullets = bascule des puces
+undo-text-case = définition de la casse du texte
+undo-text-font = définition de la police
+undo-text-indent = définition du retrait de paragraphe
+undo-text-italic = bascule de l'italique
+undo-text-size = définition de la taille de police
+undo-text-strikethrough = bascule du barré
+undo-text-underline = bascule du souligné
+undo-ungroup-n =
+    { $n ->
+        [one] dissociation d'un groupe
+       *[other] dissociation de { $n } groupes
+    }
+unglue-connectors =
+    { $n ->
+        [one] un connecteur décollé
+       *[other] { $n } connecteurs décollés
+    }
+ungroup = Dissocier
+ungroup-the-selected-group-s = Dissocie le ou les groupes sélectionnés
+unsaved-changes = Modifications non enregistrées
+untitled = Sans titre
+use-relative-paths-for-hyperlink = Utiliser des chemins relatifs pour les liens hypertexte
+value = Valeur :
+variant-colors-planned = Couleurs de variante — prévu
+variant-connectors-planned = Connecteurs de variante — prévu
+variant-effects-planned = Effets de variante — prévu
+variants = Variantes
+vba-arrives-with-m7-vsdm = VBA arrive avec M7 (.vsdm)
+vector-svg = Vectoriel (SVG)
+vertex-drag-refused = déplacement du sommet refusé : { $cell } est piloté par une formule — modifiez la formule pour le changer
+vertical-scrollbar = Barre de défilement verticale
+vertical-size = Taille verticale :
+
+view = Affichage
+view-code = Afficher le code
+view-code-tip = Modifie le code du contrôle — M7 (VBA)
+views = Vues
+visio-drawing = Dessin Visio
+visio-stencil = Gabarit Visio
+visio-template = Modèle Visio
+visio-vsdx-family = Visio (famille VSDX)
+visual-aids = Aides visuelles
+visual-basic = Visual Basic
+weight = Épaisseur
+went-to-page = allé à la page { $sub }
+whole-page = Toute la page
+wide-arrow = Flèche large
+width = Largeur
+width-not-resized-guard = largeur non redimensionnée : { $g } (hauteur uniquement)
+window = Fenêtre
+window-n = Fenêtre { $n }
+word-count = Nombre de mots
+word-count-planned = Nombre de mots — prévu
+worker-lost = processus d'arrière-plan perdu
+wrap-the-selection-in-this-conta = Enveloppe la sélection dans ce style de conteneur
+x-cancel-placement = x annule le placement
+zoom = Zoom
+zoom-in = Zoom avant
+zoom-in-tip = Zoom avant
+zoom-level-tip = Niveau de zoom. Cliquez pour ouvrir la boîte de dialogue Zoom.
+zoom-menu = Zoom…
+zoom-out = Zoom arrière
+zoom-out-tip = Zoom arrière
+zoom-percent = Pourcentage :
+zoom-to-selection-shift-z = Zoom sur la sélection (Shift+Z)
+
+
+## ########## Resource: app ###############
+
 ### Tarahi UI strings — 日本語。
 ###
 ### ID と locales/en/app.ftl は一対一で対応します（同じ集合、同じ順
@@ -9070,6 +11930,1419 @@ zoom-out-tip = 축소합니다
 zoom-percent = 백분율:
 zoom-to-selection-shift-z = 선택 영역에 확대/축소(Shift+Z)
 
+
+
+## ########## Resource: app ###############
+
+### Rentetan antara muka Tarahi — Bahasa Melayu.
+###
+### ID mencerminkan locales/en/app.ftl 1:1 (set yang sama, susunan yang
+### sama); fail ini hanya membawa nilai. Mesej yang hilang menjadikan UI
+### jatuh semula ke baris Inggeris dan ujian gate gagal. Draf pertama
+### janaan mesin (seperti de/fa/es) — BELUM disemak penutur asli.
+a-ruler-subdivision = satu pembahagian pembaris
+a-shape-intersection = satu persilangan bentuk
+about-name = Tarahi
+about-tarahi = Perihal Tarahi
+accent-1 = Aksen 1
+accent-2 = Aksen 2
+accent-3 = Aksen 3
+accent-4 = Aksen 4
+accent-5 = Aksen 5
+accent-6 = Aksen 6
+action-deferred = { $what } ditangguhkan: { $why }
+action-display-only = { $what } hanya untuk paparan
+active = Aktif
+add = Tambah
+add-a-comment = Tambah komen
+add-connection-point-next-ix-on = tambah titik sambungan { $next_ix } pada bentuk { $hit }
+add-in-hosting-arrives-with-m8 = Pengehosan add-in tiba dengan M8
+add-ins = Add-in
+add-line-jumps-to = Tambah lompatan garis ke:
+
+add-name-prop-row-test = tambah baris prop { $name } (ujian)
+add-to-new-container = Tambah ke Bekas Baharu
+add-to-quick-shapes = Tambah ke Bentuk Pantas
+add-to-underlying-container = Tambah ke Bekas Dasar
+added-to-quick-shapes = ditambah ke Bentuk Pantas
+advanced = Lanjutan
+align-against-the-page-instead-o = Jajar dengan halaman dan bukannya pemilihan utama
+align-bottom = Bawah
+align-bottom-edges = Jajar tepi bawah
+align-bottom-kind = bawah
+align-center = Jajar Tengah
+align-horizontal-middles = Jajar tengah mengufuk
+align-left = Kiri
+align-left-edges-first-selected = Jajar tepi kiri (pilihan pertama atau halaman)
+align-right = Kanan
+align-right-edges = Jajar tepi kanan
+align-top = Atas
+align-top-edges = Jajar tepi atas
+align-top-kind = atas
+align-vertical-centers = Jajar pusat menegak
+align-word-bottom = bawah
+align-word-centers = tengah
+align-word-left = kiri
+align-word-middles = tengah
+align-word-right = kanan
+align-word-top = atas
+aligning-to-the-first-selected-s = menjajarkan dengan bentuk pertama yang dipilih
+aligning-to-the-page = menjajarkan dengan halaman
+alignment-and-spacing-hints-whil = Petunjuk penjajaran dan jarak semasa menyeret
+alignment-boxes = Kotak penjajaran
+all-categories = Semua
+all-changes-saved = Semua perubahan disimpan
+all-pages = Semua halaman
+
+all-pages-page-count = Semua halaman ({ $page_count })
+already-aligned = sudah dijajarkan
+applies-to-the-ribbon-menus-and = Terpakai untuk pita, menu dan dialog. Teks lukisan tidak terjejas.
+apply = Gunakan
+apply-custom-size = Gunakan saiz tersuai
+area-select = Pilihan Kawasan
+area-select-planned = Pilihan Kawasan — dirancang (#628)
+arrange = Susun
+arrange-all = Susun Semua
+arrange-windows-planned = Susun tetingkap — dirancang
+assign-a-background-page-behind = Tugaskan halaman latar belakang di belakang halaman ini
+auto-layout-planned = Susun atur automatik — dirancang
+auto-page-size-planned = Saiz halaman automatik — dirancang
+auto-size = Saiz Auto
+autoadd-pick = Tambah bentuk (Bentuk Pantas)
+autoconnect = AutoSambung
+autoconnect-needs-a-2d-shape = AutoSambung memerlukan bentuk 2D
+autoconnect-tip = Hidupkan atau matikan AutoSambung. Apabila dihidupkan, mengklik anak panah AutoSambung mencipta dan menyambungkan satu salinan.
+autocorrect-options = Pilihan AutoBetul
+autocorrect-options-planned = Pilihan AutoBetul — dirancang
+autolink-after-refresh = AutoLink Selepas Muat Semula
+autolink-after-refresh-tip = AutoLink Selepas Muat Semula — dirancang (#604)
+automatic-resize = Ubah Saiz Automatik
+auto-link-done = Dipautkan secara automatik { $rows } { $rows ->
+       *[other] baris
+    } mengikut kunci: { $keys }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = Tiada bentuk sepadan dengan { $fields } — tiada apa-apa dipautkan
+auto-link-recordset = { $name }: { $linked } daripada { $total } { $total ->
+       *[other] bentuk
+    } dipautkan mengikut { $field }
+auto-link-shared = halaman { $page } bentuk { $shape }: { $columns } dijana oleh beberapa set rekod — nilai daripada pautan kemudian digunakan
+auto-link-tip = Pautan Automatik — sekali jalan: padankan baris set rekod pada bentuk yang medan data bentuk senama membawa kunci
+automatically-link = Pautkan Secara Automatik
+background = Latar Belakang
+background-cleared = latar belakang dibuang
+background-page-name = halaman latar belakang: { $name }
+background-pages = Halaman Latar Belakang
+backgrounds = Latar Belakang
+behavior = Tingkah Laku
+blank-drawing = Lukisan kosong
+builtin-template-tip = Mulakan lukisan baharu tanpa tajuk daripada templat terbina dalam ini — tiada muat turun diperlukan.
+builtin-templates = Templat terbina dalam
+bold = Tebal
+boolean-shape-operations-planned = Operasi bentuk Boolean — dirancang
+border-title = Sempadan & Tajuk
+borders-titles-planned = Sempadan & tajuk — dirancang
+bring-forward = Bawa ke Depan
+bring-forward-planned = Bawa ke depan — dirancang
+bring-to-front = Bawa ke Paling Depan
+browse = Layar Imbas…
+browse-for-an-existing-visio-pac = Layar imbas untuk pakej Visio sedia ada.
+builtin-extracted-summary = Stensil terbina dalam: { $ok } diekstrak, { $failed } gagal — salinan terbenam sedang digunakan
+builtin-extracted-to = { $n } fail stensil terbina dalam diekstrak ke My Shapes/Built-ins
+builtin-stencil-failed = stensil terbina dalam gagal dimuatkan: { $title }
+bullets = Butir
+cad-drawing = Lukisan CAD
+cad-drawing-import-planned-later = Import lukisan CAD — dirancang (tahap kemudian)
+callout = Belon
+callouts-planned = Belon — dirancang
+cancel = Batal
+category-aws = AWS
+category-azure = Azure
+category-business = Perniagaan
+category-engineering = Kejuruteraan
+category-floor-plans = Pelan Lantai
+category-flowcharts = Carta Alir
+category-general = Umum
+category-networks = Rangkaian
+category-schedules = Jadual
+category-software-database = Perisian dan Pangkalan Data
+cell-is-formula-driven = { $name } dikawal formula ({ $f })
+center = Tengah
+change-shape = Ubah Bentuk
+
+change-shape-done = Bentuk diubah
+change-shape-done-dropped = { $n ->
+   *[other] Bentuk diubah; { $n } sambungan tidak dapat dikekalkan
+}.
+change-shape-pick-a-master = Pilih induk untuk menukar bentuk yang dipilih:
+change-shape-pick-a-shape = Pilih bentuk dahulu, kemudian Ubah Bentuk.
+
+change-shape-tip = Ubah Bentuk (tukar induk, mengekalkan teks dan data; sambungan yang sepadan dikekalkan)
+chart = Carta
+charts-planned-later-milestone = Carta — dirancang (tahap kemudian)
+checking-the-clipboard-for-a-pic = menyemak papan keratan untuk gambar…
+choose-the-display-language-for = Pilih bahasa paparan untuk pita, menu dan dialog
+classic-arrow = Anak Panah Klasik
+click-a-shape-to-add-a-connectio = klik bentuk untuk menambah titik sambungan
+clipboard = Papan Keratan
+clipboard-image-could-not-be-enc = gambar papan keratan tidak dapat dikodkan
+clipboard-planned-for-a-later-mi = Papan Keratan — dirancang untuk tahap kemudian
+clipboard-probe-failed = pemeriksaan papan keratan gagal
+close = Tutup
+close-group = × Tutup Kumpulan
+close-stencil = Tutup Stensil...
+closed-switched-to-name = ditutup; bertukar ke { $name }
+closed-title = ditutup { $title }
+code = Kod
+color-blue = Biru
+color-dark-blue = Biru Gelap
+color-dark-red = Merah Gelap
+color-green = Hijau
+color-light-blue = Biru Cerah
+color-light-green = Hijau Cerah
+color-orange = Oren
+color-purple = Ungu
+color-red = Merah
+color-yellow = Kuning
+combo-font-substituted = { $family } bukan fon stok; lukisan memaparkan Calibri
+combo-name-invalid = Masukkan nama fon
+combo-pick-or-type = Pilih daripada senarai juntai bawah, atau klik kotak untuk menaip
+combo-size-invalid = Saiz mesti nombor dari 4 hingga 200 pt
+color = Warna
+colors = Warna
+com-add-ins = Add-in COM
+comment-add = Tambah Komen
+comment-add-inline = tambah komen
+comment-new = Komen Baharu
+comments = Komen
+comments-on-shape-target-count = Komen pada bentuk { $target } ({ $count })
+comments-planned = Komen — dirancang
+configure-snap-and-glue-targets = Konfigurasikan sasaran snap dan lekat
+conn-point = Titik Samb.
+conn-points = Titik Sambungan
+connection-point-ix-is-inherited = titik sambungan { $ix } diwarisi daripada induk — suntingnya di sana
+connection-point-ix-removed = titik sambungan { $ix } dibuang
+connection-point-ix-selected-del = titik sambungan { $ix } dipilih (Padam membuangnya)
+connection-point-next-ix-added-t = titik sambungan { $next_ix } ditambah pada bentuk { $hit }
+connection-point-tool-off = alat titik sambungan dimatikan
+connector = Penghubung
+connector-drawn-free-ends = penghubung dilukis (hujung bebas)
+connector-end-released = hujung penghubung dilepaskan
+connector-glued-at-both-ends = penghubung dilekat pada kedua-dua hujung
+connector-glued-at-one-end = penghubung dilekat pada satu hujung
+connector-glued-shape = penghubung dilekat pada bentuk { $id }
+connector-glued-shape-point = penghubung dilekat pada titik sambungan bentuk { $id }
+connector-is-glued-at-both-ends = penghubung dilekat pada kedua-dua hujung — seret melebihi radius snap untuk melepaskannya, atau seret satu titik hujung atau bentuknya
+connector-move-refused-reason = gerakan penghubung ditolak: { $reason }
+connector-moved-release-ends-glu = penghubung digerakkan — { $release_ends } hujung yang dilekat dilepaskan melebihi radius snap
+connector-stays-glued = penghubung kekal dilekat pada bentuk { $id }
+connector-tool-drag-from-one-sha = Alat Penghubung: seret dari satu bentuk ke bentuk lain (Esc untuk tamat)
+connector-tool-status = Alat Penghubung — lukis penghubung antara bentuk atau titik (Esc untuk tamat)
+connector-tool-tip = Alat Penghubung — lukis penghubung antara bentuk atau titik
+connectors = Penghubung
+connpoint-tool-status = Alat Titik Sambungan: klik bentuk untuk menambah titik sambungan
+container = Bekas
+container-flyout =   Bekas  ›
+container-margins-planned = Jidar bekas — dirancang
+container-style-style-applied = gaya bekas { $style } digunakan
+container-style-style-not-found = gaya bekas { $style } tidak ditemui
+container-styles = Gaya Bekas
+container-tools = Alat Bekas
+containers = Bekas…
+containers-planned = Bekas — dirancang
+containers-wrap-tip = Bungkus pemilihan dalam gaya bekas
+contgal-prompt = Bungkus pemilihan dalam gaya bekas:
+controls = Kawalan
+copy = Salin
+copy-as-picture = Salin sebagai Gambar
+copy-as-picture-failed-e = salin sebagai gambar gagal: { $e }
+copy-as-picture-menu = Salin sebagai Gambar…
+copy-picture = Salin Gambar
+copy-planned = Salin — dirancang
+copy-the-selection-s-formatting = Salin pemformatan pemilihan ke bentuk seterusnya yang anda klik; klik dua kali untuk terus mengecat sehingga Esc
+could-not-open-address-e = gagal membuka { $address }: { $e }
+could-not-read-path = gagal membaca { $path }: { $e }
+create-a-background-page-planned = Cipta halaman latar belakang — dirancang (Reka Bentuk ▸ Latar Belakang menugaskannya hari ini)
+create-new-data-graphic = Cipta Grafik Data Baharu
+crow-s-foot = Kaki Gagak
+crow-s-foot-tick = Kaki Gagak + Tanda Semak
+current = Semasa:
+current-page = Halaman semasa
+curve-control-customized-row-row = kawalan lengkung disuaikan — formula laluan baris { $row_ix } diganti dengan nilai yang diseret
+curved-connector = Penghubung Lengkung
+custom = Tersuai
+custom-import = Import Tersuai
+custom-import-tip = Import Tersuai — dirancang (#605)
+cut = Potong
+cut-planned = Potong — dirancang
+dash = Sempang
+dash-dot = Sempang-Titik
+dash-dot-dot = Sempang-Titik-Titik
+data = Data
+data-drag-rows-tip = Seret baris ke halaman untuk memautkan data pada bentuk sedia ada atau untuk menambah bentuk terpaut baharu — dirancang
+data-first-row = Baris pertama
+data-graphics = Grafik Data
+data-graphics-m6 = Grafik data (M6)
+data-last-row = Baris terakhir
+data-next-row = Baris seterusnya
+data-no-recordsets = Dokumen ini tidak membawa set rekod data.
+data-previous-row = Baris sebelumnya
+data-refresh-all-done = Data dimuat semula — { $done } daripada { $total } set rekod
+data-refresh-all-failed = { $name }: { $e }
+data-refresh-all-no-sources = Tiada set rekod mempunyai sumber bernama — namakan satu dalam tetingkap Data Luaran
+data-refresh-all-skipped = (tiada sumber bernama untuk { $skipped } daripadanya — namakan satu dalam tetingkap Data Luaran)
+data-refresh-conflict-row = Konflik muat semula — bentuk terpaut membawa suntingan setempat, dikekalkan oleh penyelarasan
+data-refresh-failed-e = Muat semula gagal: { $e }
+data-refresh-stale = Lukisan berubah semasa data dibaca — jalankan muat semula sekali lagi
+data-refreshed-summary = Data dimuat semula — { $updated } dikemas kini, { $added } ditambah, { $removed } dibuang, { $conflicts } ditanda
+data-refreshing = Memuat semula data…
+data-source-files = Sumber data (CSV, JSON, buku kerja Excel, SQLite)
+data-source-label = Sumber:
+data-source-missing = Namakan fail sumber set rekod untuk memuat semula.
+data-table-label = Jadual:
+data-table-missing = Namakan jadual untuk dibaca daripada sumber SQLite ini.
+data-web-refresh = Muat semula memerlukan fail sumber setempat — tidak tersedia dalam binaan web.
+data-worksheet-label = Helaian:
+date-time = Tarikh & Masa
+date-time-field-planned = Medan tarikh & masa — dirancang
+decrease-indent = Kurangkan Inden
+default-stencil-failed = stensil lalai { $entry } gagal dimuatkan: { $e }
+define-shape-data = Takrifkan Data Bentuk
+define-shape-data-m6 = Takrifkan data bentuk (M6)
+delete = Padam
+delete-comment = Padam Komen
+delete-comment-planned = Padam komen — dirancang
+delete-page = Padam Halaman
+design = Reka Bentuk
+design-mode = Mod Reka Bentuk
+design-mode-likely-cut-scope-cal = Mod Reka Bentuk — berkemungkinan dibuang (keputusan skop pada #252)
+developer = Pembangun
+downloading-template-name = Memuat turun { $name }…
+diagram-design = RAJAH · REKA BENTUK
+diagram-parts = Komponen Rajah
+diamond-dot = Wajik + Titik
+diamond-ring = Wajik + Cincin
+disband-container = Bubar Bekas
+discard-new = Buang & Baharu
+display-data-graphics = Papar Grafik Data
+display-language = Bahasa paparan:
+display-options = Pilihan Paparan
+dist-h = Jarak Mengufuk
+dist-v = Jarak Menegak
+distribute-horizontal-spacing = agih jarak mengufuk
+distribute-needs-three-or-more-s = pengagihan memerlukan tiga bentuk atau lebih
+distribute-vertical-spacing = agih jarak menegak
+document-closed = dokumen ditutup
+document-inspection-arrives-with = Pemeriksaan dokumen tiba dengan tahap kemudian
+document-masters = Induk Dokumen
+document-protection-arrives-with = Perlindungan dokumen tiba dengan tahap kemudian
+document-recovery = Pemulihan Dokumen
+
+document-sheet-name = Dokumen
+document-stencil = Stensil Dokumen
+document-stencil-planned = Stensil dokumen — dirancang
+don-t-save = Jangan Simpan
+dot = Titik
+double-arrow-filled = Anak Panah Berganda (Terisi)
+double-arrow-open = Anak Panah Berganda (Terbuka)
+double-tick = Tanda Semak Berganda
+double-tick-dot = Tanda Semak Berganda + Titik
+double-tick-ring = Tanda Semak Berganda + Cincin
+drawing-aids = Bantuan lukisan
+drawing-explorer = Penjelajah Lukisan
+drawing-explorer-close-tip = Tutup Penjelajah Lukisan
+drawing-explorer-pin-tip = Pin Penjelajah Lukisan — dirancang
+drawing-explorer-tip = Papar atau sembunyikan Penjelajah Lukisan
+drawing-n = Lukisan{ $n }
+drawing-scale-planned = Skala lukisan — dirancang
+drawings-you-open-will-appear-he = Lukisan yang anda buka akan muncul di sini.
+ds-all-columns = (Semua Lajur)
+ds-all-data = (Semua Data)
+ds-back = < Kembali
+ds-check-all = Tandakan Semua
+ds-check-column-hint = Untuk memilih lajur, tandakan kotak di sebelah nama lajur:
+ds-click-finish = Klik Selesai untuk teruskan.
+ds-column-name = Nama Lajur
+ds-columns-include = Lajur untuk disertakan:
+ds-connect-data = Sambung ke data
+ds-connect-excel = Sambung ke buku kerja Microsoft Excel
+ds-done = Siap
+ds-filter-hint = Untuk menapis mengikut kriteria tertentu, klik anak panah di sebelah pengepala lajur:
+ds-filter-rows-title = Tapis Baris
+ds-finish = Selesai
+ds-first-row-headings = Baris pertama data mengandungi pengepala lajur
+ds-identified-by = Baris dalam data saya dikenal pasti secara unik melalui nilai dalam lajur berikut:
+ds-identify-changes = Pilih cara mengenal pasti perubahan dalam data:
+ds-next = Seterusnya >
+ds-no-unique-id = Baris dalam data saya tidak mempunyai pengenal pasti unik. Guna susunan baris untuk mengenal pasti perubahan.
+ds-rows-include = Baris untuk disertakan:
+ds-sample-values = Nilai Contoh
+ds-select-columns = Pilih Lajur…
+ds-select-columns-rows = Pilih lajur dan baris untuk disertakan.
+ds-select-columns-title = Pilih Lajur
+ds-select-custom-range = Pilih Julat Tersuai…
+ds-select-rows = Pilih Baris…
+ds-select-workbook = <Pilih Buku Kerja Excel>
+ds-sharepoint-note = Nota: untuk memuat semula data lukisan yang disimpan dalam SharePoint, buku kerja Excel mesti berada di tapak SharePoint yang sama dengan lukisan, dan tapak itu mesti mendayakan Excel Services.
+ds-source-access = Pangkalan data Microsoft Access
+ds-source-excel = Buku kerja Microsoft Excel
+ds-source-oledb = Sumber data OLEDB atau ODBC lain
+ds-source-previous = Sambungan yang dicipta sebelumnya
+ds-source-sharepoint = Senarai Microsoft SharePoint Foundation
+ds-source-sqlserver = Pangkalan data Microsoft SQL Server
+ds-success = Data anda berjaya diimport.
+ds-title = Pemilih Data
+ds-uncheck-all = Nyah-tandakan Semua
+ds-unique-id-intro = Rajah boleh dikemas kini jika data berubah. Lajur seperti Nama atau ID selalunya boleh digunakan untuk mengenal pasti baris secara unik apabila dikemas kini.
+ds-unique-id-title = Konfigurasikan Pengenal Pasti Unik Muat Semula
+ds-what-data = Data manakah yang anda mahu gunakan?
+ds-what-workbook = Buku kerja manakah yang anda mahu import?
+ds-what-worksheet = Helaian atau julat manakah yang anda mahu gunakan?
+duplicate = Duplikasi
+duplicate-page = Duplikasi Halaman
+dynamic-grid = Grid Dinamik
+edit = Sunting
+edit-comment = Sunting komen
+edit-data-graphic = Sunting Grafik Data
+edit-hyperlink = sunting hiperpautan
+edit-text = Sunting Teks…
+edit-the-selected-shape-s-hyperl = Sunting hiperpautan bentuk yang dipilih (Ctrl+K)
+editing = Penyuntingan
+editing-text-of-shape-shape-id = menyunting teks bentuk { $shape_id }
+effects = Kesan
+ellipse-tool = Alat Elips
+ellipse-tool-planned = Alat elips — dirancang
+endpoint-begin = mula
+endpoint-drag-refused-reason = seretan titik hujung ditolak: { $reason }
+endpoint-end = tamat
+endpoint-glued-to = titik hujung dilekat pada { $hit }
+endpoint-moved-but-name-is-formu = titik hujung digerakkan, tetapi { $name } dikawal formula dan dikekalkan
+enter-a-field-formula-first = Masukkan formula medan dahulu.
+field-cat-custom-formula = Formula Tersuai
+field-cat-date-time = Tarikh/Masa
+field-cat-document-info = Maklumat Dokumen
+field-cat-geometry = Geometri
+field-cat-object-info = Maklumat Objek
+field-cat-page-info = Maklumat Halaman
+field-cat-shape-data = Data Bentuk
+field-category = Kategori:
+field-creation-date = Tarikh Ciptaan
+field-creator = Pencipta
+field-description = Penerangan
+field-fmt-feet-inches = Kaki dan inci
+field-fmt-full-date = Tarikh penuh
+field-fmt-general = Am
+field-fmt-long-date = Tarikh panjang
+field-fmt-month-year = Bulan tahun
+field-fmt-number-0 = Nombor: 0
+field-fmt-number-0-00 = Nombor: 0.00
+field-fmt-number-0-00-unit = Nombor dengan unit: 0.00
+field-fmt-number-0-unit = Nombor dengan unit: 0
+field-fmt-percent = Peratusan
+field-fmt-short-date = Tarikh pendek
+field-fmt-text = Teks
+field-fmt-uppercase-text = Teks HURUF BESAR
+field-format = Format:
+field-formula = Formula:
+field-height = Tinggi
+field-inserted-no-preview = Medan diselitkan — ia dipaparkan apabila formulanya boleh diselesaikan. Formula seperti NOW() memerlukan nilai cache daripada Visio.
+field-keywords = Kata kunci
+field-last-edit-date = Tarikh Sunting Terakhir
+field-last-save-date = Tarikh Simpan Terakhir
+field-master-name = Nama Induk
+field-no-entries = Kategori ini tiada medan.
+field-page-name = Nama Halaman
+field-page-number = Nombor Halaman
+field-preview = Pratonton:
+field-subject = Subjek
+field-title = Tajuk
+field-width = Lebar
+fill-patterns = Corak Isian
+foreground-pages = Halaman Latar Depan
+get-help-on = Dapatkan bantuan tentang "{ $query }"
+group-dropdown-planned = Kumpulan — dirancang (juntai bawah)
+horizontal-scrollbar = Bar Skrol Mengufuk
+horizontal-size = Saiz mengufuk:
+hex = Hex
+
+insert-a-text-field = Selitkan medan teks
+insert-field = Selit Medan
+insert-tip = Selitkan kawalan pada halaman — keputusan skop ActiveX
+key-column-tip = Kunci utama — baris dipadankan mengikut lajur ini semasa muat semula
+line-ends = Hujung Garis
+line-jump-style = Gaya lompatan garis:
+
+line-jump-style-set = gaya lompatan garis ditetapkan ke { $style }
+
+line-patterns = Corak Garis
+lj-code-horizontal = Garis Mengufuk
+
+lj-code-last-displayed = Garis Terakhir Dipaparkan
+
+lj-code-last-routed = Garis Terakhir Dihala
+
+lj-code-none = Tiada
+
+lj-code-vertical = Garis Menegak
+
+lj-style-2-sides = 2 Sisi
+
+lj-style-3-sides = 3 Sisi
+
+lj-style-4-sides = 4 Sisi
+
+lj-style-5-sides = 5 Sisi
+
+lj-style-6-sides = 6 Sisi
+
+lj-style-7-sides = 7 Sisi
+
+lj-style-arc = Busur
+
+lj-style-gap = Jurang
+
+lj-style-square = Segi Empat Sama
+
+master-explorer = Penjelajah Induk
+master-explorer-tip = Penjelajah induk — dirancang
+masters = Induk
+new-stencil-metric = Stensil Baharu (Metrik)
+new-stencil-metric-tip = Cipta stensil metrik baharu — dirancang
+new-stencil-us-units = Stensil Baharu (Unit AS)
+new-stencil-us-units-tip = Cipta stensil unit AS baharu — dirancang
+no-matching-commands = Tiada arahan sepadan
+palette-color-label = Warna:
+palette-more-colors = Warna Lain…
+palette-name = { $slot }, { $shade }
+palette-no-fill = Tiada Isian
+palette-no-line = Tiada Garis
+palette-recent-colors = Warna Terkini
+palette-standard-colors = Warna Piawai
+palette-theme-colors = Warna Tema
+palette-use-default = Guna Lalai
+pause-recording = Jeda Rakaman
+pause-recording-tip = Jeda rakaman yang sedang berjalan — M7 (VBA)
+properties = Sifat
+properties-tip = Helaian sifat kawalan — keputusan skop ActiveX
+quick-import-already = Dokumen ini sudah membawa satu set rekod — menggabungkan set kedua dirancang (#605)
+quick-import-cancelled = Import Pantas dibatalkan
+quick-import-done = { $name } diimport — { $rows } baris
+quick-import-failed-e = Import Pantas gagal: { $e }
+quick-import-graphics = Menggunakan grafik data
+quick-import-hint = Fail CSV, JSON, buku kerja Excel atau SQLite
+quick-import-identifying = Mengenal pasti data dalam { $file }
+quick-import-importing-rows = Mengimport baris data
+quick-import-linking = Memautkan data pada bentuk dalam rajah
+quick-import-running = Mengimport data…
+quick-import-stale = Lukisan berubah semasa data dibaca — jalankan import sekali lagi
+quick-import-tip = Import Pantas — import sumber CSV, JSON, buku kerja Excel atau SQLite ke dalam lukisan
+quick-import-title = Import Pantas Data ke Tarahi
+record-macro = Rakam Makro
+record-macro-tip = Rakam makro — M7 (VBA)
+rectangle = Segi Empat Tepat
+rectangle-tip = Segi Empat Tepat, Elips, Garis, Bentuk Bebas, Busur, Pensel — dirancang
+refresh-all-tip = Muat Semula Semua — muat semula setiap set rekod data yang sumbernya dinamakan dalam tetingkap Data Luaran
+refresh-data = Muat Semula
+refresh-data-choose = Muat semula set rekod yang ditandakan daripada sumber bernama mereka:
+refresh-data-ellipsis = Muat Semula Data…
+refresh-data-no-source = tiada sumber dinamakan
+refresh-data-tip = Muat Semula Data… — muat semula set rekod yang anda pilih daripada sumber bernama mereka
+refresh-data-title = Muat Semula Data
+
+ribbon-arrow-zone = { $label } (juntai bawah)
+routing-appearance = Penampilan:
+
+routing-deferred = Penghalaan penghubung belum tersedia.
+
+routing-direction = Arah:
+
+routing-group = Penghalaan
+
+routing-overlap = Tindanan:
+
+routing-right-angle = Sudut Tegak
+
+routing-separate = Asing:
+
+routing-straight = Lurus
+
+routing-style = Gaya:
+
+routing-unrelated-lines = Garis tidak berkaitan
+
+routing-using-style = Guna gaya penghalaan
+
+select-a-shape-to-insert-a-field = Pilih bentuk untuk menyelitkan medan.
+
+even-horizontal-spacing-3-shapes = Jarak mengufuk sekata (3+ bentuk)
+even-vertical-spacing-3-shapes = Jarak menegak sekata (3+ bentuk)
+eventdblclick-f-macro-and-naviga = EventDblClick '{ $f }' — tindakan makro dan navigasi tiba dengan tahap kemudian
+export-entry-desc = Simpan lukisan dalam format lain
+export-failed-e = Eksport gagal: { $e }
+export-failed-worker-lost = Eksport gagal: pekerja hilang
+export-finished = Eksport selesai.
+export-page-sub = Simpan lukisan dalam format lain.
+export-pdf-hint = Dokumen dengan teks yang boleh dipilih (semua halaman dalam satu fail)
+export-png-hint = Imej raster pada ketumpatan pilihan
+export-save-as-label = Simpan sebagai
+export-start = Eksport…
+export-svg-hint = Grafik vektor — format asli renderer
+exported-files =
+    { $n ->
+       *[other] { $n } fail dieksport.
+    }
+exporting = Mengeksport…
+external-data = Data Luaran
+external-data-window = Tetingkap Data Luaran
+extracting-built-in-stencils-to = Mengekstrak stensil terbina dalam ke My Shapes ({ $done }/{ $total })…
+file = Fail
+files-you-open-will-appear-here = Fail yang anda buka akan muncul di sini.
+fill = Isian
+filled-arrow-plain = Anak Panah Terisi (Biasa)
+filled-circle = Bulatan Terisi
+filled-square = Segi Empat Sama Terisi
+filter-pdf = PDF (dokumen)
+filter-png = PNG (imej raster)
+filter-svg = SVG (grafik vektor)
+find = Cari
+find-any-character = Mana-mana Aksara
+
+find-caret-character = Aksara Sirkumfleks
+
+find-ellipsis = Cari…
+
+find-manual-return = Pemisah Baris Manual
+
+find-next = Cari Seterusnya
+
+find-not-found = Rentetan carian tidak ditemui.
+
+find-optional-hyphen = Sempang Pilihan
+
+find-shape-data = Data bentuk
+
+find-shape-name = Nama bentuk
+
+find-shape-text = Teks bentuk
+
+find-tab-character = Aksara Tab
+
+find-user-defined-cell = Sel Takrifan Pengguna
+
+find-what = Cari apa:
+
+find-whole-words-only = Cari perkataan penuh sahaja
+
+fine-dash = Sempang Halus
+fine-dot = Titik Halus
+first-page = Halaman pertama
+fit-page-window-tip = Muatkan halaman ke tetingkap semasa.
+fit-the-page-width-in-the-window = Muatkan lebar halaman dalam tetingkap
+fit-the-whole-page-in-the-window = Muatkan keseluruhan halaman dalam tetingkap
+fit-to-contents = Muat kepada Kandungan
+flip = Balik
+flip-horizontal = Balik Mengufuk
+flip-vertical = Balik Menegak
+font = Fon
+font-decrease = Kurangkan Saiz Fon
+font-decrease-tip = Kurangkan saiz fon
+font-increase = Tambahkan Saiz Fon
+font-increase-tip = Tambahkan saiz fon
+font-launcher-tip = Fon (F11)
+fonts-loading = Memuatkan fon…
+font-size = saiz fon
+font-size-tip = Saiz fon
+foreground = Latar Depan
+fork-ring = Garpu + Cincin
+format-painter = Salin Format
+format-painter-cancelled = salin format dibatalkan
+format-painter-click-a-shape-to = salin format: klik bentuk untuk menggunakan pemformatan bentuk { $sid }
+format-painter-click-shapes-to-a = salin format: klik bentuk untuk menggunakan pemformatan bentuk { $sid } (Esc untuk tamat)
+format-shape = Format Bentuk
+format-shape-fill = Format Isian Bentuk…
+format-shape-line = Format Garis Bentuk…
+format-shape-menu = Format Bentuk…
+format-shape-text = Format Teks Bentuk…
+found-in = Ditemui dalam: { $page }, { $shape }
+
+freeform = Bentuk Bebas
+freeform-drag-on-the-page-to-dra = Bentuk Bebas: seret pada halaman untuk melukis geometri bebas (Esc untuk tamat)
+freeform-off = bentuk bebas dimatikan
+freeform-shape-id = bentuk bebas { $id }
+freeform-shape-created-segs-segm =
+    { $segs ->
+       *[other] bentuk bebas dicipta ({ $segs } segmen — seret pemegang bucu untuk menyuntingnya)
+    }
+freeform-stroke-too-short-to-dra = lejang bentuk bebas terlalu pendek untuk dilukis
+glue = Lekat
+glue-to = Lekat kepada:
+go = Pergi
+gradient-horiz = Gradien Mengufuk
+gradient-radial = Gradien Jejari
+gradient-vert = Gradien Menegak
+grid = Grid
+group = Kumpulan
+group-breadcrumb = Halaman › { $names }
+group-flyout =   Kumpulan  ›
+group-needs-2-shapes-on-the-page = Kumpulan memerlukan 2+ bentuk pada halaman
+group-the-selection-one-undo-ste = Kumpulkan pemilihan (satu langkah buat asal; bersarang ke dalam kumpulan sedia ada)
+grow-with-the-members-planned = Membesar bersama ahli — dirancang
+guide-added-horizontal = panduan mengufuk pada { $v } ditambah
+guide-added-point = titik panduan pada { $v } ditambah
+guide-added-vertical = panduan menegak pada { $v } ditambah
+guide-id = panduan { $id }
+guides = Panduan
+guides-planned-113-s-objects-exi = Panduan — dirancang (objek #113 sudah wujud; suis dirancang)
+heading-style = Gaya Pengepala
+heading-style-gallery-planned = Galeri gaya pengepala — dirancang
+height = Tinggi
+height-not-resized-guard = tinggi tidak diubah saiz: { $g } (lebar sahaja)
+help = Bantuan
+
+help-about = Bantuan / Perihal
+high-192-dpi = Tinggi (192 dpi)
+highlight-members = Sorot Ahli
+hl-address = Alamat
+hl-description = Penerangan
+hl-subaddress = Sub-alamat
+home = Laman Utama
+hyperlink = Hiperpautan
+hyperlink-menu = Hiperpautan…
+hyperlink-new = Baharu…
+hyperlink-pages = Halaman…
+hyperlinks = Hiperpautan
+illustrations = Ilustrasi
+increase-indent = Tambahkan Inden
+info = Maklumat
+inherited = diwarisi
+inherited-from-the-shape-s-maste = Diwarisi daripada induk bentuk — sunting ia untuk menulis gantinya pada bentuk ini
+insert = Selit
+insert-a-png-or-jpeg-picture-fro = Selitkan gambar PNG atau JPEG daripada fail
+insert-page = Selit Halaman…
+insert-pages = Halaman
+inspect-drawing = Periksa Lukisan…
+italic = Condong
+justify = Rata Kiri-Kanan
+keytip-unavailable = { $key } tidak tersedia
+label-a-choice-cannot-contain = { $label }: pilihan tidak boleh mengandungi ';'
+label-dialog-planned-for-a-later = Dialog { $label } — dirancang untuk tahap kemudian
+label-not-a-number = { $label }: bukan nombor
+landscape = Mendatar
+language = Bahasa
+language-name = Bahasa Melayu
+language-settings-planned = Tetapan bahasa — dirancang
+launch-renderer-failed = Renderer grafik gagal dimulakan, jadi aplikasi tidak dapat bermula. Butiran: { $details }
+lasso-select = Pilihan Lasso
+lasso-select-drag-a-freehand-tra = Pilihan Lasso: seret laluan bebas di sekeliling bentuk (Esc untuk tamat)
+lasso-select-off = pilihan lasso dimatikan
+lasso-selected-n-shape-s =
+    { $n ->
+       *[other] lasso memilih { $n } bentuk
+    }
+last-page = Halaman terakhir
+layer = Lapisan
+layer-composite-failed = lapisan { $id }: { $e }
+layer-ix-fallback = lapisan { $ix }
+layers = Lapisan
+
+layers-planned = Lapisan — dirancang
+
+layout = Susun Atur
+layout-options = Pilihan Susun Atur
+layout-options-planned = Pilihan susun atur — dirancang
+layout-size = Saiz Susun Atur
+layout-size-planned = Saiz susun atur — dirancang
+layout-spacing-planned = Jarak susun atur — dirancang
+legend = Legenda
+legends-m6-visio-paints-legend-o = Legenda (M6; Visio lukis Legenda pada Selit, bukan pada Data)
+line = Garis
+line-color-label = Warna garis
+line-jump-factor-set = saiz lompatan garis ×{ $factor }
+line-jumps = Lompatan Garis
+line-jumps-hidden = lompatan garis disembunyikan
+line-jumps-shown = lompatan garis dipaparkan
+line-move-refused-reason = gerakan garis ditolak: { $reason }
+line-moved-but-name-is-formula-d = garis digerakkan, tetapi { $name } dikawal formula dan dikekalkan
+line-tool = Alat Garis
+line-tool-planned = Alat garis — dirancang
+line-weight = Ketebalan garis
+link-data-done = Memautkan { $linked } daripada { $total } bentuk mengikut { $field }
+link-data-failed-e = Pautan gagal: { $e }
+link-data-heading = Pautkan baris set rekod pada bentuk
+link-data-match-by = Padankan mengikut medan data bentuk:
+link-data-match-hint = Medan yang nilainya sepadan dengan kunci set rekod
+link-data-none = Tiada bentuk sepadan dengan { $field } — tiada apa-apa dipautkan
+link-data-recordset = Set rekod:
+link-data-run = Paut
+link-data-tip = Pautkan Data pada Bentuk — pautkan baris set rekod pada bentuk melalui medan data bentuk yang sepadan
+link-data-to-shapes = Pautkan Data pada Bentuk
+link-data-unmatched =
+    { $count ->
+       *[other] { $count } bentuk tidak membawa nilai sepadan:
+    }
+link-data-unmatched-no-value = halaman { $page } bentuk { $shape }: tiada nilai { $field }
+link-data-unmatched-value = halaman { $page } bentuk { $shape }: { $value }
+links = Pautan
+location = Lokasi
+lock-container = Kunci Bekas
+lock-is-set-protection-section = { $lock } ditetapkan (bahagian Protection)
+lock-the-container-against-membe = Kunci bekas daripada suntingan keahlian — dirancang
+long-arrow = Anak Panah Panjang
+long-dash = Sempang Panjang
+macro-record-tip = Tiada makro sedang dirakam.
+macro-security = Keselamatan Makro
+macro-security-m7 = Keselamatan makro — M7
+macros = Makro
+macros-arrive-with-m7-vba-vsdm-m = makro tiba dengan M7 (tahap VBA/.vsdm)
+manage-reports = Urus Laporan
+margins = Jidar
+markup = Tanda
+markup-tracking-planned-no-marku = Penjejakan tanda — dirancang (belum ada model tanda)
+master = Induk
+master-armed-click-place = induk { $id } disiapkan — klik kanvas untuk meletakkannya
+master-mid = induk { $mid }
+match-case = Padankan huruf besar kecil
+
+match-character-width = Padankan lebar aksara
+
+member-highlight-off = sorotan ahli dimatikan
+member-highlight-on = sorotan ahli dihidupkan
+membership = Keahlian
+metric-stencils = Stensil Metrik
+middle = Tengah
+more-shapes = Lagi Bentuk
+move-container-and-members = gerakkan bekas dan ahli
+move-down = Turunkan
+move-line-endpoint-shape-shape-i = gerakkan titik hujung garis (bentuk { $shape_id })
+move-shapes = gerakkan bentuk
+move-up = Naikkan
+my-shapes = My Shapes
+my-shapes-tip = Buka stensil daripada folder My Shapes anda
+my-templates = Templat Saya
+my-templates-tip = Simpan .vstx dalam { $path } untuk menyenaraikannya di sini.
+name = Nama
+name-page-id = { $name } (halaman { $id })
+name-u-master-id = { $name_u } (induk { $id })
+new-background-page = Halaman Latar Belakang Baharu
+new-blank-drawing = Lukisan kosong baharu
+new-blank-drawing-unsaved = lukisan kosong baharu (belum disimpan)
+new-choice = pilihan baharu
+new-drawing-from-name = lukisan baharu daripada { $name }
+new-page = Halaman Baharu
+new-page-note = Klik templat untuk memulakan lukisan baharu. Templat terbina dalam sentiasa tersedia; templat dalam talian dimuat turun ke My Shapes pada penggunaan pertama.
+new-window = Tetingkap Baharu
+new-window-planned-single-window = Tetingkap baharu — dirancang (hari ini satu tetingkap)
+next-comment = Komen Seterusnya
+next-comment-planned = Komen seterusnya — dirancang
+next-page = Halaman seterusnya
+no-background = Tiada latar belakang
+no-background-pages-right-click = Tiada halaman latar belakang. Klik kanan tab halaman dan pilih "Tetapkan sebagai Latar Belakang".
+no-comments-on-this-shape-yet = Belum ada komen pada bentuk ini.
+no-document-open = Tiada dokumen dibuka
+no-formula = Tiada Formula
+no-hyperlinks-on-this-shape = Tiada hiperpautan pada bentuk ini.
+no-keytip-key = tiada keytip { $key }
+no-matching-shapes = Tiada bentuk yang sepadan.
+no-picture-on-the-clipboard = tiada gambar pada papan keratan
+no-shapes = Tiada bentuk.
+no-templates-match = Tiada templat sepadan dengan “{ $q }”.
+none = Tiada
+not-saved-yet = Belum disimpan
+nothing-on-this-page-matches-the = (tiada apa-apa pada halaman ini sepadan dengan kriteria)
+nothing-selected-to-copy = tiada pemilihan untuk disalin
+nothing-to-redo = tiada yang boleh dibuat semula
+nothing-to-undo = tiada yang boleh dibuat asal
+nudge-selection = anjak pemilihan
+numbering = Penomboran
+numbering-planned = Penomboran — dirancang
+nurbs-control-customized-the-e-f = kawalan NURBS disuaikan — titik kawalan formula E digerakkan
+ok = OK
+online-pictures = Gambar Dalam Talian
+online-pictures-planned = Gambar dalam talian — dirancang
+only-png-and-jpeg-pictures-are-s = hanya gambar PNG dan JPEG disokong
+open-2-prong = Garpu Dua Cakar Terbuka
+open-a-visio-file = Buka fail Visio…
+open-and-repair = Buka dan Baiki
+open-and-repair-desc = Buka lukisan yang rosak: jika gagal dibuka, diagnosis pakej dan baiki apa yang selamat
+open-barbed = Terbuka Berduri
+open-circle = Bulatan Terbuka
+open-diamond = Wajik Terbuka
+open-double-chevron-large = Chevron Berganda Terbuka (Besar)
+open-existing-stencil = Buka Stensil Sedia Ada...
+open-failed-e = buka gagal: { $e }
+open-failed-no-pages = buka gagal: { $path } tiada halaman
+open-failed-the-load-worker-died = buka gagal: pekerja pemuatan telah berhenti
+open-file-cta = Buka fail…
+open-file-title = Buka fail
+open-fork = Garpu Terbuka
+open-group-label = Buka { $group_label }
+open-square = Segi Empat Sama Terbuka
+open-stencil-failed-e = buka stensil gagal: { $e }
+open-triangle-convex-base = Segi Tiga Terbuka (Tapak Cembung)
+open-triangle-large = Segi Tiga Terbuka (Besar)
+open-triangle-medium = Segi Tiga Terbuka (Sederhana)
+open-triangle-medium-large = Segi Tiga Terbuka (Sederhana Besar)
+open-triangle-small = Segi Tiga Terbuka (Kecil)
+open-v-tall = V Terbuka (Tinggi)
+open-vsdx-vstx-vssx-ctrl-o = Buka .vsdx / .vstx / .vssx (Ctrl+O)
+open-wide = Terbuka Lebar
+opened-address = dibuka { $address }
+opened-builtin-metric = dibuka { $title } (metrik)
+opened-builtin-myshapes = dibuka { $title } (My Shapes)
+opened-file-with-repairs = dibuka { $file } dengan { $count ->
+   *[other] { $count } pembaikan
+  }
+opened-group = Kumpulan { $name } dibuka — Esc atau Tutup Kumpulan untuk kembali
+opened-path = dibuka { $path }
+opened-stencil-stem = dibuka stensil { $stem }
+opening-file = Membuka { $name }…
+operations = Operasi
+options = Pilihan
+options-advanced = Lanjutan
+options-autorecover-location = Lokasi fail AutoRecover:
+options-autorecover-location-hint = Biarkan kosong untuk menggunakan lokasi lalai.
+options-customize-ribbon = Suaikan Pita
+options-default-marker = (lalai)
+options-editing-languages = Pilih Bahasa Penyuntingan
+options-editing-languages-planned = Bahasa penyuntingan — dirancang
+options-entry-desc = Buka dialog Pilihan untuk menukar keutamaan aplikasi.
+options-general = Umum
+options-initials = Inisial:
+options-language-save-failed = Gagal menyimpan pilihan bahasa ke cakera — ia terpakai untuk sesi ini sahaja. Pilih OK semula selepas menyemak kebenaran fail.
+options-match-system-locale = Padankan tempatan sistem
+options-minutes = minit
+options-page-desc-addins = Lihat dan urus add-in yang dipasang.
+options-page-desc-advanced = Tetapkan pilihan lanjutan untuk penyuntingan, lukisan dan paparan.
+options-page-desc-customize-ribbon = Tambah atau buang tab dan arahan pada pita.
+options-page-desc-general = Tukar pilihan yang paling kerap digunakan, seperti butiran pengguna dan tema aplikasi.
+options-page-desc-language = Pilih bahasa yang dipaparkan dan disunting oleh aplikasi.
+options-page-desc-proofing = Pilih cara ejaan dibetulkan semasa anda bekerja.
+options-page-desc-quick-access-toolbar = Pilih arahan pada Bar Alat Akses Pantas.
+options-page-desc-save = Pilih cara dokumen disimpan, termasuk tetapan AutoRecover.
+options-proofing = Pembetulan
+options-quick-access-toolbar = Bar Alat Akses Pantas
+options-save-autorecover = Simpan maklumat AutoRecover setiap:
+options-settings-save-failed = Gagal menyimpan tetapan anda ke cakera — ia terpakai untuk sesi ini sahaja. Pilih OK semula selepas menyemak kebenaran fail.
+options-theme = Tema
+options-theme-dark = Gelap
+options-theme-follow-os = Ikut sistem pengendalian
+options-theme-light = Cerah
+options-theme-web-note = Binaan web sentiasa bermula dengan tema cerah; pengesanan tema sistem pengendalian tidak tersedia.
+options-user-name = Nama pengguna:
+orientation = Orientasi
+output-file = Fail keluaran
+page-breaks = Pemisah Halaman
+page-breaks-planned = Pemisah halaman — dirancang
+page-name = Nama halaman
+page-name-is-a-foreground-page-a = halaman { $name } kembali menjadi halaman latar depan
+page-name-marked-as-a-background = halaman { $name } ditanda sebagai latar belakang
+page-not-found = halaman { $sub } tidak ditemui
+page-number = Nombor Halaman
+page-number-field-planned = Medan nombor halaman — dirancang
+page-setup = Sediakan Halaman
+page-setup-menu = Sediakan Halaman…
+page-size = Saiz Halaman
+page-size-iso-ansi-presets-or-cu = Saiz halaman — pratetap ISO/ANSI atau tersuai
+page-size-set = saiz halaman { $w } × { $h }
+page-tab-tooltip = halaman { $n } (id { $id })
+page-width = Lebar Halaman
+paint-formatting-onto-shape-to = gunakan pemformatan pada bentuk { $to }
+painter-cells = { $n } sel pemformatan disalin ke bentuk { $to }
+painter-cells-sticky = { $n } sel pemformatan disalin ke bentuk { $to } (klik lebih banyak bentuk, Esc untuk tamat)
+pan = Pusinggul
+pan-off = alat pusinggul dimatikan
+pan-tip = Alat pusinggul — seret halaman untuk menggerakkan paparan (Esc kembali kepada penuding)
+pan-zoom = Pusinggul & Zum
+pan-zoom-tip = Gambaran keseluruhan halaman — seret segi empat paparan untuk pusinggul, klik di tempat lain untuk memusatkan semula
+
+paragraph = Perenggan
+paragraph-launcher-tip = Perenggan
+paste = Tampal
+pick-an-output-file-first = Pilih fail keluaran dahulu
+picture-copied = gambar disalin ({ $w }×{ $h } px pada { $factor }×)
+picture-inserted = gambar diselitkan ({ $w }×{ $h } px pada { $w_in }×{ $h_in } inci)
+pictures = Gambar
+pointer-tool = Alat Penuding
+pointer-tool-select-and-drag-esc = Alat penuding — pilih dan seret (Esc dari Alat Penghubung)
+portrait = Menegak
+presentation-mode = Mod Persembahan
+preset-sizes = Saiz pratetap
+previous-comment = Komen Sebelumnya
+previous-comment-planned = Komen sebelumnya — dirancang
+previous-page = Halaman sebelumnya
+print-384-dpi = Cetak (384 dpi)
+print-stub = Cetak…
+print-the-current-drawing = Cetak lukisan semasa
+printing-arrives-with-m6 = Pencetakan tiba dengan M6
+proofing = Pembetulan
+protect-drawing = Lindungi Lukisan…
+protection = Perlindungan
+quick-import = Import Pantas
+quick-shapes = Bentuk Pantas
+quick-styles = Gaya Pantas
+rail-export = Eksport
+rail-new = Baharu
+rail-print = Cetak
+re-layout-page = Susun Atur Semula Halaman
+recent = Terkini
+recovery-discard = Buang
+recovery-description = Dokumen berikut telah dipulihkan. Pulihkan satu untuk terus bekerja padanya, atau buang untuk memadam salinan yang dipulihkan.
+recovery-recovered-at = Dipulihkan { $ts }
+recovery-restore = Pulihkan
+repair-report-heading = { $file } dibuka dengan pembaikan:
+
+rectangle-tool = Alat Segi Empat Tepat
+rectangle-tool-planned = Alat segi empat tepat — dirancang
+redo-ctrl-y = Buat Semula (Ctrl+Y)
+redo-l = buat semula: { $l }
+refresh-all = Muat Semula Semua
+release-the-members-and-delete-t = Lepaskan ahli dan padam bekas (satu langkah buat asal)
+remove = Buang
+remove-background-mark = Buang Tanda Latar Belakang
+remove-connection-point-ix = buang titik sambungan { $ix }
+remove-from-quick-shapes = Buang daripada Bentuk Pantas
+removed-from-quick-shapes = dibuang daripada Bentuk Pantas
+rename-page = Namakan Semula Halaman
+rendering-scrim = Sedang memaparkan…
+reorder-pages = Susun Semula Halaman
+reorder-pages-menu = Susun Semula Halaman…
+replace = Ganti
+
+replace-all = Ganti Semua
+
+replace-ellipsis = Ganti…
+
+replace-with = Ganti dengan:
+
+replacements-made = { $count ->
+ *[other] Membuat { $count } penggantian
+}
+
+reply = Balas
+report-definitions-planned = Takrifan laporan — dirancang
+reports = Laporan
+resize-refused-shape-is-protecte = ubah saiz ditolak: bentuk dilindungi
+resolution = Resolusi
+resolution-dpi = Resolusi (dpi):
+review = Semak
+review-new-comment = Komen baharu
+reviewing-pane = Anak Tetingkap Semakan
+reviewing-pane-planned = Anak tetingkap semakan — dirancang
+right-angle-connector = Penghubung Sudut Tegak
+ring = Cincin
+ring-tick = Cincin + Tanda Semak
+rotate-left = Putar ke Kiri
+rotate-left-90 = Putar ke Kiri 90°
+rotate-right = Putar ke Kanan
+rotate-right-90 = Putar ke Kanan 90°
+rotate-shapes = putar bentuk
+rotate-the-selection-90-clockwis = Putar pemilihan 90° mengikut arah jam
+rotate-the-selection-90-counter = Putar pemilihan 90° melawan arah jam
+rounding = Pembundaran
+rtl-text-menu = Teks Kanan-ke-Kiri
+rtl-text-off = teks ditetapkan kiri-ke-kanan
+rtl-text-on = teks ditetapkan kanan-ke-kiri
+ruler-subdivisions = Pembahagian pembaris
+rulers = Pembaris
+save = Simpan
+save-as = Simpan Sebagai
+save-changes = Simpan perubahan?
+save-changes-to-name = Simpan perubahan pada { $name }?
+save-ctrl-s = Simpan (Ctrl+S)
+save-failed-e = simpan gagal: { $e }
+save-new = Simpan & Baharu
+saved-path = disimpan { $path }
+scale = Skala
+screen-96-dpi = Skrin (96 dpi)
+scroll-left = Skrol ke kiri
+
+scroll-right = Skrol ke kanan
+
+search = Cari
+
+search-in = Cari dalam
+
+search-results = Hasil Carian
+search-shapes = Cari Bentuk
+search-templates = Cari Templat
+select = Pilih
+select-a-container-to-disband = Pilih bekas untuk dibubarkan
+select-a-format = Pilih format
+select-a-group-to-ungroup = Pilih kumpulan untuk dinyahkumpul
+select-a-shape-to-copy-formattin = pilih bentuk untuk menyalin pemformatan terlebih dahulu
+select-a-shape-to-edit-its-hyper = Pilih bentuk untuk menyunting hiperpautannya
+select-all = Pilih Semua
+select-by = Pilih mengikut
+select-by-type = Pilih mengikut Jenis
+select-by-type-menu = Pilih mengikut Jenis…
+select-by-type-pick-a-criterion = pilih mengikut jenis: pilih kriteria dan nilai
+select-contents = Pilih Kandungan
+select-every-shape-on-the-page-c = Pilih semua bentuk pada halaman (Ctrl+A)
+select-shapes-by-type-master-or = Pilih bentuk mengikut jenis, induk atau lapisan
+select-the-container-s-members-p = Pilih ahli bekas — dirancang
+select-the-shapes-to-contain-fir = pilih dahulu bentuk untuk dibungkus
+select-two-or-more-shapes-to-ali = pilih dua bentuk atau lebih untuk dijajarkan
+select-value-n-shapes = { $label } ({ $n ->
+   *[other] { $n } bentuk
+})
+selected-all-shapes = semua bentuk dipilih
+selected-n-by-criterion =
+    { $n ->
+       *[other] pilih { $n } bentuk mengikut { $crit }
+    }
+selected-shape-shape-id = bentuk { $shape_id } dipilih
+selection = Pemilihan
+selection-pane = Anak Tetingkap Pemilihan
+selection-pane-planned-112-shell = Anak tetingkap pemilihan — dirancang (kedalaman shell #112)
+send-backward = Hantar ke Belakang
+send-backward-planned = Hantar ke belakang — dirancang
+send-the-drawing-to-a-printer-or = Hantar lukisan ke pencetak atau simpan sebagai PDF.
+send-to-back = Hantar ke Paling Belakang
+set-as-background = Tetapkan sebagai Latar Belakang
+set-connector-route-style = tetapkan gaya laluan penghubung
+set-page-size = tetapkan saiz halaman
+set-proofing-language = Tetapkan Bahasa Pembetulan
+set-proofing-language-planned = Tetapkan bahasa pembetulan — dirancang
+shade-darker-25 = Lebih Gelap 25%
+shade-darker-50 = Lebih Gelap 50%
+shade-lighter-40 = Lebih Cerah 40%
+shade-lighter-60 = Lebih Cerah 60%
+shade-lighter-80 = Lebih Cerah 80%
+shape-behavior-planned = Tingkah laku bentuk — dirancang
+shape-data = Data Bentuk
+shape-data-menu = Data Bentuk…
+shape-data-window = Tetingkap Data Bentuk
+shape-data-window-m6 = Tetingkap data bentuk (M6)
+shape-design = Rekaan Bentuk
+shape-dup-id-connected-to-sid-au = bentuk { $dup_id } disambungkan ke { $sid } (AutoSambung)
+shape-effects-planned = Kesan bentuk — dirancang
+shape-extensions = Lanjutan bentuk
+shape-fill-color = Warna isian bentuk
+shape-handles = Pemegang bentuk
+shape-id-fallback = Helaian.{ $id }
+
+shape-id-s-alignment-box = kotak penjajaran bentuk { $id }
+shape-id-s-connection-point = titik sambungan bentuk { $id }
+shape-id-s-extension = lanjutan bentuk { $id }
+shape-id-s-handle = pemegang bentuk { $id }
+shape-id-s-vertex = bucu bentuk { $id }
+shape-intersections = Persilangan bentuk
+shape-name = Nama Bentuk
+shape-name-tip = Namakan semula bentuk yang dipilih — dirancang
+shape-protection-planned = Perlindungan bentuk — dirancang
+shape-report = Laporan Bentuk
+shape-reports-planned = Laporan bentuk — dirancang
+shape-sid = bentuk { $sid }
+shape-styles = Gaya Bentuk
+shape-text = Teks bentuk
+shape-type = Jenis bentuk
+shape-vertices = Bucu bentuk
+shapes = Bentuk
+shapesheet-name = ShapeSheet — { $name }
+shapesheet-scope-document = Dokumen
+shapesheet-scope-page = Halaman
+shapesheet-scope-shape = Bentuk
+share = Kongsi
+share-a-copy = Kongsi Salinan…
+share-a-copy-of-the-drawing = Kongsi salinan lukisan
+share-a-copy-of-the-drawing-with = Kongsi salinan lukisan dengan orang lain.
+sharing-arrives-with-m6 = Perkongsian tiba dengan M6
+short-dash = Sempang Pendek
+show = Papar
+show-connection-points-planned-m = Papar titik sambungan — dirancang (dialihkan daripada Papar; Visio senaraikannya di sini)
+show-hide = Papar/Sembunyi
+show-hide-comments = Papar/Sembunyi Komen
+show-hide-comments-planned-view = Papar/sembunyi komen — dirancang (suis Paparan disambung hari ini)
+show-hide-data-graphics-on-the-p = Papar/sembunyi grafik data pada halaman (M6)
+show-markup = Papar Tanda
+show-markup-planned = Papar tanda — dirancang
+show-shapesheet = Papar ShapeSheet
+show-shapesheet-menu-tip = Papar ShapeSheet bentuk, halaman atau dokumen
+size = Saiz
+size-cell-is-formula-driven-f = { $size_cell } dikawal formula ({ $f })
+size-position = Saiz & Kedudukan
+size-position-tip = Papar dan sunting kedudukan, saiz dan sudut pemilihan
+size-pt = Saiz (pt)
+size-the-container-to-its-member = Saizkan bekas mengikut ahlinya — dirancang
+slanted-tick = Tanda Semak Condong
+slide-show = Persembahan Slaid
+slide-show-f5 = Persembahan Slaid (F5)
+slot-background-1 = Latar Belakang 1
+slot-background-2 = Latar Belakang 2
+slot-text-1 = Teks 1
+slot-text-2 = Teks 2
+small-arrow = Anak Panah Kecil
+snap = Snap
+snap-conn-points = Titik sambungan
+snap-dynamic-grid = Grid dinamik
+snap-glue = Snap & Lekat
+snap-glue-page = Halaman
+snap-strength = Kekuatan snap
+snap-strength-note = Kekuatan dalam piksel skrin dan terpakai bagi setiap sasaran snap. Ia disimpan untuk aplikasi ini, bukan dalam lukisan.
+snap-to = Snap kepada:
+snapglue-note = Tetapan disimpan dalam lukisan. Panduan sebagai sasaran tiba dengan #113; lekat penghubung dengan #108.
+solid = Pepejal
+sp-angle = Sudut putaran
+sp-begin-x = Mula X
+sp-begin-y = Mula Y
+sp-end-x = Tamat X
+sp-end-y = Tamat Y
+sp-height = Tinggi bentuk
+sp-length = Panjang garis
+sp-member-position-read-only = Kedudukan ahli kumpulan disunting di dalam kumpulannya
+sp-no-selection = Pilih bentuk untuk melihat saiz dan kedudukannya
+sp-refused = Tidak diubah: { $reason }
+sp-undo-angle = Putar bentuk { $shape }
+sp-undo-position = Letakkan bentuk { $shape }
+sp-width = Lebar bentuk
+sp-x = Kedudukan X
+sp-y = Kedudukan Y
+spacing = Jarak
+special = Khas
+
+spell-add = Tambah
+spell-change = Tukar
+spell-change-all = Tukar Semua
+spell-check-complete = Semakan ejaan selesai.
+spell-dict-failed = Kamus ejaan gagal dimuatkan.
+spell-dialog-title = Semak Ejaan
+spell-ignore = Abaikan
+spell-ignore-all = Abaikan Semua
+spell-no-suggestions = Tiada cadangan
+spell-not-in-dictionary = Tiada dalam kamus:
+spell-shape-counter = Bentuk {$n} daripada {$total}
+spell-suggestions = Cadangan:
+spelling = Ejaan
+spelling-tip = Ejaan (F7)
+splash-wordmark = tarahi
+split = Pisah
+split-view-planned = Paparan pisah — dirancang
+ss-empty-sheet = ShapeSheet ini tiada sel.
+ss-section-1d-endpoints = Titik Hujung 1-D
+ss-section-additional-cells = Sel Tambahan
+ss-section-connection-points = Titik Sambungan
+ss-section-control-points = Titik Kawalan
+ss-section-document-properties = Sifat Dokumen
+ss-section-fill-gradient-stops = Hentian Gradien Isian
+ss-section-geometry-n = Geometri { $ix }
+ss-section-layer-membership = Keahlian Lapisan
+ss-section-line-gradient-stops = Hentian Gradien Garis
+ss-section-page-layout = Susun Atur Halaman
+ss-section-page-properties = Sifat Halaman
+ss-section-print-setup = Persediaan Cetakan
+ss-section-ruler-grid = Pembaris & Grid
+ss-section-shape-data = Data Bentuk
+ss-section-smart-tags = Tag Pintar
+ss-section-text-fields = Medan Teks
+ss-section-text-transform = Transformasi Teks
+ss-section-user-defined-cells = Sel Takrifan Pengguna
+ss-shape-not-found = bentuk tidak ditemui
+ss-view-formulas = Formula
+ss-view-formulas-tip = Papar formula setiap sel
+ss-view-values = Nilai
+ss-view-values-tip = Papar nilai terkira setiap sel
+stamp-tool = Alat Setem
+stamp-tool-planned = Alat setem — dirancang
+start-an-empty-drawing = Mulakan lukisan kosong
+start-an-empty-drawing-on-a-lett = Mulakan lukisan kosong pada halaman saiz Letter.
+start-an-empty-us-letter-drawing = Mulakan lukisan kosong Letter AS (Ctrl+N)
+status = Status
+stealth-dart = Dart Senyap
+stencil = Stensil
+stencil-fallback = stensil
+stencil-stem-is-already-open-exp = stensil { $stem } sudah dibuka — dikembangkan
+straight-connector = Penghubung Lurus
+strikethrough = Coret
+style = Gaya
+style-gallery-planned = Galeri gaya — dirancang
+styles = Gaya
+sub-address-page = Halaman sub-alamat
+svg-copied-n-bytes-vector-paste = SVG disalin ({ $n } bait, vektor — tampal ke dalam penyunting yang menerima teks SVG)
+swap-portrait-landscape-swaps-wi = Tukar menegak/mendatar (menukar lebar dan tinggi)
+switch-documents-the-tab-strip-s = Tukar dokumen — menu Tetingkap jalur tab melakukannya hari ini (#192)
+switch-windows = Tukar Tetingkap
+switched-to-name = bertukar ke { $name }
+symbol = Simbol
+symbol-planned = Simbol — dirancang
+table-cell-delete-refused = padam sel ditolak: sel jadual sebahagian daripada gridnya
+table-cell-resize-refused = ubah saiz sel ditolak: saiz sel jadual dimiliki grid — mengubah saiz baris atau lajur belum disokong
+table-cell-move-refused = gerak sel ditolak: kedudukan sel jadual dimiliki grid
+table-cells-skipped-in-container-move = { $n ->
+   *[other] gerakan bekas melangkau { $n } sel jadual — kedudukannya dimiliki grid
+}
+table-mixed-selection-refused = gerakan ditolak: pemilihan mengandungi sel jadual — nyahpilih sel untuk menggerakkan yang selebihnya
+table-ungrouped-one-way = jadual dinyahkumpul: sel kini segi empat tepat biasa — grid sudah tiada dan pengumpulan semula tidak akan memulihkan jadual
+tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — per rajah serasi Visio secara cleanroom
+task-panes = Anak Tetingkap Tugas
+task-panes-tip = Papar atau sembunyikan anak tetingkap tugas (Pusinggul & Zum, Saiz & Kedudukan)
+tell-me = Beritahu Saya
+tell-me-tip = Beritahu Saya (Alt+Q)
+tell-me-what-you-want-to-do = Beritahu saya apa yang anda mahu lakukan
+tellme-in-this-document = Dalam dokumen ini
+template-download-deferred = { $name } selesai dimuat turun — pilihnya semula daripada galeri apabila anda sedia.
+template-download-failed-e = Muat turun templat gagal: { $e }
+template-download-in-progress = Muat turun templat sedang berjalan.
+template-download-tip = Belum dimuat turun — klik untuk mendapatkannya daripada galeri templat awam Microsoft.
+template-open-tip = Mulakan lukisan baharu daripada templat ini.
+template-storage-missing = Tiada lokasi storan templat — My Shapes tidak tersedia.
+text = Teks
+text-align-left = Jajar Kiri
+text-align-right = Jajar Kanan
+text-box = Kotak Teks
+text-case = Tukar Huruf Besar Kecil
+text-case-all-caps = Semua Huruf Besar
+text-case-capitalize-each-word = Besarkan Setiap Perkataan
+text-case-normal = Biasa
+
+text-case-small-caps = Kapital Kecil
+
+text-color = Warna Teks
+text-color-tip = Warna teks pemilihan
+text-direction = Arah Teks
+
+text-direction-planned = Arah Teks — dirancang
+
+text-field = Medan Teks
+text-shapes-planned = Bentuk teks — dirancang
+text-tool = Alat Teks
+text-tool-planned-double-click-e = Alat teks — dirancang (klik dua kali menyunting teks hari ini)
+the-current-drawing-has-unsaved = Lukisan semasa mempunyai perubahan yang tidak disimpan.
+the-drawing = lukisan
+the-grid = grid
+the-last-page-cannot-be-deleted = halaman terakhir tidak boleh dipadam
+the-link-has-no-address = pautan tiada alamat
+the-picture-could-not-be-decoded = gambar tidak dapat dinyahkod
+the-picture-lands-on-the-clipboa = Gambar dimasukkan ke papan keratan sebagai bitmap PNG.
+the-svg-markup-lands-on-the-clip = Tanda SVG dimasukkan ke papan keratan sebagai teks vektor.
+theme-variants-planned = Varian tema — dirancang
+themes = Tema
+themes-planned-gallery-folds-bro = Tema — dirancang (galeri merangkumi Layar Imbas untuk Tema serta Warna/Kesan/Penghubung Tema)
+thesaurus = Tesaurus
+thesaurus-planned = Tesaurus — dirancang
+this-page-is-itself-a-background = (halaman ini sendiri ialah halaman latar belakang)
+this-page-renders-behind = Halaman ini dipaparkan di belakang:
+tick = Tanda Semak
+tick-chevron = Tanda Semak + Chevron
+tick-dot = Tanda Semak + Titik
+tick-double-chevron = Tanda Semak + Chevron Berganda
+tick-ring = Tanda Semak + Cincin
+tint-the-container-s-members-whi = Warnakan ahli bekas semasa ia dipilih
+title = Tajuk
+title-planned = Tajuk — dirancang
+to-page = Ke Halaman
+toggle-member-highlight = togol sorotan ahli
+tools = Alat
+track-markup = Jejak Tanda
+translate = Terjemah
+translate-planned = Terjemah — dirancang
+transparent-background = Latar belakang lutsinar
+triple-tick = Tanda Semak Tiga
+triple-tick-dot = Tanda Semak Tiga + Titik
+triple-tick-ring = Tanda Semak Tiga + Cincin
+try-header = Cuba
+try-page-orientation = Ubah orientasi halaman
+try-grid = Hidupkan atau matikan grid
+try-whole-page = Zum ke seluruh halaman
+try-connectors = Lukis penghubung antara bentuk
+underline = Garis Bawah
+undo-add-choice = tambah pilihan { $name } { $v }
+undo-add-connector = tambah penghubung { $id }
+undo-add-n-to-container =
+    { $n ->
+       *[other] tambah { $n } bentuk ke bekas { $c }
+    }
+undo-align-what = jajar { $what }
+undo-apply-container-style = gunakan gaya bekas { $style }
+undo-autoconnect = AutoSambung bentuk { $id }
+undo-ctrl-z = Buat Asal (Ctrl+Z)
+undo-delete-n-shapes =
+    { $n ->
+       *[other] padam { $n } bentuk
+    }
+undo-delete-shape = padam bentuk { $id }
+undo-disband-container =
+    { $n ->
+       *[other] bubar bekas ({ $n } ahli dibebaskan)
+    }
+undo-fill-bkgnd = tetapkan latar belakang isian
+undo-fill-color = tetapkan warna isian
+undo-glue-connector = lekat penghubung { $sid } { $end }
+undo-l = buat asal: { $l }
+undo-line-color = tetapkan warna garis
+undo-move-connector = gerakkan penghubung { $id }
+undo-move-endpoint = gerakkan titik hujung { $end }
+undo-move-guide = gerakkan panduan { $id }
+undo-move-line-shape = gerakkan bentuk garis { $id }
+undo-move-shape = gerakkan bentuk { $id }
+undo-move-vertex = gerakkan bucu { $n }
+undo-resize-shape = ubah saiz bentuk { $id }
+undo-set-cell = tetapkan { $name }
+undo-set-section-cell = tetapkan { $section }.{ $cell }
+undo-text-align = tetapkan penjajaran perenggan
+undo-text-bold = togol tebal
+undo-text-bullets = togol butir
+undo-text-case = tetapkan huruf besar kecil
+undo-text-font = tetapkan fon
+undo-text-indent = tetapkan inden perenggan
+undo-text-italic = togol condong
+undo-text-size = tetapkan saiz fon
+undo-text-strikethrough = togol coret
+undo-text-underline = togol garis bawah
+undo-ungroup-n =
+    { $n ->
+       *[other] nyahkumpul { $n } kumpulan
+    }
+unglue-connectors =
+    { $n ->
+       *[other] nyahlekat { $n } penghubung
+    }
+ungroup = Nyahkumpulan
+ungroup-the-selected-group-s = Nyahkumpulkan kumpulan yang dipilih
+unsaved-changes = Perubahan tidak disimpan
+untitled = Tanpa Tajuk
+use-relative-paths-for-hyperlink = Guna laluan relatif untuk hiperpautan
+value = Nilai:
+variant-colors-planned = Warna varian — dirancang
+variant-connectors-planned = Penghubung varian — dirancang
+variant-effects-planned = Kesan varian — dirancang
+variants = Varian
+vba-arrives-with-m7-vsdm = VBA tiba dengan M7 (.vsdm)
+vector-svg = Vektor (SVG)
+vertex-drag-refused = seretan bucu ditolak: { $cell } dikawal formula — sunting formula untuk mengubahnya
+vertical-scrollbar = Bar Skrol Menegak
+vertical-size = Saiz menegak:
+
+view = Paparan
+view-code = Lihat Kod
+view-code-tip = Sunting kod kawalan — M7 (VBA)
+views = Paparan
+visio-drawing = Lukisan Visio
+visio-stencil = Stensil Visio
+visio-template = Templat Visio
+visio-vsdx-family = Visio (Keluarga VSDX)
+visual-aids = Bantuan Visual
+visual-basic = Visual Basic
+weight = Ketebalan
+went-to-page = pergi ke halaman { $sub }
+whole-page = Seluruh Halaman
+wide-arrow = Anak Panah Lebar
+width = Lebar
+width-not-resized-guard = lebar tidak diubah saiz: { $g } (tinggi sahaja)
+window = Tetingkap
+window-n = Tetingkap { $n }
+word-count = Kiraan Perkataan
+word-count-planned = Kiraan perkataan — dirancang
+worker-lost = pekerja hilang
+wrap-the-selection-in-this-conta = Bungkus pemilihan dalam gaya bekas ini
+x-cancel-placement = x batalkan penempatan
+zoom = Zum
+zoom-in = Zum Masuk
+zoom-in-tip = Zum masuk
+zoom-level-tip = Aras zum. Klik untuk membuka kotak dialog Zum.
+zoom-menu = Zum…
+zoom-out = Zum Keluar
+zoom-out-tip = Zum keluar
+zoom-percent = Peratus:
+zoom-to-selection-shift-z = Zum ke pemilihan (Shift+Z)
 
 
 ## ########## Resource: app ###############
@@ -13418,6 +17691,1432 @@ zoom-out = Уменьшить
 zoom-out-tip = Уменьшить
 zoom-percent = Процент:
 zoom-to-selection-shift-z = Масштаб по выделению (Shift+Z)
+
+
+## ########## Resource: app ###############
+
+### Tarahi arayüz dizgeleri — Türkçe.
+###
+### Tanıtıcılar locales/en/app.ftl ile birebir eşleşir (aynı küme, aynı
+### sıra); bu dosya yalnızca değerleri taşır. Burada bir ileti eksikse
+### arayüz İngilizce satıra döner ve geçit denetimi başarısız olur.
+### Makine tarafından yazılmış ilk geçiş — henüz anadil gözden geçirmesi yapılmadı.
+a-ruler-subdivision = bir cetvel alt bölümü
+a-shape-intersection = bir şekil kesişimi
+about-name = Tarahi
+about-tarahi = Tarahi Hakkında
+accent-1 = Vurgu 1
+accent-2 = Vurgu 2
+accent-3 = Vurgu 3
+accent-4 = Vurgu 4
+accent-5 = Vurgu 5
+accent-6 = Vurgu 6
+action-deferred = { $what } ertelendi: { $why }
+action-display-only = { $what } yalnızca görüntüleme amaçlıdır
+active = Etkin
+add = Ekle
+add-a-comment = Yorum ekle
+add-connection-point-next-ix-on = { $hit } şekline { $next_ix } bağlantı noktası ekle
+add-in-hosting-arrives-with-m8 = Eklenti barındırma M8 ile geliyor
+add-ins = Eklentiler
+add-line-jumps-to = Şunlara çizgi atlama ekle:
+
+add-name-prop-row-test = { $name } özellik satırı ekle (test)
+add-to-new-container = Yeni Kapsayıcıya Ekle
+add-to-quick-shapes = Hızlı Şekillere Ekle
+add-to-underlying-container = Temel Kapsayıcıya Ekle
+added-to-quick-shapes = Hızlı Şekillere eklendi
+advanced = Gelişmiş
+align-against-the-page-instead-o = Birincil seçim yerine sayfaya göre hizala
+align-bottom = Alt
+align-bottom-edges = Alt kenarları hizala
+align-bottom-kind = alt
+align-center = Ortaya Hizala
+align-horizontal-middles = Yatay ortaları hizala
+align-left = Sol
+align-left-edges-first-selected = Sol kenarları hizala (ilk seçilen veya sayfa)
+align-right = Sağ
+align-right-edges = Sağ kenarları hizala
+align-top = Üst
+align-top-edges = Üst kenarları hizala
+align-top-kind = üst
+align-vertical-centers = Dikey merkezleri hizala
+align-word-bottom = alt
+align-word-centers = merkezler
+align-word-left = sol
+align-word-middles = ortalar
+align-word-right = sağ
+align-word-top = üst
+aligning-to-the-first-selected-s = ilk seçilen şekle hizalanıyor
+aligning-to-the-page = sayfaya hizalanıyor
+alignment-and-spacing-hints-whil = Sürüklerken hizalama ve aralık ipuçları
+alignment-boxes = Hizalama kutuları
+all-categories = Tümü
+all-changes-saved = Tüm değişiklikler kaydedildi
+all-pages = Tüm sayfalar
+
+all-pages-page-count = Tüm sayfalar ({ $page_count })
+already-aligned = zaten hizalı
+applies-to-the-ribbon-menus-and = Şerit, menüler ve iletişim kutuları için geçerlidir. Çizim metni etkilenmez.
+apply = Uygula
+apply-custom-size = Özel boyutu uygula
+area-select = Alan Seçimi
+area-select-planned = Alan Seçimi — planlandı (#628)
+arrange = Düzenle
+arrange-all = Tümünü Düzenle
+arrange-windows-planned = Pencereleri düzenle — planlandı
+assign-a-background-page-behind = Bu sayfanın arkasına bir arka plan sayfası ata
+auto-layout-planned = Otomatik yerleşim — planlandı
+auto-page-size-planned = Otomatik sayfa boyutu — planlandı
+auto-size = Otomatik Boyut
+autoadd-pick = Bir şekil ekle (Hızlı Şekiller)
+autoconnect = Otomatik Bağlan
+autoconnect-needs-a-2d-shape = Otomatik Bağlan 2B bir şekil gerektirir
+autoconnect-tip = Otomatik Bağlan özelliğini açın veya kapatın. Özellik açıkken bir Otomatik Bağlan okuna tıklamak bir kopya oluşturur ve bağlar.
+autocorrect-options = Otomatik Düzeltme Seçenekleri
+autocorrect-options-planned = Otomatik Düzeltme seçenekleri — planlandı
+autolink-after-refresh = Yenilemeden Sonra Otomatik Bağlama
+autolink-after-refresh-tip = Yenilemeden Sonra Otomatik Bağlama — planlandı (#604)
+automatic-resize = Otomatik Boyutlandırma
+auto-link-done =
+    { $rows ->
+       *[other] { $keys } anahtarına göre { $rows } satır otomatik bağlandı
+    }
+auto-link-failed-recordset-e = { $name }: { $e }
+auto-link-none = { $fields } ile eşleşen şekil yok — hiçbir şey bağlanmadı
+auto-link-recordset =
+    { $total ->
+       *[other] { $name }: { $field } ile { $total } şekilden { $linked } tanesi bağlandı
+    }
+auto-link-shared = sayfa { $page } şekil { $shape }: { $columns } birden çok kayıt kümesi tarafından üretildi — son bağlantının değerleri geçerli olur
+auto-link-tip = Otomatik Bağlama — tek seferlik: aynı adlı şekil verisi alanında anahtarı taşıyan şekillere kayıt kümesi satırlarını eşleştirir
+automatically-link = Otomatik Bağla
+background = Arka Plan
+background-cleared = arka plan kaldırıldı
+background-page-name = arka plan sayfası: { $name }
+background-pages = Arka Plan Sayfaları
+backgrounds = Arka Planlar
+behavior = Davranış
+blank-drawing = Boş çizim
+builtin-template-tip = Bu yerleşik şablondan yeni başlıksız bir çizim başlatın — indirme gerekmez.
+builtin-templates = Yerleşik şablonlar
+bold = Kalın
+boolean-shape-operations-planned = Boole şekil işlemleri — planlandı
+border-title = Kenarlık ve Başlık
+borders-titles-planned = Kenarlık ve başlık — planlandı
+bring-forward = Bir Öne Getir
+bring-forward-planned = Bir Öne Getir — planlandı
+bring-to-front = En Öne Getir
+browse = Gözat…
+browse-for-an-existing-visio-pac = Var olan bir Visio paketine göz atın.
+builtin-extracted-summary = Yerleşik kalıplar: { $ok } ayıklandı, { $failed } başarısız oldu — yerleşik kopyalar kullanımda
+builtin-extracted-to = { $n } yerleşik kalıp dosyası My Shapes/Built-ins içine ayıklandı
+builtin-stencil-failed = yerleşik kalıp yüklenemedi: { $title }
+bullets = Madde İşaretleri
+cad-drawing = CAD Çizimi
+cad-drawing-import-planned-later = CAD çizimi içeri aktarma — planlandı (sonraki kilometre taşı)
+callout = Balon
+callouts-planned = Balonlar — planlandı
+cancel = İptal
+category-aws = AWS
+category-azure = Azure
+category-business = İş
+category-engineering = Mühendislik
+category-floor-plans = Kat Planları
+category-flowcharts = Akış Şemaları
+category-general = Genel
+category-networks = Ağlar
+category-schedules = Zaman Çizelgeleri
+category-software-database = Yazılım ve Veritabanı
+cell-is-formula-driven = { $name } formülle denetleniyor ({ $f })
+center = Orta
+change-shape = Şekil Değiştir
+
+change-shape-done = Şekil değiştirildi
+change-shape-done-dropped = { $n ->
+   *[other] Şekil değiştirildi; { $n } bağlantı devralınamadı
+}
+change-shape-pick-a-master = Seçili şekli değiştirmek için bir Master seçin:
+change-shape-pick-a-shape = Önce bir şekil seçin, sonra Şekil Değiştir.
+
+change-shape-tip = Şekil Değiştir (Master'ı değiştirir; metin ve veriler korunur; eşleşen bağlantılar aktarılır)
+chart = Grafik
+charts-planned-later-milestone = Grafikler — planlandı (sonraki kilometre taşı)
+checking-the-clipboard-for-a-pic = panoda resim denetleniyor…
+choose-the-display-language-for = Şerit, menüler ve iletişim kutuları için görüntüleme dilini seçin
+classic-arrow = Klasik Ok
+click-a-shape-to-add-a-connectio = bağlantı noktası eklemek için bir şekle tıklayın
+clipboard = Pano
+clipboard-image-could-not-be-enc = panodaki görüntü kodlanamadı
+clipboard-planned-for-a-later-mi = Pano — sonraki bir kilometre taşı için planlandı
+clipboard-probe-failed = pano yoklaması başarısız oldu
+close = Kapat
+close-group = × Grubu Kapat
+close-stencil = Kalıbı Kapat...
+closed-switched-to-name = kapatıldı; { $name } dosyasına geçildi
+closed-title = { $title } kapatıldı
+code = Kod
+color-blue = Mavi
+color-dark-blue = Koyu Mavi
+color-dark-red = Koyu Kırmızı
+color-green = Yeşil
+color-light-blue = Açık Mavi
+color-light-green = Açık Yeşil
+color-orange = Turuncu
+color-purple = Mor
+color-red = Kırmızı
+color-yellow = Sarı
+combo-font-substituted = { $family } standart bir yazı tipi değil; çizimde Calibri görünür
+combo-name-invalid = Bir yazı tipi adı girin
+combo-pick-or-type = Açılır listeden seçin veya yazmak için kutuya tıklayın
+combo-size-invalid = Boyut, 4 ile 200 pt arasında bir sayı olmalıdır
+color = Renk
+colors = Renkler
+com-add-ins = COM Eklentileri
+comment-add = Yorum Ekle
+comment-add-inline = yorum ekle
+comment-new = Yeni Yorum
+comments = Yorumlar
+comments-on-shape-target-count = { $target } şeklindeki yorumlar ({ $count })
+comments-planned = Yorumlar — planlandı
+configure-snap-and-glue-targets = Yapışma ve yapıştırma hedeflerini yapılandır
+conn-point = Bağl. Nok.
+conn-points = Bağlantı Noktaları
+connection-point-ix-is-inherited = { $ix } bağlantı noktası Master'dan devralındı — orada düzenleyin
+connection-point-ix-removed = { $ix } bağlantı noktası kaldırıldı
+connection-point-ix-selected-del = { $ix } bağlantı noktası seçildi (Delete tuşu kaldırır)
+connection-point-next-ix-added-t = { $hit } şekline { $next_ix } bağlantı noktası eklendi
+connection-point-tool-off = bağlantı noktası aracı kapalı
+connector = Bağlayıcı
+connector-drawn-free-ends = bağlayıcı çizildi (uçlar serbest)
+connector-end-released = bağlayıcı ucu serbest bırakıldı
+connector-glued-at-both-ends = bağlayıcı her iki uçtan yapıştırıldı
+connector-glued-at-one-end = bağlayıcı bir uçtan yapıştırıldı
+connector-glued-shape = bağlayıcı { $id } şekline yapıştırıldı
+connector-glued-shape-point = bağlayıcı { $id } şeklinin bağlantı noktasına yapıştırıldı
+connector-is-glued-at-both-ends = bağlayıcı her iki uçtan yapıştırılmış — serbest bırakmak için yapışma yarıçapının ötesine sürükleyin veya bir ucu ya da şekillerini sürükleyin
+connector-move-refused-reason = bağlayıcı taşıma reddedildi: { $reason }
+connector-moved-release-ends-glu = bağlayıcı taşındı — yapışma yarıçapının ötesinde { $release_ends } yapıştırılmış uç serbest bırakıldı
+connector-stays-glued = bağlayıcı { $id } şekline yapıştırılmış kalıyor
+connector-tool-drag-from-one-sha = Bağlayıcı Aracı: bir şekilden diğerine sürükleyin (bitirmek için Esc)
+connector-tool-status = Bağlayıcı aracı — şekiller veya noktalar arasında bağlayıcı çizin (bitirmek için Esc)
+connector-tool-tip = Bağlayıcı aracı — şekiller veya noktalar arasında bağlayıcı çizin
+connectors = Bağlayıcılar
+connpoint-tool-status = Bağlantı Noktası aracı: bağlantı noktası eklemek için bir şekle tıklayın
+container = Kapsayıcı
+container-flyout =   Kapsayıcı  ›
+container-margins-planned = Kapsayıcı kenar boşlukları — planlandı
+container-style-style-applied = { $style } kapsayıcı stili uygulandı
+container-style-style-not-found = { $style } kapsayıcı stili bulunamadı
+container-styles = Kapsayıcı Stilleri
+container-tools = Kapsayıcı Araçları
+containers = Kapsayıcılar…
+containers-planned = Kapsayıcılar — planlandı
+containers-wrap-tip = Seçimi bir kapsayıcı stiline sarmala
+contgal-prompt = Seçimi bir kapsayıcı stiline sarmala:
+controls = Denetimler
+copy = Kopyala
+copy-as-picture = Resim Olarak Kopyala
+copy-as-picture-failed-e = resim olarak kopyalama başarısız oldu: { $e }
+copy-as-picture-menu = Resim Olarak Kopyala…
+copy-picture = Resmi Kopyala
+copy-planned = Kopyala — planlandı
+copy-the-selection-s-formatting = Seçimin biçimini tıklayacağınız bir sonraki şekle kopyalar; Esc'e kadar boyamaya devam etmek için çift tıklayın
+could-not-open-address-e = { $address } açılamadı: { $e }
+could-not-read-path = { $path } okunamadı: { $e }
+create-a-background-page-planned = Arka plan sayfası oluştur — planlandı (bugün Tasarım ▸ Arka Planlar atıyor)
+create-new-data-graphic = Yeni Veri Grafiği Oluştur
+crow-s-foot = Karga Ayağı
+crow-s-foot-tick = Karga Ayağı + İşaret
+current = Geçerli:
+current-page = Geçerli sayfa
+curve-control-customized-row-row = eğri denetimi özelleştirildi — { $row_ix } satırının rota formülü sürüklenen değerle değiştirildi
+curved-connector = Eğri Bağlayıcı
+custom = Özel
+custom-import = Özel İçeri Aktarma
+custom-import-tip = Özel İçeri Aktarma — planlandı (#605)
+cut = Kes
+cut-planned = Kes — planlandı
+dash = Tire
+dash-dot = Tire-nokta
+dash-dot-dot = Tire-nokta-nokta
+data = Veri
+data-drag-rows-tip = Var olan şekillere veri bağlamak veya yeni bağlantılı şekiller eklemek için satırları sayfaya sürükleyin — planlandı
+data-first-row = İlk satır
+data-graphics = Veri Grafikleri
+data-graphics-m6 = Veri grafikleri (M6)
+data-last-row = Son satır
+data-next-row = Sonraki satır
+data-no-recordsets = Bu belge hiç veri kayıt kümesi taşımıyor.
+data-previous-row = Önceki satır
+data-refresh-all-done = Veriler yenilendi — { $total } kayıt kümesinden { $done } tanesi
+data-refresh-all-failed = { $name }: { $e }
+data-refresh-all-no-sources = Hiçbir kayıt kümesinin adlandırılmış kaynağı yok — Dış Veri penceresinde bir tane adlandırın
+data-refresh-all-skipped = ({ $skipped } tanesi için adlandırılmış kaynak yok — Dış Veri penceresinde bir tane adlandırın)
+data-refresh-conflict-row = Yenileme çakışması — bağlantılı şekilde yerel düzenlemeler var; uzlaştırma bunları korur
+data-refresh-failed-e = Yenileme başarısız oldu: { $e }
+data-refresh-stale = Veriler okunurken çizim değişti — yenilemeyi yeniden çalıştırın
+data-refreshed-summary = Veriler yenilendi — { $updated } güncellendi, { $added } eklendi, { $removed } kaldırıldı, { $conflicts } işaretlendi
+data-refreshing = Veriler yenileniyor…
+data-source-files = Veri kaynakları (CSV, JSON, Excel çalışma kitabı, SQLite)
+data-source-label = Kaynak:
+data-source-missing = Yenilemek için kayıt kümesinin kaynak dosyasını adlandırın.
+data-table-label = Tablo:
+data-table-missing = Bu SQLite kaynağından okunacak tabloyu adlandırın.
+data-web-refresh = Yenileme için yerel bir kaynak dosyası gerekir — web derlemesinde kullanılamaz.
+data-worksheet-label = Çalışma sayfası:
+date-time = Tarih ve Saat
+date-time-field-planned = Tarih ve saat alanı — planlandı
+decrease-indent = Girintiyi Azalt
+default-stencil-failed = varsayılan kalıp { $entry } yüklenemedi: { $e }
+define-shape-data = Şekil Verilerini Tanımla
+define-shape-data-m6 = Şekil verilerini tanımla (M6)
+delete = Sil
+delete-comment = Yorumu Sil
+delete-comment-planned = Yorumu sil — planlandı
+delete-page = Sayfayı Sil
+design = Tasarım
+design-mode = Tasarım Modu
+design-mode-likely-cut-scope-cal = Tasarım Modu — muhtemelen çıkarılacak (#252'de kapsam kararı)
+developer = Geliştirici
+downloading-template-name = { $name } indiriliyor…
+diagram-design = DİYAGRAM · TASARIM
+diagram-parts = Diyagram Parçaları
+diamond-dot = Elmas + Nokta
+diamond-ring = Elmas + Halka
+disband-container = Kapsayıcıyı Dağıt
+discard-new = At ve Yeni
+display-data-graphics = Veri Grafiklerini Görüntüle
+display-language = Görüntüleme dili:
+display-options = Görüntüleme Seçenekleri
+dist-h = Dist H
+dist-v = Dist V
+distribute-horizontal-spacing = yatay aralığı dağıt
+distribute-needs-three-or-more-s = dağıtmak için üç veya daha fazla şekil gerekir
+distribute-vertical-spacing = dikey aralığı dağıt
+document-closed = belge kapatıldı
+document-inspection-arrives-with = Belge denetimi sonraki bir kilometre taşıyla geliyor
+document-masters = Belge Masterları
+document-protection-arrives-with = Belge koruması sonraki bir kilometre taşıyla geliyor
+document-recovery = Belge Kurtarma
+
+document-sheet-name = Belge
+document-stencil = Belge Kalıbı
+document-stencil-planned = Belge kalıbı — planlandı
+don-t-save = Kaydetme
+dot = Nokta
+double-arrow-filled = Çift Ok (Dolu)
+double-arrow-open = Çift Ok (Açık)
+double-tick = Çift İşaret
+double-tick-dot = Çift İşaret + Nokta
+double-tick-ring = Çift İşaret + Halka
+drawing-aids = Çizim yardımları
+drawing-explorer = Çizim Gezgini
+drawing-explorer-close-tip = Çizim Gezgini'ni kapat
+drawing-explorer-pin-tip = Çizim Gezgini'ni sabitle — planlandı
+drawing-explorer-tip = Çizim Gezgini'ni göster veya gizle
+drawing-n = Çizim{ $n }
+drawing-scale-planned = Çizim ölçeği — planlandı
+drawings-you-open-will-appear-he = Açtığınız çizimler burada görünür.
+ds-all-columns = (Tüm Sütunlar)
+ds-all-data = (Tüm Veriler)
+ds-back = < Geri
+ds-check-all = Tümünü İşaretle
+ds-check-column-hint = Bir sütun seçmek için sütun adının yanındaki onay kutusunu işaretleyin:
+ds-click-finish = Devam etmek için Son'a tıklayın.
+ds-column-name = Sütun Adı
+ds-columns-include = Eklenecek sütunlar:
+ds-connect-data = Verilere bağlan
+ds-connect-excel = Microsoft Excel çalışma kitabına bağlan
+ds-done = Bitti
+ds-filter-hint = Belirli bir ölçüte göre filtrelemek için sütun başlığının yanındaki oka tıklayın:
+ds-filter-rows-title = Satırları Filtrele
+ds-finish = Son
+ds-first-row-headings = İlk veri satırı sütun başlıklarını içerir
+ds-identified-by = Verilerimdeki satırlar, aşağıdaki sütun veya sütunlardaki değerlerle benzersiz olarak tanımlanır:
+ds-identify-changes = Verilerdeki değişiklikleri nasıl tanımlayacağınızı seçin:
+ds-next = İleri >
+ds-no-unique-id = Verilerimdeki satırların benzersiz bir tanımlayıcısı yok. Değişiklikleri tanımlamak için satırların sırasını kullanın.
+ds-rows-include = Eklenecek satırlar:
+ds-sample-values = Örnek Değerler
+ds-select-columns = Sütunları Seç…
+ds-select-columns-rows = Eklenecek sütunları ve satırları seçin.
+ds-select-columns-title = Sütunları Seç
+ds-select-custom-range = Özel Aralık Seç…
+ds-select-rows = Satırları Seç…
+ds-select-workbook = <Excel çalışma kitabı seç>
+ds-sharepoint-note = Not: SharePoint'te depolanan bir çizimin verilerini yenilemek için Excel çalışma kitabının çizimle aynı SharePoint sitesinde olması ve o sitede Excel Services'in etkinleştirilmiş olması gerekir.
+ds-source-access = Microsoft Access veritabanı
+ds-source-excel = Microsoft Excel çalışma kitabı
+ds-source-oledb = Diğer OLEDB veya ODBC veri kaynağı
+ds-source-previous = Daha önce oluşturulmuş bağlantı
+ds-source-sharepoint = Microsoft SharePoint Foundation listesi
+ds-source-sqlserver = Microsoft SQL Server veritabanı
+ds-success = Verileriniz başarıyla içeri aktarıldı.
+ds-title = Veri Seçici
+ds-uncheck-all = Tümünün İşaretini Kaldır
+ds-unique-id-intro = Veriler değişirse diyagramınızı güncellemek mümkündür. Ad veya Kimlik gibi sütunlar, güncellendiklerinde satırları çoğunlukla benzersiz olarak tanımlamak için kullanılabilir.
+ds-unique-id-title = Yenileme Benzersiz Tanımlayıcısını Yapılandır
+ds-what-data = Hangi verileri kullanmak istiyorsunuz?
+ds-what-workbook = Hangi çalışma kitabını içeri aktarmak istiyorsunuz?
+ds-what-worksheet = Hangi çalışma sayfasını veya aralığı kullanmak istiyorsunuz?
+duplicate = Çoğalt
+duplicate-page = Sayfayı Çoğalt
+dynamic-grid = Dinamik kılavuz çizgileri
+edit = Düzen
+edit-comment = Yorumu düzenle
+edit-data-graphic = Veri Grafiğini Düzenle
+edit-hyperlink = köprüyü düzenle
+edit-text = Metni Düzenle…
+edit-the-selected-shape-s-hyperl = Seçili şeklin köprülerini düzenleyin (Ctrl+K)
+editing = Düzenleme
+editing-text-of-shape-shape-id = { $shape_id } şeklinin metni düzenleniyor
+effects = Efektler
+ellipse-tool = Elips Aracı
+ellipse-tool-planned = Elips aracı — planlandı
+endpoint-begin = başlangıç
+endpoint-drag-refused-reason = uç sürüklemesi reddedildi: { $reason }
+endpoint-end = bitiş
+endpoint-glued-to = uç şuna yapıştırıldı: { $hit }
+endpoint-moved-but-name-is-formu = uç taşındı ama { $name } formülle denetleniyor ve korundu
+enter-a-field-formula-first = Önce bir alan formülü girin.
+field-cat-custom-formula = Özel Formül
+field-cat-date-time = Tarih/Saat
+field-cat-document-info = Belge Bilgileri
+field-cat-geometry = Geometri
+field-cat-object-info = Nesne Bilgileri
+field-cat-page-info = Sayfa Bilgileri
+field-cat-shape-data = Şekil Verileri
+field-category = Kategori:
+field-creation-date = Oluşturma Tarihi
+field-creator = Oluşturan
+field-description = Açıklama
+field-fmt-feet-inches = Fit ve inç
+field-fmt-full-date = Tam tarih
+field-fmt-general = Genel
+field-fmt-long-date = Uzun tarih
+field-fmt-month-year = Ay yıl
+field-fmt-number-0 = Sayı: 0
+field-fmt-number-0-00 = Sayı: 0,00
+field-fmt-number-0-00-unit = Birimli sayı: 0,00
+field-fmt-number-0-unit = Birimli sayı: 0
+field-fmt-percent = Yüzde
+field-fmt-short-date = Kısa tarih
+field-fmt-text = Metin
+field-fmt-uppercase-text = BÜYÜK HARF metin
+field-format = Biçim:
+field-formula = Formül:
+field-height = Yükseklik
+field-inserted-no-preview = Alan eklendi — formülü çözümlenebildiğinde görünür. NOW() gibi formüller Visio'nun önbelleğe aldığı bir değer gerektirir.
+field-keywords = Anahtar Sözcükler
+field-last-edit-date = Son Düzenleme Tarihi
+field-last-save-date = Son Kaydetme Tarihi
+field-master-name = Master Adı
+field-no-entries = Bu kategoride alan yok.
+field-page-name = Sayfa Adı
+field-page-number = Sayfa Numarası
+field-preview = Önizleme:
+field-subject = Konu
+field-title = Başlık
+field-width = Genişlik
+fill-patterns = Dolgu Desenleri
+foreground-pages = Ön Plan Sayfaları
+get-help-on = "{ $query }" için yardım alın
+group-dropdown-planned = Grupla — planlandı (açılır liste)
+horizontal-scrollbar = Yatay kaydırma çubuğu
+horizontal-size = Yatay boyut:
+hex = Hex
+
+insert-a-text-field = Bir metin alanı ekle
+insert-field = Alan Ekle
+insert-tip = Sayfaya bir denetim ekle — ActiveX kapsam kararı
+key-column-tip = Birincil anahtar — satırlar yenilemede bu sütuna göre eşleştirilir
+line-ends = Çizgi Uçları
+line-jump-style = Çizgi atlama stili:
+
+line-jump-style-set = çizgi atlama stili şuna ayarlandı: { $style }
+
+line-patterns = Çizgi Desenleri
+lj-code-horizontal = Yatay Çizgiler
+
+lj-code-last-displayed = Görüntülenen Son Çizgi
+
+lj-code-last-routed = Yönlendirilen Son Çizgi
+
+lj-code-none = Yok
+
+lj-code-vertical = Dikey Çizgiler
+
+lj-style-2-sides = 2 Kenar
+
+lj-style-3-sides = 3 Kenar
+
+lj-style-4-sides = 4 Kenar
+
+lj-style-5-sides = 5 Kenar
+
+lj-style-6-sides = 6 Kenar
+
+lj-style-7-sides = 7 Kenar
+
+lj-style-arc = Yay
+
+lj-style-gap = Boşluk
+
+lj-style-square = Kare
+
+master-explorer = Master Gezgini
+master-explorer-tip = Master Gezgini — planlandı
+masters = Masterlar
+new-stencil-metric = Yeni Kalıp (Metrik)
+new-stencil-metric-tip = Yeni bir metrik kalıp oluştur — planlandı
+new-stencil-us-units = Yeni Kalıp (ABD Birimleri)
+new-stencil-us-units-tip = Yeni bir ABD birimleri kalıbı oluştur — planlandı
+no-matching-commands = Eşleşen komut yok
+palette-color-label = Renk:
+palette-more-colors = Diğer Renkler…
+palette-name = { $slot }, { $shade }
+palette-no-fill = Dolgu Yok
+palette-no-line = Çizgi Yok
+palette-recent-colors = Son Kullanılan Renkler
+palette-standard-colors = Standart Renkler
+palette-theme-colors = Tema Renkleri
+palette-use-default = Varsayılanı Kullan
+pause-recording = Kaydı Duraklat
+pause-recording-tip = Süren kaydı duraklat — M7 (VBA)
+properties = Özellikler
+properties-tip = Denetimin özellik sayfası — ActiveX kapsam kararı
+quick-import-already = Bu belge zaten bir kayıt kümesi taşıyor — ikincisini birleştirmek planlandı (#605)
+quick-import-cancelled = Hızlı İçeri Aktarma iptal edildi
+quick-import-done = { $name } içeri aktarıldı — { $rows } satır
+quick-import-failed-e = Hızlı İçeri Aktarma başarısız oldu: { $e }
+quick-import-graphics = Veri grafikleri uygulanıyor
+quick-import-hint = Bir CSV, JSON, Excel çalışma kitabı veya SQLite dosyası
+quick-import-identifying = { $file } içindeki veriler tanımlanıyor
+quick-import-importing-rows = Veri satırları içeri aktarılıyor
+quick-import-linking = Veriler diyagramdaki şekillere bağlanıyor
+quick-import-running = Veriler içeri aktarılıyor…
+quick-import-stale = Veriler okunurken çizim değişti — içeri aktarmayı yeniden çalıştırın
+quick-import-tip = Hızlı İçeri Aktarma — bir CSV, JSON, Excel çalışma kitabı veya SQLite kaynağını çizime içeri aktarır
+quick-import-title = Verileri Tarahi'ye Hızlı İçeri Aktarma
+record-macro = Makro Kaydet
+record-macro-tip = Bir makro kaydet — M7 (VBA)
+rectangle = Dikdörtgen
+rectangle-tip = Dikdörtgen, Elips, Çizgi, Serbest Biçim, Yay, Kalem — planlandı
+refresh-all-tip = Tümünü Yenile — kaynağı Dış Veri penceresinde adlandırılmış her veri kayıt kümesini yeniler
+refresh-data = Yenile
+refresh-data-choose = İşaretli kayıt kümelerini adlandırılmış kaynaklarından yenileyin:
+refresh-data-ellipsis = Verileri Yenile…
+refresh-data-no-source = adlandırılmış kaynak yok
+refresh-data-tip = Verileri Yenile… — seçtiğiniz kayıt kümelerini adlandırılmış kaynaklarından yeniler
+refresh-data-title = Verileri Yenile
+
+ribbon-arrow-zone = { $label } (açılır liste)
+routing-appearance = Görünüm:
+
+routing-deferred = Bağlayıcı yönlendirmesi henüz kullanılamıyor.
+
+routing-direction = Yön:
+
+routing-group = Yönlendirme
+
+routing-overlap = Örtüşme:
+
+routing-right-angle = Dik Açı
+
+routing-separate = Ayır:
+
+routing-straight = Düz
+
+routing-style = Stil:
+
+routing-unrelated-lines = İlişkisiz çizgiler
+
+routing-using-style = Yönlendirme stilini kullan
+
+select-a-shape-to-insert-a-field = Alan eklemek için bir şekil seçin.
+
+even-horizontal-spacing-3-shapes = Eşit yatay aralık (3+ şekil)
+even-vertical-spacing-3-shapes = Eşit dikey aralık (3+ şekil)
+eventdblclick-f-macro-and-naviga = EventDblClick '{ $f }' — makro ve gezinme eylemleri sonraki bir kilometre taşında geliyor
+export-entry-desc = Çizimi başka bir biçimde kaydet
+export-failed-e = Dışa aktarma başarısız oldu: { $e }
+export-failed-worker-lost = Dışa aktarma başarısız oldu: arka plan işlemi kayboldu
+export-finished = Dışa aktarma tamamlandı.
+export-page-sub = Çizimi başka bir biçimde kaydet.
+export-pdf-hint = Seçilebilir metinli belge (tüm sayfalar tek dosyada)
+export-png-hint = Seçilen yoğunlukta raster görüntü
+export-save-as-label = Farklı kaydet
+export-start = Dışa Aktar…
+export-svg-hint = Vektör grafikleri — işleyicinin kendi biçimi
+exported-files =
+    { $n ->
+       *[other] { $n } dosya dışa aktarıldı.
+    }
+exporting = Dışa aktarılıyor…
+external-data = Dış Veri
+external-data-window = Dış Veri Penceresi
+extracting-built-in-stencils-to = Yerleşik kalıplar My Shapes içine ayıklanıyor ({ $done }/{ $total })…
+file = Dosya
+files-you-open-will-appear-here = Açtığınız dosyalar burada görünür.
+fill = Dolgu
+filled-arrow-plain = Dolu Ok (Sade)
+filled-circle = Dolu Daire
+filled-square = Dolu Kare
+filter-pdf = PDF (belge)
+filter-png = PNG (raster görüntü)
+filter-svg = SVG (vektör grafikleri)
+find = Bul
+find-any-character = Herhangi Bir Karakter
+
+find-caret-character = Şapka Karakteri
+
+find-ellipsis = Bul…
+
+find-manual-return = El ile Satır Başı
+
+find-next = Sonrakini Bul
+
+find-not-found = Arama dizesi bulunamadı.
+
+find-optional-hyphen = İsteğe Bağlı Tire
+
+find-shape-data = Şekil verileri
+
+find-shape-name = Şekil adı
+
+find-shape-text = Şekil metni
+
+find-tab-character = Sekme Karakteri
+
+find-user-defined-cell = Kullanıcı tanımlı hücre
+
+find-what = Aranan:
+
+find-whole-words-only = Yalnızca tüm sözcükleri bul
+
+fine-dash = İnce tire
+fine-dot = İnce nokta
+first-page = İlk sayfa
+fit-page-window-tip = Sayfayı geçerli pencereye sığdır.
+fit-the-page-width-in-the-window = Sayfa genişliğini pencereye sığdır
+fit-the-whole-page-in-the-window = Tüm sayfayı pencereye sığdır
+fit-to-contents = İçeriğe Sığdır
+flip = Çevir
+flip-horizontal = Yatay Çevir
+flip-vertical = Dikey Çevir
+font = Yazı Tipi
+font-decrease = Yazı Tipi Boyutunu Azalt
+font-decrease-tip = Yazı tipi boyutunu azalt
+font-increase = Yazı Tipi Boyutunu Artır
+font-increase-tip = Yazı tipi boyutunu artır
+font-launcher-tip = Yazı Tipi (F11)
+fonts-loading = Yazı tipleri yükleniyor…
+font-size = yazı tipi boyutu
+font-size-tip = Yazı tipi boyutu
+foreground = Ön Plan
+fork-ring = Çatal + Halka
+format-painter = Biçim Boyacı
+format-painter-cancelled = biçim boyacı iptal edildi
+format-painter-click-a-shape-to = biçim boyacı: { $sid } şeklinin biçimini uygulamak için bir şekle tıklayın
+format-painter-click-shapes-to-a = biçim boyacı: { $sid } şeklinin biçimini uygulamak için şekillere tıklayın (bitirmek için Esc)
+format-shape = Şekli Biçimlendir
+format-shape-fill = Şekil Dolgusunu Biçimlendir…
+format-shape-line = Şekil Çizgisini Biçimlendir…
+format-shape-menu = Şekli Biçimlendir…
+format-shape-text = Şekil Metnini Biçimlendir…
+found-in = Bulunduğu yer: { $page }, { $shape }
+
+freeform = Serbest Biçim
+freeform-drag-on-the-page-to-dra = Serbest Biçim: serbest el geometrisi çizmek için sayfada sürükleyin (bitirmek için Esc)
+freeform-off = serbest biçim kapalı
+freeform-shape-id = serbest biçim şekli { $id }
+freeform-shape-created-segs-segm =
+    { $segs ->
+        [one] serbest biçim şekli oluşturuldu (bir segment — düzenlemek için tepe noktası tutamaçlarını sürükleyin)
+       *[other] serbest biçim şekli oluşturuldu ({ $segs } segment — düzenlemek için tepe noktası tutamaçlarını sürükleyin)
+    }
+freeform-stroke-too-short-to-dra = serbest el darbesi çizmek için çok kısa
+glue = Yapıştırma
+glue-to = Şuna yapıştır:
+go = Git
+gradient-horiz = Yatay Degrade
+gradient-radial = Radyal Degrade
+gradient-vert = Dikey Degrade
+grid = Kılavuz çizgileri
+group = Grupla
+group-breadcrumb = Sayfa › { $names }
+group-flyout =   Grup  ›
+group-needs-2-shapes-on-the-page = Gruplamak için sayfada 2+ şekil gerekir
+group-the-selection-one-undo-ste = Seçimi grupla (tek geri alma adımı; var olan bir grubun içine yerleşir)
+grow-with-the-members-planned = Üyelerle birlikte büyü — planlandı
+guide-added-horizontal = { $v } konumuna yatay kılavuz eklendi
+guide-added-point = { $v } konumuna kılavuz noktası eklendi
+guide-added-vertical = { $v } konumuna dikey kılavuz eklendi
+guide-id = { $id } kılavuzu
+guides = Kılavuzlar
+guides-planned-113-s-objects-exi = Kılavuzlar — planlandı (#113'ün nesneleri var; geçiş planlandı)
+heading-style = Başlık Stili
+heading-style-gallery-planned = Başlık stili galerisi — planlandı
+height = Yükseklik
+height-not-resized-guard = yükseklik boyutlandırılmadı: { $g } (yalnızca genişlik)
+help = Yardım
+
+help-about = Yardım / Hakkında
+high-192-dpi = Yüksek (192 dpi)
+highlight-members = Üyeleri Vurgula
+hl-address = Adres
+hl-description = Açıklama
+hl-subaddress = Alt adres
+home = Giriş
+hyperlink = Köprü
+hyperlink-menu = Köprü…
+hyperlink-new = Yeni…
+hyperlink-pages = Sayfalar…
+hyperlinks = Köprüler
+illustrations = Çizimler
+increase-indent = Girintiyi Artır
+info = Bilgi
+inherited = devralındı
+inherited-from-the-shape-s-maste = Şeklin Master'ından devralındı — bu şekilde geçersiz kılmak için onu düzenleyin
+insert = Ekle
+insert-a-png-or-jpeg-picture-fro = Bir dosyadan PNG veya JPEG resim ekle
+insert-page = Sayfa Ekle…
+insert-pages = Sayfalar
+inspect-drawing = Çizimi İncele…
+italic = İtalik
+justify = İki Yana Yasla
+keytip-unavailable = { $key } kullanılamıyor
+label-a-choice-cannot-contain = { $label }: bir seçim ';' içeremez
+label-dialog-planned-for-a-later = { $label } iletişim kutusu — sonraki bir kilometre taşı için planlandı
+label-not-a-number = { $label }: sayı değil
+landscape = Yatay
+language = Dil
+language-name = Türkçe
+language-settings-planned = Dil ayarları — planlandı
+launch-renderer-failed = Grafik işleyicisi başlatılamadı, bu yüzden uygulama başlatılamıyor. Ayrıntılar: { $details }
+lasso-select = Kement Seçimi
+lasso-select-drag-a-freehand-tra = Kement Seçimi: şekillerin çevresine serbest el izi sürükleyin (bitirmek için Esc)
+lasso-select-off = kement seçimi kapalı
+lasso-selected-n-shape-s =
+    { $n ->
+        [one] kement bir şekil seçti
+       *[other] kement { $n } şekil seçti
+    }
+last-page = Son sayfa
+layer = Katman
+layer-composite-failed = { $id } katmanı: { $e }
+layer-ix-fallback = { $ix } katmanı
+layers = Katmanlar
+
+layers-planned = Katmanlar — planlandı
+
+layout = Yerleşim
+layout-options = Yerleşim Seçenekleri
+layout-options-planned = Yerleşim seçenekleri — planlandı
+layout-size = Yerleşim Boyutu
+layout-size-planned = Yerleşim boyutu — planlandı
+layout-spacing-planned = Yerleşim aralığı — planlandı
+legend = Gösterge
+legends-m6-visio-paints-legend-o = Göstergeler (M6; Visio, Gösterge'yi Ekle'ye koyar, Veri'ye değil)
+line = Çizgi
+line-color-label = Çizgi rengi
+line-jump-factor-set = çizgi atlama boyutu ×{ $factor }
+line-jumps = Çizgi atlamaları
+line-jumps-hidden = çizgi atlamaları gizlendi
+line-jumps-shown = çizgi atlamaları gösterildi
+line-move-refused-reason = çizgi taşıma reddedildi: { $reason }
+line-moved-but-name-is-formula-d = çizgi taşındı ama { $name } formülle denetleniyor ve korundu
+line-tool = Çizgi Aracı
+line-tool-planned = Çizgi aracı — planlandı
+line-weight = Çizgi kalınlığı
+link-data-done = { $field } ile { $total } şekilden { $linked } tanesi bağlandı
+link-data-failed-e = Bağlama başarısız oldu: { $e }
+link-data-heading = Kayıt kümesinin satırlarını şekillere bağlayın
+link-data-match-by = Şekil verisi alanına göre eşleştir:
+link-data-match-hint = Değerleri kayıt kümesinin anahtarıyla eşleşen alan
+link-data-none = { $field } ile eşleşen şekil yok — hiçbir şey bağlanmadı
+link-data-recordset = Kayıt kümesi:
+link-data-run = Bağla
+link-data-tip = Verileri Şekillere Bağla — eşleşen bir şekil verisi alanıyla kayıt kümesi satırlarını şekillere bağlar
+link-data-to-shapes = Verileri Şekillere Bağla
+link-data-unmatched =
+    { $count ->
+       *[other] { $count } şekilde eşleşen değer yok:
+    }
+link-data-unmatched-no-value = sayfa { $page } şekil { $shape }: { $field } değeri yok
+link-data-unmatched-value = sayfa { $page } şekil { $shape }: { $value }
+links = Bağlantılar
+location = Konum
+lock-container = Kapsayıcıyı Kilitle
+lock-is-set-protection-section = { $lock } ayarlı (Protection bölümü)
+lock-the-container-against-membe = Kapsayıcıyı üyelik düzenlemelerine karşı kilitle — planlandı
+long-arrow = Uzun Ok
+long-dash = Uzun tire
+macro-record-tip = Şu anda kaydedilen makro yok.
+macro-security = Makro Güvenliği
+macro-security-m7 = Makro güvenliği — M7
+macros = Makrolar
+macros-arrive-with-m7-vba-vsdm-m = makrolar M7 (VBA/.vsdm kilometre taşı) ile geliyor
+manage-reports = Raporları Yönet
+margins = Kenar Boşlukları
+markup = İşaretleme
+markup-tracking-planned-no-marku = İşaretleme izleme — planlandı (henüz işaretleme modeli yok)
+master = Master
+master-armed-click-place = Master { $id } hazır — yerleştirmek için tuvale tıklayın
+master-mid = Master { $mid }
+match-case = Büyük/küçük harf eşleştir
+
+match-character-width = Karakter genişliğini eşleştir
+
+member-highlight-off = üye vurgusu kapalı
+member-highlight-on = üye vurgusu açık
+membership = Üyelik
+metric-stencils = Metrik Kalıplar
+middle = Orta
+more-shapes = Daha Fazla Şekil
+move-container-and-members = kapsayıcıyı ve üyeleri taşı
+move-down = Aşağı Taşı
+move-line-endpoint-shape-shape-i = çizgi ucunu taşı (şekil { $shape_id })
+move-shapes = şekilleri taşı
+move-up = Yukarı Taşı
+my-shapes = Şekillerim
+my-shapes-tip = My Shapes klasörünüzden bir kalıp açın
+my-templates = Şablonlarım
+my-templates-tip = Burada listelenmesi için { $path } içine bir .vstx kaydedin.
+name = Ad
+name-page-id = { $name } (sayfa { $id })
+name-u-master-id = { $name_u } (Master { $id })
+new-background-page = Yeni Arka Plan Sayfası
+new-blank-drawing = Yeni boş çizim
+new-blank-drawing-unsaved = yeni boş çizim (kaydedilmemiş)
+new-choice = yeni seçim
+new-drawing-from-name = { $name } ile yeni çizim
+new-page = Yeni Sayfa
+new-page-note = Yeni bir çizim başlatmak için bir şablona tıklayın. Yerleşik şablonlar her zaman kullanılabilir; çevrimiçi şablonlar ilk kullanımda My Shapes içine indirilir.
+new-window = Yeni Pencere
+new-window-planned-single-window = Yeni pencere — planlandı (bugün tek pencere)
+next-comment = Sonraki Yorum
+next-comment-planned = Sonraki yorum — planlandı
+next-page = Sonraki sayfa
+no-background = Arka plan yok
+no-background-pages-right-click = Arka plan sayfası yok. Bir sayfa sekmesine sağ tıklayın ve "Arka Plan Olarak Ayarla" seçeneğini seçin.
+no-comments-on-this-shape-yet = Bu şekilde henüz yorum yok.
+no-document-open = Açık belge yok
+no-formula = Formül Yok
+no-hyperlinks-on-this-shape = Bu şekilde köprü yok.
+no-keytip-key = { $key } tuş ipucu yok
+no-matching-shapes = Eşleşen şekil yok.
+no-picture-on-the-clipboard = panoda resim yok
+no-shapes = Şekil yok.
+no-templates-match = “{ $q }” ile eşleşen şablon yok.
+none = Yok
+not-saved-yet = Henüz kaydedilmedi
+nothing-on-this-page-matches-the = (bu sayfada ölçütle eşleşen bir şey yok)
+nothing-selected-to-copy = kopyalanacak seçili öğe yok
+nothing-to-redo = yinelenecek bir şey yok
+nothing-to-undo = geri alınacak bir şey yok
+nudge-selection = seçimi hafifçe kaydır
+numbering = Numaralandırma
+numbering-planned = Numaralandırma — planlandı
+nurbs-control-customized-the-e-f = NURBS denetimi özelleştirildi — E formülünün denetim noktası taşındı
+ok = Tamam
+online-pictures = Çevrimiçi Resimler
+online-pictures-planned = Çevrimiçi resimler — planlandı
+only-png-and-jpeg-pictures-are-s = yalnızca PNG ve JPEG resimleri destekleniyor
+open-2-prong = Açık İki Uçlu
+open-a-visio-file = Bir Visio dosyası aç…
+open-and-repair = Aç ve Onar
+open-and-repair-desc = Hasarlı bir çizim aç: açma başarısız olursa paketi tanıla ve güvenli olanı onar
+open-barbed = Açık Çengelli
+open-circle = Açık Daire
+open-diamond = Açık Elmas
+open-double-chevron-large = Açık Çift Şevron (Büyük)
+open-existing-stencil = Var Olan Kalıbı Aç...
+open-failed-e = açma başarısız oldu: { $e }
+open-failed-no-pages = açma başarısız oldu: { $path } sayfa içermiyor
+open-failed-the-load-worker-died = açma başarısız oldu: yükleme arka plan işlemi çöktü
+open-file-cta = Bir dosya aç…
+open-file-title = Bir dosya aç
+open-fork = Açık Çatal
+open-group-label = { $group_label } aç
+open-square = Açık Kare
+open-stencil-failed-e = kalıp açma başarısız oldu: { $e }
+open-triangle-convex-base = Açık Üçgen (Dış Bükey Taban)
+open-triangle-large = Açık Üçgen (Büyük)
+open-triangle-medium = Açık Üçgen (Orta)
+open-triangle-medium-large = Açık Üçgen (Orta-Büyük)
+open-triangle-small = Açık Üçgen (Küçük)
+open-v-tall = Açık V (Uzun)
+open-vsdx-vstx-vssx-ctrl-o = .vsdx / .vstx / .vssx aç (Ctrl+O)
+open-wide = Açık Geniş
+opened-address = { $address } açıldı
+opened-builtin-metric = { $title } açıldı (metrik)
+opened-builtin-myshapes = { $title } açıldı (My Shapes)
+opened-file-with-repairs = { $file }, { $count ->
+   *[other] { $count } onarımla açıldı
+  }
+opened-group = { $name } grubu açıldı — dönmek için Esc veya Grubu Kapat
+opened-path = { $path } açıldı
+opened-stencil-stem = { $stem } kalıbı açıldı
+opening-file = { $name } açılıyor…
+operations = İşlemler
+options = Seçenekler
+options-advanced = Gelişmiş
+options-autorecover-location = Otomatik Kurtarma dosyası konumu:
+options-autorecover-location-hint = Varsayılan konumu kullanmak için boş bırakın.
+options-customize-ribbon = Şeridi Özelleştir
+options-default-marker = (varsayılan)
+options-editing-languages = Düzenleme Dillerini Seç
+options-editing-languages-planned = Düzenleme dilleri — planlandı
+options-entry-desc = Uygulama tercihlerini değiştirmek için Seçenekler iletişim kutusunu açar.
+options-general = Genel
+options-initials = Baş harfler:
+options-language-save-failed = Dil seçimi diske kaydedilemedi — yalnızca bu oturum için geçerlidir. Dosyanın izinlerini denetledikten sonra yeniden Tamam'ı seçin.
+options-match-system-locale = Sistem yerel ayarını eşleştir
+options-minutes = dakika
+options-page-desc-addins = Yüklü eklentileri görüntüleyin ve yönetin.
+options-page-desc-advanced = Düzenleme, çizim ve görüntüleme için gelişmiş seçenekleri ayarlayın.
+options-page-desc-customize-ribbon = Şeride sekmeler ve komutlar ekleyin veya şeritten kaldırın.
+options-page-desc-general = Kullanıcı ayrıntılarınız ve uygulama teması gibi en sık kullanılan seçenekleri değiştirin.
+options-page-desc-language = Uygulamanın görüntülediği ve düzenlediği dili seçin.
+options-page-desc-proofing = Çalışırken yazımın nasıl düzeltileceğini seçin.
+options-page-desc-quick-access-toolbar = Hızlı Erişim Araç Çubuğu komutlarını seçin.
+options-page-desc-save = Otomatik Kurtarma ayarları dahil belgelerin nasıl kaydedileceğini seçin.
+options-proofing = Yazım Denetimi
+options-quick-access-toolbar = Hızlı Erişim Araç Çubuğu
+options-save-autorecover = Otomatik Kurtarma bilgilerini şu sıklıkla kaydet:
+options-settings-save-failed = Ayarlarınız diske kaydedilemedi — yalnızca bu oturum için geçerlidir. Dosyanın izinlerini denetledikten sonra yeniden Tamam'ı seçin.
+options-theme = Tema
+options-theme-dark = Koyu
+options-theme-follow-os = İşletim sistemini izle
+options-theme-light = Açık
+options-theme-web-note = Web derlemesi her zaman açık temayla başlar; işletim sistemi teması algılaması kullanılamaz.
+options-user-name = Kullanıcı adı:
+orientation = Yönelim
+output-file = Çıkış dosyası
+page-breaks = Sayfa Sonları
+page-breaks-planned = Sayfa sonları — planlandı
+page-name = Sayfa adı
+page-name-is-a-foreground-page-a = { $name } sayfası yeniden ön plan sayfası oldu
+page-name-marked-as-a-background = { $name } sayfası arka plan olarak işaretlendi
+page-not-found = { $sub } sayfası bulunamadı
+page-number = Sayfa Numarası
+page-number-field-planned = Sayfa numarası alanı — planlandı
+page-setup = Sayfa Yapısı
+page-setup-menu = Sayfa Yapısı…
+page-size = Sayfa Boyutu
+page-size-iso-ansi-presets-or-cu = Sayfa boyutu — ISO/ANSI hazır ayarları veya özel
+page-size-set = sayfa boyutu { $w } × { $h }
+page-tab-tooltip = sayfa { $n } (kimlik { $id })
+page-width = Sayfa Genişliği
+paint-formatting-onto-shape-to = biçimi { $to } şekline uygula
+painter-cells = { $to } şekline { $n } biçim hücresi kopyalandı
+painter-cells-sticky = { $to } şekline { $n } biçim hücresi kopyalandı (daha fazla şekle tıklayın, bitirmek için Esc)
+pan = Kaydırma
+pan-off = kaydırma aracı kapalı
+pan-tip = Kaydırma aracı — görünümü taşımak için sayfayı sürükleyin (Esc, işaretçiye döner)
+pan-zoom = Kaydırma ve Yakınlaştırma
+pan-zoom-tip = Sayfa genel görünümü — kaydırmak için görünüm dikdörtgenini sürükleyin, yeniden ortalamak için başka bir yere tıklayın
+
+paragraph = Paragraf
+paragraph-launcher-tip = Paragraf
+paste = Yapıştır
+pick-an-output-file-first = Önce bir çıkış dosyası seçin
+picture-copied = resim kopyalandı ({ $w }×{ $h } px, { $factor }×)
+picture-inserted = resim eklendi ({ $w }×{ $h } px, { $w_in }×{ $h_in } inç)
+pictures = Resimler
+pointer-tool = İşaretçi Aracı
+pointer-tool-select-and-drag-esc = İşaretçi aracı — seçin ve sürükleyin (Bağlayıcı Aracı'ndan Esc)
+portrait = Dikey
+presentation-mode = Sunum Modu
+preset-sizes = Hazır boyutlar
+previous-comment = Önceki Yorum
+previous-comment-planned = Önceki yorum — planlandı
+previous-page = Önceki sayfa
+print-384-dpi = Yazdırma (384 dpi)
+print-stub = Yazdır…
+print-the-current-drawing = Geçerli çizimi yazdır
+printing-arrives-with-m6 = Yazdırma M6 ile geliyor
+proofing = Yazım Denetimi
+protect-drawing = Çizimi Koru…
+protection = Koruma
+quick-import = Hızlı İçeri Aktarma
+quick-shapes = Hızlı Şekiller
+quick-styles = Hızlı Stiller
+rail-export = Dışa Aktar
+rail-new = Yeni
+rail-print = Yazdır
+re-layout-page = Sayfayı Yeniden Yerleştir
+recent = Son Kullanılanlar
+recovery-discard = At
+recovery-description = Aşağıdaki belgeler kurtarıldı. Üzerinde çalışmaya devam etmek için birini geri yükleyin veya kurtarılan kopyayı silmek için atın.
+recovery-recovered-at = Kurtarıldı: { $ts }
+recovery-restore = Geri Yükle
+repair-report-heading = { $file } şu onarımlarla açıldı:
+
+rectangle-tool = Dikdörtgen Aracı
+rectangle-tool-planned = Dikdörtgen aracı — planlandı
+redo-ctrl-y = Yinele (Ctrl+Y)
+redo-l = yinele: { $l }
+refresh-all = Tümünü Yenile
+release-the-members-and-delete-t = Üyeleri serbest bırakın ve kapsayıcıyı silin (tek geri alma adımı)
+remove = Kaldır
+remove-background-mark = Arka Plan İşaretini Kaldır
+remove-connection-point-ix = { $ix } bağlantı noktasını kaldır
+remove-from-quick-shapes = Hızlı Şekillerden Kaldır
+removed-from-quick-shapes = Hızlı Şekillerden kaldırıldı
+rename-page = Sayfayı Yeniden Adlandır
+rendering-scrim = İşleniyor…
+reorder-pages = Sayfaları Yeniden Sırala
+reorder-pages-menu = Sayfaları Yeniden Sırala…
+replace = Değiştir
+
+replace-all = Tümünü Değiştir
+
+replace-ellipsis = Değiştir…
+
+replace-with = Şununla değiştir:
+
+replacements-made = { $count ->
+ *[other] { $count } değişiklik yapıldı
+}
+
+reply = Yanıtla
+report-definitions-planned = Rapor tanımları — planlandı
+reports = Raporlar
+resize-refused-shape-is-protecte = boyutlandırma reddedildi: şekil korumalı
+resolution = Çözünürlük
+resolution-dpi = Çözünürlük (dpi):
+review = Gözden Geçirme
+review-new-comment = Yeni yorum
+reviewing-pane = Gözden Geçirme Bölmesi
+reviewing-pane-planned = Gözden geçirme bölmesi — planlandı
+right-angle-connector = Dik Açılı Bağlayıcı
+ring = Halka
+ring-tick = Halka + İşaret
+rotate-left = Sola Döndür
+rotate-left-90 = Sola 90° Döndür
+rotate-right = Sağa Döndür
+rotate-right-90 = Sağa 90° Döndür
+rotate-shapes = şekilleri döndür
+rotate-the-selection-90-clockwis = Seçimi 90° saat yönünde döndür
+rotate-the-selection-90-counter = Seçimi 90° saat yönünün tersine döndür
+rounding = Yuvarlama
+rtl-text-menu = Sağdan Sola Metin
+rtl-text-off = metin soldan sağa ayarlandı
+rtl-text-on = metin sağdan sola ayarlandı
+ruler-subdivisions = Cetvel alt bölümleri
+rulers = Cetveller
+save = Kaydet
+save-as = Farklı Kaydet
+save-changes = Değişiklikler kaydedilsin mi?
+save-changes-to-name = { $name } üzerindeki değişiklikler kaydedilsin mi?
+save-ctrl-s = Kaydet (Ctrl+S)
+save-failed-e = kaydetme başarısız oldu: { $e }
+save-new = Kaydet ve Yeni
+saved-path = { $path } kaydedildi
+scale = Ölçek
+screen-96-dpi = Ekran (96 dpi)
+scroll-left = Sola kaydır
+
+scroll-right = Sağa kaydır
+
+search = Ara
+
+search-in = Şurada ara
+
+search-results = Arama Sonuçları
+search-shapes = Şekil Ara
+search-templates = Şablon Ara
+select = Seç
+select-a-container-to-disband = Dağıtmak için bir kapsayıcı seçin
+select-a-format = Bir biçim seçin
+select-a-group-to-ungroup = Çözmek için bir grup seçin
+select-a-shape-to-copy-formattin = önce biçim kopyalanacak bir şekil seçin
+select-a-shape-to-edit-its-hyper = Köprülerini düzenlemek için bir şekil seçin
+select-all = Tümünü Seç
+select-by = Şuna göre seç
+select-by-type = Türe Göre Seç
+select-by-type-menu = Türe Göre Seç…
+select-by-type-pick-a-criterion = türe göre seç: bir ölçüt ve değer seçin
+select-contents = İçeriği Seç
+select-every-shape-on-the-page-c = Sayfadaki tüm şekilleri seçin (Ctrl+A)
+select-shapes-by-type-master-or = Şekilleri türe, Master'a veya katmana göre seç
+select-the-container-s-members-p = Kapsayıcının üyelerini seç — planlandı
+select-the-shapes-to-contain-fir = önce içine alınacak şekilleri seçin
+select-two-or-more-shapes-to-ali = hizalamak için iki veya daha fazla şekil seçin
+select-value-n-shapes = { $label } ({ $n ->
+    [one] bir şekil
+   *[other] { $n } şekil
+})
+selected-all-shapes = tüm şekiller seçildi
+selected-n-by-criterion =
+    { $n ->
+        [one] { $crit } ölçütüne göre bir şekil seçildi
+       *[other] { $crit } ölçütüne göre { $n } şekil seçildi
+    }
+selected-shape-shape-id = { $shape_id } şekli seçildi
+selection = Seçim
+selection-pane = Seçim Bölmesi
+selection-pane-planned-112-shell = Seçim bölmesi — planlandı (#112 shell derinliği)
+send-backward = Bir Geriye Gönder
+send-backward-planned = Bir Geriye Gönder — planlandı
+send-the-drawing-to-a-printer-or = Çizimi bir yazıcıya gönderin veya PDF olarak kaydedin.
+send-to-back = En Geriye Gönder
+set-as-background = Arka Plan Olarak Ayarla
+set-connector-route-style = bağlayıcı yönlendirme stilini ayarla
+set-page-size = sayfa boyutunu ayarla
+set-proofing-language = Yazım Denetimi Dilini Ayarla
+set-proofing-language-planned = Yazım Denetimi Dilini Ayarla — planlandı
+shade-darker-25 = %25 Daha Koyu
+shade-darker-50 = %50 Daha Koyu
+shade-lighter-40 = %40 Daha Açık
+shade-lighter-60 = %60 Daha Açık
+shade-lighter-80 = %80 Daha Açık
+shape-behavior-planned = Şekil davranışı — planlandı
+shape-data = Şekil Verileri
+shape-data-menu = Şekil Verileri…
+shape-data-window = Şekil Verileri Penceresi
+shape-data-window-m6 = Şekil verileri penceresi (M6)
+shape-design = Şekil Tasarımı
+shape-dup-id-connected-to-sid-au = { $dup_id } şekli { $sid } şekline bağlandı (Otomatik Bağlan)
+shape-effects-planned = Şekil efektleri — planlandı
+shape-extensions = Şekil uzantıları
+shape-fill-color = Şekil dolgu rengi
+shape-handles = Şekil tutamaçları
+shape-id-fallback = Sayfa.{ $id }
+
+shape-id-s-alignment-box = { $id } şeklinin hizalama kutusu
+shape-id-s-connection-point = { $id } şeklinin bağlantı noktası
+shape-id-s-extension = { $id } şeklinin uzantısı
+shape-id-s-handle = { $id } şeklinin tutamacı
+shape-id-s-vertex = { $id } şeklinin tepe noktası
+shape-intersections = Şekil kesişimleri
+shape-name = Şekil Adı
+shape-name-tip = Seçili şekli yeniden adlandır — planlandı
+shape-protection-planned = Şekil koruması — planlandı
+shape-report = Şekil Raporu
+shape-reports-planned = Şekil raporları — planlandı
+shape-sid = { $sid } şekli
+shape-styles = Şekil Stilleri
+shape-text = Şekil metni
+shape-type = Şekil türü
+shape-vertices = Şekil tepe noktaları
+shapes = Şekiller
+shapesheet-name = ShapeSheet — { $name }
+shapesheet-scope-document = Belge
+shapesheet-scope-page = Sayfa
+shapesheet-scope-shape = Şekil
+share = Paylaş
+share-a-copy = Bir Kopyayı Paylaş…
+share-a-copy-of-the-drawing = Çizimin bir kopyasını paylaş
+share-a-copy-of-the-drawing-with = Çizimin bir kopyasını diğer kişilerle paylaşın.
+sharing-arrives-with-m6 = Paylaşım M6 ile geliyor
+short-dash = Kısa tire
+show = Göster
+show-connection-points-planned-m = Bağlantı noktalarını göster — planlandı (Göster'den taşındı; Visio burada listeler)
+show-hide = Göster/Gizle
+show-hide-comments = Yorumları Göster/Gizle
+show-hide-comments-planned-view = Yorumları göster/gizle — planlandı (bugün Görünüm'ün geçişi bağlı)
+show-hide-data-graphics-on-the-p = Sayfadaki veri grafiklerini göster/gizle (M6)
+show-markup = İşaretlemeyi Göster
+show-markup-planned = İşaretlemeyi göster — planlandı
+show-shapesheet = ShapeSheet'i Göster
+show-shapesheet-menu-tip = Şeklin, sayfanın veya belgenin ShapeSheet'ini göster
+size = Boyut
+size-cell-is-formula-driven-f = { $size_cell } formülle denetleniyor ({ $f })
+size-position = Boyut ve Konum
+size-position-tip = Seçimin konumunu, boyutunu ve açısını gösterin ve düzenleyin
+size-pt = Boyut (pt)
+size-the-container-to-its-member = Kapsayıcıyı üyelerine göre boyutlandır — planlandı
+slanted-tick = Eğik İşaret
+slide-show = Slayt Gösterisi
+slide-show-f5 = Slayt Gösterisi (F5)
+slot-background-1 = Arka Plan 1
+slot-background-2 = Arka Plan 2
+slot-text-1 = Metin 1
+slot-text-2 = Metin 2
+small-arrow = Küçük Ok
+snap = Yapışma
+snap-conn-points = Bağlantı noktaları
+snap-dynamic-grid = Dinamik kılavuz çizgileri
+snap-glue = Yapışma ve Yapıştırma
+snap-glue-page = Sayfa
+snap-strength = Yapışma gücü
+snap-strength-note = Güçler ekran pikseli cinsindendir ve her yapışma hedefi için geçerlidir. Çizimde değil, bu uygulama için kaydedilirler.
+snap-to = Şuna yapış:
+snapglue-note = Ayarlar çizimde saklanır. Hedef olarak kılavuzlar #113 ile geliyor; bağlayıcı yapıştırması #108 ile.
+solid = Düz
+sp-angle = Döndürme açısı
+sp-begin-x = Başlangıç X
+sp-begin-y = Başlangıç Y
+sp-end-x = Bitiş X
+sp-end-y = Bitiş Y
+sp-height = Şekil yüksekliği
+sp-length = Çizgi uzunluğu
+sp-member-position-read-only = Grup üyesinin konumu, grubunun içinde düzenlenir
+sp-no-selection = Boyutunu ve konumunu görmek için bir şekil seçin
+sp-refused = Değişmedi: { $reason }
+sp-undo-angle = { $shape } şeklini döndür
+sp-undo-position = { $shape } şeklini konumlandır
+sp-width = Şekil genişliği
+sp-x = X konumu
+sp-y = Y konumu
+spacing = Aralık
+special = Özel
+
+spell-add = Ekle
+spell-change = Değiştir
+spell-change-all = Tümünü Değiştir
+spell-check-complete = Yazım denetimi tamamlandı.
+spell-dict-failed = Yazım sözlüğü yüklenemedi.
+spell-dialog-title = Yazım Denetimi
+spell-ignore = Yoksay
+spell-ignore-all = Tümünü Yoksay
+spell-no-suggestions = Öneri yok
+spell-not-in-dictionary = Sözlükte yok:
+spell-shape-counter = Şekil {$n} / {$total}
+spell-suggestions = Öneriler:
+spelling = Yazım
+spelling-tip = Yazım (F7)
+splash-wordmark = tarahi
+split = Böl
+split-view-planned = Bölünmüş görünüm — planlandı
+ss-empty-sheet = Bu ShapeSheet'te hücre yok.
+ss-section-1d-endpoints = 1B Uç Noktaları
+ss-section-additional-cells = Ek Hücreler
+ss-section-connection-points = Bağlantı Noktaları
+ss-section-control-points = Denetim Noktaları
+ss-section-document-properties = Belge Özellikleri
+ss-section-fill-gradient-stops = Dolgu Degrade Durakları
+ss-section-geometry-n = Geometri { $ix }
+ss-section-layer-membership = Katman Üyeliği
+ss-section-line-gradient-stops = Çizgi Degrade Durakları
+ss-section-page-layout = Sayfa Düzeni
+ss-section-page-properties = Sayfa Özellikleri
+ss-section-print-setup = Yazdırma Ayarları
+ss-section-ruler-grid = Cetvel ve Kılavuz Çizgileri
+ss-section-shape-data = Şekil Verileri
+ss-section-smart-tags = Akıllı Etiketler
+ss-section-text-fields = Metin Alanları
+ss-section-text-transform = Metin Dönüştürmesi
+ss-section-user-defined-cells = Kullanıcı Tanımlı Hücreler
+ss-shape-not-found = şekil bulunamadı
+ss-view-formulas = Formüller
+ss-view-formulas-tip = Her hücrenin formülünü göster
+ss-view-values = Değerler
+ss-view-values-tip = Her hücrenin hesaplanan değerini göster
+stamp-tool = Damga Aracı
+stamp-tool-planned = Damga aracı — planlandı
+start-an-empty-drawing = Boş bir çizim başlat
+start-an-empty-drawing-on-a-lett = Letter boyutunda bir sayfada boş bir çizim başlat.
+start-an-empty-us-letter-drawing = Boş bir ABD Letter çizimi başlat (Ctrl+N)
+status = Durum
+stealth-dart = Gizli Ok
+stencil = Kalıp
+stencil-fallback = kalıp
+stencil-stem-is-already-open-exp = { $stem } kalıbı zaten açık — genişletildi
+straight-connector = Düz Bağlayıcı
+strikethrough = Üstü Çizili
+style = Stil
+style-gallery-planned = Stil galerisi — planlandı
+styles = Stiller
+sub-address-page = Alt adres sayfası
+svg-copied-n-bytes-vector-paste = SVG kopyalandı ({ $n } bayt, vektör — SVG metni kabul eden düzenleyicilere yapıştırın)
+swap-portrait-landscape-swaps-wi = Dikey/yatayı değiştir (genişlik ve yüksekliği yer değiştirir)
+switch-documents-the-tab-strip-s = Belgeler arasında geçiş — sekme şeridinin Pencere menüsü bugün bunu yapıyor (#192)
+switch-windows = Pencere Değiştir
+switched-to-name = { $name } dosyasına geçildi
+symbol = Sembol
+symbol-planned = Sembol — planlandı
+table-cell-delete-refused = hücre silme reddedildi: tablo hücreleri kendi kılavuzunun parçasıdır
+table-cell-resize-refused = hücre boyutlandırma reddedildi: tablo hücresi boyutları kılavuza aittir — satır veya sütun boyutlandırma henüz desteklenmiyor
+table-cell-move-refused = hücre taşıma reddedildi: tablo hücresi konumları kılavuza aittir
+table-cells-skipped-in-container-move = { $n ->
+    [one] kapsayıcı taşıma tablo hücresini atladı — konumu kılavuza ait
+   *[other] kapsayıcı taşıma { $n } tablo hücresini atladı — konumları kılavuza ait
+}
+table-mixed-selection-refused = taşıma reddedildi: seçim bir tablo hücresi içeriyor — kalanını taşımak için hücrenin seçimini kaldırın
+table-ungrouped-one-way = tablo grubu çözüldü: hücreler artık düz dikdörtgenler — kılavuz gitti ve yeniden gruplamak tabloyu geri getirmeyecek
+tarahi-v-cargo-pkg-version-clean = Tarahi v{ $version } — Microsoft kopyası olmadan Visio uyumlu diyagram çizimi
+task-panes = Görev Bölmeleri
+task-panes-tip = Görev bölmelerini göster veya gizle (Kaydırma ve Yakınlaştırma, Boyut ve Konum)
+tell-me = Bana Sor
+tell-me-tip = Bana Sor (Alt+Q)
+tell-me-what-you-want-to-do = Bana ne yapmak istediğinizi söyleyin
+tellme-in-this-document = Bu belgede
+template-download-deferred = { $name } indirmeyi tamamladı — hazır olduğunuzda galeriden yeniden seçin.
+template-download-failed-e = Şablon indirmesi başarısız oldu: { $e }
+template-download-in-progress = Bir şablon indirmesi zaten sürüyor.
+template-download-tip = Henüz indirilmedi — Microsoft'un genel şablon galerisinden almak için tıklayın.
+template-open-tip = Bu şablondan yeni bir çizim başlatın.
+template-storage-missing = Şablon depolama konumu yok — My Shapes kullanılamıyor.
+text = Metin
+text-align-left = Sola Hizala
+text-align-right = Sağa Hizala
+text-box = Metin Kutusu
+text-case = Büyük/Küçük Harf Değiştir
+text-case-all-caps = Tümü Büyük Harf
+text-case-capitalize-each-word = Her Sözcüğü Büyük Harfle Başlat
+text-case-normal = Normal
+
+text-case-small-caps = Küçük Büyük Harf
+
+text-color = Metin Rengi
+text-color-tip = Seçimin metin rengi
+text-direction = Metin Yönü
+
+text-direction-planned = Metin yönü — planlandı
+
+text-field = Metin Alanı
+text-shapes-planned = Metin şekilleri — planlandı
+text-tool = Metin Aracı
+text-tool-planned-double-click-e = Metin aracı — planlandı (bugün çift tıklama metni düzenler)
+the-current-drawing-has-unsaved = Geçerli çizimde kaydedilmemiş değişiklikler var.
+the-drawing = çizim
+the-grid = kılavuz çizgileri
+the-last-page-cannot-be-deleted = son sayfa silinemez
+the-link-has-no-address = bağlantının adresi yok
+the-picture-could-not-be-decoded = görüntü kodu çözülemedi
+the-picture-lands-on-the-clipboa = Resim, panoya PNG bit eşlem olarak gelir.
+the-svg-markup-lands-on-the-clip = SVG işaretlemesi, panoya vektör metin olarak gelir.
+theme-variants-planned = Tema varyantları — planlandı
+themes = Temalar
+themes-planned-gallery-folds-bro = Temalar — planlandı (galeri; Temalara Göz At ile Tema Renkleri/Etkileri/Bağlayıcılarını birleştirir)
+thesaurus = Eş Anlamlılar
+thesaurus-planned = Eş anlamlılar — planlandı
+this-page-is-itself-a-background = (bu sayfa kendisi bir arka plan sayfası)
+this-page-renders-behind = Bu sayfa şunun arkasında çizilir:
+tick = İşaret
+tick-chevron = İşaret + Şevron
+tick-dot = İşaret + Nokta
+tick-double-chevron = İşaret + Çift Şevron
+tick-ring = İşaret + Halka
+tint-the-container-s-members-whi = Seçiliyken kapsayıcının üyelerini renklendir
+title = Başlık
+title-planned = Başlık — planlandı
+to-page = Sayfaya
+toggle-member-highlight = üye vurgusunu aç/kapat
+tools = Araçlar
+track-markup = İşaretlemeyi İzle
+translate = Çevir
+translate-planned = Çevir — planlandı
+transparent-background = Saydam arka plan
+triple-tick = Üçlü İşaret
+triple-tick-dot = Üçlü İşaret + Nokta
+triple-tick-ring = Üçlü İşaret + Halka
+try-header = Deneyin
+try-page-orientation = Sayfa yönelimini değiştirin
+try-grid = Kılavuz çizgilerini açın veya kapatın
+try-whole-page = Tüm sayfaya yakınlaştırın
+try-connectors = Şekiller arasında bağlayıcılar çizin
+underline = Altı Çizili
+undo-add-choice = { $name } seçimine { $v } ekle
+undo-add-connector = { $id } bağlayıcısını ekle
+undo-add-n-to-container =
+    { $n ->
+        [one] bir şekli { $c } kapsayıcısına ekle
+       *[other] { $n } şekli { $c } kapsayıcısına ekle
+    }
+undo-align-what = { $what } hizala
+undo-apply-container-style = { $style } kapsayıcı stilini uygula
+undo-autoconnect = Otomatik Bağlan { $id } şekli
+undo-ctrl-z = Geri Al (Ctrl+Z)
+undo-delete-n-shapes =
+    { $n ->
+        [one] bir şekli sil
+       *[other] { $n } şekli sil
+    }
+undo-delete-shape = { $id } şeklini sil
+undo-disband-container =
+    { $n ->
+        [one] kapsayıcıyı dağıt (bir üye serbest bırakıldı)
+       *[other] kapsayıcıyı dağıt ({ $n } üye serbest bırakıldı)
+    }
+undo-fill-bkgnd = dolgu arka planını ayarla
+undo-fill-color = dolgu rengini ayarla
+undo-glue-connector = { $sid } bağlayıcısının { $end } ucunu yapıştır
+undo-l = geri al: { $l }
+undo-line-color = çizgi rengini ayarla
+undo-move-connector = { $id } bağlayıcısını taşı
+undo-move-endpoint = { $end } ucunu taşı
+undo-move-guide = { $id } kılavuzunu taşı
+undo-move-line-shape = { $id } çizgi şeklini taşı
+undo-move-shape = { $id } şeklini taşı
+undo-move-vertex = { $n } tepe noktasını taşı
+undo-resize-shape = { $id } şeklinin boyutunu değiştir
+undo-set-cell = { $name } ayarla
+undo-set-section-cell = { $section }.{ $cell } ayarla
+undo-text-align = paragraf hizalamasını ayarla
+undo-text-bold = kalını aç/kapat
+undo-text-bullets = madde işaretlerini aç/kapat
+undo-text-case = metin büyük/küçük harfini ayarla
+undo-text-font = yazı tipini ayarla
+undo-text-indent = paragraf girintisini ayarla
+undo-text-italic = italiği aç/kapat
+undo-text-size = yazı tipi boyutunu ayarla
+undo-text-strikethrough = üstü çiziliyi aç/kapat
+undo-text-underline = altı çiziliyi aç/kapat
+undo-ungroup-n =
+    { $n ->
+        [one] bir grubu çöz
+       *[other] { $n } grubu çöz
+    }
+unglue-connectors =
+    { $n ->
+        [one] bir bağlayıcının yapıştırması çözüldü
+       *[other] { $n } bağlayıcının yapıştırması çözüldü
+    }
+ungroup = Grubu Çöz
+ungroup-the-selected-group-s = Seçili grup veya grupları çöz
+unsaved-changes = Kaydedilmemiş değişiklikler
+untitled = Başlıksız
+use-relative-paths-for-hyperlink = Köprüler için göreli yollar kullan
+value = Değer:
+variant-colors-planned = Varyant renkleri — planlandı
+variant-connectors-planned = Varyant bağlayıcıları — planlandı
+variant-effects-planned = Varyant etkileri — planlandı
+variants = Varyantlar
+vba-arrives-with-m7-vsdm = VBA, M7 (.vsdm) ile geliyor
+vector-svg = Vektör (SVG)
+vertex-drag-refused = tepe noktası sürüklemesi reddedildi: { $cell } formülle denetleniyor — değiştirmek için formülü düzenleyin
+vertical-scrollbar = Dikey kaydırma çubuğu
+vertical-size = Dikey boyut:
+
+view = Görünüm
+view-code = Kodu Görüntüle
+view-code-tip = Denetimin kodunu düzenle — M7 (VBA)
+views = Görünümler
+visio-drawing = Visio çizimi
+visio-stencil = Visio kalıbı
+visio-template = Visio şablonu
+visio-vsdx-family = Visio (VSDX ailesi)
+visual-aids = Görsel Yardımlar
+visual-basic = Visual Basic
+weight = Kalınlık
+went-to-page = şu sayfaya gidildi: { $sub }
+whole-page = Tüm Sayfa
+wide-arrow = Geniş Ok
+width = Genişlik
+width-not-resized-guard = genişlik boyutlandırılmadı: { $g } (yalnızca yükseklik)
+window = Pencere
+window-n = Pencere { $n }
+word-count = Sözcük Sayısı
+word-count-planned = Sözcük sayısı — planlandı
+worker-lost = arka plan işlemi kayboldu
+wrap-the-selection-in-this-conta = Seçimi bu kapsayıcı stiline sarmala
+x-cancel-placement = x yerleştirmeyi iptal et
+zoom = Yakınlaştır
+zoom-in = Yakınlaştır
+zoom-in-tip = Yakınlaştır
+zoom-level-tip = Yakınlaştırma düzeyi. Yakınlaştır iletişim kutusunu açmak için tıklayın.
+zoom-menu = Yakınlaştır…
+zoom-out = Uzaklaştır
+zoom-out-tip = Uzaklaştır
+zoom-percent = Yüzde:
+zoom-to-selection-shift-z = Seçime yakınlaştır (Shift+Z)
+
 
 
 ## ########## Resource: app ###############

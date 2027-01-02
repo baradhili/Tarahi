@@ -537,7 +537,7 @@ impl App {
         ui.add_space(10.0);
         ui.weak(crate::i18n::strs().msg_new_page_note());
 
-        let q = search_text.trim().to_lowercase();
+        let q = crate::i18n::search_fold(search_text.trim());
         let dir = self.tpl_dir();
         let user_files = crate::templates::scan_user_templates(dir.as_deref());
         let mut new_blank = false;
@@ -573,7 +573,7 @@ impl App {
                 if !user_files.is_empty() && self.tpl.filter.is_none() {
                     let shown: Vec<_> = user_files
                         .iter()
-                        .filter(|(n, _)| q.is_empty() || n.to_lowercase().contains(&q))
+                        .filter(|(n, _)| q.is_empty() || crate::i18n::search_fold(n).contains(&q))
                         .collect();
                     if !shown.is_empty() {
                         ui.add_space(8.0);
@@ -612,14 +612,14 @@ impl App {
                         .filter(|s| self.tpl.filter.is_none_or(|f| f == s.category))
                         .filter(|s| {
                             q.is_empty()
-                                || s.name.to_lowercase().contains(&q)
-                                || heading.to_lowercase().contains(&q)
+                                || crate::i18n::search_fold(s.name).contains(&q)
+                                || crate::i18n::search_fold(&heading).contains(&q)
                                 // The category matches too, exactly like
                                 // the catalog sections' cards — searching
                                 // "business" keeps the Business starter
                                 // (on web the translated chip is the only
                                 // localized handle for it).
-                                || s.category.label().to_lowercase().contains(&q)
+                                || crate::i18n::search_fold(&s.category.label()).contains(&q)
                         })
                         .collect();
                     if !shown.is_empty() {
@@ -663,8 +663,8 @@ impl App {
                         .filter(|e| e.category == c)
                         .filter(|e| {
                             q.is_empty()
-                                || e.name.to_lowercase().contains(&q)
-                                || label.to_lowercase().contains(&q)
+                                || crate::i18n::search_fold(e.name).contains(&q)
+                                || crate::i18n::search_fold(&label).contains(&q)
                         })
                         .collect();
                     if entries.is_empty() {
