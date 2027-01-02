@@ -9127,13 +9127,13 @@ impl L10n {
             Self::De => 0..67142,
             Self::En => 67142..132669,
             Self::Es => 132669..202840,
-            Self::Fa => 202840..287029,
-            Self::Ja => 287029..359340,
-            Self::Ko => 359340..425897,
-            Self::PtBR => 425897..491622,
-            Self::PtPT => 491622..557481,
-            Self::Ru => 557481..653668,
-            Self::ZhHans => 653668..710877,
+            Self::Fa => 202840..287136,
+            Self::Ja => 287136..359447,
+            Self::Ko => 359447..426004,
+            Self::PtBR => 426004..491729,
+            Self::PtPT => 491729..557588,
+            Self::Ru => 557588..653775,
+            Self::ZhHans => 653775..710984,
         }
     }
     /// Load a L10nLanguage from the embedded data.
@@ -10878,8 +10878,8 @@ impl L10nLanguage {
         shade: F1,
     ) -> String {
         let mut _args = FluentArgs::new();
-        _args.set("slot", slot);
-        _args.set("shade", shade);
+        _args.set("slot", slot.into());
+        _args.set("shade", shade.into());
         self.0.msg("palette-name", Some(_args)).unwrap()
     }
     pub fn msg_palette_no_fill(&self) -> String {
